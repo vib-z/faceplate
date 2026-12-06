@@ -2,6 +2,7 @@
 
 mod dash;
 mod mcp;
+mod motion;
 mod rex;
 mod theme;
 mod translate;

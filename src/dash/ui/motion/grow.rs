@@ -1,7 +1,7 @@
 //! A chart's entrance and settle. The first data draws in once: columns
 //! grow from their baseline one after another, lines and bands trace left
-//! to right, rings sweep from twelve o'clock, within 600 ms and in one
-//! direction. A later change settles each value in eighths of the distance
+//! to right, rings sweep from twelve o'clock, within 500 ms and in one
+//! direction, on the board's one entrance clock (`Dash::entry`). A later change settles each value in eighths of the distance
 //! from where it was (`m::settle`). A chart with no data yet shows its own
 //! shape in shades with the scan across it.
 //!
@@ -21,29 +21,33 @@ use crate::dash::spec::Kind;
 use crate::dash::ui::Dash;
 use crate::motion as m;
 
-/// Frames an entrance takes from the first data to the rest frame: 600 ms.
-pub const ENTRANCE: u64 = 6;
+/// Frames an entrance takes from the first data to the rest frame: the
+/// board's (500 ms).
+pub const ENTRANCE: u64 = super::enter::ENTER;
 /// Frames one item takes to grow inside a staggered entrance.
-const GROW: f64 = 3.0;
+const GROW: f64 = 2.0;
+
+/// How far along an entrance is `frames` after the first data: a fifth a
+/// frame (0.2 to 0.8), as `enter::entering`, then 1 at rest.
+fn along(frames: u64) -> f64 {
+    super::enter::entering(frames).unwrap_or(1.0)
+}
 
 /// How far an entrance has drawn `frames` after the first data, 0 to 1,
 /// eased so it lands without a bounce. The first frame already shows a
 /// little, so nothing blinks blank.
 pub fn sweep(frames: u64) -> f64 {
-    if frames >= ENTRANCE {
-        return 1.0;
-    }
-    m::ease((frames as f64 + 1.0) / (ENTRANCE as f64 + 1.0))
+    m::ease(along(frames))
 }
 
 /// Item `k` of `n` in a staggered entrance: each starts a little after the
-/// one before (one a frame while they fit in the 600 ms), and grows over
-/// three frames. Every item is whole by `ENTRANCE`.
+/// one before (one a frame while they fit), and grows over two frames.
+/// Every item is whole on the entrance's last frame.
 pub fn wave(frames: u64, k: usize, n: usize) -> f64 {
-    if frames >= ENTRANCE {
+    if frames + 1 >= ENTRANCE {
         return 1.0;
     }
-    let spread = ENTRANCE as f64 - GROW;
+    let spread = ENTRANCE as f64 - 1.0 - GROW;
     let delay = if n > 1 { (k as f64).min((n - 1) as f64) * (spread / (n - 1) as f64).min(1.0) } else { 0.0 };
     m::ease(((frames as f64 + 1.0 - delay) / GROW).clamp(0.0, 1.0))
 }
@@ -51,11 +55,7 @@ pub fn wave(frames: u64, k: usize, n: usize) -> f64 {
 /// The part `[from, to)` of an entrance (as fractions of it), 0 to 1: for
 /// entrances in stages, such as columns first and then the line over them.
 pub fn stage(frames: u64, from: f64, to: f64) -> f64 {
-    if frames >= ENTRANCE {
-        return 1.0;
-    }
-    let u = (frames as f64 + 1.0) / (ENTRANCE as f64 + 1.0);
-    m::ease(((u - from) / (to - from).max(1e-9)).clamp(0.0, 1.0))
+    m::ease(((along(frames) - from) / (to - from).max(1e-9)).clamp(0.0, 1.0))
 }
 
 /// A sweep in 24 steps of the clock face (15° each), never past `frac`.
@@ -107,10 +107,11 @@ impl Dash {
     /// The motion panel `i` is in: entering after its first data, settling
     /// after a change, or at rest. Reduced motion is always at rest.
     pub(in crate::dash::ui) fn chart_motion(&self, i: usize) -> Motion<'_> {
-        let ps = &self.panels[i];
-        match (self.since(i, self.tick()), &ps.before) {
-            (Some(s), None) if s < ENTRANCE => Motion::Enter(s),
-            (Some(s), Some(b)) if s < ENTRANCE => Motion::Settle(b, s),
+        if let Some(s) = self.entry(i) {
+            return Motion::Enter(s);
+        }
+        match (self.since(i, self.tick()), &self.panels[i].before) {
+            (Some(s), Some(b)) if s < m::SETTLE => Motion::Settle(b, s),
             _ => Motion::Rest,
         }
     }
@@ -171,21 +172,22 @@ mod tests {
 
     #[test]
     fn an_entrance_grows_one_way_and_lands_on_the_rest_frame() {
-        let frames: Vec<f64> = (0..=ENTRANCE).map(sweep).collect();
+        // Four frames drawing in, the fifth at rest, as the board's entrance.
+        let frames: Vec<f64> = (0..ENTRANCE).map(sweep).collect();
         assert!(frames[0] > 0.0 && frames[0] < 0.2, "the first frame shows a little: {frames:?}");
         assert!(frames.windows(2).all(|w| w[0] < w[1]), "never back, never a bounce: {frames:?}");
-        assert_eq!(frames[ENTRANCE as usize], 1.0);
+        assert_eq!(frames[ENTRANCE as usize - 1], 1.0);
         // Staggered: the first item leads, the last follows, all whole at the end.
         for s in 0..ENTRANCE {
             assert!(wave(s, 0, 12) >= wave(s, 11, 12));
         }
         assert!(wave(0, 0, 12) > 0.0 && wave(0, 11, 12) == 0.0);
-        assert!((0..12).all(|k| wave(ENTRANCE - 1, k, 12) > 0.99 && wave(ENTRANCE, k, 12) == 1.0));
+        assert!((0..12).all(|k| wave(ENTRANCE - 2, k, 12) > 0.99 && wave(ENTRANCE - 1, k, 12) == 1.0));
         // A two-column chart staggers one a frame.
         assert!(wave(0, 1, 2) == 0.0 && wave(1, 1, 2) > 0.0);
         // Stages: the second part starts once the first is through.
         assert_eq!(stage(1, 0.5, 1.0), 0.0);
-        assert!(stage(5, 0.5, 1.0) > 0.5);
+        assert!(stage(3, 0.5, 1.0) > 0.5);
     }
 
     #[test]

@@ -171,20 +171,41 @@ mod tests {
         assert_eq!(tick(&mut f, &mut t, &d, 20), 0);
     }
 
-    /// Frame time on the full shared gallery at 200x60 (`--nocapture` prints it).
+    /// The fastest of 30 frames drawn from scratch (draw, compare, write):
+    /// the minimum, so a busy machine running other tests does not move it.
+    fn fastest_frame(d: &Dash, w: u16, h: u16) -> Duration {
+        let (mut f, mut t) = (Frames::default(), term(w, h));
+        (0..30)
+            .map(|_| {
+                f.touch();
+                f.shown = None;
+                let start = std::time::Instant::now();
+                f.draw(&mut t.0, d).unwrap();
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    }
+
+    /// A full frame at 200x60 in a debug build, under 20 ms: the board with
+    /// every one of its panels on screen (about 4 ms here), and the gallery
+    /// with 60 of its 70 kinds (about 6 ms). `--nocapture` prints both.
     #[test]
-    fn full_gallery_frame_time() {
-        let d = super::super::tests::load("gallery/gallery.toml", 10, &[]);
-        let (mut f, mut t) = (Frames::default(), term(200, 60));
-        let start = std::time::Instant::now();
-        let n = 50;
-        for _ in 0..n {
-            f.touch();
-            f.shown = None;
-            f.draw(&mut t.0, &d).unwrap();
+    fn a_full_frame_draws_in_under_20_ms() {
+        let board = crate::dash::ui::body::tests::board();
+        let gallery = super::super::tests::load("gallery/gallery.toml", 10, &[]);
+        for (name, d) in [("board", &board), ("gallery", &gallery)] {
+            let each = fastest_frame(d, 200, 60);
+            let shown = d.dash.panels.len() - d.hidden().len();
+            println!(
+                "{name} at 200x60: {each:?} a frame, {shown} of {} panels on screen",
+                d.dash.panels.len()
+            );
+            assert!(each < Duration::from_millis(20), "{name}: {each:?}");
         }
-        let each = start.elapsed() / n;
-        println!("full gallery at 200x60: {each:?} a frame (draw, compare and write)");
-        assert!(each < Duration::from_millis(100), "{each:?}");
+        assert!(
+            board.hidden().is_empty() && board.tabs().len() <= 1,
+            "the board shows every panel"
+        );
     }
 }

@@ -40,7 +40,7 @@ SIM_NOW=1796500000 python3 gallery/sim.py --write gallery/data       # refresh t
 | pipeline | sales deals and stages |
 | thread | a short conversation |
 | diff | files changed with lines added and removed |
-| motion | queues with a backlog and drain rate, a sync up and down, timers in seconds left |
+| motion | queues with a backlog and drain rate, a sync up and down, timers in seconds left, feature flags, a voice note that records |
 
 A spec reads a feed in one of two ways. Run it on each refresh with `exec = ["python3", "../gallery/sim.py", "prices"]`, or read the frozen copy with `file = "data/prices.json"`. With `refresh_every` on the source and `--watch` running, a file source goes live too.
 
@@ -3623,6 +3623,200 @@ size = "large"
 │19:43:50 INFO  cache  job 9023 finished                                                                                                                       │
 │19:43:58 INFO  auth   job 8088 finished                                                                                                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### toggle
+
+```toml
+[[source]]
+id = "motion"
+file = "data/motion.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "toggle · feature flags"
+source = "motion"
+kind = "toggle"
+label = "flags[].name"
+value = "flags[].on"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ toggle · feature flags ────╮
+│⠶⢾ dark-mode              on│
+│⡷⠶ beta-search           off│
+╰ dark-mode · on ────────────╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ toggle · feature flags ──────────────────────────────────╮
+│⠶⢾ dark-mode                                            on│
+│⡷⠶ beta-search                                         off│
+│⠶⢾ new-billing                                          on│
+│⡷⠶ audit-log                                           off│
+╰ dark-mode · on ──────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ toggle · feature flags ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│⠶⢾ dark-mode                                                                                                                                                on│
+│⡷⠶ beta-search                                                                                                                                             off│
+│⠶⢾ new-billing                                                                                                                                              on│
+│⡷⠶ audit-log                                                                                                                                               off│
+╰ dark-mode · on ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### listening
+
+```toml
+[[source]]
+id = "motion"
+file = "data/motion.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "listening · voice note"
+source = "motion"
+kind = "listening"
+value = "voice.level"
+elapsed = "voice.seconds"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ listening · voice note ────╮
+│ ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▃▃▃▂▁▂▂▂▂▁▁ │
+│      ● recording 0:42      │
+╰ listening · voice note · ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ listening · voice note ──────────────────────────────────╮
+│             ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▄▄▃▂▂▂▂▃▃▂▂▁▁▂▂▁▁             │
+│                     ● recording 0:42                     │
+╰ listening · voice note · recording · level 57% · 42s a ──╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ listening · voice note ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                               ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▄▄▃▂▂▂▂▃▃▂▂▁▁▂▂▁▁                                                               │
+│                                                                       ● recording 0:42                                                                       │
+╰ listening · voice note · recording · level 57% · 42s at the fetch ───────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
 
 
 

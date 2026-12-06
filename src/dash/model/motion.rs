@@ -25,6 +25,8 @@ pub struct Item {
     /// The exact value, for the caption and an agent's capture.
     pub caption: String,
     pub row: Value,
+    /// A Unix time the item names: a recording's start.
+    pub at: Option<f64>,
 }
 
 /// Where an item's paths read: one row, or every row reduced to one value.
@@ -95,6 +97,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
                         [one] => one.clone(),
                         many => Value::Array(many.to_vec()),
                     },
+                    at: None,
                 })
                 .collect(),
         );
@@ -149,6 +152,7 @@ fn item(panel: &Panel, label: String, from: Src, skip: usize) -> Item {
         state: display(&raw, f),
         caption: String::new(),
         row: from.row(),
+        at: None,
     };
     let l = it.label.clone();
     if matches!(panel.kind, Kind::Progress | Kind::Steps) {
@@ -234,9 +238,72 @@ fn item(panel: &Panel, label: String, from: Src, skip: usize) -> Item {
                 None => format!("{l} · {price}"),
             }
         }
+        Kind::Toggle => match switch(&raw) {
+            Some(on) => {
+                it.value = Some(if on { 1.0 } else { 0.0 });
+                it.state = word(on).into();
+                // What a flip sets, for the panel's action: {to} or {to_word}.
+                let mut row = match std::mem::take(&mut it.row) {
+                    Value::Object(m) => m,
+                    other => serde_json::Map::from_iter([("value".to_string(), other)]),
+                };
+                row.insert("to".into(), (!on).into());
+                row.insert("to_word".into(), word(!on).into());
+                it.row = Value::Object(row);
+                format!("{l} · {}", it.state)
+            }
+            None => format!("{l} · {} (not on or off)", it.state),
+        },
+        Kind::Listening => {
+            // A number is a level (a fraction, of max, or a percent) while
+            // recording; a word or a bool says whether it records.
+            let recording = match &raw {
+                Value::Number(_) => true,
+                v => switch(v).unwrap_or(false),
+            };
+            if let Some(v) = it.value.filter(|_| matches!(raw, Value::Number(_))) {
+                it.max = Some(it.max.unwrap_or(if v.abs() <= 1.0 { 1.0 } else { 100.0 }));
+            } else {
+                it.value = None;
+            }
+            let t = from.other(panel, &panel.elapsed, skip);
+            let (at, secs) = time_of(&t);
+            it.at = at;
+            it.other = secs.or_else(|| seconds(&t));
+            it.state = (if recording { "recording" } else { "idle" }).into();
+            let level = match (it.value, it.max) {
+                (Some(v), Some(m)) if m > 0.0 => format!(" · level {:.0}%", v / m * 100.0),
+                _ => String::new(),
+            };
+            let time = match (it.at, it.other) {
+                (Some(t), _) => format!(" · since {}", utc(t)),
+                (None, Some(s)) => format!(" · {}s at the fetch", fmt_num(s, &NumFmt::default())),
+                _ => String::new(),
+            };
+            format!("{l} · {}{level}{time}", it.state)
+        }
         _ => format!("{l} · {}", it.state),
     };
     it
+}
+
+fn word(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// On or off from data: a bool, a number (0 is off) or a word.
+pub fn switch(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => n.as_f64().map(|n| n != 0.0),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "yes" | "1" | "enabled" | "enable" | "active" | "recording" | "live" => Some(true),
+            "off" | "false" | "no" | "0" | "disabled" | "disable" | "inactive" | "idle" | "stopped"
+            | "paused" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Seconds: a number, or text like "3.1s", "4m" or "2h".
@@ -444,4 +511,41 @@ mod tests {
         assert_eq!(utc(1_796_551_445.0), "2026-12-06 10:04:05 UTC");
         assert_eq!(utc(951_782_400.0), "2000-02-29 00:00:00 UTC");
     }
+
+    #[test]
+    fn toggles_read_on_and_off_and_say_what_a_flip_sets() {
+        let flags = json!({"flags": [
+            {"name": "a", "on": true}, {"name": "b", "on": "disabled"}, {"name": "c", "on": 0}, {"name": "d", "on": "maybe"}
+        ]});
+        let it = items("kind = \"toggle\"\nlabel = \"flags[].name\"\nvalue = \"flags[].on\"", flags);
+        let got: Vec<(Option<f64>, &str, &str)> =
+            it.iter().map(|x| (x.value, x.state.as_str(), x.caption.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (Some(1.0), "on", "a · on"),
+                (Some(0.0), "off", "b · off"),
+                (Some(0.0), "off", "c · off"),
+                (None, "maybe", "d · maybe (not on or off)"),
+            ]
+        );
+        assert_eq!((it[0].row["to"].clone(), it[0].row["to_word"].clone()), (json!(false), json!("off")));
+        assert_eq!(it[1].row["to_word"], json!("on"));
+    }
+
+    #[test]
+    fn listening_reads_a_level_or_a_word_and_its_time() {
+        let body = "kind = \"listening\"\nvalue = \"voice.level\"\nelapsed = \"voice.t\"";
+        let rec = items(body, json!({"voice": {"level": 0.42, "t": 75}}));
+        assert_eq!((rec[0].state.as_str(), rec[0].value, rec[0].max, rec[0].other), ("recording", Some(0.42), Some(1.0), Some(75.0)));
+        assert_eq!(rec[0].caption, "Jobs · recording · level 42% · 75s at the fetch");
+        let pct = items(body, json!({"voice": {"level": 64, "t": "2m"}}));
+        assert_eq!((pct[0].max, pct[0].other), (Some(100.0), Some(120.0)));
+        let since = items(body, json!({"voice": {"level": true, "t": "2026-12-06T10:04:05Z"}}));
+        assert_eq!((since[0].state.as_str(), since[0].value), ("recording", None));
+        assert_eq!(since[0].caption, "Jobs · recording · since 2026-12-06 10:04:05 UTC");
+        let idle = items(body, json!({"voice": {"level": null, "t": 90}}));
+        assert_eq!((idle[0].state.as_str(), idle[0].value), ("idle", None));
+    }
+
 }

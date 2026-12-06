@@ -98,7 +98,7 @@ In `--print` and `--json`, a live source counts as stale once it is older than i
 
 ## Motion panels
 
-Eleven more kinds show work in flight. Each one reads as text: a glyph plus the data's own word, a number or a time, never colour alone. `gallery/motion.toml` shows every kind on the frozen sim feeds in `gallery/data`; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move. `docs/GALLERY.md` has captures of each kind at three sizes.
+Thirteen more kinds show work in flight. Each one reads as text: a glyph plus the data's own word, a number or a time, never colour alone. `gallery/motion.toml` shows every kind on the frozen sim feeds in `gallery/data`; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move. `docs/GALLERY.md` has captures of each kind at three sizes.
 
 | Kind | Shows | Fields |
 |---|---|---|
@@ -113,6 +113,8 @@ Eleven more kinds show work in flight. Each one reads as text: a glyph plus the 
 | `tape` | a ticker tape of symbol, value and change | `label`, `value`, `delta` |
 | `countdown` | a ring of twelve dots and the time left; `overdue 3m` after | `value` (a due time, or seconds left), `max` (the span, such as `"25m"`) |
 | `typewriter` | text whose new part types itself in | `value` or `text` |
+| `toggle` | a switch and the word `on` or `off` for each named state, such as a feature flag | `label`, `value` (a bool, a number with 0 as off, or a word such as `enabled`) |
+| `listening` | a recording's bars, as tall as its level, with `● recording 0:42` or `○ idle` | `value` (a level: a 0-1 fraction, of `max`, or a percent; or a word or bool), `elapsed` (seconds so far, or the start time) |
 
 Without `label`, the panel shows one item for the whole result, larger. `agg` on progress, meter, queue or transfer also makes one item. Times are ISO 8601, Unix seconds or milliseconds; ages and spans are seconds, or text such as `"90s"`, `"4m"` or `"2h"`. A status word that is not one of Rex's maps to the closest (`succeeded` is done, `needs input` is blocked, `queued` is idle) and is still printed as written.
 
@@ -194,13 +196,44 @@ title = "Notes"
 source = "work"
 kind = "typewriter"
 value = "notes"
+
+[[panel]]
+id = "flags"
+title = "Flags"
+source = "app"
+kind = "toggle"
+label = "flags[].name"
+value = "flags[].on"
+
+[[action]]                      # space on the panel asks to run it
+key = "t"
+label = "Flip flag"
+panel = "flags"
+exec = ["./flags", "set", "{name}", "{to_word}"]
+confirm = "Flip the selected flag?"
+
+[[panel]]
+title = "Voice note"
+source = "recorder"
+kind = "listening"
+value = "take.level"            # null while it is not recording
+elapsed = "take.seconds"
 ```
+
+A toggle only shows and asks. Space on a focused toggle panel runs the action whose `panel` is that panel, behind y/N; the action does the work, and the next refresh shows the switch move. Each toggle row also carries `{to}` (the bool a flip sets) and `{to_word}` (`on` or `off`) for the action to use. A spec action on space wins.
+
+A listening item records while its value is a number, or a word or bool that means on (`recording`, `true`, `on`); null, `false` and words such as `idle` or `stopped` mean idle. Its time counts on from the fetch while it records.
 
 ### How the dashboard moves
 
-Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds stay the terminal's. Rows never loop: a panel has at most one loop, in its title.
+Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds stay the terminal's. A panel has at most one loop, in its title, and its rows hold still, except where the motion is the message: an agent at work, and a recording.
 
+- The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
+- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. The first data draws at once.
+- A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
+- A flipped switch moves its knob across in four steps.
+- A recording's bars rise and fall three times a second, as tall as its level.
 - A panel whose data changes pings once in its title (`· ∘ ○ ◌`). A feed that changes on every refresh pings once, then stays quiet until ten seconds pass without a change.
 - A KPI, a bar or a meter settles on its new value in eighths within 300 ms.
 - A changed price on a tape goes bold from its first changed digit for 300 ms. Its `▲` or `▼` stays until the next change. When over a quarter of the values change at once, none flash.
@@ -209,7 +242,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A panel with no data yet shows its shape in shade glyphs with a scan across it, and the word `loading`.
 - Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `@` opens the log of every toast so far.
 
-`motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. Numbers, ages and countdowns stay live. Every `--print` snapshot is drawn still.
+`motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. New rows arrive at once. Numbers, ages, countdowns and recording times stay live. Every `--print` snapshot is drawn still.
 
 ## Panels for people and agents
 
@@ -285,7 +318,7 @@ An action can run a program with `exec = [...]` in place of a tool. It runs with
 
 ### Keys in these panels
 
-`/` filters the focused panel, Enter keeps the filter and Esc clears it. `f` pauses or follows a log, thread or call list, and End follows too. `w` wraps a log's long lines. `←` and `→` move between kanban lanes and fold an inspect tree. `[` and `]`, or `p` and `n`, jump between a diff's hunks. PgUp, PgDn, Home, End, `g` and `G` move as usual. A spec action on the same letter wins over a panel's own key, and `?` lists the keys of the focused panel.
+`/` filters the focused panel, Enter keeps the filter and Esc clears it. `f` pauses or follows a log, thread or call list, and End follows too. `w` wraps a log's long lines. `←` and `→` move between kanban lanes and fold an inspect tree. `[` and `]`, or `p` and `n`, jump between a diff's hunks. PgUp, PgDn, Home, End, `g` and `G` move as usual. Space on a toggle panel flips the selected switch with the panel's action, behind y/N. A spec action on the same key wins over a panel's own key, and `?` lists the keys of the focused panel.
 
 ## For agents: `--json`
 

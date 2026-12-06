@@ -441,3 +441,17 @@ source = "logs"
 kind = "typewriter"
 value = "text"
 size = "large"
+
+[[panel]]
+title = "toggle · feature flags"
+source = "motion"
+kind = "toggle"
+label = "flags[].name"
+value = "flags[].on"
+
+[[panel]]
+title = "listening · voice note"
+source = "motion"
+kind = "listening"
+value = "voice.level"
+elapsed = "voice.seconds"

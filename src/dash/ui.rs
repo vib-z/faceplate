@@ -605,6 +605,9 @@ impl Dash {
         if let Some(effect) = self.collab_key(k) {
             return effect;
         }
+        if let Some(effect) = self.motion_key(k) {
+            return effect;
+        }
         let n = self.panels.len().max(1);
         match k.code {
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
@@ -970,7 +973,9 @@ impl Dash {
             | Kind::Level
             | Kind::Tape
             | Kind::Countdown
-            | Kind::Typewriter => self.motion_height(i),
+            | Kind::Typewriter
+            | Kind::Toggle
+            | Kind::Listening => self.motion_height(i),
         }
     }
 
@@ -1914,7 +1919,8 @@ impl Dash {
                 .into_iter()
                 .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))
                 .collect::<Vec<_>>();
-                let own = self.collab_help();
+                let mut own = self.collab_help();
+                own.extend(self.motion_help());
                 if !own.is_empty() {
                     l.push(Line::from(""));
                     l.extend(own.into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));

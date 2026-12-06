@@ -106,6 +106,7 @@ impl PanelData {
                 "value": x.value,
                 "max": x.max,
                 "other": x.other,
+                "at": x.at,
                 "state": x.state,
                 "text": x.caption,
             })).collect::<Vec<_>>()}),
@@ -365,7 +366,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Transfer
         | Kind::Level
         | Kind::Tape
-        | Kind::Countdown => motion::evaluate(panel, &rows, skip),
+        | Kind::Countdown
+        | Kind::Toggle
+        | Kind::Listening => motion::evaluate(panel, &rows, skip),
         Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {
             (Some(e), _) => match e.at(rows[0], skip) {
                 Value::String(s) => s,

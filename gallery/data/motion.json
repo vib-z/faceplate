@@ -42,5 +42,28 @@
    "left_s": -460,
    "span_s": 3600
   }
- ]
+ ],
+ "flags": [
+  {
+   "name": "dark-mode",
+   "on": true
+  },
+  {
+   "name": "beta-search",
+   "on": false
+  },
+  {
+   "name": "new-billing",
+   "on": true
+  },
+  {
+   "name": "audit-log",
+   "on": false
+  }
+ ],
+ "voice": {
+  "recording": true,
+  "level": 0.57,
+  "seconds": 42
+ }
 }

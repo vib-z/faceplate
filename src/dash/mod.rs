@@ -804,6 +804,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                 images::prefetch(&d, false);
             }
             start_live(&mut d, &rt, &tx);
+            images::retry(&d);
             let state = if d.busy() {
                 "working"
             } else if d.sources.iter().any(|s| s.error.is_some()) {

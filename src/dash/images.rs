@@ -41,8 +41,10 @@ struct Cache {
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 const MAX_BYTES: usize = 20 << 20;
-/// How soon a URL that failed is tried again without a refresh.
+/// How soon a picture that failed is tried again without a refresh.
 const RETRY: Duration = Duration::from_secs(10);
+/// How old a picture from a URL gets before a live fetch reads it again.
+const MAX_AGE: Duration = Duration::from_secs(30);
 
 /// The cache key for a source: URIs and URLs as they are, a path from the
 /// spec's folder (or home, for `~/`).
@@ -74,8 +76,8 @@ fn stamp(key: &str) -> Option<(u64, std::time::SystemTime)> {
 
 /// Load `key` (from `resolve`) in the background when it is new or has
 /// gone stale: a file that changed or appeared, a URL that failed a while
-/// ago. With `force` (a refresh) a file or URL is read again even when
-/// nothing says it changed. A `data:` URI never changes.
+/// ago or loaded long ago. With `force` (a refresh) a file or URL is read
+/// again even when nothing says it changed. A `data:` URI never changes.
 fn start(key: &str, force: bool) {
     let Ok(mut cache) = CACHE.lock() else { return };
     if cache.inflight.contains(key) {
@@ -83,7 +85,9 @@ fn start(key: &str, force: bool) {
     }
     match cache.entries.get(key) {
         Some(_) if key.starts_with("data:") => return,
-        Some(e) if is_url(key) && !force && !(matches!(e.loaded, Loaded::Failed(_)) && e.at.elapsed() >= RETRY) => return,
+        Some(e) if is_url(key) && !force && e.at.elapsed() < if matches!(e.loaded, Loaded::Failed(_)) { RETRY } else { MAX_AGE } => {
+            return;
+        }
         Some(e) if !is_url(key) && !force && e.stamp == stamp(key) => return,
         Some(_) => {}
         None => {
@@ -203,6 +207,22 @@ pub fn prefetch(d: &Dash, force: bool) {
     }
 }
 
+/// Try again each picture that failed a while ago. The event loop calls
+/// this every turn, so a picture that failed comes back without a refresh.
+pub fn retry(d: &Dash) {
+    for ps in &d.panels {
+        if let Ok(PanelData::Image { src, .. }) = &ps.data {
+            let key = resolve(&d.dash.dir, src);
+            let due = CACHE.lock().is_ok_and(|c| {
+                c.entries.get(&key).is_some_and(|e| matches!(e.loaded, Loaded::Failed(_)) && e.at.elapsed() >= RETRY)
+            });
+            if due {
+                start(&key, false);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +261,70 @@ mod tests {
         settle(Duration::from_secs(5));
         assert!(get(&key).unwrap().1 > g2);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Backdate `key`'s last load by `by`, as if that much time had passed.
+    fn age(key: &str, by: Duration) {
+        let mut cache = CACHE.lock().unwrap();
+        let e = cache.entries.get_mut(key).unwrap();
+        e.at = e.at.checked_sub(by).unwrap();
+    }
+
+    #[test]
+    fn a_failed_url_retries_on_its_own_and_an_old_one_reloads_on_a_fetch() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // A loopback stub: not found the first time, the picture after.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/pic.png", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let served = hits.clone();
+        std::thread::spawn(move || {
+            let png = base64::engine::general_purpose::STANDARD.decode(PNG).unwrap();
+            for mut conn in listener.incoming().flatten() {
+                let mut req = vec![];
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match conn.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let body: &[u8] = if served.fetch_add(1, Ordering::SeqCst) == 0 { b"" } else { &png };
+                let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                conn.write_all(head.as_bytes()).ok();
+                conn.write_all(body).ok();
+            }
+        });
+        let spec = format!("title = \"t\"\n[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"{url}\"\n");
+        let d = Dash::new(
+            crate::dash::spec::Dashboard::parse(&spec).unwrap(),
+            crate::theme::Palette::preset(crate::theme::Preset::Terminal),
+            vec![],
+        );
+        let wait = || settle(Duration::from_secs(5));
+        prefetch(&d, false);
+        wait();
+        assert!(matches!(get(&url), Some((Loaded::Failed(e), _)) if e.contains("404")));
+        // The event loop's tick leaves a fresh failure alone, and tries again
+        // once the backoff has passed: no refresh needed.
+        retry(&d);
+        wait();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        age(&url, RETRY);
+        retry(&d);
+        wait();
+        assert!(matches!(get(&url), Some((Loaded::Ready(_), _))));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        // A live fetch reads a ready URL again once it is old, not before.
+        prefetch(&d, false);
+        wait();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        age(&url, MAX_AGE);
+        prefetch(&d, false);
+        wait();
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
 
     #[test]

@@ -415,6 +415,8 @@ Chart fields, on top of the panel fields above:
 | `dial` | gauge | `true` draws a half-circle dial instead of a bar |
 | `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
 
+A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
+
 Series show their own glyph as well as their colour: stacked bars fill with `█ ▓ ▒ ░`, the others mark with `■ ● ▲ ◆ ▼ ★`. Click a legend entry, or press its number 1 to 9, to hide or show that series. A spec action on the same key wins.
 
 ### histogram

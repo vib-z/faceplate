@@ -2489,7 +2489,7 @@ size = "medium"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ histogram · p95 latency ove╮
 │▁█▃▁▁▁▁▁▁▁                  │
-│n 60 · p50 180 · p90 202.8 ·│
+│n 60 · p50 180 · …          │
 ╰ 100–150 · 2 of 60 (3%) ────╯
   : commands  ? help  q quit
 ```
@@ -3080,7 +3080,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ calendar · daily activity ─╮
 │·▓·█░·░·░·▒░░·▓▓▒·····░▓·▓░·│
-│554 total · 100 of 182 days │
+│554 total · …               │
 ╰ 2026-06-07 Sun · 0 ────────╯
   : commands  ? help  q quit
 ```
@@ -3099,7 +3099,7 @@ size = "large"
 │      ░ ▒ · ▒ · ░ · ░ ░ ░ · · ░ · ░ ▒ · · ░ ░ ░ ░ ░ · · · │
 │    · ▓ ░ · · · · ░ ▒ █ ▒ ░ ▒ · █ ▒ · ▒ · █ · ░ · · ▓ ·   │
 │less · ░ ▒ ▓ █ more                                       │
-│554 total · 100 of 182 days active · best 16 on Tue 3 Nov │
+│554 total · 100 of 182 days active · …                    │
 ╰ 2026-06-07 Sun · 0 ──────────────────────────────────────╯
 
 
@@ -3178,8 +3178,8 @@ size = "large"
 ```text
  ◆ Gallery · eve…  ⟳ refresh
 ╭ scatter · deals by days ope╮
-│22 points · x 19–111 · y    │
-│1,000–95.6k · r 0.95        │
+│22 points · x 19–111        │
+│y 1,000–95.6k · r 0.95      │
 ╰ Bluefin · x 22 · y… ───────╯
   : commands  ? help  q quit
 ```
@@ -3969,7 +3969,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ agenda · this month and wha╮
 │Today  09:00    Stand-up    │
-│next: Deploy window · Today │
+│next: Deploy window · …     │
 ╰ Stand-up · Today 09:00 ────╯
   : commands  ? help  q quit
 ```

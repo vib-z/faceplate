@@ -259,6 +259,23 @@ mod tests {
     }
 
     #[test]
+    fn civil_and_microsecond_times_keep_their_fractions() {
+        let mut d = board(R);
+        d.hold_still();
+        let t = |start: &str, end: &str| json!({"text": "x", "started": start, "ended": end});
+        let secs = |d: &crate::dash::ui::Dash| {
+            let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+            x.json(&Default::default())["secs"].clone()
+        };
+        feed(&mut d, 0, t("2026-12-05 12:00:00.900", "2026-12-05 12:00:01.100"));
+        assert_eq!(secs(&d), json!(0.2));
+        assert!(shot(&d, 0, 60, 8).contains("Thought for 0.2s"));
+        feed(&mut d, 100, t("2026-12-05T12:00:00.000001Z", "2026-12-05T12:00:00.000009Z"));
+        assert_eq!(secs(&d), json!(0.000008));
+        assert!(shot(&d, 100, 60, 8).contains("Thought for 0.1s"));
+    }
+
+    #[test]
     fn elapsed_time_reads_in_minutes_and_hours_past_a_minute() {
         let mut d = board(R);
         let mut long = streaming("first line");

@@ -615,7 +615,8 @@ impl Thought {
     /// Seconds it took: as the data says, else from its start to its end,
     /// to the millisecond. The panel, its summary and JSON all read this.
     pub fn took(&self) -> Option<f64> {
-        self.secs.or_else(|| Some(((self.ended? - self.started?) * 1000.0).round() / 1000.0))
+        // To the microsecond, the most a Unix time in a float holds.
+        self.secs.or_else(|| Some(((self.ended? - self.started?) * 1e6).round() / 1e6))
     }
 
     /// Seconds it thought for, or (while it streams) from its start to `now`.
@@ -800,7 +801,7 @@ pub fn secs_text(s: f64) -> String {
     }
 }
 
-/// A clock time as Unix seconds to the millisecond: sorts and compares use
+/// A clock time as Unix seconds, as precise as written: sorts and compares use
 /// it whole; only an age shown to a person rounds.
 fn moment(v: &Value) -> Option<f64> {
     super::plots::instant(v).filter(|t| t.1).map(|t| t.0)

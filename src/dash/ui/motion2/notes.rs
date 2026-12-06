@@ -296,6 +296,19 @@ mod tests {
     }
 
     #[test]
+    fn notes_microseconds_apart_keep_their_order() {
+        let mut d = board(NOTES);
+        d.hold_still();
+        let n = |title: &str, at: &str| json!({"title": title, "at": at, "type": "payment"});
+        feed(&mut d, 0, list(vec![n("OLD001", "2026-12-05T12:00:00.000001Z"), n("NEW009", "2026-12-05T12:00:00.000009Z")]));
+        let s = shot(&d, 0, 60, 12);
+        assert!(s.find("NEW009") < s.find("OLD001"), "newest on top:\n{s}");
+        let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!() };
+        let j = x.json(&Default::default());
+        assert_ne!(j["notes"][0]["at"], j["notes"][1]["at"], "{j}");
+    }
+
+    #[test]
     fn the_selection_stays_on_its_card_when_a_newer_one_arrives() {
         let card = |id: &str, title: &str, k: i64| json!({"id": id, "title": title, "detail": "d", "at": NOW - 60 * k, "type": "payment"});
         let mut d = board(NOTES);

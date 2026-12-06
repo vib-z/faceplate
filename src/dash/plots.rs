@@ -324,11 +324,16 @@ pub fn instant(v: &Value) -> Option<(f64, bool)> {
         }
         Value::String(s) => {
             let s = s.trim();
+            // To the nanosecond the text gives, as far as a float holds it.
+            let secs = |t: jiff::Timestamp| t.as_second() as f64 + t.subsec_nanosecond() as f64 / 1e9;
             if let Ok(t) = s.parse::<jiff::Timestamp>() {
-                return Some((t.as_millisecond() as f64 / 1000.0, true));
+                return Some((secs(t), true));
             }
             if let Ok(n) = s.parse::<f64>() {
                 return instant(&json!(n));
+            }
+            if let Ok(dt) = s.replace(' ', "T").parse::<jiff::civil::DateTime>() {
+                return dt.to_zoned_datetime(collab::local()).ok().map(|z| (secs(z.timestamp()), true));
             }
             collab::epoch(v).map(|t| (t as f64, true))
         }

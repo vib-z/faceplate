@@ -445,6 +445,10 @@ mod tests {
             big.contains("▓") && big.contains("█"),
             "asks and bids keep their textures: {big}"
         );
+        for (w, h) in [(60, 20), (160, 40)] {
+            let s = shot(&d, 0, w, h);
+            assert!(s.contains("spread 0.5") && s.contains("102.0") && s.contains("99.0") && s.contains("4.300"), "{w}x{h}:\n{s}");
+        }
         let mid = shot(&d, 0, 30, 6);
         assert!(
             mid.contains("bid 100.0") && mid.contains("ask 100.5"),

@@ -1886,7 +1886,8 @@ impl Dash {
             match picker.new_protocol(
                 (**img).clone(),
                 ratatui::layout::Size::new(area.width, area.height),
-                ratatui_image::Resize::Fit(None),
+                // Small pictures grow to fill the panel too.
+                ratatui_image::Resize::Scale(Some(image::imageops::FilterType::Triangle)),
             ) {
                 Ok(p) => {
                     cache.insert(i, (key.clone(), area.width, area.height, p));

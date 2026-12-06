@@ -1,0 +1,26 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "order": 2250,
+ "steps": [
+  {
+   "name": "Cart",
+   "state": 1.0,
+   "seconds": 20.0
+  },
+  {
+   "name": "Shipping",
+   "state": 1.0,
+   "seconds": 20.0
+  },
+  {
+   "name": "Payment",
+   "state": 0.4,
+   "seconds": null
+  },
+  {
+   "name": "Confirm",
+   "state": 0.0,
+   "seconds": null
+  }
+ ]
+}

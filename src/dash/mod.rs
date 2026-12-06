@@ -264,10 +264,30 @@ fn command_lines(s: &spec::Source) -> Option<Vec<String>> {
 }
 
 fn confirmed() -> Vec<String> {
-    std::fs::read_to_string(read_only_file())
+    let all: Vec<String> = std::fs::read_to_string(read_only_file())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    match views::moved_config() {
+        Some((old, new)) => carry_over(all, &old, &new),
+        None => all,
+    }
+}
+
+/// A command confirmed before the rename names its folder under the old
+/// config path. The move left that path as a link to the new folder, so the
+/// same program, arguments and folder keep their yes under the new path.
+fn carry_over(mut all: Vec<String>, old: &str, new: &str) -> Vec<String> {
+    let (old_in, new_in) = (format!("{old}/"), format!("{new}/"));
+    let (old_at, new_at) = (format!("\"{old}\""), format!("\"{new}\""));
+    let carried: Vec<String> = all
+        .iter()
+        .filter(|l| l.starts_with("exec ") && (l.contains(&old_in) || l.contains(&old_at)))
+        .map(|l| l.replace(&old_in, &new_in).replace(&old_at, &new_at))
+        .filter(|l| !all.contains(l))
+        .collect();
+    all.extend(carried);
+    all
 }
 
 fn remember_read_only(tools: &[String]) -> Result<()> {
@@ -1286,6 +1306,20 @@ fn empty_paths(p: &spec::Panel, result: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_confirmed_before_the_rename_keeps_its_yes_after_the_move() {
+        let old = "/h/.config/rex-mcp-view";
+        let new = "/h/.config/faceplate";
+        let before = r#"exec {"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/rex-mcp-view/dashboards","args":["../feeds/u.py"]}}"#;
+        let after = r#"exec {"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/faceplate/dashboards","args":["../feeds/u.py"]}}"#;
+        let all = carry_over(vec!["Gmail search_threads".into(), before.into()], old, new);
+        assert!(all.contains(&after.to_string()) && all.contains(&before.to_string()));
+        assert_eq!(all.len(), 3, "a connector answer is left as it is");
+        // A neighbour whose name only starts the same is not the moved folder.
+        let other = r#"exec {"exec":{"program":"/bin/x","cwd":"/h/.config/rex-mcp-view-old/b","args":[]}}"#;
+        assert_eq!(carry_over(vec![other.into()], old, new).len(), 1);
+    }
 
     #[test]
     fn chrome_comes_from_the_flag_then_the_board_then_settings_then_minimal() {

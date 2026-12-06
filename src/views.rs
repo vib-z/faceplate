@@ -133,6 +133,21 @@ fn resolve(home: &Path, parent: &str) -> (PathBuf, Option<String>) {
     (new, None)
 }
 
+/// When the move left `~/.config/rex-mcp-view` as a link to the config
+/// folder: the old path and the new one, so an answer that names the old
+/// path is known to mean this same folder.
+pub fn moved_config() -> Option<(String, String)> {
+    moved_config_in(&home())
+}
+
+fn moved_config_in(home: &Path) -> Option<(String, String)> {
+    let old = home.join(".config/rex-mcp-view");
+    let new = config_dir_in(home);
+    let linked = old.symlink_metadata().ok()?.file_type().is_symlink();
+    let same = std::fs::canonicalize(&old).ok()? == std::fs::canonicalize(&new).ok()?;
+    (linked && same).then(|| (old.to_string_lossy().into_owned(), new.to_string_lossy().into_owned()))
+}
+
 /// `FACEPLATE_<name>`, else the old `MCP_VIEW_<name>`.
 pub fn env(name: &str) -> Option<String> {
     std::env::var(format!("FACEPLATE_{name}"))
@@ -605,6 +620,23 @@ mod tests {
             assert!(d.join("read-only.json").exists(), "{} sees the data", d.display());
         }
         assert!(new.join("read-only.json").exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn after_the_move_the_old_path_is_known_to_be_the_same_folder() {
+        let home = temp_home("moved");
+        std::fs::create_dir_all(home.join(".config/rex-mcp-view/dashboards")).unwrap();
+        // Asking resolves the folder, which moves it and leaves the link.
+        let new = home.join(".config/faceplate");
+        #[cfg(unix)]
+        {
+            let old = home.join(".config/rex-mcp-view");
+            assert_eq!(moved_config_in(&home), Some((old.display().to_string(), new.display().to_string())));
+        }
+        let fresh = temp_home("notmoved");
+        assert_eq!(moved_config_in(&fresh), None, "no old folder, nothing to carry");
+        std::fs::remove_dir_all(&fresh).unwrap();
         std::fs::remove_dir_all(&home).unwrap();
     }
 

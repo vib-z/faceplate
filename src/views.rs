@@ -242,13 +242,14 @@ pub fn parse_duration(s: &str) -> Result<u64> {
     let s = s.trim();
     let (n, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
     let n: u64 = n.parse().with_context(|| format!("bad duration {s}"))?;
-    Ok(n * match unit {
+    let unit = match unit {
         "" | "s" => 1,
         "m" => 60,
         "h" => 3600,
         "d" => 86_400,
         _ => bail!("bad duration unit in {s}: use s, m, h or d"),
-    })
+    };
+    n.checked_mul(unit).with_context(|| format!("duration {s} is too long"))
 }
 
 /// A view file must never hold a secret: refuse values that look like one.

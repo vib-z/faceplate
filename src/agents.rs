@@ -48,7 +48,7 @@ impl Reader {
     }
 
     pub fn describe(&self) -> String {
-        if self.demo { "made-up agent sessions (--demo)".into() } else { format!("agent sessions changed in the last {}", short(self.since as i64)) }
+        if self.demo { "made-up agent sessions (--demo)".into() } else { format!("agent sessions changed in the last {}", short(secs(self.since))) }
     }
 
     /// The document as a tool result, as every other source gives it.
@@ -478,7 +478,7 @@ fn claude(ends: &Ends) -> Session {
                 let u = &m["usage"];
                 if u.is_object() {
                     let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                    x.context = Some(n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"));
+                    x.context = Some(n("input_tokens").saturating_add(n("cache_read_input_tokens")).saturating_add(n("cache_creation_input_tokens")));
                 }
                 for b in m["content"].as_array().into_iter().flatten() {
                     match s(&b["type"]) {
@@ -680,7 +680,12 @@ fn tokens(n: u64) -> String {
 }
 
 fn epoch(t: SystemTime) -> i64 {
-    t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| secs(d.as_secs()))
+}
+
+/// Seconds as i64, clamped: a huge `--since` never wraps negative.
+fn secs(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 /// Seconds at the start of today, local time.
@@ -692,7 +697,8 @@ fn midnight(now: i64) -> i64 {
 }
 
 pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]>) -> Value {
-    let cutoff = now - Duration::from_secs(since);
+    // A window longer than the clock has run reaches back to 1970.
+    let cutoff = now.checked_sub(Duration::from_secs(since)).unwrap_or(SystemTime::UNIX_EPOCH);
     let names = codex_names(&roots.codex);
     let mut taken = vec![false; panes.map_or(0, <[Pane]>::len)];
     let mut rows = vec![];
@@ -705,7 +711,7 @@ pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]
             Tool::Claude => claude(&ends),
             Tool::Codex => codex(&ends, &names),
         };
-        let quiet = now_s - epoch(f.modified);
+        let quiet = now_s.saturating_sub(epoch(f.modified));
         let turn = x.turn.clone().unwrap_or(Turn::Unknown);
         let from_file = classify(&turn, quiet, x.bypass);
         // A pane running this tool in this folder: the newest session takes it.
@@ -774,15 +780,15 @@ pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]
         "waiting": count(State::Waiting),
         "idle": count(State::Idle),
         "cost_today_usd": (cost_today * 100.0).round() / 100.0,
-        "since": short(since as i64),
+        "since": short(secs(since)),
     });
     let note = if rows.is_empty() {
         format!(
             "No Claude Code or Codex sessions changed in the last {}.\n\nLooked in {} and {}.\n\nStart one with `claude` or `codex` in a project folder, widen the window with `faceplate agents --since 7d`, or see the board on made-up data with `faceplate agents --demo`.",
-            short(since as i64), looked[0], looked[1]
+            short(secs(since)), looked[0], looked[1]
         )
     } else {
-        format!("{} sessions changed in the last {} · read from {} and {} · local files, nothing is sent", rows.len(), short(since as i64), looked[0], looked[1])
+        format!("{} sessions changed in the last {} · read from {} and {} · local files, nothing is sent", rows.len(), short(secs(since)), looked[0], looked[1])
     };
     json!({
         "updated": jiff::Timestamp::from_second(now_s).map(|t| t.to_string()).unwrap_or_default(),
@@ -1024,6 +1030,26 @@ mod tests {
                           "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}});
         f.claude("alpha", &[prompt("alpha", "Run it"), tool("alpha", "t1", "Bash"), stop], 200);
         assert_eq!(session(&f.doc(), "alpha")["state"], "waiting for you");
+    }
+
+    #[test]
+    fn odd_numbers_give_an_error_or_a_clamp_never_a_panic() {
+        assert!(crate::views::parse_duration("999999999999999999d").is_err());
+        assert!(crate::views::parse_duration("99999999999999999999").is_err());
+        let f = Fixture::new("odd");
+        let huge = json!({"type": "assistant", "sessionId": "alpha", "timestamp": "2026-12-06T10:00:01Z",
+                          "message": {"model": "m", "content": [{"type": "text", "text": "hi"}],
+                                      "usage": {"input_tokens": u64::MAX, "cache_read_input_tokens": u64::MAX, "cache_creation_input_tokens": u64::MAX}}});
+        let cost = json!({"type": "cost-state", "totalCostUSD": f64::MAX});
+        f.claude("alpha", &[prompt("alpha", "Go"), huge, cost.clone()], 0);
+        f.claude("beta", &[prompt("beta", "Go"), cost], 0);
+        for since in [0, SINCE, i64::MAX as u64, u64::MAX] {
+            let doc = collect(&f.roots(), since, SystemTime::now(), None);
+            if since > 0 {
+                assert_eq!(session(&doc, "alpha")["context_tokens"], u64::MAX);
+            }
+        }
+        assert!(Reader::new(Some(u64::MAX)).describe().contains("d"));
     }
 
     #[test]

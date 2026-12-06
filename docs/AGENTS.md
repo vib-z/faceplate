@@ -20,7 +20,7 @@ To wait for changes, follow it:
 mcp-view --json --follow dash NAME
 ```
 
-The first line has every panel and `"event": "full"`. After that, each line has `"event": "change"` and only the panels whose data, error or source error changed, each with its `summary`, with every source's age and error. A source that fails with no panel to show it still makes a line, with no panels. A caption that only moves with the clock ("blocked for 56m") is not a change. Live sources refetch on their `refresh_every`. The rest refetch when their `stale_after` passes. It runs until it is killed.
+The first line has every panel and `"event": "full"`. After that, each line has `"event": "change"` and only the panels whose data, error or source error changed, each with its `summary` (a tab group's line comes when a count of its tabs changed), with every source's age and error. A source that fails with no panel to show it still makes a line, with no panels. A caption that only moves with the clock ("blocked for 56m") is not a change. Live sources refetch on their `refresh_every`. The rest refetch when their `stale_after` passes. It runs until it is killed.
 
 Run it in the background, or under a timeout, and read the lines as they come. Do not poll in a loop of your own, and nothing needs drawing. For example, to see only what changed:
 

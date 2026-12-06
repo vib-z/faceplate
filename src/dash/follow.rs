@@ -80,7 +80,8 @@ fn emit(out: &mut dyn Write, v: &Value) -> Result<bool> {
 }
 
 /// The first line has every panel; later ones only the panels whose data,
-/// error or source error changed, or none when nothing did. A source's
+/// error or source error changed (a tab group's when a count of its tabs
+/// did), or none when nothing did. A source's
 /// error changing is news even with no panel to show it: that line has
 /// every source and no panels. A caption that moves with the clock
 /// ("blocked for 56m") is not a change.
@@ -91,12 +92,15 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
         d.panels
             .iter()
             .zip(&panels)
-            .map(|(ps, p)| {
+            .zip(&d.dash.panels)
+            .map(|((ps, p), spec)| {
                 (
                     ps.data.clone(),
                     p["error"].clone(),
                     p["source_error"].clone(),
-                    p["data"]["status"].clone(),
+                    // A tab group's data is its tabs' counts, read from the
+                    // panels it holds: that is what changes.
+                    if spec.blocks.group.is_some() { p["data"].clone() } else { p["data"]["status"].clone() },
                 )
             })
             .collect(),
@@ -195,6 +199,28 @@ value = "n"
         let failed = line(&d, &mut seen).unwrap();
         assert_eq!(titles(&failed), ["B"]);
         assert_eq!(failed["panels"][0]["error"], "refresh failed: boom");
+    }
+
+    /// Verify finding 3: a tab group's counts come from the panels it
+    /// holds, so a change to one is a change to the group too. Codex's
+    /// board: First and Second, a row each, then two rows of First.
+    #[test]
+    fn a_tab_groups_counts_change_with_the_panels_it_holds() {
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"Group\"\nkind = \"tab_group\"\npanels = [\"first\", \"second\"]\n[[panel]]\nid = \"first\"\ntitle = \"First\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [\"first[].name\"]\n[[panel]]\nid = \"second\"\ntitle = \"Second\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [\"second[].name\"]\n";
+        let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let rows = |first: usize| {
+            let v = json!({"first": (0..first).map(|k| json!({"name": format!("f{k}")})).collect::<Vec<_>>(), "second": [{"name": "s"}]});
+            Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": v.to_string()}]}) }
+        };
+        d.set_fetched(0, rows(1));
+        let mut seen = None;
+        let first = line(&d, &mut seen).unwrap();
+        assert_eq!(first["panels"][0]["summary"], "First 1 on show · Second 1");
+        d.set_fetched(0, rows(2));
+        let next = line(&d, &mut seen).unwrap();
+        assert_eq!(titles(&next), ["Group", "First"]);
+        assert_eq!(next["panels"][0]["data"]["tabs"][0]["count"], 2);
+        assert!(line(&d, &mut seen).is_none());
     }
 
     #[test]

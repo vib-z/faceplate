@@ -682,7 +682,15 @@ fn no_secrets(what: &str, via: &Via, args: &Value) -> Result<()> {
             Some(k) => format!("argument {}", k + 1),
             None => "an argument".into(),
         }),
-        _ => secret_in(args, String::new()).map(|at| format!("the argument {}", at.trim_start_matches('.'))),
+        // Only the top field is named: the spec wrote it. Keys and values
+        // below it may come from a row, and may be the secret.
+        _ => secret_in(args, String::new()).map(|_| {
+            let top = args.as_object().and_then(|o| o.iter().find(|(k, v)| views::looks_secret(k) || secret_in(v, String::new()).is_some()));
+            match top {
+                Some((k, _)) if !views::looks_secret(k) => format!("the argument {k}"),
+                _ => "an argument".into(),
+            }
+        }),
     };
     if found.is_none() && views::looks_secret(&args.to_string()) {
         found = Some("its arguments".into());

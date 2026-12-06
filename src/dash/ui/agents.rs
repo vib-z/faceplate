@@ -3027,6 +3027,11 @@ fields = { at = "start", what = "title" }
         let (open, why) = opened(&mut d, 1, "hi");
         assert!(!open && why.contains("secret"), "{why}");
         assert!(opened(&mut d, 2, "hi").0, "{:?}", d.status);
+        // Last: a secret in a filled object's key is refused without the
+        // footer echoing the key.
+        let mut d = board(r#"command = ["server"]"#, "tool = \"note\"\nargs = { meta = \"{meta}\" }");
+        let (open, why) = opened(&mut d, 3, "hi");
+        assert!(!open && why.contains("secret") && why.contains("meta") && !why.contains("token"), "{why}");
     }
 
     #[test]

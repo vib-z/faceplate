@@ -173,7 +173,7 @@ mod tests {
             let mut still = load("gallery/gallery.toml", 100, &[title]);
             still.hold_still();
             still.enter();
-            let mut rest_still = load("gallery/gallery.toml", 100, &[title]);
+            let rest_still = load("gallery/gallery.toml", 100, &[title]);
             rest_still.hold_still();
             assert_eq!(screen(&still, 80, 20), screen(&rest_still, 80, 20), "{title}: reduced motion");
         }

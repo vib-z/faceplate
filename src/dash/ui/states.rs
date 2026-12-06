@@ -18,7 +18,7 @@ use super::Dash;
 /// A reason as a person reads it: the home folder as `~`, so a path reads
 /// from where it matters, and without the OS's ` (os error 2)` code
 /// (`--json` keeps the whole text).
-pub(super) fn home_short(s: &str) -> String {
+pub(crate) fn home_short(s: &str) -> String {
     let s = match s.rfind(" (os error ") {
         Some(k) if s.ends_with(')') => &s[..k],
         _ => s,

@@ -37,7 +37,7 @@ mod motion;
 mod table;
 mod pages;
 mod plots;
-mod states;
+pub(crate) mod states;
 
 pub use inspect::copy;
 pub use motion::Frames;

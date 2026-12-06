@@ -315,6 +315,30 @@ mod tests {
     }
 
     #[test]
+    fn shares_and_vwap_hold_at_the_extremes_of_size_and_price() {
+        let mut d = board(TRADES);
+        d.hold_still();
+        let tr = |t: i64, side: &str, price: f64, qty: f64| json!({"ts": NOW - t, "side": side, "price": price, "qty": qty});
+        let read = |d: &crate::dash::ui::Dash| {
+            let Ok(crate::dash::model::PanelData::Motion2(t)) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+            t.json(&NumFmt::default())
+        };
+        // Equal sides at the largest sizes: half each.
+        feed(&mut d, 0, tape(vec![tr(0, "buy", 1.0, 1e308), tr(1, "sell", 1.0, 1e308)]));
+        let j = read(&d);
+        assert_eq!(j["buy_share"], json!(0.5), "{j}");
+        assert!(j["text"].as_str().unwrap().contains("buy 50%"), "{j}");
+        // A sell too small to move the ratio still keeps it short of 100%.
+        feed(&mut d, 100, tape(vec![tr(0, "buy", 1.0, 1e18), tr(1, "sell", 1.0, 1.0)]));
+        let j = read(&d);
+        assert!(j["text"].as_str().unwrap().contains("buy 99%"), "{j}");
+        assert!(shot(&d, 100, 80, 14).contains("buy 99%"), "{}", shot(&d, 100, 80, 14));
+        // Unit sizes at the largest price: the mean is that price.
+        feed(&mut d, 200, tape(vec![tr(0, "buy", 1e308, 1.0), tr(1, "sell", 1e308, 1.0)]));
+        assert_eq!(read(&d)["vwap"], json!(1e308));
+    }
+
+    #[test]
     fn a_late_large_print_toasts_even_below_a_known_one() {
         let at = |t: i64, side: &str, qty: f64| json!({"ts": t, "side": side, "price": "105", "qty": qty});
         let mut d = board(TRADES);

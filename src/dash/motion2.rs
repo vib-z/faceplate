@@ -434,9 +434,21 @@ impl Tape {
 
     /// The buyers' share of the size traded, 0 to 1.
     pub fn buy_share(&self) -> Option<f64> {
-        let sided: Vec<&Print> = self.prints.iter().filter(|p| p.buy.is_some()).collect();
-        let total: f64 = sided.iter().map(|p| p.size).sum();
-        (total > 0.0).then(|| sided.iter().filter(|p| p.buy == Some(true)).map(|p| p.size).sum::<f64>() / total)
+        let (buy, sell) = self.sides();
+        (buy + sell > 0.0).then(|| buy / (buy + sell))
+    }
+
+    /// The buy and the sell volume, in sizes or, when their sum would
+    /// overflow, in shares of the largest size: only their ratio means
+    /// anything.
+    fn sides(&self) -> (f64, f64) {
+        let side = |b: bool, unit: f64| self.prints.iter().filter(|p| p.buy == Some(b)).map(|p| p.size / unit).sum::<f64>();
+        let (buy, sell) = (side(true, 1.0), side(false, 1.0));
+        if (buy + sell).is_finite() {
+            return (buy, sell);
+        }
+        let top = self.prints.iter().filter(|p| p.buy.is_some()).map(|p| p.size).fold(0.0, f64::max);
+        (side(true, top), side(false, top))
     }
 
     /// Prints a second over the span the tape covers.
@@ -447,22 +459,33 @@ impl Tape {
     }
 
     /// The volume-weighted average price. Each size is weighed against the
-    /// largest, so neither price × size nor the sum of sizes overflows.
+    /// largest size and each price against the largest price, so neither
+    /// price × size nor a sum overflows, and the mean stays among the prices.
     pub fn vwap(&self) -> Option<f64> {
         let top = self.prints.iter().map(|p| p.size).fold(0.0, f64::max);
-        (top > 0.0).then(|| {
-            let (sum, weight) = self.prints.iter().fold((0.0, 0.0), |(s, w), p| (s + p.price * (p.size / top), w + p.size / top));
-            sum / weight
-        })
+        let high = self.prints.iter().map(|p| p.price.abs()).fold(0.0, f64::max);
+        let mean = |unit: f64| {
+            let (sum, weight) = self.prints.iter().fold((0.0, 0.0), |(s, w), p| (s + p.price / unit * (p.size / top), w + p.size / top));
+            sum / weight * unit
+        };
+        // Prices as they are, unless their weighted sum would overflow.
+        (top > 0.0).then(|| Some(mean(1.0)).filter(|v| v.is_finite()).unwrap_or_else(|| mean(high)))
     }
 
     /// "buy 61% · 20/s · vwap 62,871.2".
     pub fn stats(&self, buy: Option<f64>, rate: Option<f64>, vwap: Option<f64>, fmt: &NumFmt) -> String {
         let mut out = vec![];
         if let Some(b) = buy {
-            // abs: a sum of no sizes is -0.
-            // Short of the whole never reads 100%, above nothing never 0%.
-            out.push(format!("buy {}", super::charts2_model::pct_cut(b.abs(), 1.0)));
+            // abs: a sum of no sizes is -0. Short of the whole never reads
+            // 100%, above nothing never 0%; and at rest a side that is there
+            // keeps the share off either end, however small it is.
+            let (buys, sells) = if self.buy_share() == Some(b) { self.sides() } else { (0.0, 0.0) };
+            let pct = match super::charts2_model::pct_cut(b.abs(), 1.0) {
+                p if p == "100%" && sells > 0.0 => "99%".to_string(),
+                p if p == "0%" && buys > 0.0 => "<1%".to_string(),
+                p => p,
+            };
+            out.push(format!("buy {pct}"));
         }
         if let Some(r) = rate {
             out.push(format!("{}/s", fixed(r, if r < 10.0 { 1 } else { 0 }, true)));
@@ -936,11 +959,7 @@ fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result
     }
     // Newest first; prints without a time keep their order at the end.
     prints.sort_by(|a, b| b.at.unwrap_or(f64::MIN).total_cmp(&a.at.unwrap_or(f64::MIN)));
-    let t = Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert };
-    if t.vwap().is_some_and(|v| !v.is_finite()) {
-        return Err("the volume-weighted price is past the largest number".into());
-    }
-    Ok(t)
+    Ok(Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert })
 }
 
 fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Geo, String> {

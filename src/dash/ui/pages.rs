@@ -167,16 +167,21 @@ impl Dash {
     /// pages that do not fit become `← +2` and `+3 →`.
     pub(super) fn draw_tabs(&self, f: &mut Frame, tabs: &[Tab], cur: usize, r: Rect) {
         let pal = &self.palette;
+        // Terminal cells, not characters: 界 takes two.
+        let cells = |s: &str| Span::raw(s).width() as u16;
         let label = |t: usize| {
-            let name: String = tabs[t].name.chars().take(24).collect();
-            let cut = if tabs[t].name.chars().count() > 24 {
-                "…"
-            } else {
-                ""
-            };
+            let full = &tabs[t].name;
+            let mut name = String::new();
+            for c in full.chars() {
+                if cells(&format!("{name}{c}")) > 24 {
+                    break;
+                }
+                name.push(c);
+            }
+            let cut = if name.len() < full.len() { "…" } else { "" };
             format!(" {} {name}{cut} ", t + 1)
         };
-        let w = |t: usize| label(t).chars().count() as u16 + 1;
+        let w = |t: usize| cells(&label(t)) + 1;
         let arrows = |lo: usize, hi: usize| {
             let l = if lo > 0 { 5 + lo.to_string().len() } else { 0 };
             let r = if hi < tabs.len() {
@@ -208,16 +213,13 @@ impl Dash {
         let mut spans = vec![];
         if lo > 0 {
             let s = format!("← +{lo}  ");
-            self.hit(
-                Rect::new(x, r.y, s.chars().count() as u16, 1),
-                Hit::Tab(lo - 1),
-            );
-            x += s.chars().count() as u16;
+            self.hit(Rect::new(x, r.y, cells(&s), 1), Hit::Tab(lo - 1));
+            x += cells(&s);
             spans.push(Span::styled(s, self.st(pal.muted)));
         }
         for t in lo..hi {
             let s = label(t);
-            let n = s.chars().count() as u16;
+            let n = cells(&s);
             let mut st = self.st(if t == cur { pal.accent } else { pal.muted });
             if t == cur {
                 st = st.add_modifier(Modifier::REVERSED | Modifier::BOLD);
@@ -231,7 +233,7 @@ impl Dash {
         }
         if hi < tabs.len() {
             let s = format!(" +{} →", tabs.len() - hi);
-            self.hit(Rect::new(x, r.y, s.chars().count() as u16, 1), Hit::Tab(hi));
+            self.hit(Rect::new(x, r.y, cells(&s), 1), Hit::Tab(hi));
             spans.push(Span::styled(s, self.st(pal.muted)));
         }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
@@ -348,6 +350,32 @@ panels = ["Meetings by team", "Meeting kinds", "Meeting minutes by team", "Deplo
         assert!(screen(&d, 120, 40).contains("page"));
         press(&mut d, KeyCode::Enter);
         assert_eq!(d.tab.get(), 1);
+    }
+
+    #[test]
+    fn a_wide_character_tab_name_keeps_its_clicks_under_its_cells() {
+        let mut d = paged();
+        d.dash.pages[0].title = "界界界界".into();
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let two = (0..120)
+            .find(|&x| t.backend().buffer()[(x, 1)].symbol() == "2")
+            .unwrap();
+        let click = |d: &mut Dash, x: u16| {
+            d.mouse(crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: x,
+                row: 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            d.tab.get()
+        };
+        // " 1 界界界界 " is twelve cells: every one of them is page 1.
+        assert_eq!(two, 14);
+        for x in 0..12 {
+            assert_eq!(click(&mut d, x), 0, "column {x}");
+        }
+        assert_eq!(click(&mut d, two), 1);
     }
 
     #[test]

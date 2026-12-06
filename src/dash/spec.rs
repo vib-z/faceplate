@@ -45,6 +45,10 @@ pub struct Spec {
     /// `nav = "sidebar"`: the pages in a rail down the left, not a tab row.
     #[serde(default)]
     pub nav: super::blocks::Nav,
+    /// `chrome = "hover"`: header, footer, boxes and controls show only on
+    /// focus, hover or a tap; `"none"` never shows them.
+    #[serde(default)]
+    pub chrome: Chrome,
     /// A bento grid, a letter a cell: `["abb", "acd"]`.
     #[serde(default)]
     pub layout: Vec<String>,
@@ -639,6 +643,8 @@ pub struct Dashboard {
     pub theme: ThemeSpec,
     /// False rests every animation on its still frame (`motion = false`).
     pub motion: bool,
+    /// When the header, footer, panel boxes and controls show.
+    pub chrome: Chrome,
     /// `[[filter]]`: choices the sources take as `{filter.<id>}`.
     pub filters: super::blocks::Filters,
     /// How the pages are named: a tab row, or the sidebar.
@@ -653,6 +659,20 @@ pub struct Page {
     pub panels: Vec<usize>,
     pub group: Option<String>,
     pub glyph: char,
+}
+
+/// `chrome`: when the controls and frames around the content show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Chrome {
+    /// Always (today's look).
+    #[default]
+    Always,
+    /// While the pane has focus, for a moment after the mouse moves, and
+    /// after a tap or key.
+    Hover,
+    /// Never: only the trouble markers.
+    None,
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
@@ -1072,6 +1092,7 @@ impl Dashboard {
             pages,
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
+            chrome: spec.chrome,
             filters,
             nav: spec.nav,
             bento,

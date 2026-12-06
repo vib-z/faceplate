@@ -778,6 +778,8 @@ pub struct Options {
     /// With `json`: keep running and print a line each time panels change.
     pub follow: bool,
     pub width: u16,
+    /// `--minimal`: chrome on hover, whatever the board says.
+    pub minimal: bool,
 }
 
 pub fn open(name: &str, o: &Options) -> Result<()> {
@@ -788,6 +790,10 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         o.float,
     )?;
     let cached = cached_states(&name, &dash);
+    let mut dash = dash;
+    if o.minimal {
+        dash.chrome = spec::Chrome::Hover;
+    }
     let mut d = Dash::new(dash, palette, cached);
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();

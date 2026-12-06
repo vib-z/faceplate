@@ -58,6 +58,10 @@ struct Cli {
     /// Width for --print.
     #[arg(long, global = true, default_value_t = 100)]
     width: u16,
+    /// Dashboards: hide the header, footer, panel boxes and controls until the
+    /// pane has focus, the mouse moves or a tap comes (`chrome = "hover"`).
+    #[arg(long, global = true)]
+    minimal: bool,
     /// Delete the input file after reading it (used for stdin handed to a layer).
     #[arg(long, global = true, hide = true)]
     delete_input: bool,
@@ -258,6 +262,7 @@ fn run(cli: Cli) -> Result<()> {
                 json: false,
                 follow: false,
                 width: cli.width,
+                minimal: cli.minimal,
             }),
             (Some("save"), Some(t)) => {
                 dash::library::save(t, file.as_deref().unwrap_or("-"), *replace)
@@ -277,6 +282,7 @@ fn run(cli: Cli) -> Result<()> {
                 json: cli.json,
                 follow: false,
                 width: cli.width,
+                minimal: cli.minimal,
             }),
             (Some(n), None) => dash::open(
                 n,
@@ -287,6 +293,7 @@ fn run(cli: Cli) -> Result<()> {
                     json: cli.json,
                     follow: cli.follow,
                     width: cli.width,
+                minimal: cli.minimal,
                 },
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),

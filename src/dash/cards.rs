@@ -549,7 +549,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Changelog => Ok(Card::Changelog(changelog::evaluate(items(cfg.items.as_ref(), root), &cfg.fields))),
         Kind::Badges => Ok(Card::Badges(badges::evaluate(items(cfg.items.as_ref(), root), &cfg.fields, &panel.fmt))),
         Kind::Calendar if cfg.month => Ok(Card::Month(month::evaluate(panel, rows, skip))),
-        Kind::Table if cfg.versus => Ok(Card::Compare(compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()))),
+        Kind::Table if cfg.versus => compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()).map(Card::Compare),
         k => Err(format!("{} is not a card", k.name())),
     }
 }

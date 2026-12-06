@@ -823,12 +823,12 @@ Security
   SSO     —              ✓               ✓
 ```
 
-A column's `group` puts its feature under a subheading, and `good = "down"` makes the lowest number best (a price). `true` reads `✓` in the good role; `false`, null or empty read `—`; numbers and words read in the column's format. A cell written as `{"value": true, "note": "Google only"}` carries a note that hover shows. In a row of numbers the best gets `▲ best`, every one of a tie, none when all are equal; a row with a word in it (`unlimited`) has no best, since the word may beat every number. `recommend = "Pro"` stars an option: `★` in its header and its cells bold. Columns keep room for a mark beside every number that could be best, so a mark that moves never moves the columns. Tighter, the mark is `▲` alone; narrower still, one option at a time with `‹2/3›` beside it.
+A column's `group` puts its feature under a subheading, and `good = "down"` makes the lowest number best (a price). `true` reads `✓` in the good role; `false`, null or empty read `—`, and hover tells them apart (`not included`, `no value given`); numbers and words read in the column's format, and a number written as text (`"0"`) is a number, best included. A cell written as `{"value": true, "note": "Google only"}` carries a note that hover shows. In a row of numbers the best gets `▲ best`, every one of a tie, none when all are equal; a row with a word in it (`unlimited`) has no best, since the word may beat every number. `recommend = "Pro"` stars an option: `★` in its header and its cells bold. It must name one option: when two share the name, the panel says so as its error rather than star either. Columns keep room for a mark beside every number that could be best, so a mark that moves never moves the columns. Tighter, the mark is `▲` alone; narrower still, one option at a time with `‹2/3›` beside it.
 
 - Keys: `←→` an option (narrow, the option shown), `↑↓` a feature. A click selects a cell and its column.
 - One line: `3 options · ★ Pro · 9 features`, or `best value Pro` (the option most often best) without a star.
 - Hover a cell: `Pro · Single sign-on · included · Google only`.
-- `--json`: `options`, `recommended`, and per feature its `name`, `group`, `values`, `notes` and `best`.
+- `--json`: `options`, `recommended`, and per feature its `name`, `group`, `values` (`false` where given as false, `null` where no value was given), `notes` and `best`.
 - **Motion**: in, the rows arrive top down, a few a frame, and the best marks draw once they have all arrived. Update: a changed cell flashes from its first changed character; a best mark that moves steps across the options between, a column a frame. Attention: none. Rest: the table.
 
 ```toml

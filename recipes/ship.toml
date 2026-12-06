@@ -39,23 +39,25 @@ refresh_every = "120s"
 [[panel]]
 title = "Latest deploy"
 source = "deploys"
-kind = "kpi"
+kind = "status"
 value = "result.deployments.deployments[0].state"
+size = "small"
 
 [[panel]]
 title = "Latest CI run"
 source = "runs"
-kind = "kpi"
+kind = "status"
 value = "workflow_runs[0].conclusion ?? workflow_runs[0].status"
+size = "small"
 
 [[panel]]
-title = "Failed deploys · last 20"
+title = "Failed · last 20"
 source = "failed"
 kind = "kpi"
 value = "result.deployments.deployments[]"
 
 [[panel]]
-title = "Open PRs (up to 30)"
+title = "Open PRs"   # up to 30: the gh pr list --limit
 source = "prs"
 kind = "kpi"
 value = "[]"
@@ -63,13 +65,13 @@ value = "[]"
 # Row 2: outcomes
 
 [[panel]]
-title = "Deploy outcome · last 100"
+title = "Deploy outcome"
 source = "deploys"
 kind = "pie"
 group_by = "result.deployments.deployments[].state"
 
 [[panel]]
-title = "CI outcome · last 50 runs"
+title = "CI · last 50 runs"
 source = "runs"
 kind = "pie"
 group_by = "workflow_runs[].conclusion ?? workflow_runs[].status"

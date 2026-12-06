@@ -20,7 +20,7 @@ tool = "search_meetings"
 args = { sort = "start", limit = 50 }   # the latest 50 that have started
 
 [[panel]]
-title = "Meetings recorded · latest 50"
+title = "Recordings"
 source = "meetings"
 kind = "kpi"
 value = "meetings[]"
@@ -54,6 +54,7 @@ columns = [
 [[panel]]
 title = "Letterly notes, newest first"
 source = "notes"
-kind = "text"
+kind = "typewriter"
 size = "large"
 height = 16
+

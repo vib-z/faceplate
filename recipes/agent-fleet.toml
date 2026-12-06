@@ -43,12 +43,15 @@ kind = "kpi"
 value = "approvals[]"
 
 [[panel]]
-title = "Spend against budget"
+title = "Spend vs budget"
 source = "fleet"
-kind = "gauge"
+kind = "meter"
 value = "spent_usd"
 max = "budget_usd"
+warn = 18
+bad = 23
 format = "money"
+size = "small"
 
 [[panel]]
 id = "board"
@@ -59,10 +62,8 @@ size = "full"
 columns = [
   { path = "agents[].label", title = "Agent" },
   { path = "agents[].shown", title = "State" },
-  { path = "agents[].for_secs", title = "For (s)", format = "int" },
   { path = "agents[].task", title = "Task" },
   { path = "agents[].last_line", title = "Last line" },
-  { path = "agents[].cost_usd", title = "Cost", format = "money" },
 ]
 
 [[panel]]
@@ -79,16 +80,17 @@ columns = [
 ]
 
 [[panel]]
-title = "Agents by state"
+title = "Agent states"
 source = "fleet"
-kind = "pie"
-group_by = "agents[].shown"
+kind = "status"
+label = "agents[].label"
+value = "agents[].state"
 size = "large"
 
 [[panel]]
 title = "Checklist"
 source = "fleet"
-kind = "list"
+kind = "steps"
 label = "tasks[].title"
 value = "tasks[].status"
 size = "large"

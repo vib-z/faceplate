@@ -26,11 +26,13 @@ kind = "kpi"
 value = "job"
 
 [[panel]]
-title = "Steps done"
+title = "Build progress"
 source = "job"
-kind = "gauge"
+kind = "progress"
 value = "done"
 max = "total"
+elapsed = "elapsed"
+size = "small"
 
 [[panel]]
 title = "Lines added"
@@ -51,14 +53,11 @@ color = "red"
 [[panel]]
 title = "Steps"
 source = "job"
-kind = "table"
+kind = "steps"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
 size = "large"
-columns = [
-  { path = "steps[].name", title = "Step" },
-  { path = "steps[].state", title = "State" },
-  { path = "steps[].seconds ?? \"-\"", title = "Took (s)" },
-  { path = "steps[].expected", title = "Usually (s)" },
-]
 
 [[panel]]
 title = "Files changed · lines added"

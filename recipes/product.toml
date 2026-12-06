@@ -31,7 +31,7 @@ value = "results[0].people"
 format = "int"
 
 [[panel]]
-title = "Reached the last step"
+title = "Completed funnel"
 source = "funnel"
 kind = "kpi"
 value = "results[].people"
@@ -47,7 +47,7 @@ agg = "last"
 format = "int"
 
 [[panel]]
-title = "Started signup · 30d"
+title = "Signups · 30d"
 source = "funnel"
 kind = "kpi"
 value = "results[2].people"

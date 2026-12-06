@@ -29,7 +29,7 @@ tool = "list_deployments"
 args = { slug = "<team-slug>", limit = 10 }
 
 [[panel]]
-title = "Meetings · next 24h"
+title = "Meetings · 24h"
 source = "next"
 kind = "kpi"
 value = "events[]"
@@ -50,19 +50,18 @@ value = "issues[]"
 [[panel]]
 title = "Latest deploy"
 source = "deploys"
-kind = "kpi"
+kind = "status"
 value = "result.deployments.deployments[0].state"
+size = "small"
 
 [[panel]]
 title = "Next meetings"
 source = "next"
-kind = "table"
+kind = "countdown"
+label = "events[].title"
+value = "events[].start"
+max = "24h"
 size = "large"
-columns = [
-  { path = "events[].start | time", title = "UTC" },
-  { path = "events[].title", title = "Meeting" },
-  { path = "events[].attendee_count", title = "People", format = "int" },
-]
 
 [[panel]]
 title = "In progress"
@@ -86,10 +85,8 @@ size = "large"
 [[panel]]
 title = "Latest deploys"
 source = "deploys"
-kind = "table"
+kind = "status"
+label = "result.deployments.deployments[].name"
+value = "result.deployments.deployments[].state"
 size = "large"
-columns = [
-  { path = "result.deployments.deployments[].name", title = "Project" },
-  { path = "result.deployments.deployments[].state", title = "State" },
-  { path = "result.deployments.deployments[].meta.githubCommitRef ?? \"-\"", title = "Branch" },
-]
+

@@ -209,14 +209,16 @@ fn find(roots: &Roots, cutoff: SystemTime) -> Vec<Found> {
             }
         }
     }
-    // sessions/YYYY/MM/DD/rollout-*.jsonl; a day folder older than the cutoff is skipped whole.
+    // sessions/YYYY/MM/DD/rollout-*.jsonl. Every folder is walked: a folder's
+    // time changes only when an entry is added, never when a rollout in it
+    // grows, so each file's own time decides.
     let codex = roots.codex.join("sessions");
     let mut stack = vec![(codex, 0)];
     while let Some((dir, depth)) = stack.pop() {
         for p in entries(&dir) {
             let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-            if m.is_dir() && depth < 3 {
-                if m.modified().is_ok_and(|t| t >= cutoff) {
+            if m.is_dir() {
+                if depth < 3 {
                     stack.push((p, depth + 1));
                 }
             } else {
@@ -1011,6 +1013,18 @@ mod tests {
         let doc = f.doc();
         assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
         assert_eq!(session(&doc, "alpha")["state"], "waiting for you");
+    }
+
+    #[test]
+    fn a_fresh_rollout_under_old_folders_is_found() {
+        let f = Fixture::new("olddirs");
+        let meta = json!({"type": "session_meta", "payload": {"id": "fresh", "cwd": "/work/fresh"}});
+        f.codex("fresh", &[meta], 90);
+        // Year, month and day folders last changed days ago, as on a real machine.
+        for rel in [".codex/sessions/2026", ".codex/sessions/2026/12", ".codex/sessions/2026/12/06"] {
+            std::fs::File::open(f.dir.join(rel)).unwrap().set_modified(SystemTime::now() - Duration::from_secs(5 * 86_400)).unwrap();
+        }
+        assert_eq!(session(&f.doc(), "fresh")["tool"], "Codex");
     }
 
     #[test]

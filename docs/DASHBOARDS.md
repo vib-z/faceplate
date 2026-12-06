@@ -768,6 +768,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
+| `tree` | rows as a tree, from paths or id and parent: guides, folds, a state glyph per node, a size bar in eighths and the value, folders adding up (see [tree](#tree)) | `label`, `value`, `fields` (`id`, `parent`, `state`), `format` |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
 ### stat_card
@@ -938,6 +939,39 @@ label = "approve"
 panel = "tools"
 tool = "approve_tool_call"
 args = { id = "{toolCallId}" }
+```
+
+### tree
+
+After shadcn's file tree and collapsible sidebar, and the size view of disk usage tools. A `tree` panel reads its rows as nodes and draws them depth first:
+
+```text
+▾ app                         ██████████ 7,330
+├─ ▾ src                      ███████▌   5,480
+│  ├─ ▾ ui                    █████▎     3,870
+│  │  ├─ ✓ table.rs           ██▏        1,520
+│  │  └─ ◐ cards.rs           █▍         1,010
+│  └─ ✕ spec.rs               ▉            640
+└─ ▸ tests                    ▉            600
+```
+
+`label` names each node. As a path (`files[].path`, `src/dash/ui.rs`), every prefix becomes a folder. With `fields = { id = "nodes[].id", parent = "nodes[].parent" }`, `label` is the name and each row hangs under its parent; a row whose parent is missing or unknown is a root, and a loop is drawn once. `value` is the node's size: a folder shows its own value plus everything under it, children go largest first, and the bar is a share of the largest root. Without `value` every row counts one and rows keep their order. `fields.state` gives a node a state word, drawn as a glyph (`✓` done, `◐` working, `▲` blocked, `✕` failed, `○` other); a leaf without one shows `·`. Narrow, the bar goes first, then names cut with `…`.
+
+- Keys: `↑↓` walk the nodes shown, `←` folds a node or goes to its parent, `→` opens a folded node or goes to its first child, `/` filters by name and keeps each match's ancestors.
+- One line: `app 7,330 · 12 items · largest src 75%`, whole parts only, with `▲ 1 blocked` when a fold hides one.
+- Hover a node: `app/src/ui/cards.rs · 1,010 · 14% of app · working`.
+- `--print` opens the tree to the depth that fits and counts the rest: `+5 more`. `--json` nests `tree` with each node's `name`, `path`, `value`, `state` and `children`.
+- **Motion**: in, the rows arrive depth first, top down, while their bars grow. Update: a changed value goes bold from its first changed digit, its folders' totals with it; a new node arrives under its parent a frame later. Opening a fold cascades its rows in, one a frame; folding is immediate. Attention: a folded node that hides a blocked or failed one turns its `▸` to the bad role, and the title breathes `▓ 1 blocked in tests`, the panel's one loop. Rest: the nodes, their sizes and states.
+
+```toml
+[[panel]]
+title = "Project by lines"
+source = "repo"
+kind = "tree"
+label = "files[].path"
+value = "files[].lines"
+fields = { state = "files[].status" }
+format = "int"
 ```
 
 ### token_meter

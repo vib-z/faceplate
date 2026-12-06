@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 mod board;
+pub mod tree;
 pub mod cohort;
 pub mod groups;
 pub use board::Entry;
@@ -20,14 +21,14 @@ use super::spec::{Kind, Max, Panel, PanelSpec, Size};
 impl Kind {
     /// The kinds this module evaluates and `ui::cards` draws.
     pub fn is_card(self) -> bool {
-        matches!(self, Kind::StatCard | Kind::TokenMeter)
+        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree)
     }
 }
 
 pub fn default_size(kind: Kind) -> Size {
     match kind {
         Kind::StatCard => Size::Small,
-        Kind::TokenMeter => Size::Medium,
+        Kind::TokenMeter | Kind::Tree => Size::Medium,
         _ => Size::Large,
     }
 }
@@ -117,6 +118,22 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
             cohort: true,
         }));
     }
+    if p.kind == Kind::Tree {
+        if let Some(bad) = p.fields.keys().find(|k| !["id", "parent", "state"].contains(&k.as_str())) {
+            bail!("fields: {bad:?} is not a role of a tree (roles: id, parent, state)");
+        }
+        // Written from the root, as label is: "nodes[].parent".
+        let mut fields = BTreeMap::new();
+        for role in ["id", "parent", "state"] {
+            if let Some(e) = p.fields.get(role) {
+                fields.insert(role, Expr::parse(e)?);
+            }
+        }
+        if fields.contains_key("id") && !fields.contains_key("parent") {
+            bail!("fields: id needs parent: a tree reads either paths, or id and parent");
+        }
+        return Ok(Some(Config { items: None, fields, period: None, note: None, good_down: false, rank: false, cohort: false }));
+    }
     if p.kind == Kind::Bar && p.rank == Some(true) {
         if let Some(bad) = p.fields.keys().find(|k| *k != "detail") {
             bail!("fields: {bad:?} is not a role of a leaderboard (roles: detail)");
@@ -190,6 +207,7 @@ pub enum Card {
     Board(Vec<board::Entry>),
     /// A cohort table: a heatmap with `cohort = true`.
     Cohort(cohort::Cohort),
+    Tree(Vec<tree::Node>),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -433,6 +451,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         }
         Kind::Bar if cfg.rank => Ok(Card::Board(board::evaluate(panel, rows, skip, cfg.fields.get("detail")))),
         Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
+        Kind::Tree => Ok(Card::Tree(tree::evaluate(panel, rows, skip, &cfg.fields))),
         k => Err(format!("{} is not a card", k.name())),
     }
 }
@@ -446,6 +465,15 @@ fn text(v: &Value) -> String {
 }
 
 /// A panel's data with what its previous result showed: see `enrich`.
+/// A card's selection follows its item across a fetch, by the item's key:
+/// a tree's node by path, a leaderboard's row by name.
+pub fn follow(old: Option<&super::model::PanelData>, new: Option<&super::model::PanelData>, sel: usize) -> usize {
+    use super::model::PanelData;
+    let (Some(PanelData::Card(o)), Some(PanelData::Card(n))) = (old, new) else { return sel };
+    let Some(k) = o.key(sel) else { return sel };
+    (0..n.len()).find(|&j| n.key(j).as_ref() == Some(&k)).unwrap_or(sel)
+}
+
 pub fn enrich_data(
     mut d: super::model::PanelData,
     before: Option<&super::model::PanelData>,
@@ -486,6 +514,7 @@ impl Card {
             Card::Tokens(t) => t.len(),
             Card::Board(b) => b.len(),
             Card::Cohort(c) => c.len(),
+            Card::Tree(t) => t.len(),
         }
     }
 
@@ -496,6 +525,7 @@ impl Card {
             Card::Tokens(t) => t.first().map(Tokens::used),
             Card::Board(b) => b.first().map(|e| e.value),
             Card::Cohort(c) => c.average(1),
+            Card::Tree(t) => t.first().map(|n| n.value),
         }
     }
 
@@ -516,6 +546,9 @@ impl Card {
                     "size": c.size(r),
                 }))
             }
+            Card::Tree(t) => t.get(i).map(|n| {
+                json!({"path": n.path, "value": n.value, "state": n.word, "row": n.row})
+            }),
         }
     }
 
@@ -529,6 +562,7 @@ impl Card {
                 let (r, p) = c.at(k);
                 Some(format!("{} {}", c.cohorts.get(r)?, c.periods.get(p)?))
             }
+            Card::Tree(t) => t.get(k).map(|n| n.path.clone()),
         }
     }
 
@@ -566,6 +600,7 @@ impl Card {
             }),
             Card::Board(b) => b.get(i).map(|e| board::caption(e, fmt)),
             Card::Cohort(c) => c.caption(i, fmt),
+            Card::Tree(t) => tree::caption(t, i, fmt),
         }
     }
 
@@ -585,6 +620,7 @@ impl Card {
                 None => "nothing to rank".into(),
             },
             Card::Cohort(c) => format!("{} cohorts: {}", c.cohorts.len(), c.summary()),
+            Card::Tree(t) => tree::summary(t, fmt),
         }
     }
 
@@ -616,6 +652,7 @@ impl Card {
             },
             Card::Board(b) => json!({"rows": b.iter().map(board::json).collect::<Vec<_>>()}),
             Card::Cohort(c) => c.json(),
+            Card::Tree(t) => tree::json(t),
         }
     }
 }

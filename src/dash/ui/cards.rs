@@ -5,6 +5,7 @@
 //! attention, rest) built on `ui/motion`.
 
 mod board;
+mod tree;
 mod cohort;
 mod groups;
 mod data_table;
@@ -73,6 +74,7 @@ impl Dash {
             Some(Card::Board(b)) => b.len() as u16 + 2,
             // The header, the cohorts and the average, inside the border.
             Some(Card::Cohort(c)) => c.cohorts.len() as u16 + 4,
+            Some(Card::Tree(t)) => self.tree_height(i, t),
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -84,6 +86,7 @@ impl Dash {
         match self.dash.panels[i].kind {
             Kind::StatCard => 4,
             Kind::TokenMeter => 3,
+            Kind::Tree => 4,
             _ => 5,
         }
     }
@@ -110,6 +113,7 @@ impl Dash {
             Card::Tokens(t) => self.draw_tokens(f, i, r, t, color, hovered),
             Card::Board(b) => self.draw_board(f, i, r, b, color, hovered),
             Card::Cohort(c) => self.draw_cohort(f, i, r, c, color, hovered),
+            Card::Tree(t) => self.draw_tree(f, i, r, t, color, hovered),
         }
     }
 
@@ -295,6 +299,7 @@ impl Dash {
             Card::Tokens(t) => self.tokens_line(i, t, w),
             Card::Board(b) => self.board_line(i, b, w),
             Card::Cohort(c) => self.cohort_line(c, w),
+            Card::Tree(t) => self.tree_line(i, t, w),
         }
     }
 
@@ -349,6 +354,7 @@ impl Dash {
             Card::Tokens(t) => self.tokens_line(i, t, 24),
             Card::Board(b) => self.board_line(i, b, 24),
             Card::Cohort(c) => self.cohort_line(c, 24),
+            Card::Tree(t) => self.tree_line(i, t, 24),
         }
     }
 
@@ -377,7 +383,7 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
-        self.cohort_key(k).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
+        self.tree_key(k).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
     }
 
     /// Keys the focused card answers, for help.
@@ -385,6 +391,12 @@ impl Dash {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
+            Some(Kind::Tree) => vec![
+                ("↑↓", "a node"),
+                ("←", "fold the node, or go to its parent"),
+                ("→", "open the node, or go to its first child"),
+                ("/", "filter by name, keeping ancestors"),
+            ],
             Some(Kind::Heatmap) if self.dash.panels.get(i).is_some_and(crate::dash::cards::is_cohort) => vec![
                 ("↑↓", "a cohort"),
                 ("←→", "a period"),
@@ -418,8 +430,11 @@ impl Dash {
     }
 
     /// The panel's one loop, in its title, while something waits on the owner.
-    pub(super) fn card_mark(&self, _i: usize, _c: &Card) -> Option<String> {
-        None
+    pub(super) fn card_mark(&self, i: usize, c: &Card) -> Option<String> {
+        match c {
+            Card::Tree(t) => self.tree_mark(i, t),
+            _ => None,
+        }
     }
 
     /// Toasts for what changed in a card panel with its last fetch.

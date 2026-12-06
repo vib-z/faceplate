@@ -343,6 +343,7 @@ impl Dash {
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
                 .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
+            ps.selected = crate::dash::cards::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected);
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
@@ -1440,7 +1441,7 @@ impl Dash {
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
             Kind::TabGroup => 1,
-            Kind::StatCard | Kind::TokenMeter => self.card_height(i),
+            Kind::StatCard | Kind::TokenMeter | Kind::Tree => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => self.motion2_height(i),
         }
     }

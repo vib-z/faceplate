@@ -6607,6 +6607,105 @@ cohort = true
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### tree
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "tree · a project by lines"
+source = "cards"
+kind = "tree"
+label = "files[].path"
+value = "files[].lines"
+fields = { state = "files[].status" }
+format = "int"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ tree · a project by lines ─╮
+│▾ app                  7,330│
+│├─ ▾ src               5,480│
+╰ app · 7,330 · 2 blocked… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ tree · a project by lines ───────────────────── just now ╮
+│▾ app                                     ██████████ 7,330│
+│├─ ▾ src                                  ███████▌   5,480│
+││  ├─ ▾ ui                                █████▎     3,870│
+││  │  ├─ ✓ table.rs                       ██▏        1,520│
+││  │  ├─ ✓ charts.rs                      █▉         1,340│
+││  │  └─ ◐ cards.rs                       █▍         1,010│
+││  ├─ ✓ model.rs                          █            760│
+││  ├─ ✕ spec.rs                           ▉            640│
+││  └─ ✓ main.rs                           ▎            210│
+│├─ ▾ docs                                 █▊         1,250│
+││  ├─ ✓ gallery.md                        █▎           900│
+││  └─ ✓ guide.md                          ▌            350│
+│└─ ▾ tests                                ▉            600│
+│   ├─ ✓ render.rs                         ▋            420│
+│   └─ ▲ gallery.rs                        ▎            180│
+╰ app · 7,330 · 2 blocked or failed inside ────────────────╯
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ tree · a project by lines ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│▾ app                                                                                                                                         ██████████ 7,330│
+│├─ ▾ src                                                                                                                                      ███████▌   5,480│
+││  ├─ ▾ ui                                                                                                                                    █████▎     3,870│
+││  │  ├─ ✓ table.rs                                                                                                                           ██▏        1,520│
+││  │  ├─ ✓ charts.rs                                                                                                                          █▉         1,340│
+││  │  └─ ◐ cards.rs                                                                                                                           █▍         1,010│
+││  ├─ ✓ model.rs                                                                                                                              █            760│
+││  ├─ ✕ spec.rs                                                                                                                               ▉            640│
+││  └─ ✓ main.rs                                                                                                                               ▎            210│
+│├─ ▾ docs                                                                                                                                     █▊         1,250│
+││  ├─ ✓ gallery.md                                                                                                                            █▎           900│
+││  └─ ✓ guide.md                                                                                                                              ▌            350│
+│└─ ▾ tests                                                                                                                                    ▉            600│
+│   ├─ ✓ render.rs                                                                                                                             ▋            420│
+│   └─ ▲ gallery.rs                                                                                                                            ▎            180│
+╰ app · 7,330 · 2 blocked or failed inside ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### tool_calls
 
 ```toml

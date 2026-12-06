@@ -1105,6 +1105,22 @@ elapsed = "steps[].seconds"
 
 Motion: in: the dots and connectors trace left to right on the board's entrance clock · update: when a fraction rises the current connector fills toward it and the moon steps with it, settling in eighths; a step that finishes draws its check (`⠄ ⢄ ⢤ ⢼ ✓`) · attention: a blocked step breathes and the title counts it · rest: glyphs and step names.
 
+### marquee
+
+One row of items, as a variant of `tape`: headlines, customers or events joined by ` · `. When they fit the row holds still. When they do not, it shows the items that fit whole and how many more there are, `Rates hold for a third month · Oil slips on supply news +6`, and moves on by one item each time the source refreshes. It never moves on a timer of its own, and a row that has only just started to overflow begins at its first item. Hovering an item holds the row and gives the item whole on the bottom edge; a click selects it. The wheel moves the row an item a notch, either way, round past the ends. An item that came with this refresh is bold until the next. The one-line form is the same row at rest, so it drops whole items for the count. `--print` lists every item, one a row.
+
+It takes the keys of `tape`. With only `value` each item is its text; with `label` too an item reads `ACME 12.50`, and `delta` adds `▲0.40` or `▼0.40`. An item is the same item across refreshes by its label, or by its text when there is no label.
+
+```toml
+[[panel]]
+title = "Headlines"
+source = "news"
+kind = "marquee"
+value = "news[].title"
+```
+
+Motion: in: items arrive left to right on the board's entrance clock · update: when the row overflows it slides by one item in four steps, only on a refresh or a turn of the wheel; items new with the refresh are bold until the next · attention: none · rest: the items that fit and `+3`.
+
 ### routes
 
 Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.
@@ -1327,6 +1343,21 @@ source = "metrics"
 kind = "boxplot"
 label = "latency[].svc"
 value = "latency[].ms"          # a list of samples per service
+```
+
+### icicle
+
+A hierarchy as stacked rows, the way a terminal reads a sunburst: spend by team and service, disk use by folder, headcount by org. The top row names where you are (`all`, or `all › eng` once zoomed) and what it is worth. Under it is a band per level: a bar of tiles, each as wide as its share of the tile above it with a gap between tiles, and a row of names with shares (`eng 75%`, `infra 42%`) where they fit. A part's tiles take its colour all the way down, so a group reads as one. When the box has no room for a bar per level, each level is one row of names with `▏` between tiles; levels that still don't fit, and tiles too thin for a cell, are counted in the last line. A parent worth more than its parts leaves the rest of its span blank. The last line reads `12,380 in all · 3 levels · 20 parts · biggest eng 75%`. Rows come from `items`, each with a `path` (`eng/infra/compute`, split on `/`, `>` or `›`) or an `id` and `parent`, a `value` and an optional `label`; parents may come after their children and a loop falls back to the top. A negative part, or values too big to add, is a panel error. In one row: `eng 75% › infra 55% · +3 more`, then shorter. Arrows walk the tiles: ← → along a row, ↑ to the parent, ↓ to the biggest part. Enter zooms into a tile that has parts, so it fills the width with its own shares, and Esc goes back up; Enter on a part with nothing under it opens the inspector. Hovering a tile gives `all › eng › infra · 5,170 · 55% of eng · 42% of all`. `--json` lists every node with its path, depth, value and share of all.
+
+Motion: while the first data loads, a skeleton of bands in shades with the scan. Then the levels draw in from the top, one after another, each tile widening from its left edge in eighths, on the board's entrance clock, within 500 ms; names land once their band is whole. A zoom slides: the chosen tile widens to the full width in four steps (Esc slides it back). On a change the tile edges settle to their new places within 300 ms, and a share that changed goes bold from its first changed digit, unless most tiles changed at once. At rest the tiles hold their names, shares and the way down. `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Cloud spend by team"
+source = "billing"
+kind = "icicle"
+items = "spend"                 # rows of {path = "eng/infra/compute", value = 3100}
+format = "int"
 ```
 
 ## Mapping language
@@ -1645,6 +1676,32 @@ Choosing an option fills the sources that take that filter and refetches only th
 Under 80 columns the chip row folds into one header word, `filters 2`. `f` opens the first filter's options under its chip (or the word): `↑` `↓` move, `←` `→` go to the filter before or after, `Enter` chooses, `Esc` closes. A click on a chip opens it and a click on an option chooses it; a click anywhere else closes the options. Hovering a chip lists its options at the row's right end. An action on `f`, or a focused conversation panel (whose `f` follows), keeps the key; the chips still take clicks. `--print` writes `filters: Range 30d · Region all` under the header at any width, and `--json` adds `filters`, each with its id, title, value and options.
 
 Motion. In: the chips draw with the header. Update: a changed chip's value goes bold for 300 ms and the panels it feeds show the refresh needle until their data lands. Attention: none. Rest: the chips with their values; reduced motion and `--print` show it at once.
+
+### tab_group
+
+Panels in one box, one at a time, after shadcn's Tabs in its dashboard example (`Outline · Past Performance · Key Personnel`). A `tab_group` panel names the panels it shows, by id or title; each one stays a whole panel, with its own source, selection and scroll, and the group only chooses which one draws. The tabs sit in the top border where the title was, each with its item count when its panel holds rows: `╭[Outline 16]· Past performance 3 · Key personnel 2 ──`. The box is as tall as the tallest of them needs, so switching never moves the board.
+
+```toml
+[[panel]]
+title = "Proposal"
+kind = "tab_group"
+panels = ["outline", "past", "personnel"]
+size = "full"                  # optional: the first panel's size
+
+[[panel]]
+id = "outline"
+title = "Outline"
+source = "work"
+kind = "table"
+```
+
+The focus rests on the panel on show, so its own keys and clicks work as they would anywhere. `[` and `]` show the tab before or after, round, and a click on a tab shows it; a diff panel keeps `[` and `]` for its hunks, so there use the clicks. Tab walks the board past the hidden panels. Choosing a hidden panel by name (the palette, or anything that focuses it) brings its tab up. Hovering a tab gives that panel's one line in the bottom border (`Key personnel · 2 rows`).
+
+When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group is `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is named when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. `--json` gives the group `tabs` (each panel's id, title and count) and `active`.
+
+A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
+
+Motion. In: the tab row draws in from the corner over the first frames, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
 
 ## Keys and mouse
 

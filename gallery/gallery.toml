@@ -467,6 +467,53 @@ cards = [
   { series = "mobile", title = "Busiest mobile day", agg = "max" },
 ]
 
+[[source]]
+id = "proposal"
+file = "data/proposal.json"
+
+[[panel]]
+title = "tab_group · a proposal's outline, past work and people"
+kind = "tab_group"
+panels = ["proposal_outline", "proposal_past", "proposal_people"]
+size = "large"
+
+[[panel]]
+id = "proposal_outline"
+title = "Outline"
+source = "proposal"
+kind = "table"
+columns = [
+  { path = "outline[].header", title = "Header" },
+  { path = "outline[].status", title = "Status" },
+  { path = "outline[].pages", title = "Pages", format = "int" },
+  { path = "outline[].target", title = "Target", format = "int" },
+  { path = "outline[].reviewer", title = "Reviewer" },
+]
+
+[[panel]]
+id = "proposal_past"
+title = "Past performance"
+source = "proposal"
+kind = "table"
+columns = [
+  { path = "past[].project", title = "Project" },
+  { path = "past[].client", title = "Client" },
+  { path = "past[].value", title = "Value", format = "int", prefix = "$" },
+  { path = "past[].rating", title = "Rating" },
+]
+
+[[panel]]
+id = "proposal_people"
+title = "Key personnel"
+source = "proposal"
+kind = "table"
+columns = [
+  { path = "people[].name", title = "Name" },
+  { path = "people[].role", title = "Role" },
+  { path = "people[].years", title = "Years", format = "int" },
+  { path = "people[].time", title = "Time" },
+]
+
 [[panel]]
 title = "heatmap · activity by hour and weekday"
 source = "activity"
@@ -1018,6 +1065,17 @@ label = "steps[].name"
 value = "steps[].state"
 elapsed = "steps[].seconds"
 
+[[source]]
+id = "headlines"
+file = "data/headlines.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "marquee · headlines (sim)"
+source = "headlines"
+kind = "marquee"
+value = "news[].title"
+
 [[panel]]
 title = "leaderboard · top accounts"
 source = "cards"
@@ -1055,3 +1113,11 @@ kind = "boxplot"
 label = "latency[].svc"
 value = "latency[].ms"
 format = "int"
+
+[[panel]]
+title = "icicle · cloud spend by team, $ a month"
+source = "charts2"
+kind = "icicle"
+items = "spend"
+format = "int"
+size = "large"

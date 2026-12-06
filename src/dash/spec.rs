@@ -5,6 +5,7 @@ use anyhow::{Result, bail};
 use ratatui::style::Color;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use super::mapping::{Agg, Expr, Format, NumFmt, Path, Step};
 use crate::mcp::Target;
@@ -25,6 +26,8 @@ pub struct Spec {
     pub title: String,
     #[serde(default = "default_stale")]
     pub stale_after: String,
+    /// Live: refetch every source this often (a source's own wins).
+    pub refresh_every: Option<String>,
     #[serde(default, rename = "source")]
     pub sources: Vec<SourceSpec>,
     #[serde(default, rename = "panel")]
@@ -42,9 +45,13 @@ pub struct SourceSpec {
     pub connector: Option<String>,
     pub command: Option<Vec<String>>,
     pub url: Option<String>,
-    pub tool: String,
-    #[serde(default = "empty")]
-    pub args: Value,
+    pub tool: Option<String>,
+    pub args: Option<Value>,
+    /// A file read on every refresh, relative to the spec's folder.
+    pub file: Option<String>,
+    /// A command run without a shell, from the spec's folder; stdout is the data.
+    pub exec: Option<Vec<String>>,
+    pub refresh_every: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -175,13 +182,39 @@ impl Via {
     }
 }
 
+/// Where a source's data comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fetch {
+    /// A read-only MCP tool call.
+    Tool { via: Via, tool: String, args: Value },
+    /// A file read on every refresh: JSON, or text (pipe tables become rows).
+    File(PathBuf),
+    /// A command run without a shell; its stdout is read like a file.
+    Exec(Vec<String>),
+}
+
+impl Fetch {
+    pub fn describe(&self) -> String {
+        match self {
+            Fetch::Tool { via, tool, args } => format!("{} {args}", via.describe(tool)),
+            Fetch::File(p) => format!("file {}", p.display()),
+            Fetch::Exec(argv) => format!("exec {}", argv.join(" ")),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Source {
     pub id: String,
-    pub via: Via,
-    pub tool: String,
-    pub args: Value,
+    pub fetch: Fetch,
+    /// Live refresh interval in seconds: the source's, else the dashboard's;
+    /// connector sources never faster than `CONNECTOR_FLOOR_SECS`.
+    pub every: Option<u64>,
 }
+
+/// A connector refresh is a `claude -p` run that costs money: a typo like
+/// "5s" must not run one every five seconds.
+pub const CONNECTOR_FLOOR_SECS: u64 = 300;
 
 #[derive(Debug, Clone)]
 pub struct Column {
@@ -233,6 +266,8 @@ pub struct Action {
 #[derive(Debug, Clone)]
 pub struct Dashboard {
     pub title: String,
+    /// The spec file's folder: `file` paths and `exec` commands start here.
+    pub dir: PathBuf,
     pub stale_after_secs: u64,
     pub sources: Vec<Source>,
     pub panels: Vec<Panel>,
@@ -367,6 +402,12 @@ impl Dashboard {
             note(Err(e.context("[theme]")));
         }
 
+        let every_default = spec.refresh_every.as_deref().map(|e| {
+            interval(e).unwrap_or_else(|err| {
+                note(Err(err.context("refresh_every")));
+                60
+            })
+        });
         let mut sources: Vec<Source> = vec![];
         for s in &spec.sources {
             let what = format!("source {:?}", s.id);
@@ -377,22 +418,28 @@ impl Dashboard {
                 if sources.iter().any(|o| o.id == s.id) {
                     bail!("{what}: the id is used twice");
                 }
-                if views::write_verb(&s.tool) {
-                    bail!(
-                        "{what}: {} looks like a tool that writes or sends; sources only read (use an [[action]])",
-                        s.tool
-                    );
-                }
-                if !s.args.is_object() {
-                    bail!("{what}: args must be a table");
-                }
-                let v = via(&what, &s.connector, &s.command, &s.url)?;
-                no_secrets(&what, &v, &s.args)?;
+                let fetch = compile_fetch(&what, s)?;
+                let every = match &s.refresh_every {
+                    Some(e) => Some(interval(e).map_err(|err| err.context(what.clone()))?),
+                    None => every_default,
+                };
+                let connector = matches!(
+                    &fetch,
+                    Fetch::Tool {
+                        via: Via::Connector(_),
+                        ..
+                    }
+                );
                 sources.push(Source {
                     id: s.id.clone(),
-                    via: v,
-                    tool: s.tool.clone(),
-                    args: s.args.clone(),
+                    fetch,
+                    every: every.map(|e| {
+                        if connector {
+                            e.max(CONNECTOR_FLOOR_SECS)
+                        } else {
+                            e
+                        }
+                    }),
                 });
                 Ok(())
             })();
@@ -424,11 +471,13 @@ impl Dashboard {
                 }
                 let v = match &a.source {
                     Some(id) if a.connector.is_none() && a.command.is_none() && a.url.is_none() => {
-                        sources
-                            .iter()
-                            .find(|s| &s.id == id)
-                            .map(|s| s.via.clone())
-                            .ok_or_else(|| anyhow::anyhow!("{what}: no source {id:?}"))?
+                        match sources.iter().find(|s| &s.id == id).map(|s| &s.fetch) {
+                            Some(Fetch::Tool { via, .. }) => via.clone(),
+                            Some(_) => bail!(
+                                "{what}: source {id:?} is a file or command; an action needs an MCP server"
+                            ),
+                            None => bail!("{what}: no source {id:?}"),
+                        }
                     }
                     Some(_) => bail!("{what}: give one of connector, command, url or source"),
                     None => via(&what, &a.connector, &a.command, &a.url)?,
@@ -481,12 +530,148 @@ impl Dashboard {
         }
         Ok(Dashboard {
             title: spec.title,
+            dir: PathBuf::from("."),
             stale_after_secs,
             sources,
             panels,
             actions,
             theme: spec.theme,
         })
+    }
+}
+
+/// A live refresh interval: at least a second.
+fn interval(s: &str) -> Result<u64> {
+    match views::parse_duration(s)? {
+        0 => bail!("refresh_every must be at least 1s"),
+        n => Ok(n),
+    }
+}
+
+/// Programs that change things; an `exec` source never runs them.
+const WRITER_PROGRAMS: &[&str] = &[
+    "rm", "rmdir", "unlink", "mv", "cp", "dd", "tee", "touch", "mkdir", "ln", "chmod", "chown",
+    "chgrp", "truncate", "shred", "kill", "killall", "pkill", "sudo", "doas", "su", "mkfs",
+    "mount", "umount", "install", "rsync", "scp", "shutdown", "reboot", "halt", "crontab",
+];
+
+/// Subcommands that change things (`git push`, `kubectl delete`), beyond the
+/// tool-name verbs every source already refuses.
+const WRITER_WORDS: &[&str] = &[
+    "push",
+    "commit",
+    "rm",
+    "kill",
+    "install",
+    "uninstall",
+    "deploy",
+    "destroy",
+    "drop",
+    "reset",
+    "restart",
+    "stop",
+    "start",
+    "put",
+    "patch",
+    "scale",
+    "rollout",
+    "checkout",
+    "pull",
+    "rebase",
+    "revert",
+    "init",
+    "clean",
+    "prune",
+    "purge",
+    "insert",
+    "exec",
+];
+
+/// The word that makes `argv` look like a command that writes, if any.
+pub fn writer_word(argv: &[String]) -> Option<String> {
+    let program = argv
+        .first()
+        .map(|p| p.rsplit('/').next().unwrap_or(p).to_ascii_lowercase())?;
+    if WRITER_PROGRAMS.contains(&program.as_str()) {
+        return Some(program);
+    }
+    std::iter::once(program)
+        .chain(
+            argv.iter()
+                .skip(1)
+                .filter_map(|a| match a.strip_prefix('-') {
+                    // A flag's value can say it too: --method=POST.
+                    Some(flag) => flag.split_once('=').map(|(_, v)| v.to_ascii_lowercase()),
+                    None => Some(a.to_ascii_lowercase()),
+                }),
+        )
+        .find(|w| views::write_verb(w) || WRITER_WORDS.contains(&w.as_str()))
+}
+
+fn expand_home(p: &str) -> PathBuf {
+    match p.strip_prefix("~/") {
+        Some(rest) => {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(rest)
+        }
+        None => PathBuf::from(p),
+    }
+}
+
+fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
+    let mcp = s.connector.is_some() || s.command.is_some() || s.url.is_some();
+    let tool_parts = mcp || s.tool.is_some() || s.args.is_some();
+    match (&s.file, &s.exec) {
+        (Some(_), Some(_)) => bail!("{what}: give one of file or exec"),
+        (Some(_), None) | (None, Some(_)) if tool_parts => {
+            bail!("{what}: a file or exec source takes no connector, command, url, tool or args")
+        }
+        (Some(f), None) => {
+            if f.trim().is_empty() {
+                bail!("{what}: file is empty");
+            }
+            if views::looks_secret(f) {
+                bail!(
+                    "{what}: {f:?} looks like it holds a secret, and dashboards never read secrets"
+                );
+            }
+            Ok(Fetch::File(expand_home(f)))
+        }
+        (None, Some(argv)) => {
+            if argv.first().is_none_or(|p| p.trim().is_empty()) {
+                bail!("{what}: exec needs a program, e.g. exec = [\"gh\", \"pr\", \"list\"]");
+            }
+            if let Some(w) = writer_word(argv) {
+                bail!(
+                    "{what}: {w:?} looks like it writes or changes something; exec sources only read"
+                );
+            }
+            if let Some(a) = argv.iter().find(|a| views::looks_secret(a)) {
+                bail!(
+                    "{what}: {a:?} looks like it holds a secret, and spec files never hold secrets"
+                );
+            }
+            let mut argv = argv.clone();
+            argv[0] = expand_home(&argv[0]).display().to_string();
+            Ok(Fetch::Exec(argv))
+        }
+        (None, None) => {
+            let tool = s
+                .tool
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("{what}: give a tool (or file, or exec)"))?;
+            if views::write_verb(&tool) {
+                bail!(
+                    "{what}: {tool} looks like a tool that writes or sends; sources only read (use an [[action]])"
+                );
+            }
+            let args = s.args.clone().unwrap_or_else(empty);
+            if !args.is_object() {
+                bail!("{what}: args must be a table");
+            }
+            let via = via(what, &s.connector, &s.command, &s.url)?;
+            no_secrets(what, &via, &args)?;
+            Ok(Fetch::Tool { via, tool, args })
+        }
     }
 }
 
@@ -697,7 +882,9 @@ args = { to = "{customer.email}", subject = "Receipt for {amount}" }
     fn parses_a_spec() {
         let d = Dashboard::parse(SAMPLE).unwrap();
         assert_eq!(d.stale_after_secs, 7200);
-        assert_eq!(d.sources[1].via, Via::Connector("Gmail".into()));
+        assert!(
+            matches!(&d.sources[1].fetch, Fetch::Tool { via: Via::Connector(c), .. } if c == "Gmail")
+        );
         assert_eq!(d.panels[0].size, Size::Small);
         assert_eq!(d.panels[1].columns[0].title, "name");
         assert_eq!(d.panels[1].columns[1].fmt.format, Format::Money);
@@ -786,6 +973,67 @@ args = { to = "{sender}" }
                 .to_string()
                 .contains("bogus")
         );
+    }
+
+    #[test]
+    fn file_and_exec_sources_refresh_live() {
+        let d = Dashboard::parse(
+            r#"
+title = "Local"
+refresh_every = "5s"
+[[source]]
+id = "orders"
+file = "~/data/orders.json"
+[[source]]
+id = "prs"
+exec = ["gh", "pr", "list", "--json", "title"]
+refresh_every = "1m"
+[[source]]
+id = "mail"
+connector = "Gmail"
+tool = "search_threads"
+"#,
+        )
+        .unwrap();
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(
+            d.sources[0].fetch,
+            Fetch::File(PathBuf::from(home).join("data/orders.json"))
+        );
+        assert_eq!(d.sources[0].every, Some(5), "the dashboard's interval");
+        assert_eq!(d.sources[1].every, Some(60), "a source's own wins");
+        assert_eq!(
+            d.sources[2].every,
+            Some(CONNECTOR_FLOOR_SECS),
+            "a connector never refreshes faster than the floor"
+        );
+        assert_eq!(
+            d.sources[1].fetch.describe(),
+            "exec gh pr list --json title"
+        );
+
+        let refused = |body: &str| {
+            Dashboard::parse(&format!("title = \"x\"\n[[source]]\nid = \"s\"\n{body}"))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused("exec = [\"rm\", \"-rf\", \"x\"]").contains("only read"));
+        assert!(refused("exec = [\"git\", \"-C\", \"repo\", \"push\"]").contains("\"push\""));
+        assert!(refused("exec = [\"gh\", \"api\", \"--method=POST\", \"x\"]").contains("post"));
+        assert!(refused("exec = [\"kubectl\", \"delete\", \"pod\"]").contains("only read"));
+        assert!(refused("exec = []").contains("needs a program"));
+        assert!(refused("exec = [\"curl\", \"--token\", \"x\"]").contains("secret"));
+        assert!(refused("file = \"~/.env\"").contains("secret"));
+        assert!(refused("file = \"a.json\"\ntool = \"list\"").contains("takes no"));
+        assert!(refused("file = \"a.json\"\nexec = [\"ls\"]").contains("one of file or exec"));
+        assert!(refused("command = [\"srv\"]").contains("give a tool"));
+        assert!(refused("file = \"a.json\"\nrefresh_every = \"0s\"").contains("at least 1s"));
+        assert!(
+            refused("file = \"a.json\"\n[[action]]\nkey = \"x\"\nlabel = \"X\"\nsource = \"s\"\ntool = \"t\"")
+                .contains("needs an MCP server")
+        );
+        assert_eq!(writer_word(&["git".into(), "log".into()]), None);
+        assert_eq!(writer_word(&["/bin/cat".into(), "a.json".into()]), None);
     }
 
     #[test]

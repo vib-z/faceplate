@@ -1,0 +1,51 @@
+# A made-up dashboard from local data: a JSON file, a text table and a command,
+# all refetched every 5 seconds. Paths start at this file's folder.
+title = "Shop, live"
+refresh_every = "5s"
+
+[[source]]
+id = "orders"
+file = "local/orders.json"
+
+[[source]]
+id = "latency"
+file = "local/latency.txt"
+
+[[source]]
+id = "listing"
+exec = ["cat", "local/orders.json"]
+refresh_every = "30s"
+
+[[panel]]
+title = "Orders"
+source = "orders"
+kind = "kpi"
+value = "orders[]"
+
+[[panel]]
+title = "Revenue"
+source = "orders"
+kind = "kpi"
+value = "orders[].total"
+format = "money"
+
+[[panel]]
+title = "p95 latency (ms)"
+source = "latency"
+kind = "sparkline"
+value = "[].p95"
+label = "[].minute"
+
+[[panel]]
+title = "By status"
+source = "listing"
+kind = "bar"
+group_by = "orders[].status"
+sort = "desc"
+
+[[panel]]
+id = "orders"
+title = "Orders"
+source = "listing"
+kind = "table"
+columns = ["orders[].id", "orders[].customer", { path = "orders[].total", format = "money" }]

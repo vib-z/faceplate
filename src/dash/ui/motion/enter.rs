@@ -426,6 +426,44 @@ mod tests {
         }
     }
 
+    /// A map's places land one after another in label order (the selected
+    /// place, then the highest), each with its name where it rests; the land
+    /// and the summary stand.
+    #[test]
+    fn map_places_land_highest_first() {
+        let title = "map · p95 latency by edge region";
+        let (frames, rests) = entrance_frames("gallery/gallery.toml", title);
+        let rest = rests[0].clone();
+        let marks = |s: &str| s.chars().filter(|c| matches!(c, '●' | '✕')).count();
+        let m: Vec<usize> = frames.iter().map(|f| marks(f)).collect();
+        assert!(m.windows(2).all(|p| p[0] <= p[1]) && m[0] >= 1 && m[0] < marks(&rest), "{m:?}\n{}", frames[0]);
+        assert_eq!(frames[4], rest);
+        // Names only arrive, and the summary (with the highest place) stands.
+        let last = rest.lines().rev().find(|l| l.contains("places")).unwrap();
+        for f in &frames {
+            let mut left = words(&rest);
+            for w in words(f) {
+                let k = left.iter().position(|x| *x == w);
+                assert!(k.is_some(), "{w:?} is not at rest\n{f}");
+                left.remove(k.unwrap());
+            }
+            assert!(f.contains(last), "{f}");
+        }
+        // What has landed is where it rests: off the land, every cell is the
+        // rest frame's (a name not landed yet leaves the land showing).
+        for f in &frames {
+            for (a, b) in f.lines().zip(rest.lines()) {
+                for (x, y) in a.chars().zip(b.chars()) {
+                    assert!(x == y || x == ' ' || ('\u{2800}'..='\u{28FF}').contains(&x), "{x:?} where rest has {y:?}\n{f}");
+                }
+            }
+        }
+        let mut still = load("gallery/gallery.toml", 100, &[title]);
+        still.hold_still();
+        still.enter();
+        assert_eq!(screen(&still, 80, 20), rest, "reduced motion");
+    }
+
     /// A heatmap and a calendar develop: every cell is there from the first
     /// frame, its shade deepening a step a frame to its own; the axes, the
     /// scale and the numbers stand.

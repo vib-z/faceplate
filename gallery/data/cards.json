@@ -791,5 +791,232 @@
    "status": "approved",
    "amount": 1100
   }
+ ],
+ "retention": [
+  {
+   "cohort": "W44",
+   "week": "W0",
+   "active": 1025
+  },
+  {
+   "cohort": "W44",
+   "week": "W1",
+   "active": 615
+  },
+  {
+   "cohort": "W44",
+   "week": "W2",
+   "active": 461
+  },
+  {
+   "cohort": "W44",
+   "week": "W3",
+   "active": 390
+  },
+  {
+   "cohort": "W44",
+   "week": "W4",
+   "active": 348
+  },
+  {
+   "cohort": "W44",
+   "week": "W5",
+   "active": 318
+  },
+  {
+   "cohort": "W44",
+   "week": "W6",
+   "active": 308
+  },
+  {
+   "cohort": "W44",
+   "week": "W7",
+   "active": 205
+  },
+  {
+   "cohort": "W44",
+   "week": "W8",
+   "active": 209
+  },
+  {
+   "cohort": "W45",
+   "week": "W0",
+   "active": 1013
+  },
+  {
+   "cohort": "W45",
+   "week": "W1",
+   "active": 658
+  },
+  {
+   "cohort": "W45",
+   "week": "W2",
+   "active": 496
+  },
+  {
+   "cohort": "W45",
+   "week": "W3",
+   "active": 415
+  },
+  {
+   "cohort": "W45",
+   "week": "W4",
+   "active": 385
+  },
+  {
+   "cohort": "W45",
+   "week": "W5",
+   "active": 334
+  },
+  {
+   "cohort": "W45",
+   "week": "W6",
+   "active": 284
+  },
+  {
+   "cohort": "W45",
+   "week": "W7",
+   "active": 257
+  },
+  {
+   "cohort": "W46",
+   "week": "W0",
+   "active": 1273
+  },
+  {
+   "cohort": "W46",
+   "week": "W1",
+   "active": 827
+  },
+  {
+   "cohort": "W46",
+   "week": "W2",
+   "active": 636
+  },
+  {
+   "cohort": "W46",
+   "week": "W3",
+   "active": 496
+  },
+  {
+   "cohort": "W46",
+   "week": "W4",
+   "active": 484
+  },
+  {
+   "cohort": "W46",
+   "week": "W5",
+   "active": 420
+  },
+  {
+   "cohort": "W46",
+   "week": "W6",
+   "active": 335
+  },
+  {
+   "cohort": "W47",
+   "week": "W0",
+   "active": 1292
+  },
+  {
+   "cohort": "W47",
+   "week": "W1",
+   "active": 840
+  },
+  {
+   "cohort": "W47",
+   "week": "W2",
+   "active": 659
+  },
+  {
+   "cohort": "W47",
+   "week": "W3",
+   "active": 491
+  },
+  {
+   "cohort": "W47",
+   "week": "W4",
+   "active": 465
+  },
+  {
+   "cohort": "W47",
+   "week": "W5",
+   "active": 405
+  },
+  {
+   "cohort": "W48",
+   "week": "W0",
+   "active": 906
+  },
+  {
+   "cohort": "W48",
+   "week": "W1",
+   "active": 553
+  },
+  {
+   "cohort": "W48",
+   "week": "W2",
+   "active": 426
+  },
+  {
+   "cohort": "W48",
+   "week": "W3",
+   "active": 371
+  },
+  {
+   "cohort": "W48",
+   "week": "W4",
+   "active": 330
+  },
+  {
+   "cohort": "W49",
+   "week": "W0",
+   "active": 1069
+  },
+  {
+   "cohort": "W49",
+   "week": "W1",
+   "active": 652
+  },
+  {
+   "cohort": "W49",
+   "week": "W2",
+   "active": 545
+  },
+  {
+   "cohort": "W49",
+   "week": "W3",
+   "active": 432
+  },
+  {
+   "cohort": "W50",
+   "week": "W0",
+   "active": 1155
+  },
+  {
+   "cohort": "W50",
+   "week": "W1",
+   "active": 693
+  },
+  {
+   "cohort": "W50",
+   "week": "W2",
+   "active": 582
+  },
+  {
+   "cohort": "W51",
+   "week": "W0",
+   "active": 965
+  },
+  {
+   "cohort": "W51",
+   "week": "W1",
+   "active": 593
+  },
+  {
+   "cohort": "W52",
+   "week": "W0",
+   "active": 1063
+  }
  ]
 }

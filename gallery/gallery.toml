@@ -858,6 +858,15 @@ columns = [
 ]
 
 [[panel]]
+title = "cohort · weekly retention"
+source = "cards"
+kind = "heatmap"
+group_by = "retention[].cohort"
+split_by = "retention[].week"
+value = "retention[].active"
+cohort = true
+
+[[panel]]
 title = "tool_calls · an assistant's tools"
 source = "cards"
 kind = "calls"

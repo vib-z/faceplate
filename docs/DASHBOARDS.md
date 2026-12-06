@@ -271,7 +271,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. A KPI's big digits roll up from zero as an odometer's do, each in its own place, and its change line comes once they land. A tape's entries arrive left to right, each in its place. Every word and number is final from the first frame.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. A KPI's big digits roll up from zero as an odometer's do, each in its own place, and its change line comes once they land. A tape's entries arrive left to right, each in its place. A map's places land one a step, the selected place first and then the highest, each with its name where it rests; the land and the summary stand. Every word and number is final from the first frame.
 - New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive. The rows of a log, a feed, steps, calls and quota cascade in the same way.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
@@ -764,6 +764,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `heatmap` with `cohort = true` | a cohort table: a row per cohort with its size, a column per period, each cell a shade and a percent, a weighted average at the foot (see [cohort](#cohort)) | `cohort` |
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
@@ -798,6 +799,39 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### cohort
+
+After the retention tables of product analytics tools and shadcn's table blocks. A `heatmap` with `cohort = true` reads its rows (`group_by`) as cohorts and its columns (`split_by`) as periods since each cohort started:
+
+```text
+cohort         W0    W1    W2    W3
+W48 · 1,204  █100  ▓ 62  ▒ 41  ░ 18
+W49 ·   980  █100  ▓ 60  ▒ 39
+W50 · 1,110  █100  ▓ 58
+avg          █100  ▓ 60  ▒ 40  ░ 18
+```
+
+Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. A cohort's size is its first period's value. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
+
+It is a heatmap option rather than a kind of its own: it reads its data the way a heatmap does, long (`group_by`, `split_by`, `value`) or wide (`series`).
+
+- Keys: `↑↓` move by cohort, `←→` by period inside the row; Enter opens the cell.
+- One line: `W1 62% · W4 41% · W8 18% avg`, the averages at the second period, the middle one and the last, dropping from the right.
+- Hover a cell: `W48 · W3 · 41% · 494 of 1,204`, or `not reached yet`.
+- `--json`: `cohorts` (each with its `size`), `periods`, `cells` as percents with `null` for a period not reached, the raw `values` and the `average` row.
+- **Motion**: in, the periods reveal a column at a time, each cell's shade first and its number a step later. Update: a changed cell goes bold from its first changed digit; a new cohort's row arrives a cell a frame. Attention: none. Rest: the triangle and its average.
+
+```toml
+[[panel]]
+title = "Weekly retention"
+source = "product"
+kind = "heatmap"
+group_by = "retention[].cohort"
+split_by = "retention[].week"
+value = "retention[].active"
+cohort = true
 ```
 
 ### grouped_table

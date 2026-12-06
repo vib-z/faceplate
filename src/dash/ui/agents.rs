@@ -3285,7 +3285,7 @@ fields = { at = "start", what = "title" }
         let (_, s) = render(&d, 80, 14);
         assert!(s.contains("server listening") || s.contains("following"), "{s}");
         assert!(d.panels[0].collab.filter.is_empty());
-        assert_eq!(key(&mut d, KeyCode::Esc), Some(Effect::Quit), "Esc quits once the filter is clear");
+        assert_eq!(key(&mut d, KeyCode::Esc), None, "Esc never quits, even once the filter is clear");
     }
 
     #[test]

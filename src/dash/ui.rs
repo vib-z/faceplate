@@ -895,7 +895,9 @@ impl Dash {
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
-            KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
+            // Esc only backs out (popup, filter, zoom, above); q and Ctrl-C quit.
+            KeyCode::Esc => {}
+            KeyCode::Char('q') => return Some(Effect::Quit),
             KeyCode::Tab => self.cycle(1),
             KeyCode::BackTab => self.cycle(-1),
             KeyCode::Char('z') => self.set_zoom(!self.zoom),
@@ -3290,6 +3292,7 @@ mod tests {
         d.status = Some(("cancelled; nothing was sent".into(), false));
         let narrow = render(&d, 50, 30);
         find(&narrow, "cancelled; nothing was sent");
+        assert_eq!(d.key(key(KeyCode::Esc)), None, "Esc at the top never quits");
         assert_eq!(d.key(key(KeyCode::Char('q'))), Some(Effect::Quit));
     }
 

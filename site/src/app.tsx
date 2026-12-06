@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX } from "@tabler/icons-preact";
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
 import { decode, wordmark } from "./motion";
-import { cellFit, Cmd, Term, type Kind, type Recipe } from "./ui";
+import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = `cargo install --git ${REPO} --locked`;
@@ -16,9 +17,9 @@ const DOCS = [
   ["Security", `${REPO}/blob/main/SECURITY.md`],
 ] as const;
 const MAKER = [
-  ["GitHub", "https://github.com/vib-z"],
-  ["@vib_z on X", "https://x.com/vib_z"],
-  ["LinkedIn", "https://www.linkedin.com/in/vaibhav-rana1"],
+  ["GitHub", "https://github.com/vib-z", IconBrandGithub],
+  ["@vib_z on X", "https://x.com/vib_z", IconBrandX],
+  ["LinkedIn", "https://www.linkedin.com/in/vaibhav-rana1", IconBrandLinkedin],
 ] as const;
 const MORE = [
   ["stampede", "https://github.com/vib-z/stampede", "Send a task from your phone, and a Claude Code lead does it in Herdr on your Mac with other agents. Nothing is merged, sent or spent until you say yes."],
@@ -65,7 +66,7 @@ function Bar({ on }: { on: string }) {
         {NAV.map((id) => <a href={`#${id}`} aria-current={on === id ? "true" : undefined}>{id}</a>)}
       </div>
       <span class="bar__state"><em aria-hidden="true">●</em> live · 91 kinds · 33 recipes</span>
-      <a class="bar__out" href={REPO}>GitHub ↗</a>
+      <a class="bar__out" href={REPO} aria-label="faceplate on GitHub"><IconBrandGithub {...ic} size={16} /><span>GitHub</span></a>
     </nav>
   );
 }
@@ -110,7 +111,7 @@ export function App() {
             </div>
             <div class="hero__do">
               <Cmd lines={[INSTALL]} />
-              <a class="more" href="#kinds">Browse the 91 panel kinds <span aria-hidden="true">↓</span></a>
+              <a class="more" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
             </div>
             <dl class="facts">
               <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
@@ -193,7 +194,7 @@ export function App() {
           <Pane title="docs" meta="github.com/vib-z/faceplate">
             <h2>Read more.</h2>
             <ul class="docs">
-              {DOCS.map(([label, href]) => <li><a href={href}><span>{label}</span><span class="mono" aria-hidden="true">↗</span></a></li>)}
+              {DOCS.map(([label, href]) => <li><a href={href}><span>{label}</span><IconArrowUpRight {...ic} /></a></li>)}
             </ul>
           </Pane>
         </div>
@@ -203,13 +204,13 @@ export function App() {
             <h2>Made by Vaibhav Rana.</h2>
             <p>I'm working toward agents that run an always-on company by themselves, on any machine, acting on live feedback from the real world. Each project below is one piece of that.</p>
             <ul class="links mono">
-              {MAKER.map(([label, href]) => <li><a href={href}>{label} <span aria-hidden="true">↗</span></a></li>)}
+              {MAKER.map(([label, href, Icon]) => <li><a href={href}><Icon {...ic} />{label}</a></li>)}
             </ul>
           </div>
           <div>
             <h3 class="mono more-h">More from the creator</h3>
             <ul class="docs docs--more">
-              {MORE.map(([name, href, say]) => <li><a href={href}><span><b class="mono">{name}</b> {say}</span><span class="mono" aria-hidden="true">↗</span></a></li>)}
+              {MORE.map(([name, href, say]) => <li><a href={href}><span><b class="mono">{name}</b> {say}</span><IconArrowUpRight {...ic} /></a></li>)}
             </ul>
           </div>
         </Pane>
@@ -223,7 +224,7 @@ export function App() {
           </div>
           <div class="foot__small">
             <p>MIT License. Copyright (c) 2026 vib-z.</p>
-            <p>Motion generators ported from cell-motion (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Recordings and captures on simulated data only.</p>
+            <p>Motion generators ported from cell-motion (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Icons from <a href="https://tabler.io/icons">Tabler Icons</a> (MIT). Recordings and captures on simulated data only.</p>
           </div>
         </div>
         <Wordmark />

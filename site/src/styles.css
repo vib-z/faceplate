@@ -56,6 +56,8 @@ kbd { font-size: 11px; line-height: 1; color: var(--muted); border: 1px solid va
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .small { font-size: 14px; color: var(--muted); }
 .ok { color: var(--good); }
+.ic { flex: none; vertical-align: -0.2em; }
+.ok { display: inline-flex; align-items: center; gap: 4px; }
 .file { font-size: 12.5px; color: var(--faint); overflow-wrap: anywhere; }
 
 .page { display: grid; gap: var(--gap); padding: 0 var(--edge) var(--edge); padding-left: max(var(--edge), env(safe-area-inset-left, 0px)); padding-right: max(var(--edge), env(safe-area-inset-right, 0px)); max-width: 1640px; margin: 0 auto; }
@@ -86,7 +88,8 @@ main { display: grid; gap: var(--gap); }
 .bar a[aria-current] { background: var(--ink); color: var(--bg); }
 .bar__state { margin-left: auto; color: var(--faint); white-space: nowrap; padding-right: 10px; }
 @media (max-width: 900px) { .bar__state { display: none; } .bar__out { margin-left: auto; } }
-@media (max-width: 560px) { .bar__out { display: none; } .bar { height: 50px; } .bar a { padding: 10px 8px; } }
+.bar__out { display: inline-flex; align-items: center; gap: 7px; }
+@media (max-width: 560px) { .bar__out { margin-left: auto; min-width: 44px; min-height: 44px; justify-content: center; padding: 0; } .bar__out span { display: none; } .bar { height: 50px; } .bar a { padding: 10px 8px; } }
 
 /* hero: the words beside a live board */
 .hero { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: clamp(18px, 2.4vw, 36px); padding-top: 6px; scroll-margin-top: 60px; }
@@ -99,7 +102,7 @@ h1 { font-size: min(calc(100cqi / 5.72), 132px); font-weight: 700; line-height: 
 .lede { font-size: clamp(19px, 1.55vw, 22px); line-height: 1.3; letter-spacing: -0.01em; max-width: 26ch; text-wrap: pretty; }
 .lede span, h2 span { color: var(--muted); }
 .sub { color: var(--muted); max-width: 40ch; text-wrap: pretty; }
-.more { font-size: 15px; color: var(--muted); }
+.more { font-size: 15px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .more:hover { color: var(--ink); }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line2); }
 .facts div { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); }
@@ -178,6 +181,7 @@ h3 span, .sub span { color: var(--faint); font-size: 13px; font-weight: 400; mar
 .card__edge h4 { font-size: 12.5px; font-weight: 500; line-height: 22px; color: var(--muted); }
 .btn--edge { min-height: 22px; height: 22px; padding: 0 6px; border: 0; background: none; font-size: 11.5px; font-weight: 400; color: var(--acc); visibility: hidden; }
 .btn--edge:hover { text-decoration: underline; }
+.btn--edge .ic { width: 13px; height: 13px; }
 .card:hover :is(.card__line, .btn--edge), .card:focus-within :is(.card__line, .btn--edge), .card[data-on] :is(.card__line, .btn--edge) { visibility: visible; }
 .card:hover h4, .card:focus-within h4, .card[data-on] h4 { color: var(--acc); font-weight: 700; }
 @media (pointer: coarse) { .card__edge, .btn--edge { height: 44px; min-height: 44px; } .card__edge h4 { line-height: 44px; } .card__edge::before, .card__edge::after { height: 22px; } .card__line { bottom: 43px; } }
@@ -236,13 +240,13 @@ h3 span, .sub span { color: var(--faint); font-size: 13px; font-weight: 400; mar
 .next dd .mono { font-size: 12.5px; overflow-wrap: anywhere; }
 @media (max-width: 1180px) { .next div { grid-template-columns: minmax(0, 1fr); } }
 .docs a { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); text-decoration: none; }
-.docs a span:last-child { color: var(--faint); }
-.docs a:hover, .docs a:hover span { color: var(--acc); }
+.docs a .ic { color: var(--faint); align-self: center; }
+.docs a:hover, .docs a:hover span, .docs a:hover .ic { color: var(--acc); }
 .duo--top { align-items: start; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; }
-.links a { display: inline-block; padding: 6px 0; text-decoration: none; }
+.links a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 0; text-decoration: none; }
 .links a:hover { color: var(--acc); }
-.links span, .more-h { color: var(--faint); }
+.more-h { color: var(--faint); }
 .more-h { font-size: 12.5px; font-weight: 500; margin-bottom: 6px; }
 .docs--more a span:first-child { color: var(--muted); font-size: 14.5px; line-height: 1.5; }
 .docs--more b { color: var(--ink); font-size: 13.5px; font-weight: 700; margin-right: 6px; }

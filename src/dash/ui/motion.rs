@@ -31,6 +31,7 @@ pub(crate) mod enter;
 mod frames;
 mod line;
 mod pace;
+mod reshape;
 mod switches;
 pub use frames::Frames;
 

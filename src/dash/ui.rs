@@ -1684,7 +1684,7 @@ impl Dash {
         if top + 1 < r.bottom() {
             // Entrance: the bar grows from its baseline; the numbers are final.
             let g = LineGauge::default()
-                .ratio(ratio * motion::enter::grown(self.entrance(i)))
+                .ratio(self.settle_ratio(i, ratio) * motion::enter::grown(self.entrance(i)))
                 .label("")
                 // Thick fill on a thin track: the fill reads without colour.
                 .filled_symbol(symbols::line::THICK.horizontal)
@@ -1799,9 +1799,12 @@ impl Dash {
                 pal.series(j)
             }
         };
+        // Update: the slices settle from their shares before the change.
+        let shape: Vec<f64> = pts.iter().map(|x| self.settle_point(i, &x.label, x.value).max(0.0)).collect();
+        let shape_total = shape.iter().sum::<f64>().max(f64::EPSILON);
         let mut ends = vec![0.0];
-        for x in pts {
-            ends.push(ends.last().copied().unwrap_or(0.0) + x.value.max(0.0) / total);
+        for v in &shape {
+            ends.push(ends.last().copied().unwrap_or(0.0) + v / shape_total);
         }
 
         // A cell is about twice as tall as wide: two columns per row is round.

@@ -921,6 +921,11 @@ impl Dash {
         let avail = if r.height <= 3 { r.width } else { r.width.saturating_sub(left) };
         let per = bins.len().div_ceil(usize::from(avail.max(1)));
         let counts: Vec<f64> = counts.chunks(per).map(|c| c.iter().sum()).collect();
+        // Update: the columns settle from the counts before; the numbers are new.
+        let heights: Vec<f64> = bins
+            .chunks(per)
+            .map(|c| c.iter().map(|b| self.settle_point(i, &b.label, b.value)).sum())
+            .collect();
         let edges: Vec<f64> = (0..counts.len())
             .map(|k| edges[k * per])
             .chain(edges.last().copied())
@@ -963,7 +968,7 @@ impl Dash {
         let grow = super::motion::enter::grown(self.entrance(i));
         for k in 0..n {
             let x = x0 + k as u16 * bw;
-            let e = (counts[k] / max * f64::from(room) * 8.0 * grow).round() as usize;
+            let e = (heights[k] / max * f64::from(room) * 8.0 * grow).round() as usize;
             let style = self.st(if picked == Some(k) { pal.accent } else { color });
             for dx in 0..barw {
                 vcol(buf, x + dx, bottom, room, e, style);
@@ -1048,7 +1053,7 @@ impl Dash {
             let mut acc = 0.0;
             let mut cell = 0u16;
             for s in &shown {
-                acc += m.get(l, *s).max(0.0);
+                acc += self.settle_cell(i, &m.labels[l], &m.series[*s], m.get(l, *s)).max(0.0);
                 let end = ((acc / max) * f64::from(chart_w) * grow).round() as u16;
                 if end > cell {
                     let style = self.st(self.series_color(i, m, *s));
@@ -1126,7 +1131,8 @@ impl Dash {
                 if j == 0 {
                     put(buf, body.x, y, &format!("{:<w$}", trunc(&m.labels[l], label_w as usize), w = label_w as usize), label_w, self.label_style(l, sel, hov));
                 }
-                let bar = hbar(v.max(0.0) / max * f64::from(chart_w) * super::motion::enter::grown(self.entrance(i)));
+                let drawn = self.settle_cell(i, &m.labels[l], &m.series[*s], v);
+                let bar = hbar(drawn.max(0.0) / max * f64::from(chart_w) * super::motion::enter::grown(self.entrance(i)));
                 let c = self.st(self.series_color(i, m, *s));
                 if gut > 0 {
                     put(buf, body.x + label_w + 1, y, self.series_mark(i, *s), 1, c);
@@ -2235,7 +2241,9 @@ impl Dash {
         let status_st = self.st(if met { pal.good } else { pal.muted });
         // Entrance: the bar grows and the needle sweeps up from the left end;
         // the words are final from the first frame.
-        let shown = BulletRow { value: b.value * super::motion::enter::grown(self.entrance(i)), ..b.clone() };
+        // Update: it settles from the reading before.
+        let now = if b.max > 0.0 { self.settle_ratio(i, b.value / b.max) * b.max } else { b.value };
+        let shown = BulletRow { value: now * super::motion::enter::grown(self.entrance(i)), ..b.clone() };
         let centred = |f: &mut Frame, y: u16, spans: Vec<Span>| {
             f.render_widget(Paragraph::new(Line::from(spans)).alignment(ratatui::layout::Alignment::Center), Rect::new(r.x, y, r.width, 1));
         };
@@ -2380,7 +2388,7 @@ impl Dash {
         let (rows, cols, cw) = Self::waffle_grid(Rect::new(r.x, r.y, r.width.saturating_sub(width(&pct) + 1), r.height));
         let cells = u32::from(rows) * u32::from(cols);
         // Entrance: the cells fill in reading order; the words are final.
-        let filled = (ratio * f64::from(cells) * super::motion::enter::grown(self.entrance(i))).round() as u32;
+        let filled = (self.settle_ratio(i, ratio) * f64::from(cells) * super::motion::enter::grown(self.entrance(i))).round() as u32;
         let buf = f.buffer_mut();
         for k in 0..cells {
             let (row, col) = ((k / u32::from(cols)) as u16, (k % u32::from(cols)) as u16);
@@ -2418,7 +2426,8 @@ impl Dash {
         };
         let (rows, cols, cw) = Self::waffle_grid(grid_box);
         let cells = usize::from(rows) * usize::from(cols);
-        let counts = split(&pts.iter().map(|p| p.value).collect::<Vec<_>>(), cells);
+        // Update: the parts settle from their sizes before.
+        let counts = split(&pts.iter().map(|p| self.settle_point(i, &p.label, p.value)).collect::<Vec<_>>(), cells);
         let mark = |k: usize| if pts[k].label == "Other" && k + 1 == pts.len() { "·" } else { MARKS[k % MARKS.len()] };
         let col = |k: usize| {
             if picked == Some(k) {
@@ -2529,7 +2538,9 @@ impl Dash {
         for (k, p) in pts.iter().enumerate() {
             let y = r.y + if gaps { 2 * k as u16 } else { k as u16 };
             // Entrance: the stages widen from their centre; the numbers are final.
-            let cells = if first > 0.0 { (p.value.max(0.0) / first * f64::from(bw) * grow).round() as u16 } else { 0 };
+            // Update: each stage settles from its width before.
+            let (v, top) = (self.settle_point(i, &p.label, p.value), self.settle_point(i, &pts[0].label, first));
+            let cells = if top > 0.0 { (v.max(0.0) / top * f64::from(bw) * grow).round() as u16 } else { 0 };
             let cells = cells.max(u16::from(p.value > 0.0)).min(bw);
             let x0 = r.x + label_w + 1 + (bw - cells) / 2;
             let picked = hov == Some(k) || sel == Some(k);

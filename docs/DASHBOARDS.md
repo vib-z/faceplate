@@ -264,7 +264,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A KPI, a meter reading or a level's newest sample that crosses into warn or bad shows reversed twice in two seconds, then stays bold beside its word, and a toast says so. Only the crossing pulses: a reading already past the line stays bold and still.
 - A running progress row shows its pace once a second result has come: `~3m` left at the rate between the last two results, counting down between fetches, or `stalled` once nothing has moved for 30 seconds. A single progress panel says `about 3m left` or `stalled 2m`.
 - A panel whose data changes pings once in its title (`· ∘ ○ ◌`). A feed that changes on every refresh pings once, then stays quiet until ten seconds pass without a change.
-- A KPI, a bar or a meter settles on its new value in eighths within 300 ms.
+- A KPI, a bar or a meter settles on its new value in eighths within 300 ms. So do a chart's shapes when its data changes: a gauge's bar and dial, pie slices, waffle cells, funnel stages, histogram columns, stacked and grouped bars. The printed numbers are the new ones from the first frame.
 - A changed price on a tape goes bold from its first changed digit for 300 ms. Its `▲` or `▼` stays until the next change. When over a quarter of the values change at once, none flash.
 - A step or status that turns done draws its check in once (`⠄ ⢄ ⢤ ⢼ ✓`).
 - A panel with anything blocked breathes in its title: `▓ 1 blocked`. The confirm and read-only prompts breathe the same way while they wait for you.

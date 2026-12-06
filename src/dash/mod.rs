@@ -5,6 +5,7 @@
 
 pub mod cards;
 pub mod charts_model;
+pub mod charts2_model;
 pub mod collab;
 pub mod command;
 mod follow;
@@ -1123,6 +1124,7 @@ fn check_to(name: &str, seeds: &[String], out: &mut dyn std::io::Write) -> Resul
             | model::PanelData::Image { .. }
             | model::PanelData::Agenda { .. }
             | model::PanelData::Plot(_)) => charts_model::summary(other, &p.fmt),
+            model::PanelData::Charts2(d) => d.summary(&p.fmt),
             model::PanelData::Collab(c) => c.summary(views::now()),
             model::PanelData::Motion(items) => format!(
                 "{} {}: {}",

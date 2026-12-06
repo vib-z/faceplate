@@ -29,6 +29,8 @@ pub struct Chart {
     pub dial: bool,
     /// Timeline, uptime, map and flow: rows read by role.
     pub plot: Option<super::plots::Config>,
+    /// The charts2 kinds' own options and roles.
+    pub c2: Option<super::charts2_model::Config>,
 }
 
 impl Chart {
@@ -37,6 +39,9 @@ impl Chart {
         let mut out: Vec<&Expr> = self.series.iter().map(|(e, _)| e).collect();
         out.extend([&self.split_by, &self.x, &self.y].into_iter().flatten());
         out.extend(&self.ohlc);
+        if let Some(c) = &self.c2 {
+            out.extend(c.exprs());
+        }
         // A target or compare without `[]` is read once from the result.
         for m in [&self.target, &self.compare].into_iter().flatten() {
             if let Max::Expr(e) = m
@@ -106,9 +111,15 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
         src: p.src.clone(),
         dial: p.dial.unwrap_or(false),
         plot: super::plots::compile(p).map_err(ctx)?,
+        c2: None,
     };
 
     let k = p.kind;
+    if k.is_charts2() {
+        let mut chart = chart;
+        chart.c2 = Some(super::charts2_model::compile(what, p, &chart)?);
+        return Ok(chart);
+    }
     let need = |ok: bool, msg: &str| {
         if ok {
             Ok(())
@@ -189,7 +200,7 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
 /// Kinds that read `agg`.
 pub fn takes_agg(k: Kind) -> bool {
     use Kind::*;
-    matches!(
+    super::charts2_model::takes_agg(k) || matches!(
         k,
         Stacked
             | Grouped
@@ -208,7 +219,7 @@ pub fn takes_agg(k: Kind) -> bool {
 /// Kinds whose paths must walk rows (`prices[].close`, not `close`).
 pub fn needs_rows(k: Kind, c: &Chart) -> bool {
     use Kind::*;
-    matches!(k, Scatter | Candles | Calendar | Heatmap | Multiples) || c.split_by.is_some()
+    super::charts2_model::needs_rows(k) || matches!(k, Scatter | Candles | Calendar | Heatmap | Multiples) || c.split_by.is_some()
 }
 
 /// A line, area, stacked, grouped or multiples chart with several series.
@@ -442,7 +453,7 @@ fn parts(panel: &Panel, pts: Vec<Point>) -> Result<Vec<Point>, String> {
     match pts.iter().find(|p| p.value < 0.0) {
         Some(p) => Err(format!(
             "a {} shows amounts, so none can be negative: {} is {}",
-            format!("{:?}", panel.kind).to_lowercase(),
+            panel.kind.name(),
             p.label,
             fmt_num(p.value, &panel.fmt)
         )),
@@ -772,7 +783,7 @@ fn natural_order(labels: &[String]) -> Option<Vec<usize>> {
     Some(idx)
 }
 
-fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
+pub(crate) fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
     let plain = NumFmt::default();
     let c = &panel.chart;
     let xkey = panel.group_by.as_ref().or(panel.label.as_ref());

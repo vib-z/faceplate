@@ -898,7 +898,10 @@ impl Dash {
         if foot == 2 {
             let gw = r.width.saturating_sub(width(&pct) as u16 + 1);
             f.render_widget(
-                Paragraph::new(Line::from(self.bar(t.ratio, gw.saturating_sub(1) as usize, color).to_vec())),
+                Paragraph::new(Line::from(
+                    // The bar grows from its baseline as the steps arrive.
+                    self.bar(t.ratio * super::motion::enter::grown(self.entrance(i)), gw.saturating_sub(1) as usize, color).to_vec(),
+                )),
                 Rect::new(r.x, y, gw, 1),
             );
             f.render_widget(
@@ -1112,6 +1115,22 @@ impl Dash {
         if lane_w >= 14 && r.height >= 4 {
             let card_h: u16 = if two { 2 } else { 1 };
             let fit_n = ((r.height - 2) / card_h) as usize;
+            // On first data, cards arrive a row at a time across every lane:
+            // a card's turn is its place in that reading order.
+            let arriving = self.arriving(i);
+            let arrived = arriving.iter().filter(|x| !**x).count();
+            let lanes_of: Vec<Vec<usize>> = (0..lanes.len()).map(in_lane).collect();
+            let deepest = lanes_of.iter().map(Vec::len).max().unwrap_or(0);
+            let mut turn = vec![0; cards.len()];
+            let mut n = 0;
+            for k in 0..deepest {
+                for lane in &lanes_of {
+                    if let Some(&j) = lane.get(k) {
+                        turn[j] = n;
+                        n += 1;
+                    }
+                }
+            }
             for (l, name) in lanes.iter().enumerate() {
                 let x = r.x + l as u16 * lane_w;
                 let lw = if l + 1 == lanes.len() { r.right() - x } else { lane_w - 1 };
@@ -1135,6 +1154,9 @@ impl Dash {
                 };
                 let more = mine.len().saturating_sub(top + fit_n);
                 for (k, &j) in mine.iter().skip(top).take(fit_n).enumerate() {
+                    if !arriving.is_empty() && turn[j] >= arrived {
+                        continue;
+                    }
                     let y = r.y + 2 + k as u16 * card_h;
                     let c = &cards[j];
                     let last_slot = k + 1 == fit_n && more > 0;

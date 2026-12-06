@@ -29,6 +29,7 @@ use crate::motion as m;
 mod alarm;
 pub(crate) mod enter;
 mod frames;
+pub(super) mod grow;
 mod line;
 mod pace;
 mod reshape;
@@ -330,7 +331,27 @@ impl Dash {
             use crate::dash::spec::Kind::*;
             let rows = matches!(
                 self.dash.panels[i].kind,
-                List | Agents | Tasks | Approvals | Alert | Checks | Needs | Kanban | Thread | DiffStat
+                List | Agents
+                    | Tasks
+                    | Approvals
+                    | Alert
+                    | Checks
+                    | Needs
+                    | Kanban
+                    | Thread
+                    | DiffStat
+                    | JobProgress
+                    | Inspect
+                    | Diff
+                    | Progress
+                    | Meter
+                    | Heartbeat
+                    | Status
+                    | Queue
+                    | Transfer
+                    | Countdown
+                    | Toggle
+                    | Agenda
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };
@@ -479,7 +500,7 @@ impl Dash {
 
     /// A reading's tone and word from the panel's `warn` and `bad`. When
     /// `warn` is above `bad`, low readings are the bad ones.
-    fn tone(&self, i: usize, v: f64) -> Option<(Color, &'static str)> {
+    pub(in crate::dash::ui) fn tone(&self, i: usize, v: f64) -> Option<(Color, &'static str)> {
         let p = &self.dash.panels[i];
         let pal = &self.palette;
         let low = matches!((p.warn, p.bad), (Some(w), Some(b)) if w > b);
@@ -533,7 +554,7 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
-        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::StatCard) {
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::StatCard) || kind.is_charts2() {
             return self.toast_crossings(i);
         }
         if kind.is_card() {
@@ -711,6 +732,9 @@ impl Dash {
             ]);
             f.render_widget(Paragraph::new(line), r);
             return;
+        }
+        if self.dash.panels[i].kind.is_charts2() {
+            return self.draw_shape_loading(f, i, r, t);
         }
         let rows = r.height as usize - 1;
         let frac = |k: usize| [0.92, 0.7, 0.84, 0.55, 0.76, 0.4, 0.64][k % 7];
@@ -1007,6 +1031,12 @@ impl Dash {
         }
     }
 
+    /// A bar's drawn fill: grown from the baseline while the panel draws in.
+    /// Only shapes grow; the printed numbers use the true value.
+    fn grown(&self, i: usize, fill: f64) -> f64 {
+        fill * enter::grown(self.entrance(i))
+    }
+
     fn transfer_fracs(&self, i: usize, it: &Item, tick: Tick) -> (f64, f64) {
         let up = self.settled(i, it, tick, |x| x.value).unwrap_or(0.0);
         let down = self.settled(i, it, tick, |x| x.other).unwrap_or(0.0);
@@ -1063,7 +1093,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         match p.kind {
             Kind::Progress | Kind::Meter => {
-                let (fill, track) = m::meter_text(self.frac(i, it, tick), w);
+                let (fill, track) = m::meter_text(self.grown(i, self.frac(i, it, tick)), w);
                 let c = match p.kind {
                     Kind::Meter => it.value.and_then(|v| self.tone(i, v)).map_or(color, |t| t.0),
                     _ => color,
@@ -1101,6 +1131,7 @@ impl Dash {
                 let (u, d) = self.transfer_fracs(i, it, tick);
                 let half = w.saturating_sub(1) / 2;
                 let right = w.saturating_sub(half + 1);
+                let (u, d) = (self.grown(i, u), self.grown(i, d));
                 let (uf, ut) = m::meter_text(u, half);
                 // Down fills from the right: whole cells, then the partial cell
                 // as a left-eighth glyph in reverse video, so the colour sits
@@ -1243,7 +1274,7 @@ impl Dash {
         match kind {
             Kind::Progress => {
                 let avg = items.iter().map(|x| self.frac(i, x, tick)).sum::<f64>() / n as f64;
-                let (fill, track) = m::meter_text(avg, 8);
+                let (fill, track) = m::meter_text(self.grown(i, avg), 8);
                 Line::from(vec![
                     Span::styled(fill, self.st(color)),
                     Span::styled(track, self.st(pal.line)),
@@ -1348,7 +1379,7 @@ impl Dash {
         match p.kind {
             Kind::Progress | Kind::Meter => {
                 let bw = w.saturating_sub(2).max(1);
-                let (fill, track) = m::meter_text(self.frac(i, it, tick), bw);
+                let (fill, track) = m::meter_text(self.grown(i, self.frac(i, it, tick)), bw);
                 let tone = it.value.and_then(|v| self.tone(i, v));
                 let c = tone.map_or(color, |t| t.0);
                 let pct = self.pct_text(i, it, tick).trim().to_string();
@@ -1388,7 +1419,7 @@ impl Dash {
                     lines.push(Line::from(Span::styled(value, bold(c))));
                     lines.push(bar);
                 } else {
-                    let (fill, track) = m::meter_text(self.frac(i, it, tick), w.saturating_sub(6).max(1));
+                    let (fill, track) = m::meter_text(self.grown(i, self.frac(i, it, tick)), w.saturating_sub(6).max(1));
                     lines.push(Line::from(vec![
                         Span::styled(fill, self.st(c)),
                         Span::styled(track, self.st(pal.line)),
@@ -1751,7 +1782,7 @@ impl Dash {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::dash::spec::Dashboard;
     use crate::dash::ui::{Fetched, SourceState};

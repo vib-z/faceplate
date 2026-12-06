@@ -1,0 +1,523 @@
+{
+  "months": [
+    {
+      "month": "Jan",
+      "revenue": 38400,
+      "free": 412,
+      "pro": 96,
+      "team": 21,
+      "margin": 29
+    },
+    {
+      "month": "Feb",
+      "revenue": 31000,
+      "free": 388,
+      "pro": 88,
+      "team": 19,
+      "margin": 27
+    },
+    {
+      "month": "Mar",
+      "revenue": 35600,
+      "free": 450,
+      "pro": 104,
+      "team": 26,
+      "margin": 30
+    },
+    {
+      "month": "Apr",
+      "revenue": 39900,
+      "free": 471,
+      "pro": 117,
+      "team": 24,
+      "margin": 31
+    },
+    {
+      "month": "May",
+      "revenue": 41200,
+      "free": 502,
+      "pro": 121,
+      "team": 30,
+      "margin": 32
+    },
+    {
+      "month": "Jun",
+      "revenue": 37500,
+      "free": 466,
+      "pro": 112,
+      "team": 33,
+      "margin": 30
+    },
+    {
+      "month": "Jul",
+      "revenue": 42800,
+      "free": 530,
+      "pro": 128,
+      "team": 35,
+      "margin": 31
+    },
+    {
+      "month": "Aug",
+      "revenue": 44100,
+      "free": 548,
+      "pro": 140,
+      "team": 38,
+      "margin": 32
+    },
+    {
+      "month": "Sep",
+      "revenue": 46300,
+      "free": 561,
+      "pro": 151,
+      "team": 41,
+      "margin": 33
+    },
+    {
+      "month": "Oct",
+      "revenue": 49000,
+      "free": 590,
+      "pro": 163,
+      "team": 44,
+      "margin": 34
+    },
+    {
+      "month": "Nov",
+      "revenue": 52100,
+      "free": 622,
+      "pro": 170,
+      "team": 49,
+      "margin": 33
+    },
+    {
+      "month": "Dec",
+      "revenue": 48200,
+      "free": 604,
+      "pro": 176,
+      "team": 52,
+      "margin": 31
+    }
+  ],
+  "movers": [
+    {
+      "symbol": "INITC",
+      "change": 15.34
+    },
+    {
+      "symbol": "GLOBX",
+      "change": 6.12
+    },
+    {
+      "symbol": "UMBRL",
+      "change": 2.87
+    },
+    {
+      "symbol": "WAYNE",
+      "change": 0.95
+    },
+    {
+      "symbol": "ACME",
+      "change": -1.41
+    },
+    {
+      "symbol": "HOOLI",
+      "change": -4.3
+    }
+  ],
+  "mrr": [
+    {
+      "step": "start",
+      "amount": 40000,
+      "type": "start"
+    },
+    {
+      "step": "new",
+      "amount": 12100
+    },
+    {
+      "step": "expansion",
+      "amount": 2400
+    },
+    {
+      "step": "contraction",
+      "amount": -2400
+    },
+    {
+      "step": "churn",
+      "amount": -3900
+    },
+    {
+      "step": "end",
+      "amount": 48200,
+      "type": "end"
+    }
+  ],
+  "book": {
+    "symbol": "BTC-USD",
+    "bids": [
+      [
+        62874.25,
+        1.2
+      ],
+      [
+        62871.75,
+        2.68
+      ],
+      [
+        62869.25,
+        3.31
+      ],
+      [
+        62866.75,
+        3.49
+      ],
+      [
+        62864.25,
+        4.27
+      ],
+      [
+        62861.75,
+        5.83
+      ],
+      [
+        62859.25,
+        9.7
+      ],
+      [
+        62856.75,
+        7.69
+      ],
+      [
+        62854.25,
+        7.9
+      ],
+      [
+        62851.75,
+        8.84
+      ],
+      [
+        62849.25,
+        10.45
+      ],
+      [
+        62846.75,
+        11.69
+      ],
+      [
+        62844.25,
+        12.06
+      ],
+      [
+        62841.75,
+        17.76
+      ],
+      [
+        62839.25,
+        13.44
+      ],
+      [
+        62836.75,
+        15.06
+      ],
+      [
+        62834.25,
+        16.16
+      ],
+      [
+        62831.75,
+        16.43
+      ],
+      [
+        62829.25,
+        16.81
+      ],
+      [
+        62826.75,
+        25.97
+      ],
+      [
+        62824.25,
+        19.66
+      ],
+      [
+        62821.75,
+        20.6
+      ],
+      [
+        62819.25,
+        20.81
+      ],
+      [
+        62816.75,
+        21.3
+      ]
+    ],
+    "asks": [
+      [
+        62874.75,
+        1.5
+      ],
+      [
+        62877.25,
+        2.03
+      ],
+      [
+        62879.75,
+        2.31
+      ],
+      [
+        62882.25,
+        2.91
+      ],
+      [
+        62884.75,
+        4.05
+      ],
+      [
+        62887.25,
+        8.35
+      ],
+      [
+        62889.75,
+        6.28
+      ],
+      [
+        62892.25,
+        6.68
+      ],
+      [
+        62894.75,
+        6.99
+      ],
+      [
+        62897.25,
+        7.76
+      ],
+      [
+        62899.75,
+        9.0
+      ],
+      [
+        62902.25,
+        16.85
+      ],
+      [
+        62904.75,
+        11.0
+      ],
+      [
+        62907.25,
+        11.32
+      ],
+      [
+        62909.75,
+        11.72
+      ],
+      [
+        62912.25,
+        12.65
+      ],
+      [
+        62914.75,
+        13.96
+      ],
+      [
+        62917.25,
+        25.29
+      ],
+      [
+        62919.75,
+        15.69
+      ],
+      [
+        62922.25,
+        15.97
+      ],
+      [
+        62924.75,
+        16.5
+      ],
+      [
+        62927.25,
+        17.58
+      ],
+      [
+        62929.75,
+        18.9
+      ],
+      [
+        62932.25,
+        19.89
+      ]
+    ]
+  },
+  "funnel": [
+    {
+      "source": "Google",
+      "target": "Signup",
+      "value": 3810
+    },
+    {
+      "source": "Google",
+      "target": "Bounce",
+      "value": 2240
+    },
+    {
+      "source": "Direct",
+      "target": "Signup",
+      "value": 1960
+    },
+    {
+      "source": "Direct",
+      "target": "Bounce",
+      "value": 820
+    },
+    {
+      "source": "Referral",
+      "target": "Signup",
+      "value": 1420
+    },
+    {
+      "source": "Referral",
+      "target": "Bounce",
+      "value": 310
+    },
+    {
+      "source": "Social",
+      "target": "Signup",
+      "value": 680
+    },
+    {
+      "source": "Social",
+      "target": "Bounce",
+      "value": 870
+    },
+    {
+      "source": "Signup",
+      "target": "Free",
+      "value": 4920
+    },
+    {
+      "source": "Signup",
+      "target": "Trial",
+      "value": 2950
+    },
+    {
+      "source": "Trial",
+      "target": "Pro",
+      "value": 1710
+    },
+    {
+      "source": "Trial",
+      "target": "Team",
+      "value": 520
+    },
+    {
+      "source": "Trial",
+      "target": "Lapsed",
+      "value": 720
+    }
+  ],
+  "activity": [
+    {
+      "ring": "Move",
+      "done": 420,
+      "goal": 600
+    },
+    {
+      "ring": "Exercise",
+      "done": 27,
+      "goal": 60
+    },
+    {
+      "ring": "Stand",
+      "done": 12,
+      "goal": 12
+    }
+  ],
+  "channels": [
+    {
+      "week": "W1",
+      "organic": 520,
+      "paid": 200,
+      "social": 180,
+      "referral": 100
+    },
+    {
+      "week": "W2",
+      "organic": 505,
+      "paid": 214,
+      "social": 186,
+      "referral": 98
+    },
+    {
+      "week": "W3",
+      "organic": 498,
+      "paid": 222,
+      "social": 190,
+      "referral": 101
+    },
+    {
+      "week": "W4",
+      "organic": 486,
+      "paid": 236,
+      "social": 198,
+      "referral": 96
+    },
+    {
+      "week": "W5",
+      "organic": 470,
+      "paid": 248,
+      "social": 205,
+      "referral": 94
+    },
+    {
+      "week": "W6",
+      "organic": 462,
+      "paid": 255,
+      "social": 214,
+      "referral": 95
+    },
+    {
+      "week": "W7",
+      "organic": 451,
+      "paid": 268,
+      "social": 220,
+      "referral": 92
+    },
+    {
+      "week": "W8",
+      "organic": 440,
+      "paid": 281,
+      "social": 231,
+      "referral": 90
+    },
+    {
+      "week": "W9",
+      "organic": 428,
+      "paid": 290,
+      "social": 236,
+      "referral": 88
+    },
+    {
+      "week": "W10",
+      "organic": 415,
+      "paid": 301,
+      "social": 244,
+      "referral": 86
+    },
+    {
+      "week": "W11",
+      "organic": 402,
+      "paid": 312,
+      "social": 251,
+      "referral": 85
+    },
+    {
+      "week": "W12",
+      "organic": 388,
+      "paid": 318,
+      "social": 262,
+      "referral": 83
+    }
+  ]
+}

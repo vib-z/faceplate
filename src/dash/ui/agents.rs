@@ -3003,6 +3003,14 @@ fields = { at = "start", what = "title" }
         let mut d = board(r#"exec = ["/bin/echo", "note", "tok{input}"]"#, "");
         let (open, why) = opened(&mut d, 2, "en");
         assert!(!open && why.contains("secret") && !why.contains("token"), "{why}");
+        // Re-verify 1: a write verb attached to a short option, or after
+        // a long option's =, is a write too. Codex's echo fixture.
+        for exec in [r#"["/bin/echo", "note", "-X{input}"]"#, r#"["/bin/echo", "note", "--method={input}"]"#] {
+            let mut d = board(&format!("exec = {exec}"), "");
+            let (open, why) = opened(&mut d, 2, "POST");
+            assert!(!open && why.contains("writes"), "{exec}: {why}");
+            assert!(opened(&mut d, 2, "GET").0, "{exec}: {:?}", d.status);
+        }
         // A write word the spec says itself is the action's own: it opens.
         let mut d = board(r#"exec = ["/bin/echo", "delete", "{name}"]"#, "");
         assert!(opened(&mut d, 2, "hi").0, "{:?}", d.status);

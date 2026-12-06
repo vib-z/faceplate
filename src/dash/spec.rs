@@ -1130,10 +1130,15 @@ pub fn writer_word(argv: &[String]) -> Option<String> {
         .chain(
             argv.iter()
                 .skip(1)
-                .filter_map(|a| match a.strip_prefix('-') {
-                    // A flag's value can say it too: --method=POST.
-                    Some(flag) => flag.split_once('=').map(|(_, v)| v.to_ascii_lowercase()),
-                    None => Some(a.to_ascii_lowercase()),
+                .filter_map(|a| {
+                    // A flag's value can say it too: --method=POST, -X=POST,
+                    // and a short option's attached value, -XPOST.
+                    let value = match (a.strip_prefix("--"), a.strip_prefix('-')) {
+                        (Some(long), _) => long.split_once('=')?.1,
+                        (None, Some(short)) => short.split_once('=').map_or_else(|| short.get(1..).unwrap_or(""), |(_, v)| v),
+                        (None, None) => a,
+                    };
+                    (!value.is_empty()).then(|| value.to_ascii_lowercase())
                 }),
         )
         .find(|w| views::write_verb(w) || WRITER_WORDS.contains(&w.as_str()))

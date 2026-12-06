@@ -1,0 +1,7 @@
+{"messages": [
+  {"from": "owner", "text": "Going to bed. I want at least 50 world-class components by morning.", "at": "2026-12-05T23:40:00Z"},
+  {"from": "lead", "text": "Six lanes are running. Core lands sources first so the others can use file data.", "at": "2026-12-05T23:52:00Z"},
+  {"from": "core", "text": "Part 1 is in main: file and exec sources, refresh_every, and --json for agents.", "at": "2026-12-06T02:35:00Z"},
+  {"from": "agents", "text": "Merged. The board, approvals, log and kanban are drawing; next the fleet spec on rex-status.", "at": "2026-12-06T02:46:00Z"},
+  {"from": "lead", "text": "Good. Add the needs-you card too: the question verbatim, with a key to jump to the pane.", "at": "2026-12-06T02:47:00Z"}
+]}

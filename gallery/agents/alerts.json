@@ -1,0 +1,5 @@
+[
+  {"severity": "critical", "message": "disk 97% full on /data", "since": "2026-12-06T02:18:00Z"},
+  {"severity": "warning", "message": "queue depth 812 above 500", "since": "2026-12-06T02:27:30Z"},
+  {"severity": "ok", "message": "api healthy"}
+]

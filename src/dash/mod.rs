@@ -195,10 +195,27 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
         .collect()
 }
 
-/// The cache is a convenience: failing to write it never fails a read.
-fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) {
-    if uncached(dash) {
+/// The cache is a convenience: failing to write it never fails a read, but
+/// the owner hears of it once, since saved filters live there too. In the
+/// terminal board it is a toast (and in `@`); elsewhere one stderr line.
+fn save_cache(name: &str, d: &mut Dash, in_board: bool) {
+    let Err(e) = write_cache(name, &d.dash, &d.sources) else {
         return;
+    };
+    if std::mem::replace(&mut d.cache_told, true) {
+        return;
+    }
+    let line = format!("cache not saved: {e:#}; saved filters may be lost");
+    if in_board {
+        d.tell(line);
+    } else {
+        eprintln!("{line}");
+    }
+}
+
+fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<()> {
+    if uncached(dash) {
+        return Ok(());
     }
     let file = CacheFile {
         spec: dash.spec.to_string_lossy().into_owned(),
@@ -221,7 +238,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) {
             .collect(),
         filters: dash.filters.saved(),
     };
-    let _ = views::write_json(&cache_file(name, dash), &file);
+    views::write_json(&cache_file(name, dash), &file)
 }
 
 // ---------------------------------------------------------------------------
@@ -932,7 +949,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                 Err(_) => break,
             }
         }
-        write_cache(&name, &d.dash, &d.sources);
+        save_cache(&name, &mut d, false);
         images::prefetch(&d, false);
         images::settle(Duration::from_secs(20));
         if o.json {
@@ -965,7 +982,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                 apply(&mut d, m);
             }
             if fetched {
-                write_cache(&name, &d.dash, &d.sources);
+                save_cache(&name, &mut d, true);
                 images::prefetch(&d, false);
             }
             start_live(&mut d, &rt, &tx);
@@ -1051,7 +1068,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
     crate::ui::restore_terminal();
     crate::rex::report("idle", None, None);
     title.restore();
-    write_cache(&name, &d.dash, &d.sources);
+    save_cache(&name, &mut d, false);
     result
 }
 
@@ -1659,7 +1676,7 @@ mod tests {
         let mut d = Dash::new(first.clone(), Palette::preset(Preset::Terminal), vec![]);
         let result = fetch(Fetch::File(dir.join("first/data.json"))).unwrap();
         d.set_fetched(0, Fetched { at: 100, result });
-        write_cache(&name, &d.dash, &d.sources);
+        write_cache(&name, &d.dash, &d.sources).unwrap();
         assert!(
             cached_states(&name, &first)[0].now.is_some(),
             "its own results come back"
@@ -1791,8 +1808,9 @@ mod tests {
             let _ = std::fs::remove_file(&path);
             let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
             d.set_fetched(0, Fetched { at: views::now(), result: secret.clone() });
-            write_cache(name, &d.dash, &d.sources);
+            save_cache(name, &mut d, true);
             assert!(!path.exists(), "{name} wrote {}", path.display());
+            assert!(d.toasts.is_empty() && !d.cache_told);
         }
         // On a board that mixes it with other sources, its results are neither kept nor read back.
         let mut mixed = Dashboard::parse(
@@ -1803,13 +1821,34 @@ mod tests {
         let mut d = Dash::new(mixed.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.set_fetched(0, Fetched { at: views::now(), result: secret.clone() });
         d.set_fetched(1, Fetched { at: views::now(), result: json!({"n": 1}) });
-        write_cache("agents-mixed", &d.dash, &d.sources);
+        write_cache("agents-mixed", &d.dash, &d.sources).unwrap();
         let path = cache_file("agents-mixed", &mixed);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("a session title"), "{text}");
         let states = cached_states("agents-mixed", &mixed);
         assert!(states[0].now.is_none() && states[1].now.is_some());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cache_that_cannot_be_saved_is_told_once_and_the_data_stays() {
+        use crate::dash::ui::Fetched;
+        let mut board = Dashboard::parse("title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"f.json\"\n").unwrap();
+        board.spec = scratch("cache-blocked").join("b.toml");
+        // A folder where the cache file goes: the save fails.
+        let path = cache_file("cache-blocked", &board);
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched { at: views::now(), result: json!({"n": 1}) });
+        for _ in 0..3 {
+            save_cache("cache-blocked", &mut d, true);
+        }
+        let told: Vec<&str> = d.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("cache not saved: ") && told[0].ends_with("; saved filters may be lost"), "{told:?}");
+        assert_eq!(d.sources[0].now.as_ref().map(|n| n.result["n"].clone()), Some(json!(1)));
+        let _ = std::fs::remove_dir_all(&path);
     }
 
     #[test]

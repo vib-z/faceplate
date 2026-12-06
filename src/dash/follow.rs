@@ -4,7 +4,7 @@
 
 use super::model::PanelData;
 use super::ui::Dash;
-use super::{Msg, apply, images, json_view, launch, start_refresh, unconfirmed, write_cache};
+use super::{Msg, apply, images, json_view, launch, start_refresh, save_cache, unconfirmed};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -55,7 +55,7 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
             fetched = true;
         }
         if let (true, Some(name)) = (fetched, cache) {
-            write_cache(name, &d.dash, &d.sources);
+            save_cache(name, d, false);
         }
         // New data can name new pictures, and a picture that settles sends
         // no message: every tick loads what is new and looks again.

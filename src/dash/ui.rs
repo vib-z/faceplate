@@ -267,6 +267,8 @@ pub struct Dash {
     pub clock: Cell<motion::Clock>,
     /// Every toast so far, newest last; the four-second ones are drawn.
     pub toasts: Vec<motion::Toast>,
+    /// A failed cache save has been told to the owner (it is told once).
+    pub cache_told: bool,
     /// The last click: when, what, and the row it was on (a double-click
     /// is two on the same record, not just the same cell).
     last_click: Option<(Instant, Hit, Option<Record>)>,
@@ -349,6 +351,7 @@ impl Dash {
             zoom: false,
             clock: Cell::new(motion::Clock::default()),
             toasts: vec![],
+            cache_told: false,
             last_click: None,
             page: Cell::new(0),
             wheel: Default::default(),
@@ -475,6 +478,11 @@ impl Dash {
         st.done_at = Some(Instant::now());
         st.error = Some(error.clone());
         self.toast(motion::State::Error, format!("{} refresh failed: {error}", self.dash.sources[s].id));
+    }
+
+    /// An error line in the toasts and the `@` log.
+    pub fn tell(&mut self, text: String) {
+        self.toast(motion::State::Error, text);
     }
 
     pub fn start_refresh(&mut self, sources: &[usize]) {

@@ -655,11 +655,6 @@ impl Dash {
             Some(t) => format!("updated {}", crate::views::ago(crate::views::now() - t)),
             None => "never updated".into(),
         };
-        let age = if self.refreshing() {
-            format!("refreshing… · {age}")
-        } else {
-            age
-        };
         let label = if self.refreshing() {
             "⟳ refreshing"
         } else {
@@ -707,31 +702,44 @@ impl Dash {
                 self.st(if *err { p.bad } else { p.muted }),
             ));
         }
-        f.render_widget(Paragraph::new(Line::from(spans)), r);
+        let left = Line::from(spans);
+        let used = left.width() as u16;
+        f.render_widget(Paragraph::new(left), r);
 
-        let mut keys = vec![];
-        if self.more_below.get() || self.page.get() > 0 {
-            keys.push(Span::styled("↕ wheel for more  ", self.st(p.muted)));
+        // The status wins: the key hints shorten, then go, to make room for it.
+        let wheel = if self.more_below.get() || self.page.get() > 0 {
+            "↕ wheel for more  "
+        } else {
+            ""
+        };
+        let help_style = if self.hover == Some(Hit::Help) {
+            self.st(p.accent).add_modifier(Modifier::UNDERLINED)
+        } else {
+            self.st(p.muted)
+        };
+        let len = |s: &str| s.chars().count() as u16;
+        for (pre, help, post) in [
+            (wheel, "? help", "  q quit "),
+            ("", "? help", "  q quit "),
+            ("", "?", " q "),
+        ] {
+            let w = len(pre) + len(help) + len(post);
+            if used + w + 1 > r.width {
+                continue;
+            }
+            let right = Rect::new(r.right() - w, r.y, w, 1);
+            self.clear(f, right);
+            f.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(pre, self.st(p.muted)),
+                    Span::styled(help, help_style),
+                    Span::styled(post, self.st(p.muted)),
+                ])),
+                right,
+            );
+            self.hit(Rect::new(right.x + len(pre), r.y, len(help), 1), Hit::Help);
+            break;
         }
-        let help_hover = self.hover == Some(Hit::Help);
-        keys.push(Span::styled(
-            "? help",
-            if help_hover {
-                self.st(p.accent).add_modifier(Modifier::UNDERLINED)
-            } else {
-                self.st(p.muted)
-            },
-        ));
-        keys.push(Span::styled("  q quit ", self.st(p.muted)));
-        let line = Line::from(keys);
-        let w = (line.width() as u16).min(r.width);
-        let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
-        self.clear(f, right);
-        f.render_widget(Paragraph::new(line), right);
-        self.hit(
-            Rect::new(right.right().saturating_sub(15), r.y, 6, 1),
-            Hit::Help,
-        );
     }
 
     fn natural_height(&self, i: usize) -> u16 {
@@ -903,15 +911,10 @@ impl Dash {
                     ("loading…".to_string(), pal.muted)
                 } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
                     (format!("✕ {err}"), pal.bad)
+                } else if e == "no data yet" {
+                    ("no data yet: press r".to_string(), pal.muted)
                 } else {
-                    (
-                        format!("✕ {e}"),
-                        if e == "no data yet" {
-                            pal.muted
-                        } else {
-                            pal.bad
-                        },
-                    )
+                    (format!("✕ {e}"), pal.bad)
                 };
                 f.render_widget(
                     Paragraph::new(msg)
@@ -1577,16 +1580,14 @@ impl Dash {
             Popup::ReadOnly { tools } => {
                 let mut l = vec![
                     Line::from(Span::styled(
-                        "Refreshing calls these claude.ai connector tools through claude -p.",
+                        "Refreshing calls these claude.ai connector tools through claude -p. \
+                         Claude cannot see whether they only read.",
                         self.st(pal.text),
                     )),
+                    Line::from(""),
                     Line::from(Span::styled(
-                        "Claude cannot see whether they only read. Do they only read",
-                        self.st(pal.text),
-                    )),
-                    Line::from(Span::styled(
-                        "(never write, send or delete)?",
-                        self.st(pal.text),
+                        "Do they only read (never write, send or delete)?",
+                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
                     )),
                     Line::from(""),
                 ];
@@ -1617,8 +1618,11 @@ impl Dash {
             + 4)
         .clamp(30, 90)
         .min(area.width.saturating_sub(2));
+        // Long lines wrap: the confirm shows the whole tool and every argument.
+        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let rows = body.line_count(w.saturating_sub(4)) as u16;
         let extra = if buttons.is_empty() { 2 } else { 4 };
-        let h = (lines.len() as u16 + extra).min(area.height.saturating_sub(2));
+        let h = (rows + extra).min(area.height.saturating_sub(2));
         let r = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,
@@ -1644,9 +1648,9 @@ impl Dash {
         let body_h = inner
             .height
             .saturating_sub(if buttons.is_empty() { 0 } else { 2 });
-        let max_scroll = lines.len().saturating_sub(body_h as usize);
+        let max_scroll = (rows as usize).saturating_sub(body_h as usize);
         f.render_widget(
-            Paragraph::new(lines).scroll((scroll.min(max_scroll) as u16, 0)),
+            body.scroll((scroll.min(max_scroll) as u16, 0)),
             Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
         );
         if !buttons.is_empty() {
@@ -2139,6 +2143,9 @@ mod tests {
         d.set_failed(2, "401 unauthorized".into());
         let t = render(&d, 100, 50);
         find(&t, "✕ refresh failed: 401 unauthorized");
+        d.status = Some(("cancelled; nothing was sent".into(), false));
+        let narrow = render(&d, 50, 30);
+        find(&narrow, "cancelled; nothing was sent");
         assert_eq!(d.key(key(KeyCode::Char('q'))), Some(Effect::Quit));
     }
 

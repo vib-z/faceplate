@@ -99,12 +99,19 @@ struct CacheFile {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CachedSource {
+    /// What was called; a result for other arguments is dropped.
+    #[serde(default)]
+    call: String,
     now: Option<Fetched>,
     prev: Option<Fetched>,
 }
 
 fn cache_file(name: &str) -> PathBuf {
     views::cache_dir().join(format!("dash-{name}.json"))
+}
+
+fn call_key(s: &spec::Source) -> String {
+    format!("{} {}", s.via.describe(&s.tool), s.args)
 }
 
 fn read_cache(name: &str) -> CacheFile {
@@ -119,7 +126,11 @@ fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
     dash.sources
         .iter()
         .map(|s| {
-            let c = cache.sources.remove(&s.id).unwrap_or_default();
+            let c = cache
+                .sources
+                .remove(&s.id)
+                .filter(|c| c.call == call_key(s))
+                .unwrap_or_default();
             SourceState {
                 now: c.now,
                 prev: c.prev,
@@ -139,6 +150,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
                 (
                     s.id.clone(),
                     CachedSource {
+                        call: call_key(s),
                         now: st.now.clone(),
                         prev: st.prev.clone(),
                     },
@@ -146,12 +158,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
             })
             .collect(),
     };
-    let path = cache_file(name);
-    std::fs::create_dir_all(views::cache_dir())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&file)?)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    views::write_json(&cache_file(name), &file)
 }
 
 // ---------------------------------------------------------------------------
@@ -180,10 +187,7 @@ fn remember_read_only(tools: &[String]) -> Result<()> {
             all.push(t.clone());
         }
     }
-    let path = read_only_file();
-    std::fs::create_dir_all(path.parent().context("no parent")?)?;
-    std::fs::write(&path, serde_json::to_vec_pretty(&all)?)?;
-    Ok(())
+    views::write_json(&read_only_file(), &all)
 }
 
 /// Connector sources among `ids` the owner has not confirmed as read-only.

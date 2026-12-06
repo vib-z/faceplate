@@ -71,10 +71,19 @@ fn file(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(dir.join(format!("{name}.json")))
 }
 
-fn write_json(path: &Path, v: &impl Serialize) -> Result<()> {
+/// Written whole then renamed, readable only by the owner: caches hold real data.
+pub(crate) fn write_json(path: &Path, v: &impl Serialize) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(path.parent().context("no parent dir")?)?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(v)?)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?
+        .write_all(&serde_json::to_vec_pretty(v)?)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -560,7 +569,7 @@ mod tests {
             text(0).contains("Planning"),
             "calendar result, though it arrived last"
         );
-        assert!(text(1).contains("VAI-1"));
+        assert!(text(1).contains("ENG-1"));
         assert!(text(2).contains("threads"));
         assert_eq!(
             results[2].as_ref().unwrap()["isError"],

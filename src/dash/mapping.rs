@@ -40,6 +40,8 @@ pub enum Transform {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub alts: Vec<Path>,
+    /// A literal after the last `??` (`count ?? 0`): used when no path matches.
+    pub fallback: Option<Value>,
     pub transforms: Vec<Transform>,
     pub src: String,
 }
@@ -98,10 +100,22 @@ impl Path {
 impl Expr {
     pub fn parse(s: &str) -> Result<Expr> {
         let mut parts = s.split('|');
-        let alts = parts
-            .next()
-            .unwrap_or("")
-            .split("??")
+        let mut alts: Vec<&str> = parts.next().unwrap_or("").split("??").collect();
+        let literal = |t: &str| {
+            let t = t.trim();
+            (t.starts_with('"') || t.parse::<f64>().is_ok())
+                .then(|| serde_json::from_str::<Value>(t).ok())
+                .flatten()
+        };
+        let fallback = match alts.as_slice() {
+            [.., last] if alts.len() > 1 => literal(last),
+            _ => None,
+        };
+        if fallback.is_some() {
+            alts.pop();
+        }
+        let alts = alts
+            .into_iter()
             .map(Path::parse)
             .collect::<Result<Vec<_>>>()?;
         let transforms = parts
@@ -120,6 +134,7 @@ impl Expr {
             .collect::<Result<Vec<_>>>()?;
         let e = Expr {
             alts,
+            fallback,
             transforms,
             src: s.trim().to_string(),
         };
@@ -157,6 +172,9 @@ impl Expr {
                 found = v;
                 break;
             }
+        }
+        if found.is_null() {
+            found = self.fallback.clone().unwrap_or(Value::Null);
         }
         self.transforms.iter().fold(found, |v, t| transform(*t, v))
     }
@@ -544,6 +562,12 @@ mod tests {
                 .unwrap()
                 .at(&root, 0),
             json!("Mon")
+        );
+        assert_eq!(Expr::parse("missing ?? 0").unwrap().at(&root, 0), json!(0));
+        assert_eq!(Expr::parse("total ?? 0").unwrap().at(&root, 0), json!(4));
+        assert_eq!(
+            Expr::parse("missing ?? \"none\"").unwrap().at(&root, 0),
+            json!("none")
         );
         assert!(Expr::parse("a | shout").is_err());
         assert!(

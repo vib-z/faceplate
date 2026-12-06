@@ -240,7 +240,8 @@ impl Palette {
     }
 }
 
-/// `~/.config/rex-mcp-view/theme.toml`, the user's own `[theme]` for every view.
+/// `~/.config/rex-mcp-view/theme.toml`: the user's own theme keys (as in a
+/// dashboard's `[theme]`, at the top level) for every view and dashboard.
 pub fn user_config() -> Result<ThemeSpec> {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let path = std::path::Path::new(&home).join(".config/rex-mcp-view/theme.toml");

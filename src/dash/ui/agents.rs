@@ -2621,6 +2621,17 @@ mod tests {
                     assert!(!matches!(cell.fg, Color::Rgb(..)), "{title} at {w}x{h}");
                 }
             }
+            // The smallest terminals: 20x3, and a panel under 12 columns
+            // (the tiny form). Each still says something.
+            for (w, h) in [(20, 3), (13, 6)] {
+                let (t, s) = render(&d, w, h);
+                assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset), "{title} at {w}x{h}");
+                // The panel's rows: not the header above or the key footer below.
+                let lines: Vec<&str> = s.lines().collect();
+                let panel = &lines[1..lines.len() - 1];
+                let inside: String = panel.iter().flat_map(|l| l.chars()).filter(|c| c.is_alphanumeric()).collect();
+                assert!(!inside.is_empty(), "{title} at {w}x{h} shows nothing:\n{s}");
+            }
             // A one-row panel says what it holds in one line.
             d.dash.panels[0].height = Some(3);
             let (_, one) = render(&d, 40, 5);

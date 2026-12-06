@@ -267,11 +267,13 @@ pub fn state(word: &str) -> State {
     {
         "working" | "running" | "busy" | "active" | "in_progress" | "doing" | "started"
         | "thinking" | "progress" | "wip" => State::Working,
-        "idle" | "waiting" | "ready" | "paused" | "sleeping" | "standby" => State::Idle,
+        // GitHub's neutral conclusions: neither passed nor failed.
+        "idle" | "waiting" | "ready" | "paused" | "sleeping" | "standby" | "cancelled" | "canceled"
+        | "skipped" | "neutral" | "stale" => State::Idle,
         "blocked" | "needs_input" | "attention" | "waiting_for_input" | "stuck" | "degraded"
-        | "warn" | "warning" | "slow" | "review" | "question" => State::Blocked,
+        | "warn" | "warning" | "slow" | "review" | "question" | "action_required" => State::Blocked,
         "error" | "failed" | "fail" | "failure" | "crashed" | "down" | "critical" | "dead"
-        | "timeout" | "unhealthy" | "false" => State::Error,
+        | "timeout" | "timed_out" | "startup_failure" | "unhealthy" | "false" => State::Error,
         "done" | "complete" | "completed" | "success" | "succeeded" | "finished" | "passed"
         | "pass" | "ok" | "up" | "healthy" | "merged" | "approved" | "true" | "x" => State::Done,
         "todo" | "open" | "pending" | "queued" | "new" | "not_started" | "backlog" | "" => {
@@ -279,6 +281,11 @@ pub fn state(word: &str) -> State {
         }
         _ => State::Unknown,
     }
+}
+
+/// A count with its noun in the singular or plural: "1 event", "1,204 lines".
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", super::mapping::fmt_num(n as f64, &NumFmt::default()), if n == 1 { one } else { many })
 }
 
 /// The machine's zone; UTC in tests, so captures match on every machine.
@@ -966,7 +973,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                         let word = match &status {
                             Value::Bool(true) => "up".to_string(),
                             Value::Bool(false) => "down".to_string(),
-                            other => text(other).to_lowercase(),
+                            other => text(other).to_lowercase().replace('_', " "),
                         };
                         let lat = f("latency", &r);
                         Check {
@@ -1408,9 +1415,6 @@ impl Collab {
     /// One line that says what the panel shows: for compact forms, `dash
     /// check` and agents.
     pub fn summary(&self, now: i64) -> String {
-        let count = |n: usize, one: &str, many: &str| {
-            format!("{n} {}", if n == 1 { one } else { many })
-        };
         match self {
             Collab::Agents(x) => {
                 let mut by: Vec<(State, &str, usize)> = vec![];
@@ -1458,7 +1462,7 @@ impl Collab {
                         x[c].name,
                         t.ratio * 100.0
                     ),
-                    None => format!("{} steps · {:.0}%", x.len(), t.ratio * 100.0),
+                    None => format!("{} · {:.0}%", count(x.len(), "step", "steps"), t.ratio * 100.0),
                 }
             }
             Collab::Log(x) => {
@@ -1885,6 +1889,13 @@ mod tests {
         assert_eq!(state("needs-input"), State::Blocked);
         assert_eq!(state("FAILED"), State::Error);
         assert_eq!(state("up"), State::Done);
+        // GitHub's check conclusions.
+        assert_eq!(state("startup_failure"), State::Error);
+        assert_eq!(state("timed_out"), State::Error);
+        assert_eq!(state("action_required"), State::Blocked);
+        for neutral in ["cancelled", "skipped", "neutral", "stale"] {
+            assert_eq!(state(neutral), State::Idle, "{neutral}");
+        }
         assert_eq!(state("whatever"), State::Unknown);
         assert_eq!(level("WARN"), Level::Warning);
         assert_eq!(level("high"), Level::Error);

@@ -52,7 +52,7 @@ pub fn evaluate(result: &Value, path: Option<&Expr>) -> Result<Ui, String> {
         None => result.clone(),
     };
     let app = is_app(result) || is_app(&data);
-    let mut messages = crate::translate::translate_untitled(&data);
+    let mut messages = crate::translate::translate_untitled(&data)?;
     panel_safe(&mut messages, app);
     let surface = crate::ui::Surface::new(&messages).map_err(|e| format!("{e:#}"))?;
     let (buttons, heading, components) = surface

@@ -54,13 +54,22 @@ pub fn translate(result: &Value, title: &str, app: Option<&AppLink>) -> Vec<Valu
 }
 
 /// As `translate`, without the title heading: a dashboard panel has its own.
-pub fn translate_untitled(result: &Value) -> Vec<Value> {
-    translate_titled(result, None, None)
+/// Err is why an A2UI payload cannot be drawn.
+pub fn translate_untitled(result: &Value) -> Result<Vec<Value>, String> {
+    match find_a2ui(result) {
+        Some(messages) => sanitize_messages(messages),
+        None => Ok(translate_titled(result, None, None)),
+    }
+}
+
+/// A surface that says why the source's UI is not drawn.
+fn not_drawn(why: &str) -> Vec<Value> {
+    surface_messages(vec![json!({"id": "root", "component": "Text", "text": format!("This UI is not drawn: {}.", clean(why)), "variant": "caption"})])
 }
 
 fn translate_titled(result: &Value, title: Option<&str>, app: Option<&AppLink>) -> Vec<Value> {
     if let Some(messages) = find_a2ui(result) {
-        return sanitize_messages(messages);
+        return sanitize_messages(messages).unwrap_or_else(|why| not_drawn(&why));
     }
     let mut b = Builder::default();
     let mut children: Vec<String> = title.map(|t| b.text(t, "h2")).into_iter().collect();
@@ -518,11 +527,11 @@ fn find_a2ui(result: &Value) -> Option<Vec<Value>> {
         if !mime.contains("a2ui") {
             return None;
         }
-        let v: Value = serde_json::from_str(text).ok()?;
-        as_a2ui(&v).or_else(|| {
+        let v: Option<Value> = serde_json::from_str(text).ok();
+        v.as_ref().and_then(as_a2ui).or_else(|| {
             // JSON Lines: one message per line.
             text.lines()
-                .map(|l| serde_json::from_str::<Value>(l).ok())
+                .map(|l| serde_json::from_str::<Value>(l).ok().filter(is_a2ui_message))
                 .collect::<Option<Vec<_>>>()
         })
     })
@@ -536,76 +545,82 @@ pub fn safe_image_url(url: &str) -> bool {
         .any(|t| url.starts_with(&format!("data:image/{t};base64,")))
 }
 
+const OPS: [&str; 4] = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
+
+/// A message's one operation, or why the message has the wrong shape. Every
+/// field we read or rewrite is checked for its JSON type first.
+fn operation(m: &Value) -> Result<&'static str, String> {
+    let o = m.as_object().ok_or("a message is not an object")?;
+    let ops: Vec<&'static str> = OPS.into_iter().filter(|k| o.contains_key(*k)).collect();
+    let [op] = ops[..] else {
+        return Err(format!("a message has {} operations, not one", ops.len()));
+    };
+    let p = o[op].as_object().ok_or(format!("{op} is not an object"))?;
+    let typed = |k: &str, ok: fn(&Value) -> bool, what: &str| match p.get(k) {
+        Some(v) if !v.is_null() && !ok(v) => Err(format!("{op}.{k} is not {what}")),
+        _ => Ok(()),
+    };
+    typed("surfaceId", Value::is_string, "a string")?;
+    typed("components", Value::is_array, "a list")?;
+    typed("dataModel", Value::is_object, "an object")?;
+    typed("path", Value::is_string, "a string")?;
+    if op == "updateComponents" && !p.get("components").is_some_and(Value::is_array) {
+        return Err("updateComponents has no components list".into());
+    }
+    let comps = p.get("components").and_then(Value::as_array).into_iter().flatten();
+    for c in comps {
+        if !c.get("id").is_some_and(Value::is_string) || !c.get("component").is_some_and(Value::is_string) {
+            return Err(format!("{op} has a component without a string id and component"));
+        }
+    }
+    Ok(op)
+}
+
 /// Make a passed-through A2UI payload safe for our renderer: one surface on the
 /// basic catalog, raster `data:` images only, no audio or video sources. Every
-/// string is cleaned and cut, every list and object capped, nesting capped,
-/// and a component tree that loops or nests too deep is not drawn.
-pub fn sanitize_messages(messages: Vec<Value>) -> Vec<Value> {
+/// string is cleaned and cut, every list and object capped, nesting capped.
+/// Err says why it cannot be drawn: a message of the wrong shape, or a
+/// component tree that loops or nests too deep.
+pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
     let mut first_surface: Option<String> = None;
     let mut count = 0;
-    let mut out: Vec<Value> = messages
-        .into_iter()
-        .take(MAX_ITEMS)
-        .filter_map(|mut m| {
-            // A surface's component list has its own, larger cap.
-            let lists: Vec<(&str, Value)> = ["createSurface", "updateComponents"]
-                .into_iter()
-                .filter_map(|k| Some((k, m.get_mut(k)?.get_mut("components")?.take())))
-                .collect();
-            limit(&mut m, 0);
-            for (k, mut list) in lists {
-                if let Value::Array(a) = &mut list {
-                    a.truncate(MAX_COMPONENTS.saturating_sub(count));
-                    count += a.len();
-                    a.iter_mut().for_each(|c| limit(c, ENVELOPE - 1));
-                }
-                if let Some(payload) = m.get_mut(k).filter(|p| p.is_object()) {
-                    payload["components"] = list;
-                }
+    let mut out: Vec<Value> = vec![];
+    for mut m in messages.into_iter().take(MAX_ITEMS) {
+        let op = operation(&m)?;
+        let id = m[op].get("surfaceId").and_then(Value::as_str).unwrap_or(SURFACE).to_string();
+        // One surface: another's messages are dropped.
+        if *first_surface.get_or_insert(id.clone()) != id {
+            continue;
+        }
+        // A surface's component list has its own, larger cap.
+        let list = m[op].get_mut("components").map(Value::take);
+        limit(&mut m, 0);
+        m["version"] = json!("v1.0");
+        let payload = &mut m[op];
+        payload["surfaceId"] = json!(SURFACE);
+        if op == "createSurface" {
+            payload["catalogId"] = json!(BASIC_CATALOG);
+        }
+        if let Some(Value::Array(mut a)) = list {
+            a.truncate(MAX_COMPONENTS.saturating_sub(count));
+            count += a.len();
+            for c in a.iter_mut() {
+                limit(c, ENVELOPE - 1);
+                sanitize_component(c);
             }
-            m["version"] = json!("v1.0");
-            for key in [
-                "createSurface",
-                "updateComponents",
-                "updateDataModel",
-                "deleteSurface",
-            ] {
-                if let Some(payload) = m.get_mut(key) {
-                    let id = payload
-                        .get("surfaceId")
-                        .and_then(Value::as_str)
-                        .unwrap_or(SURFACE)
-                        .to_string();
-                    let first = first_surface.get_or_insert(id.clone());
-                    // One surface: another's messages are dropped.
-                    if *first != id {
-                        return None;
-                    }
-                    payload["surfaceId"] = json!(SURFACE);
-                    if key == "createSurface" {
-                        payload["catalogId"] = json!(BASIC_CATALOG);
-                    }
-                    if let Some(comps) = payload.get_mut("components").and_then(Value::as_array_mut)
-                    {
-                        comps.iter_mut().for_each(sanitize_component);
-                    }
-                }
-            }
-            Some(m)
-        })
-        .collect();
+            payload["components"] = Value::Array(a);
+        }
+        out.push(m);
+    }
     let comps: Vec<&Value> = out
         .iter()
         .filter_map(|m| m.pointer("/updateComponents/components").and_then(Value::as_array))
         .flatten()
         .collect();
     if let Some(why) = tree_problem(&comps) {
-        out.retain(|m| m.get("updateComponents").is_none());
-        out.push(json!({"version": "v1.0", "updateComponents": {"surfaceId": SURFACE, "components": [
-            {"id": "root", "component": "Text", "text": format!("This UI is not drawn: {why}."), "variant": "caption"}
-        ]}}));
+        return Err(why);
     }
-    out
+    Ok(out)
 }
 
 /// Cap a value from a server: strings cleaned and cut, lists and objects
@@ -927,6 +942,31 @@ mod tests {
         for msgs in [m] {
             crate::ui::Surface::new(&msgs).unwrap().height(40);
         }
+    }
+
+    #[test]
+    fn a_message_of_the_wrong_shape_is_refused_without_a_panic() {
+        let ok = json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "catalogId": "x"}});
+        for op in OPS {
+            for bad in [json!("x"), json!(7), json!([1, 2]), json!(null), json!(true)] {
+                let m = json!({"version": "v1.0", op: bad});
+                let err = sanitize_messages(vec![ok.clone(), m.clone()]).unwrap_err();
+                assert!(err.contains(op), "{op} {bad}: {err}");
+                // Through translate: the text fallback, never a panic.
+                let t = translate(&Value::Array(vec![ok.clone(), m]), "t", None);
+                assert!(texts(&t).contains("This UI is not drawn"), "{op} {bad}: {}", texts(&t));
+            }
+        }
+        for (field, bad) in [("surfaceId", json!(3)), ("components", json!("x")), ("components", json!([1])), ("components", json!([{"id": 1, "component": "Text"}])), ("dataModel", json!([1])), ("path", json!({}))] {
+            let op = if field == "path" { "updateDataModel" } else if field == "dataModel" { "createSurface" } else { "updateComponents" };
+            let m = json!({"version": "v1.0", op: {"surfaceId": "s", field: bad}});
+            assert!(sanitize_messages(vec![ok.clone(), m]).is_err(), "{op}.{field}");
+        }
+        assert!(sanitize_messages(vec![json!({"version": "v1.0", "createSurface": {}, "deleteSurface": {}})]).is_err(), "two operations");
+        assert!(sanitize_messages(vec![json!("x")]).is_err());
+        // A resource of JSON lines that are not all messages is not A2UI.
+        let r = json!({"content": [{"type": "resource", "resource": {"uri": "a2ui://x", "mimeType": "application/json+a2ui", "text": "7\n\"x\""}}]});
+        assert!(find_a2ui(&r).is_none());
     }
 
 }

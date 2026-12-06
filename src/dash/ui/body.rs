@@ -109,8 +109,18 @@ impl Dash {
         let mut spans = vec![Span::raw(" ")];
         let mut hidden = vec![];
         for (k, &i) in panels.iter().enumerate() {
-            let (label, value) = self.strip_pair(i);
+            let (mut label, value) = self.strip_pair(i);
             let vw: u16 = value.iter().map(|s| s.width() as u16).sum();
+            if k == 0 {
+                // The first number always shows: its label gives way.
+                let room = r.right().saturating_sub(x + vw + 1) as usize;
+                if label.chars().count() > room {
+                    label = match room {
+                        0..=3 => String::new(),
+                        _ => label.chars().take(room - 1).chain(['…']).collect(),
+                    };
+                }
+            }
             let w = label.chars().count() as u16 + 1 + vw;
             let sep = if k > 0 { 3 } else { 0 };
             let rest = (panels.len() - k) as u16;
@@ -119,7 +129,7 @@ impl Dash {
             } else {
                 0
             };
-            if x + sep + w + more > r.right() && k > 0 || x + w > r.right() {
+            if k > 0 && x + sep + w + more > r.right() {
                 hidden.extend(&panels[k..]);
                 spans.push(Span::styled(format!("  +{rest}"), self.st(pal.muted)));
                 self.hit(

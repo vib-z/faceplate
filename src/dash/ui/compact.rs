@@ -70,7 +70,8 @@ impl Dash {
             return h.max(1);
         }
         match p.kind {
-            Kind::Gauge | Kind::Sparkline => 4,
+            Kind::Kpi | Kind::Gauge => 3,
+            Kind::Sparkline => 4,
             Kind::Line => 8,
             Kind::Pie => 7,
             Kind::Table => 6,
@@ -105,8 +106,7 @@ impl Dash {
     pub(super) fn full_form_fits(&self, i: usize, h: u16) -> bool {
         h >= match self.dash.panels[i].kind {
             Kind::Line => 6,
-            Kind::Pie => 5,
-            Kind::Table | Kind::Bar | Kind::List => 4,
+            Kind::Pie | Kind::Table | Kind::Bar | Kind::List => 4,
             _ => 3,
         }
     }
@@ -387,23 +387,57 @@ impl Dash {
         f.render_widget(Paragraph::new(fit(spans, r.width as usize)), r);
     }
 
-    /// Inside a border too short for the full form: a trend for a series
-    /// (with room), and the compact line on the middle row.
+    /// Inside a border too short for the full form: a series draws its
+    /// trend over `last now · low to high`; anything else its compact line
+    /// on the middle row.
     pub(super) fn draw_compact_inner(&self, f: &mut Frame, i: usize, inner: Rect) {
         let p = &self.dash.panels[i];
-        let mut text_y = inner.y + inner.height.saturating_sub(1) / 2;
         if let Ok(PanelData::Series(pts)) = &self.panels[i].data
             && matches!(p.kind, Kind::Line | Kind::Sparkline)
-            && inner.height >= 3
+            && inner.height >= 2
             && !pts.is_empty()
         {
             let chart = Rect::new(inner.x, inner.y, inner.width, inner.height - 1);
-            self.draw_sparkline(f, i, chart, pts, self.panel_color(i));
-            text_y = inner.bottom() - 1;
+            if chart.height == 1 {
+                // One row: scale between the low and the high, not from zero.
+                let values: Vec<f64> = pts.iter().map(|x| x.value).collect();
+                f.render_widget(
+                    Paragraph::new(spark(&values, chart.width as usize))
+                        .style(self.st(self.panel_color(i))),
+                    chart,
+                );
+            } else {
+                self.draw_sparkline(f, i, chart, pts, self.panel_color(i));
+            }
+            let (lo, hi) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), x| {
+                (a.min(x.value), b.max(x.value))
+            });
+            let n = |v: f64| fmt_num(v, &p.fmt);
+            let line = fit(
+                vec![
+                    Span::styled(
+                        n(pts[pts.len() - 1].value),
+                        Style::default()
+                            .fg(self.panel_color(i))
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!(" now · {} to {}", n(lo), n(hi)),
+                        self.st(self.palette.muted),
+                    ),
+                ],
+                inner.width as usize,
+            );
+            f.render_widget(
+                Paragraph::new(line),
+                Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
+            );
+            return;
         }
+        let y = inner.y + inner.height.saturating_sub(1) / 2;
         f.render_widget(
             Paragraph::new(self.compact_line(i, inner.width)),
-            Rect::new(inner.x, text_y, inner.width, 1),
+            Rect::new(inner.x, y, inner.width, 1),
         );
     }
 }

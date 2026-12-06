@@ -13,8 +13,8 @@ use super::spec::Size;
 /// Width tiers, lowest first (`Ord` follows this order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mode {
-    /// Under 40 columns or 6 rows: numbers always sit in the strip, and the
-    /// other panels stack as one-line summaries around the focused one.
+    /// Under 40 columns or 6 rows: one column; what does not fit stacks as
+    /// one-line summaries around the focused panel.
     Tiny,
     /// 40 to 79 columns, or a tall narrow pane: one column; numbers two to a row.
     Narrow,
@@ -184,17 +184,7 @@ fn build(needs: &[Need], levels: &[Level], mode: Mode) -> Plan {
 
 /// Rows the panels take at their natural heights: `--print` draws this tall.
 pub fn natural_height(needs: &[Need], mode: Mode) -> u16 {
-    let levels: Vec<Level> = needs
-        .iter()
-        .map(|n| {
-            if mode == Mode::Tiny && n.number {
-                Level::Strip
-            } else {
-                Level::Natural
-            }
-        })
-        .collect();
-    build(needs, &levels, mode).height()
+    build(needs, &vec![Level::Natural; needs.len()], mode).height()
 }
 
 /// Lay out `needs` in `h` rows, keeping `focus` whole.
@@ -203,11 +193,6 @@ pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
     let mut levels = vec![Level::Natural; n];
     let fits = |levels: &[Level]| build(needs, levels, mode).height() <= h;
     let numbers: Vec<usize> = (0..n).filter(|&i| needs[i].number).collect();
-    if mode == Mode::Tiny {
-        for &i in &numbers {
-            levels[i] = Level::Strip;
-        }
-    }
     if !fits(&levels) {
         for level in levels.iter_mut().filter(|l| **l == Level::Natural) {
             *level = Level::Min;
@@ -216,7 +201,7 @@ pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
     // The ladder, cheapest loss first. Each step is kept with its rank and
     // the levels it replaced.
     let mut done: Vec<(usize, Vec<(usize, Level)>)> = vec![];
-    if !fits(&levels) && mode != Mode::Tiny && !numbers.is_empty() {
+    if !fits(&levels) && !numbers.is_empty() {
         done.push((0, numbers.iter().map(|&i| (i, levels[i])).collect()));
         for &i in &numbers {
             levels[i] = Level::Strip;

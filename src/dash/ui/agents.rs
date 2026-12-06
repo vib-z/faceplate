@@ -164,10 +164,20 @@ impl Dash {
     fn note_first(&self, f: &mut Frame, i: usize, inner: Rect, forms: Vec<Vec<Span<'static>>>) {
         let outer_w = inner.width + 2;
         let title_w = width(&self.dash.panels[i].title) as u16 + 4;
-        let Some(spans) = forms
-            .into_iter()
-            .find(|s| !s.is_empty() && title_w + Line::from(s.clone()).width() as u16 + 7 <= outer_w)
-        else {
+        // Left of the corner marks, so neither covers the other; a plain age
+        // alone in the corner gives way to a richer form.
+        let marks = self.corner_span(i, outer_w, true);
+        let mut reserves = vec![if marks == 0 { 5 } else { marks + 1 }];
+        if marks > 0 && self.corner_span(i, outer_w, false) == 0 {
+            reserves.push(5);
+        }
+        let Some((spans, reserve)) = forms.into_iter().find_map(|s| {
+            let w = Line::from(s.clone()).width() as u16;
+            let r = reserves
+                .iter()
+                .find(|&&r| !s.is_empty() && title_w + w + r + 2 <= outer_w)?;
+            Some((s, *r))
+        }) else {
             return;
         };
         if inner.y == 0 {
@@ -178,8 +188,18 @@ impl Dash {
         all.push(Span::raw(" "));
         let line = Line::from(all);
         let w = line.width() as u16;
-        let x = inner.x - 1 + outer_w - 5 - w;
-        f.render_widget(Paragraph::new(line), Rect::new(x, inner.y - 1, w, 1));
+        let x = inner.x - 1 + outer_w - reserve - w;
+        let y = inner.y - 1;
+        if marks > 0 && reserve == 5 {
+            // The age gave way: border where it stood.
+            let from = x.min(inner.right() + 1 - marks);
+            let buf = f.buffer_mut();
+            let edge = buf[(from - 1, y)].clone();
+            for cx in from..inner.right() {
+                buf[(cx, y)] = edge.clone();
+            }
+        }
+        f.render_widget(Paragraph::new(line), Rect::new(x, y, w, 1));
     }
 
     /// The `/` prompt on the bottom edge while it is typed.
@@ -2668,6 +2688,41 @@ mod tests {
         let d = dash(&all);
         let (t, _) = render(&d, 160, 60);
         assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+    }
+
+    #[test]
+    fn a_count_and_the_age_share_the_corner_without_covering_each_other() {
+        let mut d = dash(&[title_index("Activity"), title_index("App log")]);
+        for s in &mut d.sources {
+            if let Some(n) = s.now.as_mut() {
+                n.at -= 180;
+            }
+        }
+        for w in [60, 100, 160] {
+            let (_, text) = render(&d, w, 40);
+            for title in ["Activity", "App log"] {
+                let top = text
+                    .lines()
+                    .find(|l| l.contains(&format!("╭ {title} ")))
+                    .unwrap();
+                assert!(top.contains(" 3m"), "{w}: {top}");
+                assert!(
+                    !top.contains("events 3m") && !top.contains("events ago"),
+                    "{w}: {top}"
+                );
+                if let Some(at) = top.find(" events ") {
+                    assert!(top[at..].starts_with(" events ─"), "{w}: {top}");
+                }
+            }
+        }
+        let (_, text) = render(&d, 160, 40);
+        assert!(text.contains(" events ─ "), "{text}");
+        // No room for both: the counts stay and the age leaves no piece behind.
+        let d = dash(&[title_index("Agents")]);
+        let (_, text) = render(&d, 30, 6);
+        let top = text.lines().find(|l| l.contains("╭ Agents ")).unwrap();
+        assert!(top.contains(" ✕1 ▲1 ◐3 ─"), "{top}");
+        assert!(top.contains(" just now ╮") || !top.contains("now"), "{top}");
     }
 
     #[test]

@@ -967,7 +967,7 @@ kind = "agents"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ agents · the board ─────── ▲ 2 blocked · ◐ 4 working now ╮
+╭ agents · the board ─────── ▲ 2 blocked · ◐ 4 working ────╮
 │▲ blocked research     32s  needs a merge from main       │
 │◐ working core         56s  writing docs/GALLERY.md       │
 │▲ blocked motion       48s  QUESTION.md: which colour for…│
@@ -992,7 +992,7 @@ kind = "agents"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ agents · the board ────────────────────────────────────────────────────────────────────────────────────── ▲ 2 blocked · ◐ 4 working · ○ 1 idle · 7 total now ╮
+╭ agents · the board ─────────────────────────────────────────────────────────────────────────────── ▲ 2 blocked · ◐ 4 working · ○ 1 idle · 7 total ─ just now ╮
 │▲ blocked research     32s  needs a merge from main                                                                                                           │
 │◐ working core         56s  writing docs/GALLERY.md                                                                                                           │
 │▲ blocked motion       48s  QUESTION.md: which colour for warn?                                                                                               │
@@ -1063,7 +1063,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ approvals · waiting on you ─ 3 waiting · 1 high risk now ╮
+╭ approvals · waiting on you ─ 3 waiting · 1 high risk ────╮
 │● low    Add label to 30 Linear issues agent:agents     3m│
 │▲ medium Delete 14 stale preview depl…   deploy-bot    55s│
 │✕ high   Raise ad budget to $300/day      agent:ads    10s│
@@ -1088,7 +1088,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ approvals · waiting on you ───────────────────────────────────────────────────────────────────────────────────────────────────── 3 waiting · 1 high risk now ╮
+╭ approvals · waiting on you ────────────────────────────────────────────────────────────────────────────────────────────── 3 waiting · 1 high risk ─ just now ╮
 │● low    Add label to 30 Linear issues                                                                                                     agent:agents     3m│
 │▲ medium Delete 14 stale preview deploys                                                                                                     deploy-bot    55s│
 │✕ high   Raise ad budget to $300/day                                                                                                          agent:ads    10s│
@@ -1159,7 +1159,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ tasks · the plan ────────────── 7/10 done ███████░░░ now ╮
+╭ tasks · the plan ─────── 7/10 done ███████░░░ ─ just now ╮
 │✓ Read the brief                                   recipes│
 │✓ Port the generators                                 core│
 │✓ Add the kinds to spec.rs                          agents│
@@ -1184,7 +1184,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ tasks · the plan ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/10 done ███████░░░ now ╮
+╭ tasks · the plan ─────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/10 done ███████░░░ ─ just now ╮
 │✓ Read the brief                                                                                                                                       recipes│
 │✓ Port the generators                                                                                                                                     core│
 │✓ Add the kinds to spec.rs                                                                                                                              agents│
@@ -1255,7 +1255,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ jobprogress · a build ────────────────── step 2 of 6 now ╮
+╭ jobprogress · a build ─────────── step 2 of 6 ─ just now ╮
 │✓ fetch sources        20s  done                          │
 │◐ parse                 0s  running                       │
 │○ evaluate panels           pending                       │
@@ -1280,7 +1280,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ jobprogress · a build ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── step 2 of 6 now ╮
+╭ jobprogress · a build ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── step 2 of 6 ─ just now ╮
 │✓ fetch sources        20s  done                                                                                                                              │
 │◐ parse                 0s  running                                                                                                                           │
 │○ evaluate panels           pending                                                                                                                           │
@@ -1351,7 +1351,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ checks · services ─────────────────────────── 7/8 up now ╮
+╭ checks · services ──────────────────── 7/8 up ─ just now ╮
 │● api    up       262ms       ● web    up       128ms     │
 │● db     up        36ms       ● queue  up       233ms     │
 │● auth   up        20ms       ● search up       113ms     │
@@ -1376,7 +1376,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ checks · services ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/8 up now ╮
+╭ checks · services ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/8 up ─ just now ╮
 │● api    up       262ms   ● web    up       128ms   ● db     up        36ms   ● queue  up       233ms   ● auth   up        20ms   ● search up       113ms     │
 │● cdn    up       324ms   ▲ mail   degraded  20ms                                                                                                             │
 │                                                                                                                                                              │
@@ -1447,7 +1447,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ log · follows the newest line ─ 57 lines · following now ╮
+╭ log · follows the newest line ─ 57 lines · following ────╮
 │19:45:52 INFO  GET /api/items 200 in 420ms                │
 │19:45:53 INFO  user 5911 signed in                        │
 │19:45:56 WARN  rate limit at 80% for key 1908             │
@@ -1472,7 +1472,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ log · follows the newest line ───────────────────────────────────────────────────────────────────────────────────────────────────── 57 lines · following now ╮
+╭ log · follows the newest line ────────────────────────────────────────────────────────────────────────────────────────────── 57 lines · following ─ just now ╮
 │19:45:52 INFO  GET /api/items 200 in 420ms                                                                                                                    │
 │19:45:53 INFO  user 5911 signed in                                                                                                                            │
 │19:45:56 WARN  rate limit at 80% for key 1908                                                                                                                 │
@@ -1543,7 +1543,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ feed · team activity ───────────────────── 25 events now ╮
+╭ feed · team activity ────────────── 25 events ─ just now ╮
 │Today                                                     ┃
 │  19:46 raj        opened incident INC-463                ┃
 │  19:46 mei        opened incident INC-432                ┃
@@ -1568,7 +1568,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ feed · team activity ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 25 events now ╮
+╭ feed · team activity ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 25 events ─ just now ╮
 │Today                                                                                                                                                         ┃
 │  19:46 raj        opened incident INC-463                                                                                                                    ┃
 │  19:46 mei        opened incident INC-432                                                                                                                    ┃
@@ -1922,7 +1922,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ thread · owner and agents ─────────────── 2 messages now ╮
+╭ thread · owner and agents ──────── 2 messages ─ just now ╮
 │                                                          │
 │                                                          │
 │                                                          │
@@ -1947,7 +1947,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ thread · owner and agents ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 messages now ╮
+╭ thread · owner and agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 messages ─ just now ╮
 │                                                                                                                                                              │
 │                                                                                                                                                              │
 │                                                                                                                                                              │
@@ -2018,7 +2018,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ inspect · the fleet file ───────────────── 323 nodes now ╮
+╭ inspect · the fleet file ────────── 323 nodes ─ just now ╮
 │▾ (root) {9 keys}                                         │
 │    updated: "2026-12-05T19:46:40Z"                       │
 │    budget_usd: 25                                        │
@@ -2043,7 +2043,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ inspect · the fleet file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 323 nodes now ╮
+╭ inspect · the fleet file ────────────────────────────────────────────────────────────────────────────────────────────────────────────── 323 nodes ─ just now ╮
 │▾ (root) {9 keys}                                                                                                                                             │
 │    updated: "2026-12-05T19:46:40Z"                                                                                                                           │
 │    budget_usd: 25                                                                                                                                            │
@@ -2114,7 +2114,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ needs · waiting on you ─────────────────── 2 waiting now ╮
+╭ needs · waiting on you ──────────── 2 waiting ─ just now ╮
 │▲ blocked motion · night · waiting 48s                    │
 │  QUESTION.md: which colour for warn?                     │
 │                                                          │
@@ -2139,7 +2139,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ needs · waiting on you ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 waiting now ╮
+╭ needs · waiting on you ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 waiting ─ just now ╮
 │▲ blocked motion · night · waiting 48s                                                                                                                        │
 │  QUESTION.md: which colour for warn?                                                                                                                         │
 │                                                                                                                                                              │
@@ -2210,7 +2210,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ calls · what the agent ran ──── 5 calls · ✕ 1 failed now ╮
+╭ calls · what the agent ran ──── 5 calls · ✕ 1 failed ────╮
 │  └ … +2 lines                                            │
 │    src/dash/library.rs:49:  via: Via::Connector(c),      │
 │    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.vi…┃
@@ -2235,7 +2235,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ calls · what the agent ran ──────────────────────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · following now ╮
+╭ calls · what the agent ran ───────────────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · following ─ just now ╮
 │  └ … +2 lines                                                                                                                                                │
 │    src/dash/library.rs:49:  via: Via::Connector(c),                                                                                                          │
 │    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.via {                                                                                                  ┃
@@ -2401,7 +2401,7 @@ kind = "diff"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ diff · the change itself ─── 3 hunks · 2 files +5 −3 now ╮
+╭ diff · the change itself ─── 3 hunks · 2 files +5 −3 ────╮
 │src/clock.rs  +3 −2                                       ┃
 │@@ -12,7 +12,8 @@ pub fn tick(now: i64) -> Frame {        ┃
 │12 12       let step = now / 200;                         ┃
@@ -2426,7 +2426,7 @@ kind = "diff"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ diff · the change itself ─────────────────────────────────────────────────────────────────────────────────────────────────────── 3 hunks · 2 files +5 −3 now ╮
+╭ diff · the change itself ──────────────────────────────────────────────────────────────────────────────────────────────── 3 hunks · 2 files +5 −3 ─ just now ╮
 │src/clock.rs  +3 −2                                                                                                                                           ┃
 │@@ -12,7 +12,8 @@ pub fn tick(now: i64) -> Frame {                                                                                                            ┃
 │12 12       let step = now / 200;                                                                                                                             ┃

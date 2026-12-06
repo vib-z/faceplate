@@ -95,6 +95,23 @@ impl Dash {
     /// warning (stale, failed, refreshing), the zoom and motion's blocked
     /// mark may shorten the title to 8 characters; a ping or a plain age
     /// only takes room the title leaves.
+    /// Cells the top-right marks of a box `width` wide take, the gap
+    /// before the corner and one gap between marks included; 0 when none.
+    /// Without `age`, a plain age (not stale, not failed) is left out.
+    pub(super) fn corner_span(&self, i: usize, width: u16, age: bool) -> u16 {
+        let title = self.dash.panels[i].title.chars().count() as u16;
+        let fresh = self.freshness(i);
+        let plain = fresh
+            .as_ref()
+            .filter(|f| f.short.is_empty())
+            .map(|f| f.long.clone());
+        self.corner_marks(i, fresh.as_ref(), width, title)
+            .iter()
+            .filter(|(t, _)| age || Some(t) != plain.as_ref())
+            .map(|(t, _)| t.chars().count() as u16 + 3)
+            .sum()
+    }
+
     pub(super) fn corner_marks(
         &self,
         i: usize,

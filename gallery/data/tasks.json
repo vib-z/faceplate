@@ -1,0 +1,66 @@
+{
+ "tasks": [
+  {
+   "title": "Read the brief",
+   "done": true,
+   "status": "done",
+   "owner": "recipes"
+  },
+  {
+   "title": "Port the generators",
+   "done": true,
+   "status": "done",
+   "owner": "core"
+  },
+  {
+   "title": "Add the kinds to spec.rs",
+   "done": true,
+   "status": "done",
+   "owner": "agents"
+  },
+  {
+   "title": "Draw at three sizes",
+   "done": true,
+   "status": "done",
+   "owner": "agents"
+  },
+  {
+   "title": "Write the render tests",
+   "done": true,
+   "status": "done",
+   "owner": "agents"
+  },
+  {
+   "title": "Gallery spec",
+   "done": true,
+   "status": "done",
+   "owner": "core"
+  },
+  {
+   "title": "Docs entry",
+   "done": true,
+   "status": "done",
+   "owner": "charts"
+  },
+  {
+   "title": "Merge main",
+   "done": false,
+   "status": "doing",
+   "owner": "motion"
+  },
+  {
+   "title": "Review on another model",
+   "done": false,
+   "status": "todo",
+   "owner": "charts"
+  },
+  {
+   "title": "Write REPORT.md",
+   "done": false,
+   "status": "todo",
+   "owner": "motion"
+  }
+ ],
+ "done": 7,
+ "total": 10
+}

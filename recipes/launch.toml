@@ -1,0 +1,78 @@
+# Launch day: the funnel, traffic per second and the stream of what just
+# happened. Made-up data from gallery/sim.py; for real numbers see
+# recipes/product.toml (PostHog funnel) and growth.toml.
+title = "Launch day"
+stale_after = "10s"
+
+[[source]]
+id = "funnel"
+exec = ["python3", "../gallery/sim.py", "funnel"]
+refresh_every = "10s"
+
+[[source]]
+id = "metrics"
+exec = ["python3", "../gallery/sim.py", "metrics"]
+refresh_every = "1s"
+
+[[source]]
+id = "events"
+exec = ["python3", "../gallery/sim.py", "events"]
+refresh_every = "5s"
+
+[[panel]]
+title = "Visited"
+source = "funnel"
+kind = "kpi"
+value = "steps[0].people"
+format = "int"
+
+[[panel]]
+title = "Paid"
+source = "funnel"
+kind = "kpi"
+value = "steps[].people"
+agg = "last"
+format = "int"
+
+[[panel]]
+title = "Requests/s"
+source = "metrics"
+kind = "kpi"
+value = "now.rps"
+format = "number"
+
+[[panel]]
+title = "p95 latency"
+source = "metrics"
+kind = "gauge"
+value = "now.p95_ms"
+max = "targets.p95_ms"
+suffix = " ms"
+format = "int"
+
+[[panel]]
+title = "Funnel"
+source = "funnel"
+kind = "bar"
+value = "steps[].people"
+label = "steps[].step"
+format = "int"
+
+[[panel]]
+title = "Requests/s · last minute"
+source = "metrics"
+kind = "line"
+value = "series[].rps"
+label = "series[].t | time"
+
+[[panel]]
+title = "What just happened"
+source = "events"
+kind = "table"
+size = "full"
+columns = [
+  { path = "events[].time | time", title = "At" },
+  { path = "events[].kind", title = "Kind" },
+  { path = "events[].who", title = "Who" },
+  { path = "events[].what", title = "What" },
+]

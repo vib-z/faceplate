@@ -1,0 +1,82 @@
+# Pull requests: the review queue of one GitHub repository, live from gh
+# (signed in). Read-only. Replace <owner>/<repo>.
+title = "Pull requests"
+stale_after = "5m"
+
+[[source]]
+id = "prs"
+exec = ["gh", "pr", "list", "--repo", "<owner>/<repo>", "--limit", "50", "--json", "number,title,author,createdAt,isDraft,reviewDecision,headRefName,additions,deletions,labels"]
+refresh_every = "2m"
+
+[[source]]
+id = "runs"
+exec = ["gh", "api", "repos/<owner>/<repo>/actions/runs?per_page=50", "--jq", "{total_count, workflow_runs: [.workflow_runs[] | {name, status, conclusion, head_branch, event, created_at}]}"]
+refresh_every = "1m"
+
+[[panel]]
+title = "Open PRs (up to 50)"
+source = "prs"
+kind = "kpi"
+value = "[]"
+
+[[panel]]
+title = "Lines added in open PRs"
+source = "prs"
+kind = "kpi"
+value = "[].additions"
+format = "int"
+
+[[panel]]
+title = "Latest CI run"
+source = "runs"
+kind = "kpi"
+value = "workflow_runs[0].conclusion ?? workflow_runs[0].status"
+
+[[panel]]
+title = "Drafts"
+source = "prs"
+kind = "pie"
+group_by = "[].isDraft"
+size = "small"
+
+[[panel]]
+title = "By review state"
+source = "prs"
+kind = "bar"
+group_by = "[].reviewDecision ?? \"NONE\""
+sort = "desc"
+size = "medium"
+
+[[panel]]
+title = "By author"
+source = "prs"
+kind = "bar"
+group_by = "[].author.login"
+sort = "desc"
+limit = 8
+size = "medium"
+
+[[panel]]
+title = "Opened per day"
+source = "prs"
+kind = "bar"
+group_by = "[].createdAt | date"
+sort = "label"
+limit = 10
+size = "medium"
+
+[[panel]]
+id = "list"
+title = "Open pull requests, newest first"
+source = "prs"
+kind = "table"
+size = "full"
+columns = [
+  { path = "[].number", title = "#" },
+  { path = "[].title", title = "Title" },
+  { path = "[].author.login", title = "Author" },
+  { path = "[].reviewDecision ?? \"-\"", title = "Review" },
+  { path = "[].additions", title = "+", format = "int" },
+  { path = "[].deletions", title = "-", format = "int" },
+  { path = "[].createdAt | day", title = "Opened" },
+]

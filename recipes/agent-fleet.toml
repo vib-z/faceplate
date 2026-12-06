@@ -1,0 +1,114 @@
+# Agent fleet: the board for a fleet of agents that write one JSON file.
+# Who is working, blocked or done, what waits for your yes, the shared log,
+# the checklist and the money spent against a budget.
+#
+# The file's shape (any agent or script can write it):
+#   { "updated": "...", "budget_usd": 25, "spent_usd": 4.07,
+#     "agents":    [{ "label", "state", "since", "for_secs", "task", "last_line", "tokens", "cost_usd" }],
+#     "approvals": [{ "id", "what", "who", "risk", "asked" }],
+#     "tasks":     [{ "title", "done", "owner", "status" }],
+#     "log":       [{ "time", "who", "level", "message" }] }
+# state is one of working, idle, blocked, done, error.
+#
+# It reads the gallery's made-up fleet. Make it move with
+#   python3 gallery/sim.py --watch gallery/data
+# and point `file` at your own fleet's file to use it for real.
+title = "Agent fleet"
+stale_after = "10s"
+
+[[source]]
+id = "fleet"
+file = "../gallery/data/fleet.json"
+refresh_every = "1s"
+
+[[panel]]
+title = "Working"
+source = "fleet"
+kind = "kpi"
+value = "counts.working"
+
+[[panel]]
+title = "Blocked"
+source = "fleet"
+kind = "kpi"
+value = "counts.blocked"
+color = "yellow"
+
+[[panel]]
+title = "Waiting for you"
+source = "fleet"
+kind = "kpi"
+value = "approvals[]"
+
+[[panel]]
+title = "Spend against budget"
+source = "fleet"
+kind = "gauge"
+value = "spent_usd"
+max = "budget_usd"
+format = "money"
+
+[[panel]]
+id = "board"
+title = "Agents"
+source = "fleet"
+kind = "table"
+size = "full"
+columns = [
+  { path = "agents[].label", title = "Agent" },
+  { path = "agents[].state", title = "State" },
+  { path = "agents[].for_secs", title = "For (s)", format = "int" },
+  { path = "agents[].task", title = "Task" },
+  { path = "agents[].last_line", title = "Last line" },
+  { path = "agents[].cost_usd", title = "Cost", format = "money" },
+]
+
+[[panel]]
+id = "asks"
+title = "Approvals waiting"
+source = "fleet"
+kind = "table"
+size = "large"
+columns = [
+  { path = "approvals[].what", title = "Asks" },
+  { path = "approvals[].who", title = "Who" },
+  { path = "approvals[].risk", title = "Risk" },
+  { path = "approvals[].asked | time", title = "At" },
+]
+
+[[panel]]
+title = "Agents by state"
+source = "fleet"
+kind = "pie"
+group_by = "agents[].state"
+size = "large"
+
+[[panel]]
+title = "Checklist"
+source = "fleet"
+kind = "list"
+label = "tasks[].title"
+value = "tasks[].status"
+size = "large"
+
+[[panel]]
+title = "Cost by agent"
+source = "fleet"
+kind = "bar"
+value = "agents[].cost_usd"
+label = "agents[].label"
+sort = "desc"
+format = "money"
+
+[[panel]]
+title = "Shared log"
+source = "fleet"
+kind = "table"
+size = "full"
+height = 12
+columns = [
+  { path = "log[].time | time", title = "At" },
+  { path = "log[].who", title = "Who" },
+  { path = "log[].level", title = "Level" },
+  { path = "log[].message", title = "Message" },
+]

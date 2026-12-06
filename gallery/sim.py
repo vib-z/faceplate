@@ -4,6 +4,11 @@
     python3 gallery/sim.py FEED        print one feed as JSON
     python3 gallery/sim.py             list the feeds
     python3 gallery/sim.py --check     check every feed (the test)
+    python3 gallery/sim.py --write DIR       write every feed to DIR/FEED.json once
+    python3 gallery/sim.py --watch DIR [S]   rewrite them every S seconds (default 1)
+
+--watch is how file sources go live: a spec reads `file = "data/prices.json"`
+with `refresh_every = "1s"` while this runs.
 
 Every feed is a pure function of the clock: no state files, and two calls a
 few seconds apart read like the same live system a moment later. Set
@@ -326,7 +331,7 @@ def approvals():
     out = []
     for k in range(base - 5, base + 1):
         if noise("ask", k) < 0.7:
-            what, who, risk = pick(asks, "a", k)
+            what, who, risk = asks[k % len(asks)]
             out.append({"id": f"req-{k % 10000}", "what": what, "who": who, "risk": risk, "asked": iso(k * 45)})
     return {"approvals": out[::-1]}
 
@@ -361,8 +366,31 @@ def diff():
     return {"files": out, "added": sum(f["added"] for f in out), "removed": sum(f["removed"] for f in out)}
 
 
+def fleet():
+    """What a fleet of agents writes to one JSON file: the agent board,
+    approvals waiting, a shared log, a checklist and the cost so far."""
+    a = agents()
+    for row in a["agents"]:
+        row["cost_usd"] = round(row["tokens"] / 1e6 * 9, 2)
+        row["task"] = pick(TASK_TITLES, "task", row["label"], int(NOW // 120))
+    spent = round(sum(r["cost_usd"] for r in a["agents"]), 2)
+    log = [{"time": r["time"], "who": pick(AGENTS, "lw", r["time"]), "level": r["level"], "message": r["message"]}
+           for r in logs(30)["lines"]]
+    return {"updated": iso(NOW), "budget_usd": 25, "spent_usd": spent, "agents": a["agents"],
+            "counts": a["counts"], "approvals": approvals()["approvals"], "tasks": tasks()["tasks"], "log": log}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
-                                  funnel, activity, jobs, approvals, pipeline, thread, diff]}
+                                  funnel, activity, jobs, approvals, pipeline, thread, diff, fleet]}
+
+
+def write_all(folder):
+    os.makedirs(folder, exist_ok=True)
+    for name, f in FEEDS.items():
+        path = os.path.join(folder, name + ".json")
+        with open(path + ".tmp", "w") as out:
+            json.dump(f(), out, indent=1)
+        os.replace(path + ".tmp", path)  # a reader never sees half a file
 
 
 def check():
@@ -387,6 +415,14 @@ if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "--check":
         check()
+    elif arg in ("--write", "--watch") and len(sys.argv) > 2:
+        every = float(sys.argv[3]) if len(sys.argv) > 3 else 1.0
+        while True:
+            write_all(sys.argv[2])
+            if arg == "--write":
+                break
+            time.sleep(every)
+            NOW = time.time()
     elif arg in FEEDS:
         print(json.dumps(FEEDS[arg](), indent=1))
     else:

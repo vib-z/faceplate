@@ -1,0 +1,82 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "agents": [
+  {
+   "block": "block:sim-00",
+   "label": "research",
+   "window": "night",
+   "state": "blocked",
+   "since": "2026-12-05T19:46:08Z",
+   "for_secs": 32,
+   "last_line": "needs a merge from main",
+   "tokens": 66186
+  },
+  {
+   "block": "block:sim-01",
+   "label": "core",
+   "window": "night",
+   "state": "working",
+   "since": "2026-12-05T19:45:44Z",
+   "for_secs": 56,
+   "last_line": "writing docs/GALLERY.md",
+   "tokens": 59171
+  },
+  {
+   "block": "block:sim-02",
+   "label": "motion",
+   "window": "night",
+   "state": "blocked",
+   "since": "2026-12-05T19:45:52Z",
+   "for_secs": 48,
+   "last_line": "QUESTION.md: which colour for warn?",
+   "tokens": 83356
+  },
+  {
+   "block": "block:sim-03",
+   "label": "charts",
+   "window": "night",
+   "state": "working",
+   "since": "2026-12-05T19:46:18Z",
+   "for_secs": 22,
+   "last_line": "rendering at 60x20",
+   "tokens": 67737
+  },
+  {
+   "block": "block:sim-04",
+   "label": "agents",
+   "window": "night",
+   "state": "working",
+   "since": "2026-12-05T19:45:36Z",
+   "for_secs": 64,
+   "last_line": "reading the brief",
+   "tokens": 48756
+  },
+  {
+   "block": "block:sim-05",
+   "label": "recipes",
+   "window": "night",
+   "state": "working",
+   "since": "2026-12-05T19:45:36Z",
+   "for_secs": 64,
+   "last_line": "running cargo test",
+   "tokens": 62507
+  },
+  {
+   "block": "block:sim-06",
+   "label": "review",
+   "window": "review",
+   "state": "idle",
+   "since": "2026-12-05T19:45:36Z",
+   "for_secs": 64,
+   "last_line": "waiting for input",
+   "tokens": 64660
+  }
+ ],
+ "counts": {
+  "working": 4,
+  "idle": 1,
+  "blocked": 2,
+  "done": 0,
+  "error": 0
+ }
+}

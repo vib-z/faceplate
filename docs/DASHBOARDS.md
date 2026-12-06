@@ -1252,7 +1252,7 @@ Sources into a hub and the hub out to sinks: connectors into a board, webhooks i
 | `rate`, `count` | `rate`, `per_min`, `per_sec`, `rps`, `throughput`; `count`, `total`, `events`, `n` |
 | `state`, `error`, `at` | `state`, `status`, `health`; `error`, `last_error`, `err`, `message`; `at`, `last`, `last_event`, `updated`, `time` |
 
-`items` names the edges. A row that is not an object is left out; one with no name is `edge 3`. `--print` gives `4 in → agent → 2 out` and every edge.
+`items` names the edges. A row that is not an object is left out; one with no name is `edge 3`. A `rate` or `count` below zero, infinite or not a number is a panel error naming the edge (`stripe: rate -5 is below zero`); one left out is not shown. `--print` gives `4 in → agent → 2 out` and every edge.
 
 ```toml
 [[panel]]
@@ -1269,7 +1269,7 @@ Motion: in: the nodes and the hub draw, then the edges trace from the sources to
 
 Steps on one line, as a variant of `steps`: `✓ Cart ━━ ✓ Shipping ━━ ◑ Payment ╾─── ○ Confirm`. A finished step is `✓` and the connector after it is heavy. The current step shows how far it is as a moon (`○ ◔ ◑ ◕ ●`) and the connector after it fills by half cells to match; a step whose state is a word that means working shows `◉`. A blocked step breathes and the title counts it (`▓ 1 blocked`); a failed one is `✕`; the rest are `○`. The row under the line says `step 3 of 4 · Payment 40%`. When the names do not fit beside the dots they go under them, and when the slots are too narrow for that the steps stand one a row with their words, as `steps` draws them, around the current step. The one-line form drops words: `step 3 of 4 · Payment 40%`, `3/4 Payment 40%`, `3/4 Payment`, `3/4`. Hovering a step gives its caption, `Payment · 40%` or `Cart · done · took 20s`; a click selects it.
 
-It takes exactly the keys of `steps`: `label` (each step's name), `value` (its state: a word, or a fraction from 0 to 1) and `elapsed` (how long a finished step took).
+It takes exactly the keys of `steps`: `label` (each step's name), `value` (its state: a word, or a fraction from 0 to 1) and `elapsed` (how long a finished step took). A state that is a number outside 0 to 1 is a panel error that names the step, `step Cart: 1.2 is not a fraction from 0 to 1`, never a step drawn as done or pending.
 
 ```toml
 [[panel]]
@@ -1357,7 +1357,7 @@ Motion: in: the rings sweep clockwise from twelve o'clock on the board's entranc
 
 Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.
 
-The rows are the routes (`items`), each with `from` and `to` (a place's name, or an object with its own `lat` and `lon`), `rate`, `count` and `state`; the places come from `places` beside them, with the roles of `globe`. A route to a name that is not a place is a panel error.
+The rows are the routes (`items`), each with `from` and `to` (a place's name, or an object with its own `lat` and `lon`), `rate`, `count` and `state`; the places come from `places` beside them, with the roles of `globe`. A route to a name that is not a place is a panel error, and so is a name that two places share: give them an `id`, or write the end out with its `lat` and `lon`. A route goes the short way round, so one from 170°E to 170°W leaves one edge of the map and comes in at the other. A `rate` or `count` that is below zero, infinite or not a number is a panel error that says which; one left out is simply not shown.
 
 ```toml
 [[panel]]

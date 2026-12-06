@@ -85,12 +85,15 @@ fn span(s: Sky, (x, y): (f64, f64), name: usize) -> (i32, i32, i32) {
 /// Each satellite's place: its ring and how far round it sits. They spread
 /// evenly over their ring in the data's order, the rings staggered; then,
 /// inside out, each moves along its ring by up to half a slot until its
-/// glyph and name clear the centre and the satellites placed before it.
-fn places(o: &Orbit, s: Sky) -> Vec<(Ring, f64)> {
+/// glyph and name clear the centre, the box's edges and the satellites
+/// placed before it. Also whether every one found such a place.
+fn places(o: &Orbit, s: Sky) -> (Vec<(Ring, f64)>, bool) {
     let cw = width(&centre_text(o)) as i32;
     let (cx, cy) = ((s.cx / 2.0) as i32, (s.cy / 4.0) as i32);
     let mut taken = vec![(cy, cx - cw / 2 - 1, cx - cw / 2 + cw + 1)];
     let mut out = vec![(Ring::Idle, 0.0); o.sats.len()];
+    let mut clear = true;
+    let (cols, rows) = (s.cx as i32, (s.cy / 2.0) as i32);
     for (ri, &g) in Ring::ALL.iter().enumerate() {
         let on = o.on(g);
         let slot = 1.0 / on.len().max(1) as f64;
@@ -98,16 +101,41 @@ fn places(o: &Orbit, s: Sky) -> Vec<(Ring, f64)> {
             let want = (j as f64 + STAGGER[ri]) * slot;
             let name = width(&trunc(&o.sats[k].name, NAME)) as usize;
             let spot = |t: f64| span(s, at(s, RADII[ri], t), name);
-            let free = |p: (i32, i32, i32)| taken.iter().all(|q| q.0 != p.0 || p.2 < q.1 || q.2 < p.1);
+            let free = |p: (i32, i32, i32)| {
+                (0..rows).contains(&p.0) && p.1 >= 0 && p.2 <= cols && taken.iter().all(|q| q.0 != p.0 || p.2 < q.1 || q.2 < p.1)
+            };
             // 0, then ±1, ±2, … steps of a 72nd of a turn.
             let best = (0..48)
                 .map(|n| want + f64::from((n + 1) / 2) * if n % 2 == 0 { 1.0 } else { -1.0 } / 72.0)
                 .take_while(|t| (t - want).abs() <= slot * 0.45)
-                .find(|&t| free(spot(t)))
-                .unwrap_or(want);
+                .find(|&t| free(spot(t)));
+            clear &= best.is_some();
+            let best = best.unwrap_or(want);
             taken.push(spot(best));
             out[k] = (g, best.rem_euclid(1.0));
         }
+    }
+    (out, clear)
+}
+
+/// Each ring's satellites, `working: core, charts`, wrapped to `w` cells
+/// at the names, with how many names each row holds.
+pub(super) fn roster(o: &Orbit, w: usize) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = vec![];
+    for (ring, names) in o.roster() {
+        let mut line = format!("{}:", ring.word());
+        let mut n = 0;
+        for (j, name) in names.iter().enumerate() {
+            let sep = if j + 1 < names.len() { "," } else { "" };
+            let word = format!(" {name}{sep}");
+            if n > 0 && width(&line) as usize + width(&word) as usize > w {
+                out.push((std::mem::replace(&mut line, " ".to_string()), n));
+                n = 0;
+            }
+            line.push_str(&word);
+            n += 1;
+        }
+        out.push((line, n));
     }
     out
 }
@@ -118,6 +146,8 @@ struct Layout {
     rings: Vec<(f64, f64, f64)>,
     now: Vec<(Ring, f64)>,
     was: Vec<Option<(Ring, f64)>>,
+    /// Every name has a place of its own.
+    clear: bool,
 }
 
 fn layout(o: &Orbit, old: Option<&Orbit>, s: Sky) -> Layout {
@@ -131,13 +161,14 @@ fn layout(o: &Orbit, old: Option<&Orbit>, s: Sky) -> Layout {
             rings.push((t, x, y));
         }
     }
-    let before = old.map(|b| (b, places(b, s)));
+    let before = old.map(|b| (b, places(b, s).0));
     let was = o
         .sats
         .iter()
         .map(|sat| before.as_ref().and_then(|(b, bp)| b.sats.iter().position(|x| x.name == sat.name).map(|j| bp[j])))
         .collect();
-    Layout { rings, now: places(o, s), was }
+    let (now, clear) = places(o, s);
+    Layout { rings, now, was, clear }
 }
 
 /// A satellite `u` of the way from one place to another: its radius
@@ -191,6 +222,10 @@ impl Dash {
             _ => None,
         };
         let lay = self.memo(i, r, || layout(o, old, sky));
+        // Too many names for the rings: a row each, so none hides another.
+        if !lay.clear {
+            return self.draw_orbit_list(f, i, r, o, color, hovered);
+        }
         let mut dots = Dots::new(r.width as usize, r.height as usize);
         for &(_, x, y) in lay.rings.iter().filter(|p| p.0 <= sweep) {
             dots.set(x, y, 1);
@@ -258,9 +293,12 @@ impl Dash {
         let (sel, hov) = self.picks(i, hovered);
         let order: Vec<usize> = Ring::ALL.iter().flat_map(|&g| o.on(g)).collect();
         let rows = r.height as usize;
-        let more = order.len().saturating_sub(rows);
+        let shown = if order.len() > rows { rows.saturating_sub(1) } else { rows };
+        // Scrolled so the selection is in view.
+        let top = sel.and_then(|k| order.iter().position(|&x| x == k)).map_or(0, |p| (p + 1).saturating_sub(shown));
+        let hidden = order.len().saturating_sub(shown);
         let buf = f.buffer_mut();
-        for (y, &k) in order.iter().take(if more > 0 { rows - 1 } else { rows }).enumerate() {
+        for (y, &k) in order.iter().skip(top).take(shown).enumerate() {
             let s = &o.sats[k];
             let (g, c) = self.sat_glyph(i, s, None, color);
             let y = r.y + y as u16;
@@ -277,8 +315,8 @@ impl Dash {
             }
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
         }
-        if more > 0 {
-            put(buf, r.x, r.bottom() - 1, &format!("+{} more", more + 1), r.width, self.st(pal.muted));
+        if hidden > 0 {
+            put(buf, r.x, r.bottom() - 1, &format!("+{hidden} more"), r.width, self.st(pal.muted));
         }
     }
 
@@ -291,11 +329,17 @@ impl Dash {
             ("", false) => counts.join(" · "),
             (c, false) => format!("{c} · {}", counts.join(" · ")),
         };
-        let mut lines = vec![head];
-        lines.extend(o.rings_text().split(" · ").filter(|s| !s.is_empty()).map(String::from));
+        let mut lines = vec![(head, 0)];
+        lines.extend(roster(o, r.width as usize));
+        let rows = r.height as usize;
+        let shown = if lines.len() > rows { rows.saturating_sub(1) } else { rows };
         let buf = f.buffer_mut();
-        for (y, l) in lines.iter().enumerate().take(r.height as usize) {
+        for (y, (l, _)) in lines.iter().take(shown).enumerate() {
             put(buf, r.x, r.y + y as u16, l, r.width, self.st(pal.text));
+        }
+        let hidden: usize = lines.iter().skip(shown).map(|l| l.1).sum();
+        if hidden > 0 {
+            put(buf, r.x, r.y + shown as u16, &format!("+{hidden} more"), r.width, self.st(pal.muted));
         }
     }
 
@@ -407,6 +451,40 @@ mod tests {
         let printed = shot(&p, 0, 80, 20);
         for want in ["lead · ◐ 2 working · ▲ 1 blocked · ○ 2 idle", "working: core, charts", "blocked: motion", "idle: docs (done), blocks"] {
             assert!(printed.contains(want), "{want}:\n{printed}");
+        }
+    }
+
+    #[test]
+    fn a_crowded_ring_lists_whole_names_and_print_wraps_every_one() {
+        let names: Vec<String> = (1..=24).map(|k| format!("Agent-{k:02}")).collect();
+        let crowd = json!({"lead": "lead", "agents": names.iter().map(|n| json!({"name": n, "state": "working"})).collect::<Vec<_>>()});
+        let mut d = board(ORBIT);
+        d.hold_still();
+        feed(&mut d, 0, crowd.clone());
+        for sel in [0, 23] {
+            d.panels[0].selected = sel;
+            let s = text(&draw(&d, 0, 60, 20));
+            // Every name drawn is whole and points at its own satellite.
+            for l in s.lines() {
+                for (x, _) in l.match_indices("Agent-") {
+                    let tail: Vec<char> = l[x + 6..].chars().take(3).collect();
+                    assert!(tail[0].is_ascii_digit() && tail[1].is_ascii_digit() && !tail.get(2).is_some_and(char::is_ascii_digit), "{l}\n{s}");
+                }
+            }
+            let shown: Vec<usize> = (0..24).filter(|&k| s.contains(&names[k])).collect();
+            for &k in &shown {
+                let (x, y) = spot(&s, &names[k]).unwrap();
+                assert_eq!(d.hit_at(x as u16, y as u16), Some(Hit::Item(0, k)), "{}\n{s}", names[k]);
+            }
+            assert!(shown.len() == 24 || s.contains(&format!("+{} more", 24 - shown.len())), "{s}");
+            assert!(shown.contains(&sel), "the selection is in view:\n{s}");
+        }
+        let mut p = board(ORBIT);
+        p.print = true;
+        feed(&mut p, 0, crowd);
+        let printed = crate::dash::print(&p, 60);
+        for n in &names {
+            assert!(printed.contains(n.as_str()), "{n}:\n{printed}");
         }
     }
 

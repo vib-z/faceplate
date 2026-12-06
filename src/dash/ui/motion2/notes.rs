@@ -17,12 +17,20 @@ use ratatui::{
     widgets::Paragraph,
 };
 
+use super::super::charts::{cells, trunc};
 use super::super::compact::cut_words;
 use super::super::motion::{ago, short};
 use super::super::{Dash, Hit};
 use super::ladder;
 use crate::dash::collab::{State, count, state};
 use crate::dash::motion2::{Data, Note};
+
+/// `s` in `w` terminal cells, cut at a word end where it can be; a wide
+/// letter takes two.
+fn fit_cells(s: &str, w: usize) -> String {
+    let t = cut_words(s, w);
+    if cells(&t) > w { trunc(&t, w) } else { t }
+}
 
 impl Dash {
     /// The card's glyph and its colour, from its type word.
@@ -48,7 +56,7 @@ impl Dash {
     /// "2m ago", or the time as the data wrote it.
     fn note_age(&self, x: &Note) -> String {
         match x.at {
-            Some(at) => ago((self.wall() - at).max(0) as f64),
+            Some(at) => ago((self.wall() as f64 - at).max(0.0)),
             None => x.when.clone(),
         }
     }
@@ -106,7 +114,7 @@ impl Dash {
             let age = self.note_age(x);
             let dot = if x.unread { " ●" } else { "  " };
             let right = if w >= 24 && !age.is_empty() { format!(" {age}{dot}") } else { dot.to_string() };
-            let room = w.saturating_sub(2 + right.chars().count());
+            let room = w.saturating_sub(2 + cells(&right));
             let mut ts = self.st(pal.text);
             if x.unread {
                 ts = ts.add_modifier(Modifier::BOLD);
@@ -117,8 +125,8 @@ impl Dash {
             if hov == Some(k) {
                 ts = ts.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
             }
-            let title = cut_words(if x.title.is_empty() { "—" } else { &x.title }, room);
-            let pad = room.saturating_sub(title.chars().count());
+            let title = fit_cells(if x.title.is_empty() { "—" } else { &x.title }, room);
+            let pad = room.saturating_sub(cells(&title));
             let mut top = vec![Span::styled(format!("{g} "), self.st(gc)), Span::styled(title, ts)];
             top.push(Span::raw(" ".repeat(pad)));
             top.push(Span::styled(right.trim_end_matches(['●', ' ']).to_string(), self.st(pal.muted)));
@@ -126,7 +134,7 @@ impl Dash {
                 top.push(Span::styled(" ●", self.st(pal.accent)));
             }
             rows.push((Line::from(top), k));
-            let detail = cut_words(&x.detail, w.saturating_sub(2));
+            let detail = fit_cells(&x.detail, w.saturating_sub(2));
             rows.push((Line::from(vec![Span::raw("  "), Span::styled(detail, self.st(pal.muted))]), k));
         }
         let room = if newer + older > 0 { h - 1 } else { h };
@@ -163,7 +171,7 @@ impl Dash {
             return vec![Span::styled("no notifications", self.st(pal.muted))];
         };
         let age = match x.at {
-            Some(at) => short((self.wall() - at).max(0) as f64),
+            Some(at) => short((self.wall() as f64 - at).max(0.0)),
             None => x.when.clone(),
         };
         let muted = |s: String| Span::styled(s, self.st(pal.muted));
@@ -205,6 +213,17 @@ mod tests {
 
     fn list(notes: Vec<Value>) -> Value {
         json!({"notifications": notes})
+    }
+
+    #[test]
+    fn a_wide_title_leaves_room_for_the_age_and_the_unread_dot() {
+        let mut d = board(NOTES);
+        d.hold_still();
+        feed(&mut d, 0, list(vec![note(2, "東京市場の取引が急騰し投資家が注目する展開となった", true)]));
+        let b = draw(&d, 0, 40, 12);
+        let y = (0..12).find(|&y| (0..40).any(|x| b[(x, y)].symbol() == "東")).unwrap();
+        let row: String = (0..40).map(|x| b[(x, y)].symbol()).collect();
+        assert!(row.ends_with("2m ago ●│") && row.contains('…'), "{}", text(&b));
     }
 
     #[test]
@@ -261,6 +280,19 @@ mod tests {
         let between = marks.split("stale").next().unwrap();
         assert!(between.chars().all(|c| !c.is_alphanumeric()), "{top}");
         assert!(marks.contains(" ─ ● 3 unread ╮"), "the marks a border cell apart: {top}");
+    }
+
+    #[test]
+    fn notes_a_second_apart_or_less_keep_their_order() {
+        let mut d = board(NOTES);
+        d.hold_still();
+        let n = |title: &str, at: &str| json!({"title": title, "at": at, "type": "payment"});
+        feed(&mut d, 0, list(vec![n("OLD095", "2026-12-05T12:00:00.095Z"), n("NEW900", "2026-12-05T12:00:00.900Z")]));
+        let s = shot(&d, 0, 60, 12);
+        assert!(s.find("NEW900") < s.find("OLD095"), "newest on top:\n{s}");
+        let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!() };
+        let j = x.json(&Default::default());
+        assert_eq!((j["notes"][0]["at"].clone(), j["notes"][1]["at"].clone()), (json!(1796472000.9), json!(1796472000.095)), "{j}");
     }
 
     #[test]

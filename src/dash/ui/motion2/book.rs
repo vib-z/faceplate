@@ -53,6 +53,23 @@ impl Entry<'_> {
     }
 }
 
+/// The levels of `was` that `now` no longer has.
+fn left<'a>(now: &[Level], was: &'a [Level]) -> Vec<&'a Level> {
+    was.iter().filter(|l| !now.iter().any(|x| x.price == l.price)).collect()
+}
+
+/// The `n` rows of one side nearest the spread from live level `from` out,
+/// with the levels that left among them.
+fn entries<'a>(side: Side, now: &'a [Level], from: usize, n: usize, gone: &[&'a Level]) -> Vec<Entry<'a>> {
+    let away = |p: f64| if side == Side::Ask { p } else { -p };
+    let mut v: Vec<Entry> = (from..now.len()).map(|d| Entry::Live(d, &now[d])).collect();
+    let near = v.first().map_or(f64::MIN, |e| away(e.level().price));
+    v.extend(gone.iter().filter(|l| from == 0 || away(l.price) >= near).map(|l| Entry::Gone(l)));
+    v.sort_by(|a, c| away(a.level().price).total_cmp(&away(c.level().price)));
+    v.truncate(n);
+    v
+}
+
 impl Dash {
     pub(super) fn draw_book(&self, f: &mut Frame, i: usize, r: Rect, b: &Book, hovered: Option<usize>) {
         let pal = &self.palette;
@@ -70,11 +87,24 @@ impl Dash {
         let (sel, hov) = self.picks(i, hovered);
         let header = r.height >= 7;
         let rows = r.height as usize - 1 - usize::from(header);
+        // What each level was before the change; the levels that left keep
+        // their row while they fade, so the rows come from old and new.
+        let old: Option<&Book> = match self.before2(i) {
+            Some(Data::Book(o)) => Some(o),
+            _ => None,
+        };
+        let s = self.since(i, tick).filter(|_| old.is_some());
+        let fading = moves::fade(s);
+        let (gone_asks, gone_bids) = match (old, fading) {
+            (Some(o), Some(_)) => (left(&b.asks, &o.asks), left(&b.bids, &o.bids)),
+            _ => (vec![], vec![]),
+        };
         // Rows per side: half each, and a side with fewer levels lends the rest.
         let (asks, bids) = (b.asks.len(), b.bids.len());
-        let na0 = (rows / 2).min(asks);
-        let nb = (rows - na0).min(bids);
-        let na = (rows - nb).min(asks);
+        let (ua, ub) = (asks + gone_asks.len(), bids + gone_bids.len());
+        let na0 = (rows / 2).min(ua);
+        let nb = (rows - na0).min(ub);
+        let na = (rows - nb).min(ua);
         // The window on each side follows the selection out from the spread.
         let (mut a0, mut b0) = (0, 0);
         if let Some(k) = sel.filter(|&k| k < b.len()) {
@@ -85,41 +115,12 @@ impl Dash {
             }
         }
 
-        // What each level was before the change, and the levels that left,
-        // which keep their row while they fade.
-        let old: Option<&Book> = match self.before2(i) {
-            Some(Data::Book(o)) => Some(o),
-            _ => None,
-        };
-        let s = self.since(i, tick).filter(|_| old.is_some());
-        let fading = moves::fade(s);
-        let entries = |side: Side, from: usize, n: usize| -> Vec<Entry<'_>> {
-            let (now, was) = match side {
-                Side::Ask => (&b.asks, old.map(|o| &o.asks)),
-                Side::Bid => (&b.bids, old.map(|o| &o.bids)),
-            };
-            let mut v: Vec<Entry> = (from..from + n).map(|d| Entry::Live(d, &now[d])).collect();
-            if let (Some(was), Some(_)) = (was, fading) {
-                let away = |p: f64| if side == Side::Ask { p } else { -p };
-                let far = v.last().map_or(f64::MAX, |e| away(e.level().price));
-                let near = v.first().map_or(f64::MIN, |e| away(e.level().price));
-                for l in was {
-                    let p = away(l.price);
-                    if (from == 0 || p >= near) && p <= far && !now.iter().any(|x| (x.price - l.price).abs() < 1e-9) {
-                        v.push(Entry::Gone(l));
-                    }
-                }
-                v.sort_by(|a, c| away(a.level().price).total_cmp(&away(c.level().price)));
-                v.truncate(n);
-            }
-            v
-        };
-        let ask_rows = entries(Side::Ask, a0, na);
-        let bid_rows = entries(Side::Bid, b0, nb);
+        let ask_rows = entries(Side::Ask, &b.asks, a0, na, &gone_asks);
+        let bid_rows = entries(Side::Bid, &b.bids, b0, nb, &gone_bids);
         let was = |side: Side, l: &Level| -> Option<&Level> {
             let o = old?;
             let list = if side == Side::Ask { &o.asks } else { &o.bids };
-            list.iter().find(|x| (x.price - l.price).abs() < 1e-9)
+            list.iter().find(|x| x.price == l.price)
         };
         let live = || {
             ask_rows
@@ -163,7 +164,9 @@ impl Dash {
         let bar_x = r.x + used(tw) + 2;
         let bar_w = r.right().saturating_sub(bar_x) as usize;
         let bars = bar_w >= 2;
+        // The bars' scale is the live book's: a fading row never moves it.
         let top_total = live()
+            .filter(|(_, e)| matches!(e, Entry::Live(..)))
             .map(|(_, e)| e.level().total)
             .fold(0.0, f64::max)
             .max(f64::MIN_POSITIVE);
@@ -409,6 +412,23 @@ mod tests {
     use super::super::kit::*;
 
     const BOOK: &str = "kind = \"orderbook\"\nitems = \"book\"\nwarn = 5";
+
+    #[test]
+    fn an_outer_level_that_leaves_fades_where_it_stood() {
+        let mut d = board(BOOK);
+        let book = |asks: Vec<[&str; 2]>| json!({"book": {"asks": asks, "bids": [["100", "1"], ["99", "1"]]}});
+        feed(&mut d, 0, book(vec![["101", "1"], ["102", "1"]]));
+        shot(&d, 40, 80, 14);
+        feed(&mut d, 100, book(vec![["101", "1"]]));
+        let first = shot(&d, 100, 80, 14);
+        let (y102, y101, y100) = (row_of(&first, "102"), row_of(&first, "101"), row_of(&first, "100"));
+        assert!(y102 < y101 && y101 < y100, "102 fades above 101:\n{first}");
+        assert!(first.contains("▓"), "{first}");
+        // The spread is the live one, and the fading row has gone at rest.
+        assert!(first.contains("spread 1"), "{first}");
+        let rest = shot(&d, 110, 80, 14);
+        assert!(!rest.contains("102"), "{rest}");
+    }
 
     fn feed_of(sizes: [&str; 3]) -> serde_json::Value {
         json!({"book": {

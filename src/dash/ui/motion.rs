@@ -35,6 +35,7 @@ pub(crate) mod moves;
 mod pace;
 mod reshape;
 mod switches;
+pub(super) mod wipe;
 pub use frames::Frames;
 
 /// What a drawing reads the time from.

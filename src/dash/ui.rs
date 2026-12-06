@@ -27,6 +27,7 @@ use crate::theme::Palette;
 pub mod charts;
 mod charts2;
 mod agents;
+mod blocks;
 mod body;
 mod cards;
 mod commands;
@@ -177,6 +178,13 @@ pub enum Hit {
     Command(usize),
     /// A page on the tab row (or its `← +N` and `+N →`).
     Tab(usize),
+    /// A choice in a panel's own chrome (panel, choice): a range, a card,
+    /// a tab of a group.
+    Choice(usize, usize),
+    /// A board filter's chip (or what stands for it): a click opens it.
+    Filter(usize),
+    /// An option in an open filter (filter, option).
+    FilterOption(usize, usize),
     Yes,
     No,
     Close,
@@ -252,6 +260,8 @@ pub struct Dash {
     line_title_w: Cell<u16>,
     /// The width tier of the last frame, so a dragged pane does not flap.
     last_mode: Cell<Option<super::layout::Mode>>,
+    /// Range toggles, linked panels, filters and the rest of the blocks.
+    pub blocks: blocks::State,
     /// What the motion2 kinds remember between frames, by panel.
     m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
 }
@@ -299,6 +309,7 @@ impl Dash {
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
             last_mode: Cell::new(None),
+            blocks: Default::default(),
             m2: RefCell::new(Default::default()),
         };
         d.sources
@@ -351,6 +362,7 @@ impl Dash {
             self.toast_changes(i);
             self.collab_toasts(i);
         }
+        self.blocks_recomputed(source);
     }
 
     pub fn set_fetched(&mut self, s: usize, f: Fetched) {
@@ -809,6 +821,9 @@ impl Dash {
         {
             return None;
         }
+        if let Some(effect) = self.blocks_key(k) {
+            return effect;
+        }
         if let Some(effect) = self.collab_key(k) {
             return effect;
         }
@@ -947,6 +962,11 @@ impl Dash {
     fn click(&mut self, hit: Option<Hit>) -> Option<Effect> {
         let double = matches!((self.last_click, hit), (Some((t, h)), Some(now)) if h == now && t.elapsed() < Duration::from_millis(400));
         self.last_click = hit.map(|h| (Instant::now(), h));
+        if self.popup.is_none()
+            && let Some(effect) = self.chips_click(hit)
+        {
+            return effect;
+        }
         if self.popup.is_some() {
             return match hit {
                 Some(Hit::Command(k)) => {
@@ -984,6 +1004,7 @@ impl Dash {
                 self.set_zoom(true);
             }
             Hit::Tab(t) => self.go_tab(t),
+            Hit::Choice(i, k) => self.choose(i, k),
             Hit::Item(i, j) => {
                 self.set_focus(i);
                 self.select(i, j);
@@ -1085,6 +1106,7 @@ impl Dash {
         self.draw_body(f, body);
         self.draw_footer(f, foot);
         self.draw_toasts(f, body);
+        self.draw_menu(f, area);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
@@ -1130,7 +1152,9 @@ impl Dash {
         });
         let muted = |t: String| Span::styled(t, self.st(p.muted));
         // Richest first. The title shortens before the age does, and the
-        // refresh button always stays.
+        // refresh button always stays; the filters word goes last but one.
+        let word = self.filters_word(r.width);
+        let lead = || word.iter().flat_map(|w| [w.clone(), Span::raw("  ")]).collect::<Vec<_>>();
         let mut candidates: Vec<Vec<Span>> = vec![];
         for (long, age) in [
             (
@@ -1140,7 +1164,7 @@ impl Dash {
             ),
             (false, ago.clone().unwrap_or_else(|| "never".into())),
         ] {
-            let mut c = vec![];
+            let mut c = lead();
             if let Some((every, (dot, style))) = live {
                 c.push(Span::styled(dot, style));
                 if long {
@@ -1150,6 +1174,7 @@ impl Dash {
             c.extend([muted(age), Span::raw("  ")]);
             candidates.push(c);
         }
+        candidates.push(lead());
         candidates.push(vec![]);
         let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
         let keep = full.chars().count().min(12) as u16 + glyph.width() as u16 + 1;
@@ -1158,11 +1183,15 @@ impl Dash {
             .into_iter()
             .find(|c| keep + width(c) <= r.width)
             .unwrap_or_default();
+        let word_w = word.as_ref().filter(|w| spans.first().is_some_and(|s| s.content == w.content)).map(|w| w.width() as u16);
         spans.extend([button, Span::raw(" ")]);
         let line = Line::from(spans);
         let w = (line.width() as u16).min(r.width);
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
         f.render_widget(Paragraph::new(line).right_aligned(), right);
+        if let Some(ww) = word_w {
+            self.hit(Rect::new(right.x, r.y, ww, 1), Hit::Filter(0));
+        }
         // The title takes what is left, shortened with … when it runs out.
         let room = r.width.saturating_sub(w + 1 + glyph.width() as u16) as usize;
         let shown = if full.chars().count() > room {
@@ -1385,6 +1414,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
+            Kind::MetricTabs => 5,
             Kind::StatCard | Kind::TokenMeter => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => self.motion2_height(i),
         }
@@ -1508,6 +1538,7 @@ impl Dash {
                 self.draw_typewriter(f, i, inner, t)
             }
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
+            PanelData::Matrix(_) if p.kind == Kind::MetricTabs => self.draw_metric_tabs(f, i, inner),
             d @ (PanelData::Matrix(_)
             | PanelData::Histogram { .. }
             | PanelData::Scatter(_)
@@ -1555,10 +1586,19 @@ impl Dash {
         {
             return self.legend_caption(i, s);
         }
+        if let Some(Hit::Choice(h, k)) = self.hover
+            && h == i
+        {
+            return self.choice_caption(i, k, width);
+        }
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
             (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
+            // A block's own words: a range's window, a metric tab.
+            (Ok(_), None) if self.block_caption_wins(i) => {
+                self.block_caption(i, width).map(|c| (c, pal.muted))
+            }
             (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
             _ => None,
         }

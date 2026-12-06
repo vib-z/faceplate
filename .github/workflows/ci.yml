@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the version rust-toolchain.toml pins.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - name: Check community boards
+        shell: bash
+        run: |
+          if [ ! -d boards ]; then echo "no boards/ folder"; exit 0; fi
+          cargo build --locked
+          shopt -s nullglob globstar
+          status=0
+          for f in boards/**/*.toml; do
+            echo "faceplate dash check $f"
+            HOME="$(mktemp -d)" ./target/debug/faceplate dash check "$f" || status=1
+          done
+          exit $status

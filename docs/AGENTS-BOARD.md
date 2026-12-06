@@ -25,7 +25,7 @@ Cost today adds up the cost Claude Code records for each session on the board th
 
 - `--since 3d` shows sessions changed in the last 3 days. The default is 24 hours.
 - `--demo` draws the board on made-up data, for screenshots and recordings.
-- `faceplate --json agents` prints the board as JSON for agents. Beside the usual `panels` and `sources`, `agents` holds every session (`tool`, `project`, `cwd`, `branch`, `model`, `state`, `signal`, `age`, `active_at`, `last_tool`, `context_tokens`, `cost_usd`, `title`), a `summary` with the counts, and the recent `calls`.
+- `faceplate --json agents` prints the board as JSON for agents. Beside the usual `panels` and `sources`, `agents` holds every session (`tool`, `project`, `cwd`, `branch`, `model`, `state`, `guess`, `signal`, `age`, `active_at`, `last_tool`, `context_tokens`, `cost_usd`, `title`), a `summary` with the counts, and the recent `calls`.
 - `faceplate --print agents` draws it once as text. `--follow` works as for any board.
 
 The board refreshes every 2 seconds. A board of your own can use the same source:
@@ -58,11 +58,11 @@ Each rule is checked in this order. "Quiet" is the time since the session file l
 | ▲ needs you | A tool call has no result and it asks you something (`AskUserQuestion`, `ExitPlanMode`, Codex's `request_user_input`) or Codex recorded an approval request. |
 | ○ idle | Quiet for more than 30 minutes. |
 | ◐ working | Quiet for 10 seconds or less. |
-| ▲ needs you | A tool call has had no result for more than 60 seconds. That is likely a permission prompt. It does not apply when Claude Code runs with permissions bypassed, or to tools that run long on their own (`Task`, `Agent`, `Workflow`). |
+| ▲ needs you? | A tool call has had no result for more than 60 seconds. That is likely a permission prompt, so it is a guess, and the board marks it with `?` (`guess` is true in `--json`). It does not apply when Claude Code runs with permissions bypassed, or to tools that run long on their own (`Task`, `Agent`, `Workflow`). |
 | ◐ working | A tool call is running, or your prompt or a tool result was the last thing written. |
 | ● waiting for you | The assistant replied and the turn ended, or you interrupted it. |
 
-The file alone cannot tell a permission prompt from a command that runs for minutes, such as a long build. Rex can.
+The file alone cannot tell a permission prompt from a command that runs for minutes, such as a long build, hence the `?`. Rex can: a state from Rex, or an explicit question or approval request, is a plain `needs you`.
 
 ### Inside Rex
 

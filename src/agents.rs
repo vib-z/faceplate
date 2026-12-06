@@ -706,6 +706,12 @@ pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]
             Some(st) => (st, "rex"),
             None => (from_file, "file"),
         };
+        // From the file, "needs you" is certain only when the session asked:
+        // a question to the owner or a recorded approval. A quiet tool call is
+        // a guess, and says so.
+        let asked = matches!(&turn, Turn::Tool { name, approval } if *approval || ASKS.contains(&name.as_str()));
+        let guess = state == State::NeedsYou && signal == "file" && !asked;
+        let shown = if guess { format!("{}?", state.shown()) } else { state.shown() };
         let project = Path::new(&x.cwd)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -731,7 +737,8 @@ pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]
             "branch": x.branch,
             "model": x.model,
             "state": state.word(),
-            "shown": state.shown(),
+            "shown": shown,
+            "guess": guess,
             "signal": signal,
             "rank": state as u8,
             "active_at": epoch(f.modified),
@@ -815,7 +822,7 @@ pub fn demo(now: i64) -> Value {
         let ctx = 18_000 + ((now / 2 + i * 7919) % 140) as u64 * 1000;
         rows.push(json!({
             "id": format!("demo-{i}"), "tool": tool, "project": project, "cwd": format!("~/code/{project}"),
-            "branch": branch, "model": model, "state": state.word(), "shown": state.shown(), "signal": "demo",
+            "branch": branch, "model": model, "state": state.word(), "shown": state.shown(), "guess": false, "signal": "demo",
             "rank": state as u8, "active_at": now - quiet, "age": short(quiet), "last_tool": last,
             "context_tokens": ctx, "context": tokens(ctx), "cost_usd": (i as f64 + 1.0) * 0.83, "title": title,
         }));
@@ -966,7 +973,9 @@ mod tests {
         assert_eq!((alpha["last_tool"].as_str(), alpha["context"].as_str()), (Some("Bash"), Some("43k")));
         assert_eq!(alpha["title"], "Make the parser faster");
         assert_eq!(session(&doc, "beta")["state"], "waiting for you");
+        // A quiet tool call is a guess and is labelled as one; a question is not.
         assert_eq!(session(&doc, "gamma")["state"], "needs you");
+        assert_eq!((session(&doc, "gamma")["shown"].as_str(), session(&doc, "gamma")["guess"].as_bool()), (Some("▲ needs you?"), Some(true)));
         assert_eq!(session(&doc, "delta")["state"], "idle");
         // Sorted needs-you first.
         assert_eq!(doc["sessions"][0]["project"], "gamma");
@@ -974,6 +983,26 @@ mod tests {
         assert_eq!(doc["summary"]["working"], 1);
         assert_eq!(doc["summary"]["waiting"], 1);
         assert!(doc["calls"].as_array().unwrap().iter().any(|c| c["msg"] == "alpha · Bash · cargo test"), "{doc:#}");
+    }
+
+    #[test]
+    fn a_guessed_prompt_reads_needs_you_with_a_question_mark_in_print() {
+        use crate::dash::ui::{Dash, Fetched};
+        let f = Fixture::new("guess");
+        f.claude("ask", &[prompt("ask", "Plan it"), tool("ask", "t1", "AskUserQuestion")], 30);
+        f.claude("quiet", &[prompt("quiet", "Build it"), tool("quiet", "t1", "Bash")], 200);
+        let doc = f.doc();
+        assert_eq!(session(&doc, "ask")["shown"], "▲ needs you");
+        assert_eq!(session(&doc, "quiet")["shown"], "▲ needs you?");
+        assert_eq!(doc["summary"]["needs_you"], 2);
+        let mut d = Dash::new(Dashboard::parse(SPEC).unwrap(), crate::theme::Palette::preset(crate::theme::Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": doc.to_string()}]}) });
+        let text = dash::print(&d, 160);
+        assert!(text.contains("▲ needs you?") && text.contains("▲ needs you "), "{text}");
+        // Rex's own word is not a guess.
+        let pane = Pane { tool: Tool::Claude, cwd: "/work/quiet".into(), state: "blocked".into() };
+        let doc = collect(&f.roots(), SINCE, SystemTime::now(), Some(&[pane]));
+        assert_eq!(session(&doc, "quiet")["shown"], "▲ needs you");
     }
 
     #[test]
@@ -1004,7 +1033,7 @@ mod tests {
         assert_eq!((one["state"].as_str(), one["tool"].as_str(), one["model"].as_str()), (Some("waiting for you"), Some("Codex"), Some("codex-test")));
         assert_eq!(one["title"], "Fix the flaky test");
         assert_eq!(one["last_tool"], "shell");
-        assert_eq!(session(&doc, "two")["state"], "needs you");
+        assert_eq!((session(&doc, "two")["shown"].as_str(), session(&doc, "two")["guess"].as_bool()), (Some("▲ needs you"), Some(false)));
         assert_eq!(session(&doc, "three")["state"], "working");
     }
 

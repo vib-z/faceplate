@@ -555,7 +555,61 @@ def visitors(days=91):
     return {"days": out}
 
 
-FEEDS.update({f.__name__: f for f in [visitors]})
+SECTIONS = [  # (header, section type, target pages)
+    ("Cover page", "Cover page", 1), ("Table of contents", "Table of contents", 2), ("Executive summary", "Narrative", 4),
+    ("Technical approach", "Narrative", 12), ("Design", "Narrative", 8), ("Capabilities", "Narrative", 6),
+    ("Integration with current systems", "Narrative", 7), ("What sets us apart", "Narrative", 3),
+    ("Services we offer", "Technical content", 9), ("Rollout plan", "Planning", 5), ("Risks and how we handle them", "Narrative", 4),
+    ("Pricing", "Financials", 3), ("Team and staffing", "Narrative", 4), ("Timeline", "Planning", 2),
+    ("Support after launch", "Technical content", 3), ("Appendix", "Reference", 10),
+]
+REVIEWERS = ["ana", "raj", "mei", "tom"]
+
+
+def proposal():
+    """A proposal being written, after shadcn's dashboard-01: four cards with
+    six months behind them, the outline with who reviews what, past work,
+    key people and the documents in focus. Sections finish over time."""
+    today = datetime.fromtimestamp(NOW, timezone.utc)
+    months = []
+    for k in range(6):
+        m = today.year * 12 + today.month - 1 - 5 + k  # calendar months, oldest first
+        months.append({
+            "month": f"{m // 12}-{m % 12 + 1:02d}",
+            "revenue": int(38000 * (1 + 0.04 * k) * (0.92 + 0.16 * noise("rev", m))),
+            "customers": int(1100 * (1.15 - 0.03 * k) * (0.8 + 0.4 * noise("cus", m))),
+            "accounts": int(41000 + 900 * k + 600 * noise("acc", m)),
+            "growth": round(2.5 + 2.5 * noise("gro", m), 1),
+        })
+    hour = int(NOW // 3600)
+    outline = []
+    for k, (header, kind, pages) in enumerate(SECTIONS):
+        done_at = 12 + int(200 * noise("done", k))  # hours into the quarter
+        start_at = done_at - 30 - int(60 * noise("start", k))
+        at = hour % 240 + 24
+        status = "Done" if at >= done_at else "In progress" if at >= start_at else "Not started"
+        written = pages if status == "Done" else 0 if status == "Not started" else max(1, int(pages * (at - start_at) / (done_at - start_at)))
+        outline.append({"header": header, "type": kind, "status": status, "target": pages, "pages": written,
+                        "limit": pages + 1 + int(3 * noise("lim", k)),
+                        "reviewer": pick(REVIEWERS, "rev", k) if noise("assign", k) > 0.2 else "unassigned"})
+    past = [
+        {"project": "Records portal rebuild", "client": "Northwind (sim)", "year": "2025 Q3", "value": 420000, "rating": "Exceeded"},
+        {"project": "Field app for inspectors", "client": "Contoso (sim)", "year": "2024 Q4", "value": 185000, "rating": "Met"},
+        {"project": "Payments migration", "client": "Fabrikam (sim)", "year": "2024 Q1", "value": 310000, "rating": "Met"},
+    ]
+    people = [
+        {"name": "ana", "role": "Delivery lead", "years": 12, "time": "60%"},
+        {"name": "raj", "role": "Lead engineer", "years": 9, "time": "100%"},
+    ]
+    documents = [{"title": t, "owner": pick(REVIEWERS, "own", t), "words": int(800 + 5200 * noise("w", t, hour // 6)),
+                  "updated": iso((hour - int(70 * noise("upd", t, hour // 6))) * 3600)}
+                 for t in ["Requirements matrix", "Security answers", "Pricing sheet", "Staffing plan", "Past work summaries"]]
+    done = sum(o["status"] == "Done" for o in outline)
+    return {"months": months, "outline": outline, "past": past, "people": people, "documents": documents,
+            "done": done, "sections": len(outline)}
+
+
+FEEDS.update({f.__name__: f for f in [visitors, proposal]})
 
 
 def write_all(folder):

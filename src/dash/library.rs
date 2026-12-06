@@ -265,7 +265,8 @@ pub fn pick(o: &Options) -> Result<()> {
 
 /// One drained batch in the picker, strictly in order: a run of wheel
 /// ticks moves the selection before the next event acts on it. `Some`
-/// leaves the picker: the entry to open, or `None` for `q`.
+/// leaves the picker: the entry to open, or `None` for `q`. Esc never
+/// quits.
 fn choose(
     events: &[Event],
     sel: &mut usize,
@@ -288,7 +289,7 @@ fn choose(
         *sel = wheel(*sel, std::mem::take(&mut notches), fit, len);
         match ev {
             Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
-                KeyCode::Char('q') | KeyCode::Esc => return Some(None),
+                KeyCode::Char('q') => return Some(None),
                 KeyCode::Up | KeyCode::Char('k') => *sel = sel.saturating_sub(1),
                 KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1).min(len.saturating_sub(1)),
                 KeyCode::Enter if len > 0 => return Some(Some(*sel)),
@@ -331,6 +332,13 @@ mod tests {
         let tick = Event::Mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 0, row: 0, modifiers: KeyModifiers::NONE });
         let mut sel = 0;
         assert_eq!(choose(&[tick, key(KeyCode::Enter)], &mut sel, &mut None, 4, 3, |_, _| None), Some(Some(1)));
+    }
+
+    #[test]
+    fn esc_never_leaves_the_picker_and_q_does() {
+        let mut sel = 0;
+        assert_eq!(choose(&[key(KeyCode::Esc)], &mut sel, &mut None, 4, 3, |_, _| None), None);
+        assert_eq!(choose(&[key(KeyCode::Char('q'))], &mut sel, &mut None, 4, 3, |_, _| None), Some(None));
     }
 
     #[test]

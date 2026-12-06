@@ -95,11 +95,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     },
     Binding {
         hint: Some(("q quit", 2)),
-        ..cmd(
-            "q",
-            "quit (Esc too, when nothing is zoomed or open)",
-            KeyCode::Char('q'),
-        )
+        ..cmd("q", "quit (Esc only backs out)", KeyCode::Char('q'))
     },
 ];
 
@@ -132,5 +128,16 @@ impl Dash {
             Some(Kind::Toggle) if self.flips(i) => vec![("space", "flip the selected switch (asks first)")],
             _ => vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BINDINGS;
+
+    #[test]
+    fn help_never_says_esc_quits() {
+        let q = BINDINGS.iter().find(|b| b.keys == "q").unwrap();
+        assert!(!q.what.contains("Esc too"), "{}", q.what);
     }
 }

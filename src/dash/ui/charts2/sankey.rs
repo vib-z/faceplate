@@ -35,7 +35,7 @@ impl Dash {
             .iter()
             .map(|l| {
                 let was = old.and_then(|o| {
-                    o.links.iter().find(|x| o.nodes[x.from].name == s.nodes[l.from].name && o.nodes[x.to].name == s.nodes[l.to].name).map(|x| x.value)
+                    o.links.iter().find(|x| o.nodes[x.from].same(&s.nodes[l.from]) && o.nodes[x.to].same(&s.nodes[l.to])).map(|x| x.value)
                 });
                 motion.settle(was, l.value)
             })

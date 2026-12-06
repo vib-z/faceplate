@@ -378,12 +378,25 @@ impl Book {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub name: String,
+    /// Its position in the data's `nodes` when links name it by index, so
+    /// two nodes with one name stay two; None when links name it by name.
+    pub index: Option<usize>,
     pub stage: usize,
     pub inflow: f64,
     pub outflow: f64,
 }
 
 impl Node {
+    /// Who the node is: its index when it has one, else its name.
+    pub fn id(&self) -> Value {
+        self.index.map_or_else(|| json!(self.name), |k| json!(k))
+    }
+
+    /// The same node as `other`, in another fetch.
+    pub fn same(&self, other: &Node) -> bool {
+        self.index == other.index && (self.index.is_some() || self.name == other.name)
+    }
+
     pub fn value(&self) -> f64 {
         self.inflow.max(self.outflow)
     }
@@ -711,8 +724,8 @@ impl Data {
                 "asks": b.asks.iter().map(|l| json!({"price": l.price, "size": l.size, "cum": l.cum})).collect::<Vec<_>>(),
             }),
             Data::Sankey(s) => json!({
-                "nodes": s.nodes.iter().map(|x| json!({"name": x.name, "stage": x.stage, "in": x.inflow, "out": x.outflow})).collect::<Vec<_>>(),
-                "links": s.links.iter().map(|l| json!({"from": s.nodes[l.from].name, "to": s.nodes[l.to].name, "value": l.value})).collect::<Vec<_>>(),
+                "nodes": s.nodes.iter().map(|x| json!({"id": x.id(), "name": x.name, "stage": x.stage, "in": x.inflow, "out": x.outflow})).collect::<Vec<_>>(),
+                "links": s.links.iter().map(|l| json!({"from": s.nodes[l.from].id(), "to": s.nodes[l.to].id(), "value": l.value})).collect::<Vec<_>>(),
                 "left_out": s.cut,
             }),
             Data::Rings(r) => json!({"rings": r.iter().map(|x| json!({
@@ -1099,24 +1112,27 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
     }
     // Recharts sends nodes by index: links' source and target are positions in `nodes`.
     let named: Vec<String> = list(role(cfg, "nodes").at(root, 0)).iter().map(|n| text(&role(cfg, "name").at(n, 0))).collect();
-    let node_name = |v: &Value| -> String {
-        match (v.as_u64(), v.as_f64()) {
-            (Some(k), _) if (k as usize) < named.len() && !named[k as usize].is_empty() => named[k as usize].clone(),
-            _ => text(v),
+    // A node is who the link names: a position in `nodes` (shown by its
+    // name there), or a name. Two positions with one name are two nodes.
+    let node_of = |v: &Value| -> (Option<usize>, String) {
+        match v.as_u64().map(|k| k as usize) {
+            Some(k) if k < named.len() && !named[k].is_empty() => (Some(k), named[k].clone()),
+            _ => (None, text(v)),
         }
     };
     let mut nodes: Vec<Node> = vec![];
-    let mut index: HashMap<String, usize> = HashMap::new();
-    let mut id = |name: String, nodes: &mut Vec<Node>| -> usize {
-        *index.entry(name.clone()).or_insert_with(|| {
-            nodes.push(Node { name, stage: 0, inflow: 0.0, outflow: 0.0 });
+    let mut seen: HashMap<(Option<usize>, String), usize> = HashMap::new();
+    let mut id = |(index, name): (Option<usize>, String), nodes: &mut Vec<Node>| -> usize {
+        *seen.entry((index, if index.is_some() { String::new() } else { name.clone() })).or_insert_with(|| {
+            nodes.push(Node { name, index, stage: 0, inflow: 0.0, outflow: 0.0 });
             nodes.len() - 1
         })
     };
     let mut links = vec![];
     for (k, r) in rows.into_iter().enumerate() {
         let at = format!("flow {}", k + 1);
-        let (a, b) = (node_name(&role(cfg, "from").at(&r, 0)), node_name(&role(cfg, "to").at(&r, 0)));
+        let (na, nb) = (node_of(&role(cfg, "from").at(&r, 0)), node_of(&role(cfg, "to").at(&r, 0)));
+        let (a, b) = (na.1.clone(), nb.1.clone());
         if a.is_empty() || b.is_empty() {
             return Err(format!("{at}: needs a source and a target (fields.from, fields.to)"));
         }
@@ -1124,7 +1140,7 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
         if v < 0.0 {
             return Err(format!("{at}: {a} → {b} is {v}; a flow cannot be negative"));
         }
-        let (from, to) = (id(a, &mut nodes), id(b, &mut nodes));
+        let (from, to) = (id(na, &mut nodes), id(nb, &mut nodes));
         links.push(Link { from, to, value: v, row: r });
     }
     // Stages by the longest chain of flows into each node; a flow that
@@ -1547,6 +1563,24 @@ mod tests {
         let data = json!({"nodes": [{"name": "A"}, {"name": "B"}], "links": [{"source": 0, "target": 1, "value": 3}]});
         let Data::Sankey(s) = c2("kind = \"sankey\"", data) else { panic!() };
         assert_eq!(s.nodes[1].name, "B");
+    }
+
+    #[test]
+    fn a_sankey_keeps_indexed_nodes_apart_when_they_share_a_name() {
+        // Review 8: two nodes named Review merged into one, and their flow was cut as a loop.
+        let data = json!({"nodes": [{"name": "Review"}, {"name": "Review"}, {"name": "Done"}], "links": [
+            {"source": 0, "target": 1, "value": 10}, {"source": 1, "target": 2, "value": 10},
+        ]});
+        let d = c2("kind = \"sankey\"", data);
+        let Data::Sankey(s) = &d else { panic!() };
+        assert_eq!((s.nodes.len(), s.links.len(), s.cut), (3, 2, 0));
+        assert_eq!(s.nodes.iter().map(|n| n.stage).collect::<Vec<_>>(), [0, 1, 2]);
+        let j = d.json(&NumFmt::default());
+        assert_eq!(j["nodes"].as_array().unwrap().iter().map(|n| n["id"].clone()).collect::<Vec<_>>(), [json!(0), json!(1), json!(2)]);
+        assert_eq!(j["links"][0], json!({"from": 0, "to": 1, "value": 10.0}));
+        // Named nodes keep their names as ids.
+        let d = c2("kind = \"sankey\"", json!({"links": [{"source": "A", "target": "B", "value": 3}]}));
+        assert_eq!(d.json(&NumFmt::default())["links"][0], json!({"from": "A", "to": "B", "value": 3.0}));
     }
 
     #[test]

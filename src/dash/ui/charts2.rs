@@ -1486,13 +1486,35 @@ impl Dots {
         self.bits[(y / 4) * self.cols + x / 2] |= Self::BITS[y % 4][x % 2];
     }
 
-    /// Dots from one point to another, every step one dot.
+    /// Dots from one point to another, every step one dot. The segment is
+    /// clipped to the grid first (Liang–Barsky), so a point far off it, as
+    /// an old value settling on a new axis, costs no more than one on it.
     fn line(&mut self, (x0, y0): (i64, i64), (x1, y1): (i64, i64)) {
-        let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+        let (ax, ay) = (x0 as f64, y0 as f64);
+        let (dx, dy) = (x1 as f64 - ax, y1 as f64 - ay);
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        let edges = [(-dx, ax + 1.0), (dx, self.w() as f64 - ax), (-dy, ay + 1.0), (dy, self.h() as f64 - ay)];
+        for (p, q) in edges {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return;
+                }
+            } else if p < 0.0 {
+                t0 = t0.max(q / p);
+            } else {
+                t1 = t1.min(q / p);
+            }
+        }
+        if t0 > t1 {
+            return;
+        }
+        let (sx, sy) = ((ax + dx * t0).round(), (ay + dy * t0).round());
+        let (ex, ey) = ((ax + dx * t1).round(), (ay + dy * t1).round());
+        let n = ((ex - sx).abs().max((ey - sy).abs()) as i64).max(1);
         for k in 0..=n {
-            let x = x0 + ((x1 - x0) as f64 * k as f64 / n as f64).round() as i64;
-            let y = y0 + ((y1 - y0) as f64 * k as f64 / n as f64).round() as i64;
-            self.set(x, y);
+            let x = sx + ((ex - sx) * k as f64 / n as f64).round();
+            let y = sy + ((ey - sy) * k as f64 / n as f64).round();
+            self.set(x as i64, y as i64);
         }
     }
 
@@ -1787,6 +1809,35 @@ pub(crate) mod tests {
             let s = draw(&gaps, w, h);
             assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
         }
+    }
+
+    #[test]
+    fn a_line_point_far_off_its_new_axis_settles_without_stalling() {
+        // Review 1: line values [1e15, 1] become [2, 1] on a refresh; the
+        // old point maps far outside the new axis while it settles.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let spec = "kind = \"combo\"\nlabel = \"m[].k\"\nseries = [\"m[].a\", \"m[].b\"]";
+            let rows = |first: f64| json!({"m": [{"k": "W1", "a": 5, "b": first}, {"k": "W2", "a": 6, "b": 1}]});
+            let mut d = one(spec, rows(1e15));
+            at(&d, 1000);
+            draw(&d, 80, 20);
+            feed(&mut d, rows(2.0));
+            for f in 1000..1005 {
+                at(&d, f);
+                draw(&d, 80, 20);
+            }
+            // A segment far across the grid draws what crosses it and
+            // nothing else; the ends of the number line neither stall nor
+            // overflow.
+            let mut g = Dots::new(Rect::new(0, 0, 4, 2));
+            g.line((-1_000_000_000_000_000, 3), (1_000_000_000_000_000, 3));
+            let mut h = Dots::new(Rect::new(0, 0, 4, 2));
+            h.line((-i64::MAX, 3), (i64::MAX, 5));
+            let _ = tx.send(g.bits);
+        });
+        let bits = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the settle stalled");
+        assert!(bits[..4].iter().all(|b| *b == 0xC0) && bits[4..].iter().all(|b| *b == 0), "{bits:?}");
     }
 
     #[test]

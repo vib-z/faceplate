@@ -2691,6 +2691,7 @@ fields = { at = "start", what = "title" }
             0,
             Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows.to_string()}]}) },
         );
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         let (t, text) = render(&d, 60, 10);
         // The second row: the first is selected, and selection restyles it.
         let (x, y) = find(&t, "untitled");

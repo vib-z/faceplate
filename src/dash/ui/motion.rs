@@ -353,6 +353,11 @@ impl Dash {
                     | Countdown
                     | Toggle
                     | Agenda
+                    | Log
+                    | Feed
+                    | Steps
+                    | Calls
+                    | Quota
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };

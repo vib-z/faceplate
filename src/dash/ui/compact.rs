@@ -547,6 +547,8 @@ mod tests {
                 result,
             },
         );
+        // At rest, past the first data's entrance.
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         d
     }
 

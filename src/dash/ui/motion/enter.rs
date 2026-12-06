@@ -193,6 +193,13 @@ mod tests {
         ]);
     }
 
+    /// A log, a feed, a build's steps, an agent's calls and its quotas
+    /// cascade their rows in top down on first data.
+    #[test]
+    fn logs_feeds_steps_calls_and_quotas_cascade_in() {
+        cascade_in(&["log · follows the newest line", "feed · team activity", "steps · the build", "calls · what the agent ran", "quota · context and limits"]);
+    }
+
     /// An agenda's events cascade in beside a standing month grid; a note's
     /// lines appear top down.
     #[test]

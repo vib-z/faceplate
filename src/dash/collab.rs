@@ -1477,7 +1477,7 @@ impl Collab {
                 Some(e) => format!(
                     "{} · latest: {}",
                     count(x.len(), "event", "events"),
-                    join(&[&e.who, &e.what])
+                    Some(join(&[e.who.trim(), e.what.trim()])).filter(|s| !s.is_empty()).as_deref().unwrap_or("untitled")
                 ),
                 None => "no events".into(),
             },

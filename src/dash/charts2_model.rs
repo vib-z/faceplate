@@ -1410,19 +1410,33 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
         by_key.insert(key, k);
         k
     };
+    // Each row's own value, checked before any are summed, so a negative
+    // row cannot hide inside a positive total.
+    let value_of = |r: &Value, at: &str| -> Result<Option<f64>, String> {
+        match number(cfg, "value", r, at)? {
+            Some(v) if v < 0.0 => Err(format!("{at}: {v} is negative; a part of a whole cannot be negative")),
+            v => Ok(v),
+        }
+    };
     let by_path = rows.iter().any(|r| !role(cfg, "path").at(r, 0).is_null());
     if by_path {
         for (k, r) in rows.iter().enumerate() {
             let path = text(&role(cfg, "path").at(r, 0));
             let parts: Vec<&str> = path.split(['/', '>', '›']).map(str::trim).filter(|s| !s.is_empty()).collect();
+            // Rows place themselves one way: a row without a path among rows
+            // with one would be dropped, so it is the panel's error.
             if parts.is_empty() {
-                continue;
+                return Err(format!(
+                    "row {}: {} among rows with paths; give every row a path (fields.path), or every row an id and parent",
+                    k + 1,
+                    if path.trim().is_empty() { "no path".to_string() } else { format!("path {path:?} names nothing") }
+                ));
             }
             let mut at = 0;
             for (d, part) in parts.iter().enumerate() {
                 at = child(&mut nodes, &mut own, at, parts[..=d].join("/"), (*part).to_string());
             }
-            if let Some(v) = number(cfg, "value", r, &format!("row {} ({path})", k + 1))? {
+            if let Some(v) = value_of(r, &format!("row {} ({path})", k + 1))? {
                 *own[at].get_or_insert(0.0) += v;
             }
             nodes[at].row = r.clone();
@@ -1458,7 +1472,7 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
                 let key = if ids[c].is_empty() { format!("#row{c}") } else { format!("#id{}", ids[c]) };
                 let n = child(&mut nodes, &mut own, parent, key, name);
                 nodes[n].row = rows[c].clone();
-                if let Some(v) = number(cfg, "value", &rows[c], &format!("row {}", c + 1))? {
+                if let Some(v) = value_of(&rows[c], &format!("row {}", c + 1))? {
                     *own[n].get_or_insert(0.0) += v;
                 }
                 placed[c] = Some(n);
@@ -1468,9 +1482,6 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
     // Sum up from the leaves: children always come after their parent.
     for k in (0..nodes.len()).rev() {
         let kids: f64 = nodes[k].children.iter().map(|&c| nodes[c].value).sum();
-        if let Some(o) = own[k].filter(|o| *o < 0.0) {
-            return Err(format!("{} is {o}; a part of a whole cannot be negative", nodes[k].name));
-        }
         let v = own[k].map_or(kids, |o| o.max(kids));
         nodes[k].value = v;
     }
@@ -1697,6 +1708,20 @@ mod tests {
         assert_eq!((b[0].q1, b[0].median, b[0].q3), (3.0, 5.0, 7.0));
         assert_eq!((b[0].lo, b[0].hi, b[0].outliers.clone()), (1.0, 8.0, vec![100.0]));
         assert_eq!((b[1].n, b[1].median), (1, 10.0));
+    }
+
+    #[test]
+    fn an_icicle_says_when_rows_mix_schemes_or_one_is_negative() {
+        // Review 11: a row with an id among rows with paths was dropped, and the total read 5.
+        let e = eval("kind = \"icicle\"", json!([{"path": "eng/api", "value": 5}, {"id": "finance", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 2") && e.contains("path"), "{e}");
+        let e = eval("kind = \"icicle\"", json!([{"path": "eng/api", "value": 5}, {"path": " / ", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 2"), "{e}");
+        // Review 11: -5 and +6 on one path netted to 1 before the check.
+        let e = eval("kind = \"icicle\"", json!([{"path": "eng/api", "value": -5}, {"path": "eng/api", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 1") && e.contains("negative"), "{e}");
+        let e = eval("kind = \"icicle\"", json!([{"id": "a", "value": -5}, {"id": "a", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 1") && e.contains("negative"), "{e}");
     }
 
     #[test]

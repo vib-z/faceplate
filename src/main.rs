@@ -6,6 +6,7 @@ mod fleet;
 mod mcp;
 mod motion;
 mod rex;
+mod settings;
 mod theme;
 mod translate;
 mod ui;
@@ -59,6 +60,15 @@ struct Cli {
     /// Width for --print.
     #[arg(long, global = true, default_value_t = 100)]
     width: u16,
+    /// Dashboards: hide the header, footer, panel boxes and controls until they
+    /// are revealed (`chrome = "minimal"`, the default unless a board or
+    /// settings.toml says otherwise).
+    #[arg(long, global = true)]
+    minimal: bool,
+    /// What reveals minimal chrome for this run: click (and focus), hover or both.
+    /// Overrides settings.toml's [chrome] reveal.
+    #[arg(long, global = true, value_parser = reveal_word)]
+    reveal: Option<dash::spec::Reveal>,
     /// Delete the input file after reading it (used for stdin handed to a layer).
     #[arg(long, global = true, hide = true)]
     delete_input: bool,
@@ -259,6 +269,8 @@ fn run(cli: Cli) -> Result<()> {
                 json: false,
                 follow: false,
                 width: cli.width,
+                minimal: cli.minimal,
+                reveal: cli.reveal,
             }),
             (Some("save"), Some(t)) => {
                 dash::library::save(t, file.as_deref().unwrap_or("-"), *replace)
@@ -278,6 +290,8 @@ fn run(cli: Cli) -> Result<()> {
                 json: cli.json,
                 follow: false,
                 width: cli.width,
+                minimal: cli.minimal,
+                reveal: cli.reveal,
             }),
             (Some(n), None) => dash::open(
                 n,
@@ -288,6 +302,8 @@ fn run(cli: Cli) -> Result<()> {
                     json: cli.json,
                     follow: cli.follow,
                     width: cli.width,
+                minimal: cli.minimal,
+                reveal: cli.reveal,
                 },
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
@@ -302,6 +318,10 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn reveal_word(s: &str) -> Result<dash::spec::Reveal, String> {
+    dash::spec::Reveal::from_word(s).ok_or_else(|| format!("{s:?}: use click, hover or both"))
 }
 
 fn parse_args(s: &str) -> Result<Value> {
@@ -350,7 +370,14 @@ fn place(cli: &Cli) -> Result<()> {
     let out = if cli.float {
         rex::float(args, cli.focus)?
     } else {
-        rex::split(args, cli.focus)?
+        // A board's pane starts with its title, before any data.
+        let label = match &cli.cmd {
+            Cmd::Dash { name: Some(n), target: None, .. } if n != "gallery" => {
+                dash::load(n).map(|(_, d)| d.title).unwrap_or_else(|_| "faceplate".into())
+            }
+            _ => "faceplate".into(),
+        };
+        rex::split(args, cli.focus, &label)?
     };
     println!("{}", serde_json::to_string(&out)?);
     Ok(())

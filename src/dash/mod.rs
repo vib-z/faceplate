@@ -22,7 +22,7 @@ pub mod spec;
 pub mod ui;
 
 use anyhow::{Context, Result, bail};
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event;
 use ratatui::{Terminal, backend::TestBackend};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -774,6 +774,28 @@ pub struct Options {
     /// With `json`: keep running and print a line each time panels change.
     pub follow: bool,
     pub width: u16,
+    /// `--minimal`: minimal chrome, whatever the board says.
+    pub minimal: bool,
+    /// `--reveal`: what shows minimal chrome, whatever settings.toml says.
+    pub reveal: Option<spec::Reveal>,
+}
+
+impl Options {
+    /// The board's chrome and what reveals it. Chrome: `--minimal`, then the
+    /// board's own `chrome =`, then settings.toml, then minimal. Reveal:
+    /// `--reveal`, then settings.toml, then click. A printed board (`--print`,
+    /// `--json`, `--follow`) keeps its frames unless one of them asks.
+    fn board(&self, mut dash: Dashboard, s: crate::settings::Settings) -> (Dashboard, spec::Reveal) {
+        dash.chrome = if self.minimal {
+            spec::Chrome::Minimal
+        } else if dash.chrome_given {
+            dash.chrome
+        } else {
+            let snapshot = self.print || self.json || self.follow;
+            s.mode.unwrap_or(if snapshot { spec::Chrome::Always } else { spec::Chrome::Minimal })
+        };
+        (dash, self.reveal.or(s.reveal).unwrap_or_default())
+    }
 }
 
 pub fn open(name: &str, o: &Options) -> Result<()> {
@@ -784,7 +806,9 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         o.float,
     )?;
     let cached = cached_states(&name, &dash);
+    let (dash, reveal) = o.board(dash, crate::settings::load()?);
     let mut d = Dash::new(dash, palette, cached);
+    d.reveal = reveal;
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     images::prefetch(&d, false);
@@ -822,11 +846,12 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     let mut term = crate::ui::init_terminal();
     // Panels that open on cached data draw in once, as on their first data.
     d.enter();
+    d.chrome_intro();
     if d.dash.panels.iter().any(|p| p.kind == spec::Kind::Image) {
         d.charts.picker = Some(images::probe());
     }
     let mut frames = ui::Frames::default();
-    let mut last_state = String::new();
+    let mut title = ui::Title::default();
     let result = (|| -> Result<()> {
         loop {
             let mut fetched = false;
@@ -848,58 +873,54 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             } else {
                 "idle"
             };
-            if state != last_state {
-                crate::rex::report(state, None, Some(&d.dash.title));
-                last_state = state.to_string();
-            }
+            title.report(&d, state);
             // Draws only on change; idle writes nothing.
             frames.draw(&mut term, &d)?;
             if !event::poll(Duration::from_millis(100))? {
                 continue;
             }
-            let ev = event::read()?;
+            // Everything already queued, then one draw: a swipe's dozens of
+            // wheel ticks make one frame, not dozens behind the finger.
+            let events = ui::scroll::drain(event::read()?)?;
             frames.touch();
-            let mut effect = match &ev {
-                Event::Key(k) if k.kind == KeyEventKind::Press => d.key(*k),
-                Event::Mouse(m) => d.mouse(*m),
-                _ => None,
-            };
-            // Back after a while (focus returns, or any input): refresh what went stale.
-            let input = matches!(ev, Event::Key(_) | Event::FocusGained)
-                || matches!(&ev, Event::Mouse(m) if !matches!(m.kind, crossterm::event::MouseEventKind::Moved));
-            if effect.is_none() && input && d.popup.is_none() && !d.busy() {
+            let (mut effects, input) = d.batch(&events);
+            // Back after a while (focus returns, or any input): refresh what
+            // went stale. Wheel ticks and pointer moves are not input.
+            if effects.is_empty() && input && d.popup.is_none() && !d.busy() {
                 let stale = d.stale(views::now());
                 let quiet: Vec<usize> = stale
                     .into_iter()
                     .filter(|i| d.sources[*i].error.as_deref() != Some(NOT_CONFIRMED))
                     .collect();
                 if !quiet.is_empty() {
-                    effect = Some(Effect::Refresh(quiet));
+                    effects.push(Effect::Refresh(quiet));
                 }
             }
-            match effect {
-                Some(Effect::Quit) => return Ok(()),
-                Some(Effect::Refresh(ids)) => {
-                    // Pictures are read again too, those of source-less panels included.
-                    images::prefetch(&d, true);
-                    start_refresh(&mut d, &rt, &tx, ids, &mut pending)
+            for effect in effects {
+                match effect {
+                    Effect::Quit => return Ok(()),
+                    Effect::Refresh(ids) => {
+                        // Pictures are read again too, those of source-less panels included.
+                        images::prefetch(&d, true);
+                        start_refresh(&mut d, &rt, &tx, ids, &mut pending)
+                    }
+                    Effect::ReadOnly(yes) => {
+                        resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
+                    }
+                    Effect::Copy(text) => d.status = Some((ui::copy(&text), false)),
+                    Effect::Run { action, args, command } => {
+                        d.action_running = true;
+                        d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
+                        let a = d.dash.actions[action].clone();
+                        spawn_action(&rt, action, &a, args, command, &tx);
+                    }
                 }
-                Some(Effect::ReadOnly(yes)) => {
-                    resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
-                }
-                Some(Effect::Copy(text)) => d.status = Some((ui::copy(&text), false)),
-                Some(Effect::Run { action, args, command }) => {
-                    d.action_running = true;
-                    d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
-                    let a = d.dash.actions[action].clone();
-                    spawn_action(&rt, action, &a, args, command, &tx);
-                }
-                None => {}
             }
         }
     })();
     crate::ui::restore_terminal();
     crate::rex::report("idle", None, None);
+    title.restore();
     write_cache(&name, &d.dash, &d.sources)?;
     result
 }
@@ -1239,6 +1260,36 @@ fn empty_paths(p: &spec::Panel, result: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chrome_comes_from_the_flag_then_the_board_then_settings_then_minimal() {
+        use crate::settings::Settings;
+        use spec::{Chrome, Reveal};
+        let board = |chrome: Option<&str>| {
+            let key = chrome.map_or(String::new(), |c| format!("chrome = \"{c}\"\n"));
+            Dashboard::parse(&format!("title = \"t\"\n{key}")).unwrap()
+        };
+        let o = |minimal, reveal| Options { theme: None, float: false, print: false, json: false, follow: false, width: 80, minimal, reveal };
+        let none = Settings::default();
+        let set = Settings { mode: Some(Chrome::Always), reveal: Some(Reveal::Hover) };
+        // The default for everyone: minimal, revealed by a click.
+        assert_eq!(o(false, None).board(board(None), none).0.chrome, Chrome::Minimal);
+        assert_eq!(o(false, None).board(board(None), none).1, Reveal::Click);
+        // Settings beat the default; the board beats settings; the flag beats all.
+        assert_eq!(o(false, None).board(board(None), set).0.chrome, Chrome::Always);
+        assert_eq!(o(false, None).board(board(Some("none")), set).0.chrome, Chrome::None);
+        assert_eq!(o(false, None).board(board(Some("always")), none).0.chrome, Chrome::Always, "a board that says always keeps its chrome");
+        for c in ["always", "hover", "none"] {
+            assert_eq!(o(true, None).board(board(Some(c)), set).0.chrome, Chrome::Minimal);
+        }
+        // Reveal: the flag, then settings, then click.
+        assert_eq!(o(false, None).board(board(None), set).1, Reveal::Hover);
+        assert_eq!(o(false, Some(Reveal::Both)).board(board(None), set).1, Reveal::Both);
+        // A printed board keeps its frames unless asked.
+        let print = Options { print: true, ..o(false, None) };
+        assert_eq!(print.board(board(None), none).0.chrome, Chrome::Always);
+        assert_eq!(print.board(board(Some("minimal")), none).0.chrome, Chrome::Minimal);
+    }
 
     fn fixtures() -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
@@ -1768,6 +1819,7 @@ kind = "text"
         );
         d.set_failed(1, "reading local/latency.txt: gone".into());
         d.focus = 3;
+        d.touch();
         d.set_fetched(
             2,
             Fetched {

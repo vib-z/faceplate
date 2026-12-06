@@ -63,7 +63,11 @@ fn home() -> PathBuf {
 /// before the rename keeps working: if only `~/.config/rex-mcp-view` exists,
 /// that folder is used as it is.
 pub fn config_dir() -> PathBuf {
-    renamed(&home(), ".config")
+    config_dir_in(&home())
+}
+
+pub fn config_dir_in(home: &Path) -> PathBuf {
+    renamed(home, ".config")
 }
 
 pub fn views_dir() -> PathBuf {

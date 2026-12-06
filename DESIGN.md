@@ -117,7 +117,7 @@ Inspector: `ui/inspect.rs` draws `Popup::Detail` when it carries a panel (the to
 
 Look: rounded borders, the accent border on the focused panel, a needle spinner per refreshing panel, a three-row half-block digit font for KPIs (ours, about 40 lines; `tui-big-text` pulls in proc-macro crates for one feature), numbers right-aligned in bars and tables, and the exact value of whatever is hovered or selected on the panel's bottom edge.
 
-Mouse: crossterm capture with any-motion tracking and focus events. `draw` records hit regions in screen coordinates (panels, items, buttons, popup buttons) and `hit_at` reads them, so hit-testing is tested on `TestBackend` exactly as drawn. A click focuses and selects, a double-click (400 ms) opens details, the wheel scrolls the table or list under the pointer and never moves the selection, and clicks outside a confirm are ignored rather than taken as an answer. A panic hook releases mouse capture before the terminal is restored.
+Mouse: crossterm capture with any-motion tracking and focus events. `draw` records hit regions in screen coordinates (panels, items, buttons, popup buttons) and `hit_at` reads them, so hit-testing is tested on `TestBackend` exactly as drawn. A click focuses and selects, a double-click (400 ms) opens details, the wheel scrolls the table or list under the pointer and never moves the selection (`ui/scroll.rs`: the loop drains every queued event before one draw, a gesture latches to one target and axis for 150 ms, and one `step` rule sizes every scroller's move), and clicks outside a confirm are ignored rather than taken as an answer. A panic hook releases mouse capture before the terminal is restored.
 
 ## Crates and licences
 

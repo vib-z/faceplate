@@ -122,6 +122,12 @@ impl Dash {
         &self.panels[i].collab
     }
 
+    /// A collaboration panel's rows for the wheel: (all, top, view).
+    pub(super) fn collab_extent(&self, i: usize) -> (usize, usize, usize) {
+        let v = self.view_of(i);
+        (v.rows.get(), v.top.get(), v.height.get())
+    }
+
     /// A bar in eighths on a shade track, drawn like the motion kinds' bars.
     fn bar(&self, ratio: f64, w: usize, color: Color) -> [Span<'static>; 2] {
         let (fill, track) = crate::motion::meter_text(ratio, w);
@@ -284,7 +290,7 @@ impl Dash {
         v.height.set(h);
         let max_top = n.saturating_sub(h);
         let sel = self.panels[i].selected;
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let mut top = v.top.get();
         if follow && !v.paused.get() {
             // The newest item from its first line, even when it is taller than the pane.
@@ -1107,7 +1113,7 @@ impl Dash {
         if lanes.is_empty() {
             return self.quiet(f, r, "no cards");
         }
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let sel = self.panels[i].selected;
         let n = lanes.len() as u16;
         let lane_w = (r.width + 1) / n.max(1);
@@ -1589,7 +1595,7 @@ impl Dash {
         let sel = self.panels[i].selected;
         let sel_row = vis.iter().position(|&j| j == sel).map_or(0, |p| p / cols);
         let top = if sel_row >= h { sel_row + 1 - h } else { 0 };
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let cw = (w + 3) / cols - 3;
         let arriving = self.arriving(i);
         for (k, &j) in vis.iter().enumerate().skip(top * cols).take(h * cols) {
@@ -2639,6 +2645,8 @@ mod tests {
         }
         // At rest, past the first data's cascade.
         d.panels.iter_mut().for_each(|p| p.changed = None);
+        // One kind in its box, as on a board of several.
+        d.keep_box = true;
         d
     }
 
@@ -3285,7 +3293,7 @@ fields = { at = "start", what = "title" }
         let (_, s) = render(&d, 80, 14);
         assert!(s.contains("server listening") || s.contains("following"), "{s}");
         assert!(d.panels[0].collab.filter.is_empty());
-        assert_eq!(key(&mut d, KeyCode::Esc), Some(Effect::Quit), "Esc quits once the filter is clear");
+        assert_eq!(key(&mut d, KeyCode::Esc), None, "Esc never quits, even once the filter is clear");
     }
 
     #[test]

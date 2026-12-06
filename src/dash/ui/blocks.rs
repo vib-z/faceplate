@@ -52,7 +52,7 @@ pub struct State {
     tab: HashMap<usize, (usize, String)>,
     /// The board filter whose options are open, and the option the keys
     /// are on.
-    menu: Option<(usize, usize)>,
+    pub(in crate::dash::ui) menu: Option<(usize, usize)>,
     /// When each board filter last changed.
     chip_at: HashMap<usize, u64>,
     /// Each tab group's tab on show.

@@ -161,7 +161,7 @@ impl Dash {
                 None => spans.push(Span::styled(text, count.style)),
             }
             let mut line = Line::from(spans);
-            if i == self.focus && k == ps.selected {
+            if self.picked(i) && k == ps.selected {
                 line = line.patch_style(Style::default().add_modifier(Modifier::REVERSED));
             } else if hovered == Some(k) {
                 line = line.patch_style(Style::default().add_modifier(Modifier::UNDERLINED));
@@ -309,7 +309,8 @@ mod tests {
 
     #[test]
     fn pills_wrap_to_the_box_and_the_rest_count_as_more() {
-        let d = fed(SPEC, prs(12, false), 100);
+        let mut d = fed(SPEC, prs(12, false), 100);
+        d.touch();
         d.hold_still();
         assert_eq!(rows(&d, 60, 6), ["● open 12   ▲ blocked 2   ✓ merged 31   ○ drafts 0", "▲ vs last week +12%", "", ""]);
         assert_eq!(rows(&d, 30, 6), ["● open 12   ▲ blocked 2", "✓ merged 31   ○ drafts 0", "▲ vs last week +12%", ""]);

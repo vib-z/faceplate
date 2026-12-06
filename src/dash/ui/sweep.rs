@@ -2,8 +2,9 @@
 //! one way at a time (as it is, wide and empty text, extreme numbers, numbers as
 //! "NaN" or "inf" text, empty and one-item lists, 60-character titles and
 //! number decorations), drawn zoomed at widths 1 to 200 and heights 1 to 50,
-//! mid-update and at rest, then printed at each width. Nothing may panic or
-//! hang. The cases known to fail are listed in `known!` below and in
+//! mid-update and at rest, scrolled halfway at every other size, then printed
+//! at each width. Nothing may panic or hang. The cases known to fail are
+//! listed in `known!` below and in
 //! polish/SWEEP.md; each has its own ignored test until its owner fixes it.
 
 use std::cell::RefCell;
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 use super::motion::Clock;
 use super::motion::tests::{NOW, load};
 use super::{Dash, Fetched};
+use crate::dash::spec::Chrome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hostile {
@@ -267,6 +269,8 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
                 d.focus = p;
                 d.set_zoom(true);
                 d.print = print;
+                // Every other size scrolled halfway, as the wheel leaves it.
+                d.panels[p].offset = if (w + ht) % 2 == 1 { d.len(p) / 2 } else { 0 };
                 if let Some(what) = guarded(|| shot(&d, frame, w, ht)) {
                     fails.push(Failure {
                         title: title.clone(),
@@ -281,8 +285,10 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
     }
     d.set_zoom(false);
     d.print = false;
-    for w in WIDTHS {
-        let _ = tx.send(Word::Starts(format!("{h:?} print {w}")));
+    // Each width as printed, and at rest with minimal chrome.
+    for (w, chrome) in WIDTHS.into_iter().flat_map(|w| [(w, Chrome::Always), (w, Chrome::Minimal)]) {
+        let _ = tx.send(Word::Starts(format!("{h:?} print {w} chrome {chrome:?}")));
+        d.dash.chrome = chrome;
         if let Some(what) = guarded(|| {
             let _ = crate::dash::print(&d, w);
         }) {
@@ -290,7 +296,7 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
             fails.push(Failure {
                 title,
                 hostile: h,
-                at: format!("--print width {w}"),
+                at: format!("--print width {w} chrome {chrome:?}"),
                 what,
             });
             d = hostile_board(h, off).0;

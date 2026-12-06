@@ -45,6 +45,9 @@ pub struct Spec {
     /// `nav = "sidebar"`: the pages in a rail down the left, not a tab row.
     #[serde(default)]
     pub nav: super::blocks::Nav,
+    /// `chrome = "minimal"`: header, footer, boxes and controls show only
+    /// when revealed; `"none"` never shows them; `"always"` always does.
+    pub chrome: Option<Chrome>,
     /// A bento grid, a letter a cell: `["abb", "acd"]`.
     #[serde(default)]
     pub layout: Vec<String>,
@@ -639,6 +642,11 @@ pub struct Dashboard {
     pub theme: ThemeSpec,
     /// False rests every animation on its still frame (`motion = false`).
     pub motion: bool,
+    /// When the header, footer, panel boxes and controls show: the board's
+    /// own `chrome =` (always when it says none) until `open` settles it.
+    pub chrome: Chrome,
+    /// The board said `chrome =`: it wins over the owner's settings.
+    pub chrome_given: bool,
     /// `[[filter]]`: choices the sources take as `{filter.<id>}`.
     pub filters: super::blocks::Filters,
     /// How the pages are named: a tab row, or the sidebar.
@@ -653,6 +661,53 @@ pub struct Page {
     pub panels: Vec<usize>,
     pub group: Option<String>,
     pub glyph: char,
+}
+
+/// `chrome`: when the controls and frames around the content show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Chrome {
+    /// Always (the old look).
+    #[default]
+    Always,
+    /// Content at rest; the chrome shows as `Reveal` says. `hover` was its
+    /// first name and still reads.
+    #[serde(alias = "hover")]
+    Minimal,
+    /// Never: only the trouble markers.
+    None,
+}
+
+impl Chrome {
+    pub fn from_word(w: &str) -> Option<Chrome> {
+        match w {
+            "always" => Some(Chrome::Always),
+            "minimal" | "hover" => Some(Chrome::Minimal),
+            "none" => Some(Chrome::None),
+            _ => None,
+        }
+    }
+}
+
+/// What shows minimal chrome: a click or tap (and focus), the mouse moving,
+/// or both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reveal {
+    #[default]
+    Click,
+    Hover,
+    Both,
+}
+
+impl Reveal {
+    pub fn from_word(w: &str) -> Option<Reveal> {
+        match w {
+            "click" => Some(Reveal::Click),
+            "hover" => Some(Reveal::Hover),
+            "both" => Some(Reveal::Both),
+            _ => None,
+        }
+    }
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
@@ -1072,6 +1127,8 @@ impl Dashboard {
             pages,
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
+            chrome: spec.chrome.unwrap_or_default(),
+            chrome_given: spec.chrome.is_some(),
             filters,
             nav: spec.nav,
             bento,
@@ -1714,6 +1771,18 @@ args = { to = "{customer.email}", subject = "Receipt for {amount}" }
         assert_eq!(d.actions[0].key, 'e');
         assert_eq!(d.actions[0].panel, Some(1));
         assert_eq!(d.actions[0].confirm, "Run Email receipt?");
+    }
+
+    #[test]
+    fn chrome_parses_and_hover_is_minimal() {
+        let d = Dashboard::parse(SAMPLE).unwrap();
+        assert!(!d.chrome_given, "unsaid: the owner's settings decide");
+        for (word, want) in [("always", Chrome::Always), ("minimal", Chrome::Minimal), ("hover", Chrome::Minimal), ("none", Chrome::None)] {
+            let text = format!("chrome = \"{word}\"\n{SAMPLE}");
+            let d = Dashboard::parse(&text).unwrap();
+            assert_eq!((d.chrome, d.chrome_given), (want, true), "{word}");
+        }
+        assert!(Dashboard::parse(&format!("chrome = \"sometimes\"\n{SAMPLE}")).is_err());
     }
 
     #[test]

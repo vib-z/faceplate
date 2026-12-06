@@ -162,6 +162,7 @@ faceplate was called rex-mcp-view: a `~/.config/rex-mcp-view` or `~/.cache/rex-m
 
 - Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
 - The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.
+- Boards are minimal by default: only the content shows until the pane has focus or you click (`--reveal hover` or `both` for the mouse), and the header, footer, panel boxes and controls hide without moving anything. `chrome = "always"` in a dashboard, or `[chrome] mode` and `reveal` in `~/.config/faceplate/settings.toml`, change it (see [docs/DASHBOARDS.md](docs/DASHBOARDS.md#settings)).
 - Inside Rex (`$REX_BLOCK` set), `faceplate` opens in a new pane to the right of yours; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
 
 ## Docs

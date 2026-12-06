@@ -113,6 +113,18 @@ impl Dash {
             .sum()
     }
 
+    /// The header's age already says how old panel `i` is: every panel
+    /// reads one source, or its source's age reads the same as the header's
+    /// ("just now" twice). A panel then shows its own age only when it
+    /// differs, is stale or failed.
+    fn age_in_header(&self, i: usize) -> bool {
+        let Some(s) = self.dash.panels[i].source else { return true };
+        let mut used = self.dash.panels.iter().filter_map(|p| p.source);
+        let ago = |t: i64| crate::views::ago(crate::views::now() - t);
+        let mine = self.sources[s].now.as_ref().map(|f| ago(f.at));
+        used.all(|o| o == s) || mine.is_some() && mine == self.oldest().map(ago)
+    }
+
     pub(super) fn corner_marks(
         &self,
         i: usize,
@@ -122,8 +134,12 @@ impl Dash {
     ) -> Vec<(String, Color)> {
         let pal = &self.palette;
         let warns = fresh.is_some_and(|f| !f.short.is_empty());
+        // A panel with no data to show draws the failure in its body
+        // ("✕ refresh failed", why, and the key): the corner says it once more.
+        let failed_in_body = self.panels[i].data.is_err()
+            && self.dash.panels[i].source.is_some_and(|s| self.sources[s].error.is_some());
         let mut want: Vec<(String, Color, bool)> = vec![];
-        if let Some(f) = fresh.filter(|_| warns) {
+        if let Some(f) = fresh.filter(|_| warns && !failed_in_body) {
             want.push((f.long.clone(), f.color, true));
         }
         if self.zoom && i == self.focus {
@@ -137,7 +153,7 @@ impl Dash {
         } else if let Some(g) = self.ping(i) {
             want.push((g.to_string(), pal.accent, false));
         }
-        if let Some(f) = fresh.filter(|_| !warns) {
+        if let Some(f) = fresh.filter(|_| !warns && !self.age_in_header(i)) {
             want.push((f.long.clone(), f.color, false));
         }
         let spare = width.saturating_sub(title + 6);

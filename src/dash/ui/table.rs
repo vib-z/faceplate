@@ -604,6 +604,10 @@ impl Dash {
         if shown.is_empty() {
             shown.push(0);
         }
+        // The wheel sideways skips columns from the left.
+        let pan = self.wheel.pan(i).min(shown.len() - 1);
+        shown.drain(..pan);
+        let could = shown.len() + pan;
         let more = |shown: &[usize]| if shown.len() < n { format!(" +{}", n - shown.len()) } else { String::new() };
         let need = |shown: &[usize], each: &dyn Fn(usize) -> usize| {
             shown.iter().map(|&j| each(j)).sum::<usize>() + GAP * (shown.len() - 1) + chars(&more(shown))
@@ -612,6 +616,7 @@ impl Dash {
             let drop = *shown.iter().max_by_key(|&&j| rank(j)).expect("more than one");
             shown.retain(|&j| j != drop);
         }
+        self.wheel.cols.borrow_mut().insert(i, (could, shown.len()));
         let more = more(&shown);
         let mut w: Vec<usize> = shown.iter().map(|&j| least(j)).collect();
         let mut spare = width.saturating_sub(need(&shown, &least));
@@ -686,7 +691,7 @@ impl Dash {
             buf.set_stringn(r.x, top, msg, width, self.st(pal.muted));
             return;
         }
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let color = self.panel_color(i);
         // New rows cascade in: those not yet arrived stay blank. The first
         // data enters top down the same way, each spark tracing left to right.
@@ -1007,7 +1012,7 @@ columns = [
     }
 
     #[test]
-    fn slash_filters_rows_and_esc_clears_then_quits() {
+    fn slash_filters_rows_and_esc_clears_but_never_quits() {
         let mut d = dash();
         d.select(0, 3);
         press(&mut d, KeyCode::Char('/'));
@@ -1023,7 +1028,7 @@ columns = [
         assert!(draw(&d, 60, 12).1.contains("/ STEADY  2 of 4  Esc clears"));
         assert!(press(&mut d, KeyCode::Esc).is_none(), "the first Esc clears the filter");
         assert_eq!(first_cells(&d).len(), 4);
-        assert!(matches!(press(&mut d, KeyCode::Esc), Some(Effect::Quit)));
+        assert!(press(&mut d, KeyCode::Esc).is_none(), "a second Esc never quits");
         press(&mut d, KeyCode::Char('/'));
         press(&mut d, KeyCode::Char('z'));
         assert!(draw(&d, 60, 12).1.contains("no rows match \"z\""));

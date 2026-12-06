@@ -2,7 +2,9 @@
 //! panels would be out of sight (from 40 columns), automatic pages that each
 //! fit. A tab row
 //! names them; digits, Tab past a page's last panel, a click or the command
-//! palette switch pages. `--print` draws every panel and no pages.
+//! palette switch pages. The pages stack into one board the wheel scrolls
+//! through a row at a time, and the tab row follows the page in view.
+//! `--print` draws every panel and no pages.
 
 use ratatui::{
     Frame,
@@ -197,11 +199,13 @@ impl Dash {
         }
     }
 
-    /// The page to draw: the last one, unless the focus moved off it.
+    /// The page in view: the last one, unless the focus just moved off it
+    /// (the wheel moves the view and leaves the focus where it was).
     pub(super) fn current_tab(&self, tabs: &[Tab]) -> usize {
         let mut t = self.tab.get().min(tabs.len() - 1);
         let focus = self.slot(self.focus);
-        if !tabs[t].panels.contains(&focus)
+        if self.follow_focus.get()
+            && !tabs[t].panels.contains(&focus)
             && let Some(k) = tabs.iter().position(|tb| tb.panels.contains(&focus))
         {
             t = k;
@@ -268,6 +272,7 @@ impl Dash {
     /// " 1 Overview │ 2 Traffic │ 3 Meetings ": the current page reversed;
     /// pages that do not fit become `← +2` and `+3 →`.
     pub(super) fn draw_tabs(&self, f: &mut Frame, tabs: &[Tab], cur: usize, r: Rect) {
+        self.chrome_row(r);
         let pal = &self.palette;
         // Terminal cells, not characters: 界 takes two.
         let cells = |s: &str| Span::raw(s).width() as u16;

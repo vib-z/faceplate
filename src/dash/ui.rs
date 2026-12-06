@@ -30,6 +30,7 @@ mod agents;
 mod blocks;
 mod body;
 mod cards;
+mod chrome;
 mod commands;
 mod compact;
 mod fresh;
@@ -41,7 +42,11 @@ mod motion2;
 mod table;
 mod pages;
 mod plots;
+pub(crate) mod scroll;
 pub(crate) mod states;
+mod title;
+#[cfg(test)]
+mod once;
 #[cfg(test)]
 mod sweep;
 
@@ -49,6 +54,7 @@ mod sweep;
 pub use compact::SUMMARY_WIDTH;
 pub use inspect::copy;
 pub use motion::Frames;
+pub use title::Title;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -234,6 +240,9 @@ pub fn action_gate(interactive: bool, print: bool, busy: bool) -> Result<(), &'s
     }
 }
 
+/// Frames (100 ms) a selection stays drawn after the last key or click.
+const SELECTION_HOLDS: u64 = 300;
+
 pub struct Dash {
     pub dash: Dashboard,
     pub palette: Palette,
@@ -254,7 +263,10 @@ pub struct Dash {
     /// Every toast so far, newest last; the four-second ones are drawn.
     pub toasts: Vec<motion::Toast>,
     last_click: Option<(Instant, Hit)>,
+    /// The board's first row on show, in terminal rows.
     page: Cell<usize>,
+    /// The wheel's gesture, and what each scroller last drew.
+    wheel: scroll::Wheel,
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
@@ -279,6 +291,16 @@ pub struct Dash {
     flashes: RefCell<std::collections::HashMap<usize, motion::Tally>>,
     /// Where each icicle is zoomed.
     icicle: std::collections::HashMap<usize, charts2::Zoom>,
+    /// Focus, the hover and tap timers, and the frame's chrome cells.
+    chrome: chrome::State,
+    /// What reveals minimal chrome (settings.toml, `--reveal`).
+    pub reveal: crate::dash::spec::Reveal,
+    /// The frame of the last key or click: the selection shows only after
+    /// one, and fades 30 s later.
+    touched: Option<u64>,
+    /// Tests of one kind in its box: keep the box on a one-panel board.
+    #[cfg(test)]
+    pub keep_box: bool,
 }
 
 impl Dash {
@@ -315,6 +337,7 @@ impl Dash {
             toasts: vec![],
             last_click: None,
             page: Cell::new(0),
+            wheel: Default::default(),
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
             tabs_memo: RefCell::new(None),
@@ -330,6 +353,11 @@ impl Dash {
             m2: RefCell::new(Default::default()),
             flashes: RefCell::new(Default::default()),
             icicle: Default::default(),
+            chrome: Default::default(),
+            reveal: Default::default(),
+            touched: None,
+            #[cfg(test)]
+            keep_box: false,
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -519,6 +547,20 @@ impl Dash {
             .max(1)
     }
 
+    /// Panel `i` shows its selected row (inverse, and in the caption): it
+    /// has focus and the owner pressed a key or clicked in the last 30 s. At
+    /// rest nothing is drawn selected; the index is kept for the next key.
+    pub(super) fn picked(&self, i: usize) -> bool {
+        i == self.focus && self.touched.is_some_and(|t| self.tick().frame.saturating_sub(t) < SELECTION_HOLDS)
+    }
+
+    /// Tests: the owner has interacted, so the focused panel shows its
+    /// selection whatever frame is drawn.
+    #[cfg(test)]
+    pub fn touch(&mut self) {
+        self.touched = Some(u64::MAX);
+    }
+
     fn set_focus(&mut self, i: usize) {
         if i < self.panels.len() {
             self.focus = self.focus_for(i);
@@ -572,27 +614,40 @@ impl Dash {
             .get(p)
             .is_some_and(|x| matches!(x.kind, Kind::Text | Kind::Typewriter))
         {
-            return self.scroll(p, d);
+            self.scroll(p, d);
+            return;
         }
         let cur = self.panels[p].selected as i64;
         self.select(p, (cur + d).max(0) as usize);
     }
 
-    /// The wheel: move what is shown, not what is selected.
-    fn scroll(&mut self, panel: usize, d: i64) {
+    /// The wheel: move what is shown, not what is selected. False when it
+    /// was already at its end.
+    fn scroll(&mut self, panel: usize, d: i64) -> bool {
+        let before = (self.panels[panel].offset, self.collab_extent(panel).1);
         let max = match self.dash.panels[panel].kind {
-            k if k.is_collab() => return self.collab_scroll(panel, d),
-            Kind::Text | Kind::Typewriter => 10_000,
+            k if k.is_collab() => {
+                self.collab_scroll(panel, d);
+                return self.collab_extent(panel).1 != before.1;
+            }
+            Kind::Text | Kind::Typewriter => {
+                let lines = self.wheel.lines.borrow().get(&panel).copied();
+                lines.map_or(10_000, |n| n.saturating_sub(self.view(panel)))
+            }
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
             }
             k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             k if motion::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
-            k if cards::scrolls(k) => return self.card_scroll(panel, d),
+            k if cards::scrolls(k) => {
+                self.card_scroll(panel, d);
+                return self.panels[panel].offset != before.0;
+            }
             _ => 0,
         };
         let ps = &mut self.panels[panel];
-        ps.offset = (ps.offset as i64 + d).clamp(0, max as i64) as usize;
+        ps.offset = (ps.offset.min(max) as i64 + d).clamp(0, max as i64) as usize;
+        ps.offset != before.0
     }
 
     fn selected_row(&self, panel: usize) -> Option<Value> {
@@ -854,6 +909,8 @@ impl Dash {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
         }
+        self.chrome_key();
+        self.touched = Some(self.tick().frame);
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && k.code == KeyCode::Char('p')
             && matches!(self.popup, None | Some(Popup::Help))
@@ -890,7 +947,9 @@ impl Dash {
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
-            KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
+            // Esc only backs out (popup, filter, zoom, above); q and Ctrl-C quit.
+            KeyCode::Esc => {}
+            KeyCode::Char('q') => return Some(Effect::Quit),
             KeyCode::Tab => self.cycle(1),
             KeyCode::BackTab => self.cycle(-1),
             KeyCode::Char('z') => self.set_zoom(!self.zoom),
@@ -955,65 +1014,27 @@ impl Dash {
 
     pub fn mouse(&mut self, m: MouseEvent) -> Option<Effect> {
         let hit = self.hit_at(m.column, m.row);
+        if self.chrome_mouse(m.kind, hit) {
+            return None;
+        }
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            self.touched = Some(self.tick().frame);
+        }
         match m.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 self.hover = hit;
                 None
             }
             MouseEventKind::Down(MouseButton::Left) => self.click(hit),
-            MouseEventKind::ScrollDown => {
-                self.wheel(hit, 3);
-                None
-            }
-            MouseEventKind::ScrollUp => {
-                self.wheel(hit, -3);
+            MouseEventKind::ScrollDown
+            | MouseEventKind::ScrollUp
+            | MouseEventKind::ScrollLeft
+            | MouseEventKind::ScrollRight => {
+                self.wheel_tick(m, Instant::now());
+                self.wheel_flush();
                 None
             }
             _ => None,
-        }
-    }
-
-    fn wheel(&mut self, hit: Option<Hit>, d: i64) {
-        if let Some(p) = &mut self.popup {
-            if let Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } = p {
-                *scroll =
-                    (*scroll as i64 + d).clamp(0, lines.len().saturating_sub(1) as i64) as usize;
-            }
-            if let Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. } =
-                p
-            {
-                let r = review.get();
-                let max = r.rows.saturating_sub(r.page) as i64;
-                *scroll = (*scroll as i64 + d.signum()).clamp(0, max) as usize;
-            }
-            return;
-        }
-        match hit {
-            // Motion2's own wheels: a marquee scrolls an item a notch.
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i)) if crate::dash::motion2::wheels(self.dash.panels[i].kind) => {
-                self.motion2_wheel(i, d.signum())
-            }
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _) | Hit::Title(i))
-                if matches!(
-                    self.dash.panels[i].kind,
-                    Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
-                ) || motion::scrolls(self.dash.panels[i].kind)
-                    || cards::scrolls(self.dash.panels[i].kind)
-                    || self.dash.panels[i].kind.is_collab() =>
-            {
-                self.scroll(i, d.signum() * 3)
-            }
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Series(i, _))
-                if charts::scrolls(self.dash.panels[i].kind) =>
-            {
-                self.scroll(i, d.signum() * 3)
-            }
-            _ => {
-                let page = self.page.get() as i64 + d.signum();
-                if d < 0 || self.more_below.get() {
-                    self.page.set(page.max(0) as usize);
-                }
-            }
         }
     }
 
@@ -1144,10 +1165,13 @@ impl Dash {
     }
 
     pub fn draw(&self, f: &mut Frame) {
+        let tab = self.tab.get();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
-        if self.counted_flashes() {
+        // So is one whose page in view changed under the wheel, so the rail
+        // drawn before the board names it.
+        if self.counted_flashes() || self.tab.get() != tab {
             f.buffer_mut().reset();
             self.draw_frame(f);
         }
@@ -1155,6 +1179,7 @@ impl Dash {
 
     fn draw_frame(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
+        self.chrome_start();
         let area = f.area();
         if self.palette.background != Color::Reset {
             f.render_widget(
@@ -1174,6 +1199,9 @@ impl Dash {
         self.draw_header(f, head);
         self.draw_body(f, body);
         self.draw_footer(f, foot);
+        self.chrome_row(head);
+        self.chrome_row(foot);
+        self.draw_chrome(f);
         self.draw_toasts(f, body);
         self.draw_menu(f, area);
         self.draw_rail_tip(f, area);
@@ -1181,6 +1209,7 @@ impl Dash {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
         }
+        self.draw_scrollbar(f);
     }
 
     fn draw_header(&self, f: &mut Frame, r: Rect) {
@@ -1296,7 +1325,8 @@ impl Dash {
         } else if !self.hidden().is_empty() && !self.dash.actions.iter().any(|a| a.key == 'm') {
             hints.push(("m more", 3, Some(Hit::Press(KeyCode::Char('m')))));
         }
-        if self.more_below.get() || self.page.get() > 0 {
+        // Pages say so themselves, and the wheel runs through them too.
+        if (self.more_below.get() || self.page.get() > 0) && self.tabs().is_empty() {
             hints.push(("↕ wheel for more", 5, None));
         }
         let pages = match self.tabs().len() {
@@ -1518,7 +1548,7 @@ impl Dash {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let src = p.source.map(|s| &self.sources[s]);
         if r.height <= 2 || r.width < 12 {
             return self.draw_line_form(f, i, r);
@@ -1536,33 +1566,54 @@ impl Dash {
         // Ratatui draws the marks over the title, a cell apart, so the title
         // is cut to the room they leave: corners, marks, gaps and its spaces.
         let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
-        let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+        // A title that repeats the board's is never drawn: it says nothing new.
+        let title = if same_words(&p.title, &self.dash.title) {
+            String::new()
+        } else {
+            display(&Value::String(p.title.clone()), &NumFmt::default())
+        };
         let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
-        let mut block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(self.st(if focused { pal.accent } else { pal.line }))
-            .title(Line::from(Span::styled(
-                format!(" {title} "),
-                Style::default()
-                    .fg(if focused { pal.accent } else { pal.text })
-                    .add_modifier(Modifier::BOLD),
-            )));
-        for (text, color) in marks {
-            block = block.title(
-                Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
-            );
-        }
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ => None,
         };
-        if let Some((c, color)) = self.caption_sized(i, r.width, r.height) {
+        let caption = self.caption_sized(i, r.width, r.height).map(|(c, color)| {
             let max = r.width.saturating_sub(4) as usize;
-            let c = compact::cut_words(&c, max.saturating_sub(2));
-            block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
-        }
-        let inner = block.inner(r);
-        f.render_widget(block, r);
+            (compact::cut_words(&c, max.saturating_sub(2)), color)
+        });
+        let inner = {
+            self.chrome_box(i, r, &title, &marks);
+            let mut block = Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(self.st(if focused { pal.accent } else { pal.line }));
+            // The board's only panel has no box: its border cells stay blank
+            // and its title is a dim label.
+            let lone = self.lone();
+            if lone {
+                self.chrome_lone(r);
+            }
+            if !title.is_empty() {
+                let style = if lone {
+                    Style::default().fg(pal.text).add_modifier(Modifier::DIM)
+                } else {
+                    Style::default()
+                        .fg(if focused { pal.accent } else { pal.text })
+                        .add_modifier(Modifier::BOLD)
+                };
+                block = block.title(Line::from(Span::styled(format!(" {title} "), style)));
+            }
+            for (text, color) in marks {
+                block = block.title(
+                    Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
+                );
+            }
+            if let Some((c, color)) = caption {
+                block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
+            }
+            let inner = block.inner(r);
+            f.render_widget(block, r);
+            inner
+        };
         if inner.width == 0 || inner.height == 0 {
             return;
         }
@@ -1691,7 +1742,7 @@ impl Dash {
             (Ok(_), None) if self.block_caption_wins(i) => {
                 self.block_caption(i, width).map(|c| (c, pal.muted))
             }
-            (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
+            (Ok(d), None) if self.picked(i) => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
             _ => None,
         }
     }
@@ -1898,7 +1949,7 @@ impl Dash {
         let longest = pts.iter().map(|x| x.label.chars().count()).max().unwrap_or(1);
         let label_w = longest.clamp(1, (r.width / 3).clamp(4, 24) as usize);
         let max = pts.iter().map(|x| x.value).fold(0.0_f64, f64::max);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let chart_w = r.width.saturating_sub(vw + 1);
         // Bars in eighths of a cell; a value above zero always shows a sliver.
         let bar_w = chart_w.saturating_sub(label_w as u16 + 1);
@@ -1967,7 +2018,7 @@ impl Dash {
         if pts.is_empty() || total <= 0.0 {
             return self.draw_empty(f, r);
         }
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let picked = hovered.or(focused.then_some(ps.selected));
         let slice_color = |j: usize| {
             if pts[j].label == "Other" && j + 1 == pts.len() {
@@ -2137,7 +2188,7 @@ impl Dash {
         let yw = ylabels.iter().map(|l| l.chars().count()).max().unwrap_or(1) as u16;
         let sel = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
-            _ if i == self.focus => Some(ps.selected),
+            _ if self.picked(i) => Some(ps.selected),
             _ => None,
         };
         let guide: Vec<(f64, f64)> = sel
@@ -2226,7 +2277,7 @@ impl Dash {
         let k = (r.width as usize / shown.len()).clamp(1, 6);
         let sel = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
-            _ if i == self.focus => Some(ps.selected),
+            _ if self.picked(i) => Some(ps.selected),
             _ => None,
         };
         let min = shown
@@ -2306,7 +2357,7 @@ impl Dash {
         let pal = &self.palette;
         let ps = &self.panels[i];
         let (offset, view) = self.cut_items(f, i, r, items.len());
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let arriving = self.arriving(i);
         for (k, (label, detail, _)) in items.iter().skip(offset).take(view).enumerate() {
             let idx = offset + k;
@@ -2342,7 +2393,10 @@ impl Dash {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
         let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
         let text = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0));
-        let used = (text.line_count(r.width) as u16).saturating_sub(scroll).min(r.height);
+        let all = text.line_count(r.width);
+        self.wheel.lines.borrow_mut().insert(i, all);
+        self.visible.borrow_mut()[i] = r.height as usize;
+        let used = (all as u16).saturating_sub(scroll).min(r.height);
         f.render_widget(text, r);
         // On first data the lines arrive top down.
         self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
@@ -2632,6 +2686,7 @@ impl Dash {
         let body_h = h.saturating_sub(extra as u16);
         let max_scroll = rows.saturating_sub(body_h as usize);
         let top = scroll.min(max_scroll);
+        self.wheel.popup.set((rows, top, body_h as usize));
         // A confirm answers y only once every row of it has been on screen.
         let waiting = match popup {
             Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
@@ -2737,6 +2792,12 @@ impl Dash {
 }
 
 /// "5s", "2m", "1h": an interval as the spec would write it.
+/// Two titles say the same thing: the same words, case and punctuation aside.
+pub fn same_words(a: &str, b: &str) -> bool {
+    let words = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    words(a) == words(b)
+}
+
 pub fn fmt_every(secs: u64) -> String {
     match secs {
         s if s >= 3600 && s % 3600 == 0 => format!("{}h", s / 3600),
@@ -3154,8 +3215,10 @@ mod tests {
         d.key(key(KeyCode::Esc));
         assert!(d.popup.is_none());
         let before = d.panels[6].selected;
-        d.mouse(mouse(MouseEventKind::ScrollDown, raj));
-        d.mouse(mouse(MouseEventKind::ScrollDown, raj));
+        // A short table: a row a notch.
+        for _ in 0..6 {
+            d.mouse(mouse(MouseEventKind::ScrollDown, raj));
+        }
         assert_eq!(
             d.panels[6].selected, before,
             "the wheel never moves the selection"
@@ -3277,6 +3340,7 @@ mod tests {
         d.status = Some(("cancelled; nothing was sent".into(), false));
         let narrow = render(&d, 50, 30);
         find(&narrow, "cancelled; nothing was sent");
+        assert_eq!(d.key(key(KeyCode::Esc)), None, "Esc at the top never quits");
         assert_eq!(d.key(key(KeyCode::Char('q'))), Some(Effect::Quit));
     }
 

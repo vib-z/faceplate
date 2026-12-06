@@ -176,6 +176,8 @@ pub fn pick(o: &Options) -> Result<()> {
         let mut term = crate::ui::init_terminal();
         crate::rex::report("idle", None, Some("Dashboards"));
         let mut hover: Option<usize> = None;
+        // Entries that fit on screen, as last drawn.
+        let mut fit = 1usize;
         let chosen = (|| -> Result<Option<String>> {
             loop {
                 let mut rows_at: Vec<(Rect, usize)> = vec![];
@@ -198,8 +200,12 @@ pub fn pick(o: &Options) -> Result<()> {
                     }
                     let now = views::now();
                     let tw = all.iter().map(|e| e.title.chars().count()).max().unwrap_or(0).min(32);
-                    for (k, e) in all.iter().enumerate() {
-                        let y = a.y + 2 + k as u16 * 2;
+                    // Two rows an entry under the head, one row for the foot.
+                    fit = (a.height.saturating_sub(3) / 2).max(1) as usize;
+                    // The list follows the selection.
+                    let first = sel.saturating_sub(fit - 1);
+                    for (k, e) in all.iter().enumerate().skip(first) {
+                        let y = a.y + 2 + (k - first) as u16 * 2;
                         if y + 1 >= a.height.saturating_sub(1) {
                             break;
                         }
@@ -236,7 +242,11 @@ pub fn pick(o: &Options) -> Result<()> {
                         .find(|(r, _)| y >= r.y && y < r.y + r.height && x >= r.x && x < r.x + r.width)
                         .map(|(_, k)| *k)
                 };
-                match event::read()? {
+                // Everything queued at once: the wheel's ticks summed into one
+                // step, as on a dashboard.
+                let mut notches = 0i64;
+                for ev in super::ui::scroll::drain(event::read()?)? {
+                match ev {
                     Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                         KeyCode::Char('q') | KeyCode::Esc => return Ok(None),
                         KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
@@ -254,12 +264,14 @@ pub fn pick(o: &Options) -> Result<()> {
                                 return Ok(Some(all[k].name.clone()));
                             }
                         }
-                        MouseEventKind::ScrollDown => sel = (sel + 1).min(all.len().saturating_sub(1)),
-                        MouseEventKind::ScrollUp => sel = sel.saturating_sub(1),
+                        MouseEventKind::ScrollDown => notches += 1,
+                        MouseEventKind::ScrollUp => notches -= 1,
                         _ => {}
                     },
                     _ => {}
                 }
+                }
+                sel = wheel(sel, notches, fit, all.len());
             }
         })();
         crate::ui::restore_terminal();
@@ -275,9 +287,25 @@ pub fn pick(o: &Options) -> Result<()> {
     }
 }
 
+/// The selection after `notches` wheel ticks, by the dashboards' step.
+fn wheel(sel: usize, notches: i64, fit: usize, len: usize) -> usize {
+    let step = super::ui::scroll::step(notches, fit);
+    (sel as i64 + step).clamp(0, len.saturating_sub(1) as i64) as usize
+}
+
 #[cfg(test)]
 mod tests {
-    use super::head;
+    use super::{head, wheel};
+
+    #[test]
+    fn the_wheel_moves_the_list_by_the_shared_step() {
+        assert_eq!(wheel(0, 1, 4, 20), 1, "a short list: a row a notch");
+        assert_eq!(wheel(0, 1, 12, 20), 3, "a long one: three");
+        assert_eq!(wheel(0, 30, 12, 20), 4, "a fast run: a third of the view");
+        assert_eq!(wheel(2, -30, 12, 20), 0);
+        assert_eq!(wheel(19, 5, 4, 20), 19);
+        assert_eq!(wheel(0, 3, 4, 0), 0);
+    }
 
     #[test]
     fn the_header_counts_and_shortens_the_folder_from_the_left() {

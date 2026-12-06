@@ -105,6 +105,8 @@ mod tests {
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
         // Captures are snapshots: every animation rests on its still frame.
         d.hold_still();
+        // Each kind as it sits on a board of several: in its box.
+        d.keep_box = true;
         for (i, s) in dash.sources.iter().enumerate() {
             let text = DATA.iter().find(|(n, _)| *n == s.id).expect("data").1;
             let result = json!({"content": [{"type": "text", "text": text}]});
@@ -262,6 +264,8 @@ mod tests {
             let dash = Dashboard::parse(&std::fs::read_to_string(&path).expect("read"))
                 .unwrap_or_else(|e| panic!("{name}: {e:#}"));
             let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+            // Focused, so a minimal board shows the chrome this checks.
+            d.pane_focus(true);
             let mut results = vec![None; dash.sources.len()];
             let mut simulated = !dash.sources.is_empty();
             for (i, s) in dash.sources.iter().enumerate() {

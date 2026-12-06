@@ -334,6 +334,7 @@ impl Dash {
             self.hit(Rect::new(x, inner.y, w, inner.height), Hit::Choice(i, k));
         }
         let y = inner.y + if tall { 2 } else { 1 };
+        self.chrome_row(Rect::new(inner.x, y, inner.width, 1));
         let bar = |k: usize| {
             let (x, w) = span(k as u16);
             (f64::from(x + 1), f64::from(w.saturating_sub(2)))

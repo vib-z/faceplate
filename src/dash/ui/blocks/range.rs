@@ -444,12 +444,13 @@ range = "30d"
         let mut d = fed(RANGED, visitors(), 100);
         d.hold_still();
         let big = screen(&d, 160, 40);
-        assert!(big.lines().nth(1).unwrap().contains("─ 7d ·[30d]· 90d ─"), "{big}");
+        // The board's only panel: no box, the toggle where its border was.
+        assert!(big.lines().nth(1).unwrap().ends_with(" 7d ·[30d]· 90d"), "{big}");
         assert!(big.contains("last 30 days · total 13,910 · ▲ +9.6% vs prior 30d · 7d 3,255 · 90d 38,531"), "{big}");
         let mid = screen(&d, 60, 20);
         assert!(mid.contains("7d ·[30d]· 90d"), "{mid}");
-        assert!(mid.contains("╰ last 30 days · total 13,910 · ▲ +9.6% vs prior 30d ─"), "{mid}");
-        let narrow = screen(&d, 30, 12);
+        assert!(mid.contains(" last 30 days · total 13,910 · ▲ +9.6% vs prior 30d"), "{mid}");
+        let narrow = screen(&d, 24, 12);
         assert!(narrow.lines().nth(1).unwrap().contains("‹[30d]›"), "{narrow}");
         let line: String = d.compact_line(0, 40).spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(line.starts_with("30d · 13,910 · ▲ +9.6% · "), "the one-line form: {line}");

@@ -391,7 +391,7 @@ impl Dash {
 
     /// The selected item when the panel has focus, and the hovered one.
     pub(super) fn picks(&self, i: usize, hovered: Option<usize>) -> (Option<usize>, Option<usize>) {
-        let sel = (i == self.focus).then_some(self.panels[i].selected);
+        let sel = self.picked(i).then_some(self.panels[i].selected);
         (sel, hovered)
     }
 
@@ -2104,7 +2104,7 @@ impl Dash {
         let offset = self.panels[i].offset.min(events.len().saturating_sub(view));
         let shown = &events[offset..(offset + view).min(events.len())];
         let label_w = shown.iter().map(|e| width(&day_words(e.start, now))).max().unwrap_or(5);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let arriving = self.arriving(i);
         let buf = f.buffer_mut();
         for (row, e) in shown.iter().enumerate() {
@@ -3030,6 +3030,10 @@ mod tests {
         d.panels.iter_mut().for_each(|p| p.changed = None);
         crate::dash::images::prefetch(&d, false);
         crate::dash::images::settle(std::time::Duration::from_secs(5));
+        // These read the focused panel's selection and caption, and one
+        // kind kept alone is drawn in its box.
+        d.touch();
+        d.keep_box = true;
         d
     }
 
@@ -3041,6 +3045,8 @@ mod tests {
         let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
         d.set_fetched(0, Fetched { at: crate::views::now(), result });
         d.panels.iter_mut().for_each(|p| p.changed = None);
+        d.touch();
+        d.keep_box = true;
         d
     }
 
@@ -3871,14 +3877,14 @@ mod tests {
         }
         // Tiny forms say what they mean, row by row.
         let d = adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"\n", json!({"r": [{"t": "Seen", "v": 1000}, {"t": "Paid", "v": 9}]}));
-        assert_eq!(text(&panel(&d, 0, 24, 3)), "╭ f ───────── just now ╮\n│0.9% Seen → Paid      │\n╰ Seen · 1,000 ────────╯");
+        assert_eq!(text(&panel(&d, 0, 24, 3)), "╭ f ───────────────────╮\n│0.9% Seen → Paid      │\n╰ Seen · 1,000 ────────╯");
         let d = adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"\n", json!({"r": [{"t": "Seen", "v": 1000}, {"t": "Tried", "v": 120}, {"t": "Kept", "v": 40}, {"t": "Paid", "v": 9}]}));
         assert_eq!(
             text(&panel(&d, 0, 30, 4)),
-            "╭ f ─────────────── just now ╮\n│Seen 1,000 → 12% → Tried 120│\n│→ 33% → Kept 40 +1          │\n╰ Seen · 1,000 ──────────────╯"
+            "╭ f ─────────────────────────╮\n│Seen 1,000 → 12% → Tried 120│\n│→ 33% → Kept 40 +1          │\n╰ Seen · 1,000 ──────────────╯"
         );
         let d = adhoc("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\ngroup_by = \"r[].x\"\nsplit_by = \"r[].y\"\nvalue = \"r[].v\"\n", json!({"r": [{"x": "a", "y": "p", "v": 2}, {"x": "b", "y": "q", "v": 4}]}));
-        assert_eq!(text(&panel(&d, 0, 24, 4)), "╭ h ───────── just now ╮\n│▒▒ ██                 │\n│max 4 at b · q        │\n╰ a · p · 2 ───────────╯");
+        assert_eq!(text(&panel(&d, 0, 24, 4)), "╭ h ───────────────────╮\n│▒▒ ██                 │\n│max 4 at b · q        │\n╰ a · p · 2 ───────────╯");
     }
 
     #[test]

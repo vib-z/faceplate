@@ -98,7 +98,7 @@ fn rex_block() -> Result<String> {
 /// Open `command` in a split pane to the right of `$REX_BLOCK`. In a pane,
 /// cells we leave at the default background show the user's theme and the
 /// pane's transparency. Returns Rex's creation result plus the focus used.
-pub fn split(command: Vec<String>, focus: Focus) -> Result<Value> {
+pub fn split(command: Vec<String>, focus: Focus, label: &str) -> Result<Value> {
     let block = rex_block()?;
     let focus = resolve_focus(focus, &block, &block)?;
     let cwd = std::env::current_dir()
@@ -111,7 +111,7 @@ pub fn split(command: Vec<String>, focus: Focus) -> Result<Value> {
         "--split=right".into(),
         format!("--focus={focus}"),
         "--label".into(),
-        "faceplate".into(),
+        label.into(),
         "--json".into(),
     ];
     for (name, _) in forwarded(std::env::vars()) {

@@ -64,6 +64,7 @@ impl Dash {
         let pal = &self.palette;
         let row = Rect::new(body.x, body.y, body.width, 1);
         let rest = Rect::new(body.x, body.y + 1, body.width, body.height - 1);
+        self.chrome_row(row);
         if self.print {
             let parts = list.iter().map(|f| format!("{} {}", f.title, f.value())).collect();
             let text = fit_parts(parts, body.width.saturating_sub(11) as usize);

@@ -107,6 +107,13 @@ impl Dash {
         }
     }
 
+    /// While panel `i` draws in, the darkest of the four shades a cell may
+    /// show: one more a frame, so a heatmap or calendar develops, its light
+    /// cells done first and its darkest last. At rest, all four.
+    pub(crate) fn shade_cap(&self, i: usize) -> usize {
+        self.entrance(i).map_or(4, |u| ((u * 5.0).floor() as usize).clamp(1, 4))
+    }
+
     /// The same mask from the top down: while panel `i` draws in, only the
     /// first rows of `rows` show, so its lines arrive in reading order.
     pub(crate) fn unveil_rows(&self, f: &mut Frame, i: usize, rows: Rect) {
@@ -193,6 +200,13 @@ mod tests {
         ]);
     }
 
+    /// A log, a feed, a build's steps, an agent's calls and its quotas
+    /// cascade their rows in top down on first data.
+    #[test]
+    fn logs_feeds_steps_calls_and_quotas_cascade_in() {
+        cascade_in(&["log · follows the newest line", "feed · team activity", "steps · the build", "calls · what the agent ran", "quota · context and limits"]);
+    }
+
     /// An agenda's events cascade in beside a standing month grid; a note's
     /// lines appear top down.
     #[test]
@@ -223,6 +237,9 @@ mod tests {
             assert_ne!(at(100, true), at(100, false), "{title}: frame one draws in");
             assert!(n(&frames[0]) <= n(&rest), "{title}\n{}", at(100, true));
             assert!(frames.windows(2).all(|p| n(&p[0]) <= n(&p[1])), "{title}: rows only arrive");
+            // Steadily, and the rows arriving are the ones in view: half of
+            // them by the fourth frame, even where a panel opens on its newest.
+            assert!(n(&frames[3]) * 2 >= n(&rest), "{title}: {} of {} rows by the fourth frame\n{}", n(&frames[3]), n(&rest), at(103, true));
             // Top down: the rows still to come are one block (a footer, like
             // an axis, may stand below it from the first frame).
             for r in &frames {
@@ -329,6 +346,34 @@ mod tests {
         still.hold_still();
         still.enter();
         assert_eq!(screen(&still, 80, 20), rest, "reduced motion");
+    }
+
+    /// A heatmap and a calendar develop: every cell is there from the first
+    /// frame, its shade deepening a step a frame to its own; the axes, the
+    /// scale and the numbers stand.
+    #[test]
+    fn heatmaps_and_calendars_develop_a_shade_a_frame() {
+        let depth = |s: &str| -> usize { s.chars().map(|c| ["░", "▒", "▓", "█"].iter().position(|g| g.starts_with(c)).map_or(0, |k| k + 1)).sum() };
+        for title in ["heatmap · activity by hour and weekday", "calendar · daily activity"] {
+            let rest = screen(&load("gallery/gallery.toml", 100, &[title]), 80, 20);
+            let frames: Vec<String> = (100..106)
+                .map(|f| {
+                    let mut d = load("gallery/gallery.toml", 100, &[title]);
+                    d.enter();
+                    d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                    screen(&d, 80, 20)
+                })
+                .collect();
+            let deep: Vec<usize> = frames.iter().map(|s| depth(s)).collect();
+            assert!(deep.windows(2).all(|p| p[0] <= p[1]) && deep[0] < deep[1] && deep[0] < depth(&rest), "{title}: {deep:?}\n{}", frames[0]);
+            assert_eq!(inked(&frames[0]), inked(&rest), "{title}: every cell from the first frame");
+            assert_eq!(words(&frames[0]), words(&rest), "{title}: the numbers are final");
+            assert_eq!(frames[4], rest, "{title}");
+            let mut still = load("gallery/gallery.toml", 100, &[title]);
+            still.hold_still();
+            still.enter();
+            assert_eq!(screen(&still, 80, 20), rest, "{title}: reduced motion");
+        }
     }
 
     /// Columns and stages grow from their baseline, tiles arrive largest

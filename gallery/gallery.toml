@@ -981,3 +981,13 @@ series = ["scores[].ours", "scores[].rival"]
 max = 10
 format = "int"
 size = "large"
+
+[[panel]]
+title = "leaderboard · top accounts"
+source = "cards"
+kind = "bar"
+label = "leaders[].name"
+value = "leaders[].revenue"
+rank = true
+fields = { detail = "leaders[].domain" }
+format = "money"

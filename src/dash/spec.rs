@@ -382,6 +382,8 @@ pub struct PanelSpec {
     pub large: Option<f64>,
     /// Trades: a print at least this size posts a toast.
     pub alert: Option<f64>,
+    /// Bar: rank the rows as a leaderboard, with moves and initials.
+    pub rank: Option<bool>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,

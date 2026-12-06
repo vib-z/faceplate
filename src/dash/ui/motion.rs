@@ -354,6 +354,11 @@ impl Dash {
                     | Countdown
                     | Toggle
                     | Agenda
+                    | Log
+                    | Feed
+                    | Steps
+                    | Calls
+                    | Quota
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };
@@ -377,6 +382,23 @@ impl Dash {
     }
 
     /// Of the `new` rows, those not yet arrived `s` frames in.
+    /// `arriving`, with first data ranked over just the items in view, in
+    /// their order: a panel that opens on its newest rows, as a log or a chat
+    /// does, cascades those in rather than rows above the view.
+    pub(crate) fn arriving_in_view(&self, i: usize, shown: &[usize]) -> Vec<bool> {
+        let all = self.arriving(i);
+        let (Some(s), None, false) = (self.since(i, self.tick()), &self.panels[i].before, all.is_empty()) else {
+            return all;
+        };
+        let mut new = vec![false; all.len()];
+        for &j in shown {
+            if let Some(n) = new.get_mut(j) {
+                *n = true;
+            }
+        }
+        Self::cascade(new, s)
+    }
+
     fn cascade(new: Vec<bool>, s: u64) -> Vec<bool> {
         let per = new.iter().filter(|n| **n).count().div_ceil(CASCADE).max(1);
         let shown = (s as usize + 1) * per;

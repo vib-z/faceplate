@@ -7995,4 +7995,104 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### leaderboard
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "leaderboard · top accounts"
+source = "cards"
+kind = "bar"
+label = "leaders[].name"
+value = "leaders[].revenue"
+rank = true
+fields = { detail = "leaders[].domain" }
+format = "money"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ leaderboard · top accounts ╮
+│1  Acme Ltd      $12,430.00 │
+│+6 more                     │
+╰ #1 Acme Ltd · acme.exam… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ leaderboard · top accounts ──────────────────── just now ╮
+│1  AL  Acme Ltd     acme.example        ███████ $12,430.00│
+│2  BF  Blue Finch   bluefinch.example   █████▏   $9,130.00│
+│3  CC  Cobalt & Co  cobalt.example      ████▉    $8,730.00│
+│4  DL  Dune Labs    dunelabs.example    ████▊    $8,380.00│
+│5  EW  Ember Works  ember.example       ███▌     $6,230.00│
+│6  FH  Fern Hollow  fernhollow.example  ██▍      $4,130.00│
+│7  GB  Granite Bay  granite.example     █▋       $2,930.00│
+╰ #1 Acme Ltd · acme.example · $12,430.00 ─────────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ leaderboard · top accounts ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│1  AL  Acme Ltd     acme.example        ████████████████████████████████████████ $12,430.00                                                                   │
+│2  BF  Blue Finch   bluefinch.example   █████████████████████████████▍            $9,130.00                                                                   │
+│3  CC  Cobalt & Co  cobalt.example      ████████████████████████████▏             $8,730.00                                                                   │
+│4  DL  Dune Labs    dunelabs.example    ███████████████████████████               $8,380.00                                                                   │
+│5  EW  Ember Works  ember.example       ████████████████████                      $6,230.00                                                                   │
+│6  FH  Fern Hollow  fernhollow.example  █████████████▎                            $4,130.00                                                                   │
+│7  GB  Granite Bay  granite.example     █████████▍                                $2,930.00                                                                   │
+╰ #1 Acme Ltd · acme.example · $12,430.00 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

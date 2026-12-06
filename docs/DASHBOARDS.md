@@ -271,8 +271,8 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. Every word and number is final from the first frame.
-- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive; a table, log and feed draw their first data at once.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. Every word and number is final from the first frame.
+- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive. The rows of a log, a feed, steps, calls and quota cascade in the same way.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
 - A recording's bars rise and fall three times a second, as tall as its level.
@@ -761,6 +761,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
@@ -793,6 +794,38 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### leaderboard
+
+After shadcn's leaderboard blocks and Tremor's bar lists. A `bar` panel with `rank = true` ranks its rows high to low (ties by name; `limit` keeps the top) and draws each as:
+
+```text
+1  ═   AL  Acme Ltd     acme.example        ████████████████████ $12,430.00
+2  ▲2  DL  Dune Labs    dunelabs.example    ███████████████████▌  $9,250.00
+3  ▼1  BF  Blue Finch   bluefinch.example   ██████████████████▎   $9,130.00
+```
+
+The rank; how the row moved when the order last changed (`▲2`, `▼1`, `═` for the same place, `new` for a newcomer), in the good, bad, muted or accent role, kept until the order changes again; two letters for the avatar, from two words or the first two letters of one; the name in bold; a muted second field from `fields = { detail = "rows[].domain" }`, written from the root as `label` is; a bar in eighths; the value. Narrow, the second field goes first, then the initials, then the bar (the value says it), then the moves, so names stay whole. `label`, `value`, `group_by` and `agg` work as on any bar panel.
+
+It is a bar panel option rather than a kind of its own: it reads its rows the way a bar does.
+
+- One line: `#1 Acme $12,430.00 · #2 Dune $9,250.00 ▲2`, as many as fit, moves only where there are some.
+- Hover a row: `#2 Dune Labs · dunelabs.example · $9,250.00 · ▲2, was #4`.
+- `--json`: each row's `rank`, `prev_rank`, `new`, `moved`, `label`, `detail` and `value`.
+- **Motion**: in, the rows arrive top down while their bars grow in eighths. Update: a row whose rank changed slides from its old place one row a frame, passing over the others, and its move appears and stays; values settle on their new numbers. Attention: none. Rest: ranks, moves and values.
+
+```toml
+[[panel]]
+title = "Top accounts"
+source = "crm"
+kind = "bar"
+label = "accounts[].name"
+value = "accounts[].revenue"
+rank = true
+fields = { detail = "accounts[].domain" }
+format = "money"
+limit = 10
 ```
 
 ### tool_calls

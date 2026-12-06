@@ -1,0 +1,74 @@
+# Log tail: the newest lines with counts by level and by source, every 2 s.
+# Made-up lines from gallery/sim.py logs. For a real tail, point an exec
+# source at a command that prints JSON lines in the same shape, or at
+# `tail -n 200 FILE` and show it as text.
+title = "Logs"
+stale_after = "10s"
+
+[[source]]
+id = "logs"
+exec = ["python3", "../gallery/sim.py", "logs"]
+refresh_every = "2s"
+
+[[panel]]
+title = "Errors"
+source = "logs"
+kind = "kpi"
+value = "counts.error"
+color = "red"
+
+[[panel]]
+title = "Warnings"
+source = "logs"
+kind = "kpi"
+value = "counts.warn"
+color = "yellow"
+
+[[panel]]
+title = "Info"
+source = "logs"
+kind = "kpi"
+value = "counts.info"
+
+[[panel]]
+title = "Debug"
+source = "logs"
+kind = "kpi"
+value = "counts.debug"
+
+[[panel]]
+title = "Lines by source"
+source = "logs"
+kind = "bar"
+group_by = "lines[].source"
+sort = "desc"
+size = "medium"
+
+[[panel]]
+title = "Lines by level"
+source = "logs"
+kind = "pie"
+group_by = "lines[].level"
+size = "medium"
+
+[[panel]]
+title = "Lines per second"
+source = "logs"
+kind = "bar"
+group_by = "lines[].time | time"
+size = "medium"
+limit = 12
+
+[[panel]]
+id = "lines"
+title = "Newest lines"
+source = "logs"
+kind = "table"
+size = "full"
+height = 18
+columns = [
+  { path = "lines[].time | time", title = "At" },
+  { path = "lines[].level", title = "Level" },
+  { path = "lines[].source", title = "Source" },
+  { path = "lines[].message", title = "Message" },
+]

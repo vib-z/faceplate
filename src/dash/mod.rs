@@ -4,6 +4,7 @@
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
 pub mod charts_model;
+pub mod gallery;
 pub mod images;
 pub mod library;
 pub mod mapping;

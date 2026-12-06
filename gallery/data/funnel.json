@@ -1,0 +1,28 @@
+{
+ "steps": [
+  {
+   "step": "Visited",
+   "people": 12132
+  },
+  {
+   "step": "Viewed pricing",
+   "people": 3770
+  },
+  {
+   "step": "Started signup",
+   "people": 1568
+  },
+  {
+   "step": "Verified email",
+   "people": 1125
+  },
+  {
+   "step": "Created project",
+   "people": 610
+  },
+  {
+   "step": "Paid",
+   "people": 107
+  }
+ ]
+}

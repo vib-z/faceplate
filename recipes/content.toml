@@ -1,0 +1,71 @@
+# Content pipeline: pieces moving through Linear, and how the published
+# ones read in PostHog. Read-only. Set <project> to the Linear project
+# that tracks content and <path-prefix> to where posts live (e.g. /blog/).
+title = "Content pipeline"
+stale_after = "1h"
+
+[[source]]
+id = "pieces"
+connector = "Linear"
+tool = "list_issues"
+args = { project = "<project>", limit = 100, fields = ["title", "status", "statusType", "createdAt", "completedAt", "labels", "url"] }
+
+[[source]]
+id = "reads"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT properties.$pathname AS page, count() AS views, uniq(person_id) AS visitors FROM events WHERE event = '$pageview' AND properties.$pathname LIKE '<path-prefix>%' AND timestamp > now() - INTERVAL 30 DAY GROUP BY page ORDER BY views DESC LIMIT 15"}''', context = "content reads for a read-only terminal dashboard" }
+
+[[panel]]
+title = "Pieces"
+source = "pieces"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "Reads · 30d"
+source = "reads"
+kind = "kpi"
+value = "results[].views"
+format = "int"
+
+[[panel]]
+title = "Readers · 30d"
+source = "reads"
+kind = "kpi"
+value = "results[].visitors"
+format = "int"
+
+[[panel]]
+title = "Pieces by stage"
+source = "pieces"
+kind = "pie"
+group_by = "issues[].statusType"
+size = "small"
+
+[[panel]]
+title = "Pipeline by status"
+source = "pieces"
+kind = "bar"
+group_by = "issues[].status"
+sort = "desc"
+
+[[panel]]
+title = "Most read · 30d"
+source = "reads"
+kind = "bar"
+value = "results[].views"
+label = "results[].page"
+limit = 10
+
+[[panel]]
+title = "In the pipeline"
+source = "pieces"
+kind = "table"
+size = "full"
+columns = [
+  { path = "issues[].id", title = "Issue" },
+  { path = "issues[].title", title = "Piece" },
+  { path = "issues[].status", title = "Status" },
+  { path = "issues[].createdAt | day", title = "Started" },
+]

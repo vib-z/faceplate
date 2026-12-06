@@ -1,0 +1,45 @@
+{
+ "job": "build #909",
+ "started": "2026-12-05T19:46:20Z",
+ "steps": [
+  {
+   "name": "fetch sources",
+   "state": "done",
+   "seconds": 20,
+   "expected": 20
+  },
+  {
+   "name": "parse",
+   "state": "running",
+   "seconds": 0,
+   "expected": 15
+  },
+  {
+   "name": "evaluate panels",
+   "state": "pending",
+   "seconds": null,
+   "expected": 40
+  },
+  {
+   "name": "render",
+   "state": "pending",
+   "seconds": null,
+   "expected": 30
+  },
+  {
+   "name": "snapshot tests",
+   "state": "pending",
+   "seconds": null,
+   "expected": 60
+  },
+  {
+   "name": "publish",
+   "state": "pending",
+   "seconds": null,
+   "expected": 25
+  }
+ ],
+ "done": 1,
+ "total": 6,
+ "elapsed": 20
+}

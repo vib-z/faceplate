@@ -1,0 +1,14 @@
+{
+ "messages": [
+  {
+   "time": "2026-12-05T19:46:00Z",
+   "who": "owner",
+   "text": "Can you add a markets dashboard?"
+  },
+  {
+   "time": "2026-12-05T19:46:20Z",
+   "who": "agent:recipes",
+   "text": "Yes: watchlist, candles, movers. Checking shapes now."
+  }
+ ]
+}

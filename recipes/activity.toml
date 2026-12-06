@@ -1,0 +1,70 @@
+# Activity: half a year of daily counts and the hours people are active.
+# Made-up data from gallery/sim.py activity, in the shapes a GitHub-style
+# calendar and an hour-by-weekday heatmap read (date + count; weekday +
+# hour + count).
+title = "Activity"
+stale_after = "1h"
+
+[[source]]
+id = "act"
+exec = ["python3", "../gallery/sim.py", "activity"]
+refresh_every = "1h"
+
+[[panel]]
+title = "Events · 26 weeks"
+source = "act"
+kind = "kpi"
+value = "total"
+format = "int"
+
+[[panel]]
+title = "Best day"
+source = "act"
+kind = "kpi"
+value = "daily[].count"
+agg = "max"
+
+[[panel]]
+title = "Daily average"
+source = "act"
+kind = "kpi"
+value = "daily[].count"
+agg = "avg"
+format = "number"
+
+[[panel]]
+title = "Days with activity"
+source = "act"
+kind = "gauge"
+value = "daily[].count"
+agg = "count"
+max = 182
+
+[[panel]]
+title = "Per month"
+source = "act"
+kind = "bar"
+group_by = "daily[].date | month"
+value = "daily[].count"
+
+[[panel]]
+title = "By weekday"
+source = "act"
+kind = "bar"
+group_by = "hourly[].weekday"
+value = "hourly[].count"
+
+[[panel]]
+title = "Daily · 26 weeks"
+source = "act"
+kind = "sparkline"
+value = "daily[].count"
+size = "full"
+
+[[panel]]
+title = "By hour of day"
+source = "act"
+kind = "bar"
+group_by = "hourly[].hour"
+value = "hourly[].count"
+size = "full"

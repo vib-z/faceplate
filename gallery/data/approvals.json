@@ -1,0 +1,25 @@
+{
+ "approvals": [
+  {
+   "id": "req-2222",
+   "what": "Raise ad budget to $300/day",
+   "who": "agent:ads",
+   "risk": "high",
+   "asked": "2026-12-05T19:46:30Z"
+  },
+  {
+   "id": "req-2221",
+   "what": "Delete 14 stale preview deploys",
+   "who": "deploy-bot",
+   "risk": "medium",
+   "asked": "2026-12-05T19:45:45Z"
+  },
+  {
+   "id": "req-2217",
+   "what": "Add label to 30 Linear issues",
+   "who": "agent:agents",
+   "risk": "low",
+   "asked": "2026-12-05T19:42:45Z"
+  }
+ ]
+}

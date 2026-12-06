@@ -1,0 +1,87 @@
+# Release train: the build running now step by step, what the change
+# touches, and recent deploys. Made-up data from gallery/sim.py (a build
+# runs every few minutes and sometimes fails at its tests).
+title = "Release train"
+stale_after = "10s"
+
+[[source]]
+id = "job"
+exec = ["python3", "../gallery/sim.py", "jobs"]
+refresh_every = "1s"
+
+[[source]]
+id = "diff"
+exec = ["python3", "../gallery/sim.py", "diff"]
+refresh_every = "30s"
+
+[[source]]
+id = "deploys"
+exec = ["python3", "../gallery/sim.py", "deploys"]
+refresh_every = "30s"
+
+[[panel]]
+title = "Build"
+source = "job"
+kind = "kpi"
+value = "job"
+
+[[panel]]
+title = "Steps done"
+source = "job"
+kind = "gauge"
+value = "done"
+max = "total"
+
+[[panel]]
+title = "Lines added"
+source = "diff"
+kind = "kpi"
+value = "added"
+format = "int"
+color = "green"
+
+[[panel]]
+title = "Lines removed"
+source = "diff"
+kind = "kpi"
+value = "removed"
+format = "int"
+color = "red"
+
+[[panel]]
+title = "Steps"
+source = "job"
+kind = "table"
+size = "large"
+columns = [
+  { path = "steps[].name", title = "Step" },
+  { path = "steps[].state", title = "State" },
+  { path = "steps[].seconds ?? \"-\"", title = "Took (s)" },
+  { path = "steps[].expected", title = "Usually (s)" },
+]
+
+[[panel]]
+title = "Files changed · lines added"
+source = "diff"
+kind = "bar"
+value = "files[].added"
+label = "files[].path"
+sort = "desc"
+
+[[panel]]
+title = "Deploy outcome"
+source = "deploys"
+kind = "pie"
+group_by = "deployments[].state"
+
+[[panel]]
+title = "Deploys by service"
+source = "deploys"
+kind = "pie"
+group_by = "deployments[].name"
+
+[[panel]]
+title = "Builds · seconds per deploy"
+source = "deploys"
+kind = "sparkline"
+value = "deployments[].duration_s"

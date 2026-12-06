@@ -42,6 +42,8 @@ mod table;
 mod pages;
 mod plots;
 pub(crate) mod states;
+#[cfg(test)]
+mod sweep;
 
 pub use inspect::copy;
 pub use motion::Frames;

@@ -1,0 +1,382 @@
+//! The hostile-data sweep: every gallery panel with its data turned hostile
+//! one way at a time (as it is, wide and empty text, extreme numbers, numbers as
+//! "NaN" or "inf" text, empty and one-item lists, 60-character titles and
+//! number decorations), drawn zoomed at widths 1 to 200 and heights 1 to 50,
+//! mid-update and at rest, then printed at each width. Nothing may panic or
+//! hang. The cases known to fail are listed in `known!` below and in
+//! polish/SWEEP.md; each has its own ignored test until its owner fixes it.
+
+use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use ratatui::{Terminal, backend::TestBackend};
+use serde_json::{Value, json};
+
+use super::motion::Clock;
+use super::motion::tests::{NOW, load};
+use super::{Dash, Fetched};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hostile {
+    /// The gallery's own data: what fails here fails at a size, whatever the data.
+    AsIs,
+    WideText,
+    EmptyText,
+    Max,
+    Min,
+    Zero,
+    NegZero,
+    Tiny,
+    NanText,
+    InfText,
+    NoItems,
+    OneItem,
+    LongDecor,
+}
+
+const ALL: [Hostile; 13] = [
+    Hostile::AsIs,
+    Hostile::WideText,
+    Hostile::EmptyText,
+    Hostile::Max,
+    Hostile::Min,
+    Hostile::Zero,
+    Hostile::NegZero,
+    Hostile::Tiny,
+    Hostile::NanText,
+    Hostile::InfText,
+    Hostile::NoItems,
+    Hostile::OneItem,
+    Hostile::LongDecor,
+];
+
+const WIDTHS: [u16; 6] = [1, 2, 20, 40, 80, 200];
+const HEIGHTS: [u16; 4] = [1, 3, 12, 50];
+/// New data lands at frame 200: 200 and 202 are mid-update and mid-entrance,
+/// 400 is at rest.
+const FRAMES: [u64; 3] = [200, 202, 400];
+/// One draw slower than this counts as a hang.
+const SLOW: Duration = Duration::from_secs(3);
+
+/// Every string, number or list in `v` turned the hostile way `h`.
+fn turn(v: &Value, h: Hostile) -> Value {
+    match v {
+        Value::String(_) => match h {
+            Hostile::WideText => Value::String("漢".repeat(40)),
+            Hostile::EmptyText => Value::String(String::new()),
+            _ => v.clone(),
+        },
+        Value::Number(_) => match h {
+            Hostile::Max => json!(1e308),
+            Hostile::Min => json!(-1e308),
+            Hostile::Zero => json!(0),
+            Hostile::NegZero => json!(-0.0),
+            Hostile::Tiny => json!(1e-308),
+            Hostile::NanText => json!("NaN"),
+            Hostile::InfText => json!("inf"),
+            _ => v.clone(),
+        },
+        Value::Array(a) => match h {
+            Hostile::NoItems => Value::Array(vec![]),
+            Hostile::OneItem => Value::Array(a.iter().take(1).map(|x| turn(x, h)).collect()),
+            _ => Value::Array(a.iter().map(|x| turn(x, h)).collect()),
+        },
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), turn(x, h))).collect()),
+        _ => v.clone(),
+    }
+}
+
+/// One panel that failed one way, at one size or print width.
+#[derive(Debug)]
+struct Failure {
+    title: String,
+    hostile: Hostile,
+    at: String,
+    what: String,
+}
+
+thread_local! {
+    /// Where the last panic on this sweep thread happened.
+    static WHERE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Sweep threads keep their panics quiet and note where they happened;
+/// every other thread's panic reads as before.
+fn quiet_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if std::thread::current()
+                .name()
+                .is_some_and(|n| n.starts_with("sweep "))
+            {
+                let mut at = info
+                    .location()
+                    .map(|l| format!("{}:{}", l.file(), l.line()))
+                    .unwrap_or_default();
+                if !at.starts_with("src/") {
+                    // Inside std or a crate: name the first of our functions.
+                    let trace = std::backtrace::Backtrace::force_capture().to_string();
+                    let ours = trace
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| l.contains("dash::") && !l.contains("sweep"));
+                    if let Some(f) = ours {
+                        at = format!("{at} in {}", f.split_once(": ").map_or(f, |x| x.1));
+                    }
+                }
+                WHERE.with(|w| *w.borrow_mut() = Some(at));
+            } else {
+                before(info);
+            }
+        }));
+    });
+}
+
+/// Runs `draw`; a panic or a draw slower than `SLOW` comes back as words.
+fn guarded(draw: impl FnOnce()) -> Option<String> {
+    let start = Instant::now();
+    match catch_unwind(AssertUnwindSafe(draw)) {
+        Err(e) => {
+            let msg = e
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| e.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            let at = WHERE.with(|w| w.borrow_mut().take()).unwrap_or_default();
+            let first = msg
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(160)
+                .collect::<String>();
+            Some(format!("panic at {at}: {first}"))
+        }
+        Ok(()) if start.elapsed() > SLOW => {
+            Some(format!("took {:.1}s", start.elapsed().as_secs_f64()))
+        }
+        Ok(()) => None,
+    }
+}
+
+fn shot(d: &Dash, frame: u64, w: u16, h: u16) {
+    d.clock.set(Clock {
+        pinned: Some(frame),
+        now: Some(NOW),
+        ..d.clock.get()
+    });
+    let mut t = Terminal::new(TestBackend::new(w, h)).expect("backend");
+    t.draw(|f| d.draw(f)).expect("draw");
+}
+
+/// The gallery with its data turned `h` at frame 200. Panels named in `off`
+/// (known failures) show an error instead of drawing.
+fn hostile_board(h: Hostile, off: &[&str]) -> (Dash, Vec<String>) {
+    let mut d = load("gallery/gallery.toml", 100, &[]);
+    let titles: Vec<String> = d.dash.panels.iter().map(|p| p.title.clone()).collect();
+    if h == Hostile::LongDecor {
+        let long = "USD ".repeat(15);
+        for p in &mut d.dash.panels {
+            p.title = format!("{long}{}", p.title);
+            p.fmt.prefix = Some(long.clone());
+            p.fmt.suffix = Some(long.clone());
+        }
+    }
+    d.clock.set(Clock {
+        pinned: Some(200),
+        now: Some(NOW),
+        ..d.clock.get()
+    });
+    for s in 0..d.sources.len() {
+        if let Some(now) = d.sources[s].now.clone() {
+            d.set_fetched(
+                s,
+                Fetched {
+                    at: now.at,
+                    result: turn(&now.result, h),
+                },
+            );
+        }
+    }
+    d.enter();
+    for (k, t) in titles.iter().enumerate() {
+        if off.contains(&t.as_str()) {
+            d.panels[k].data = Err("a known failure, skipped by the sweep".into());
+        }
+    }
+    (d, titles)
+}
+
+/// Draws each panel zoomed at every size, then prints the board at every
+/// width. A panic leaves the board as it was mid-draw, so
+/// the board is made again after one.
+fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) -> Vec<Failure> {
+    let mut fails = vec![];
+    let (mut d, titles) = hostile_board(h, off);
+    for (p, title) in titles.iter().enumerate() {
+        if off.contains(&title.as_str()) || only.is_some_and(|o| o != title) {
+            continue;
+        }
+        for (w, ht, frame) in every_size(p) {
+            let _ = tx.send(Word::Starts(format!(
+                "{h:?} {title} {w}x{ht} frame {frame}"
+            )));
+            d.focus = p;
+            d.set_zoom(true);
+            if let Some(what) = guarded(|| shot(&d, frame, w, ht)) {
+                fails.push(Failure {
+                    title: title.clone(),
+                    hostile: h,
+                    at: format!("{w}x{ht} frame {frame}"),
+                    what,
+                });
+                d = hostile_board(h, off).0;
+            }
+        }
+    }
+    d.set_zoom(false);
+    for w in WIDTHS {
+        let _ = tx.send(Word::Starts(format!("{h:?} print {w}")));
+        if let Some(what) = guarded(|| {
+            let _ = crate::dash::print(&d, w);
+        }) {
+            let title = only.unwrap_or("(the whole board)").to_string();
+            fails.push(Failure {
+                title,
+                hostile: h,
+                at: format!("--print width {w}"),
+                what,
+            });
+            d = hostile_board(h, off).0;
+            d.hold_still();
+        }
+    }
+    fails
+}
+
+/// Every size, at a frame that turns with the panel.
+fn every_size(p: usize) -> Vec<(u16, u16, u64)> {
+    let mut out = vec![];
+    for (k, w) in WIDTHS.iter().enumerate() {
+        for (j, ht) in HEIGHTS.iter().enumerate() {
+            out.push((*w, *ht, FRAMES[(p + k + j) % FRAMES.len()]));
+        }
+    }
+    out
+}
+
+/// What a sweep thread says: the case it starts, then its failures.
+enum Word {
+    Starts(String),
+    Done(Vec<Failure>),
+}
+
+/// Runs the sweeps, each on its own thread. Thirty seconds with no word from any
+/// of them is a hang.
+fn run(cases: Vec<(Hostile, Option<&'static str>)>) -> Vec<Failure> {
+    quiet_panics();
+    let (tx, rx) = mpsc::channel::<Word>();
+    let n = cases.len();
+    for (h, only) in cases {
+        let tx = tx.clone();
+        std::thread::Builder::new()
+            .name(format!("sweep {h:?}"))
+            .spawn(move || {
+                crate::views::FROZEN_NOW.with(|c| c.set(Some(NOW)));
+                let off: Vec<&str> = KNOWN
+                    .iter()
+                    .filter(|k| (k.1 == h || k.1 == Hostile::AsIs) && Some(k.0) != only)
+                    .map(|k| k.0)
+                    .collect();
+                let fails = sweep(h, only, &off, &tx);
+                let _ = tx.send(Word::Done(fails));
+            })
+            .expect("thread");
+    }
+    drop(tx);
+    let (mut fails, mut finished) = (vec![], 0);
+    let mut last = std::collections::BTreeMap::new();
+    while finished < n {
+        match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(Word::Starts(case)) => {
+                last.insert(case.split(' ').next().unwrap_or("").to_string(), case);
+            }
+            Ok(Word::Done(f)) => {
+                fails.extend(f);
+                finished += 1;
+            }
+            Err(_) => panic!(
+                "a sweep hung; the last case each sweep started: {:?}",
+                last.values().collect::<Vec<_>>()
+            ),
+        }
+    }
+    fails
+}
+
+fn report(fails: &[Failure]) -> String {
+    let mut s = format!("{} failures:\n", fails.len());
+    for f in fails {
+        s += &format!("- {:?} · {} · {} · {}\n", f.hostile, f.title, f.at, f.what);
+    }
+    s
+}
+
+#[test]
+fn hostile_data_never_panics_or_hangs() {
+    let fails = run(ALL.iter().map(|h| (*h, None)).collect());
+    assert!(fails.is_empty(), "{}", report(&fails));
+}
+
+/// Known failures, by gallery title and hostile input: the sweep skips
+/// each, and each has an ignored test of its own that its owner turns on
+/// once it passes.
+macro_rules! known {
+    ($($name:ident: $title:literal, $h:ident;)*) => {
+        const KNOWN: &[(&str, Hostile)] = &[$(($title, Hostile::$h)),*];
+        $(
+            #[test]
+            #[ignore = "a known failure: see polish/SWEEP.md"]
+            fn $name() {
+                let fails = run(vec![(Hostile::$h, Some($title))]);
+                assert!(fails.is_empty(), "{}", report(&fails));
+            }
+        )*
+    };
+}
+
+known! {
+    share_area_wide_text: "share_area · visits by channel, share", WideText;
+    grouped_nan_text: "grouped · signups by weekday and plan", NanText;
+    grouped_min: "grouped · signups by weekday and plan", Min;
+    depth_min: "depth · BTC-USD order book", Min;
+    grouped_zero: "grouped · signups by weekday and plan", Zero;
+    waterfall_zero: "waterfall · MRR movement this month", Zero;
+    grouped_neg_zero: "grouped · signups by weekday and plan", NegZero;
+    waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
+    level_long_decor: "level · requests per second", LongDecor;
+    tree_long_decor: "tree · a project by lines", LongDecor;
+    diverging_bar_long_decor: "diverging_bar · movers, change %", LongDecor;
+    waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;
+    radar_long_decor: "radar · product scores, out of 10", LongDecor;
+    range_bar_long_decor: "range_bar · 52-week range, last price", LongDecor;
+    bar_tiny: "bar · movers, change %", Tiny;
+    grouped_tiny: "grouped · signups by weekday and plan", Tiny;
+    treemap_tiny: "treemap · pipeline value by stage", Tiny;
+    diverging_bar_tiny: "diverging_bar · movers, change %", Tiny;
+    waterfall_tiny: "waterfall · MRR movement this month", Tiny;
+    bar_max: "bar · movers, change %", Max;
+    diffstat_max: "diffstat · this branch", Max;
+    grouped_max: "grouped · signups by weekday and plan", Max;
+    diverging_bar_max: "diverging_bar · movers, change %", Max;
+    gauge_inf_text: "gauge · spend against budget", InfText;
+    diffstat_inf_text: "diffstat · this branch", InfText;
+    grouped_inf_text: "grouped · signups by weekday and plan", InfText;
+    line_max: "line · p50 and p95 latency with a 500 ms threshold", Max;
+    timeline_min: "timeline · one request's trace as a waterfall", Min;
+    timeline_max: "timeline · one request's trace as a waterfall", Max;
+}

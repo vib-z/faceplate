@@ -4,26 +4,70 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-fn rex(args: &[&str]) -> Result<Value> {
-    let out = Command::new("rex")
+/// The most one `rex` call may print.
+const MAX_OUT: u64 = 1 << 20;
+
+/// One `rex` call, stopped at `until`: a `rex` that never answers, or prints
+/// more than `MAX_OUT`, is killed and gives an error, never a hang. Its pipes
+/// are read on their own threads, so a child holding them open is left
+/// behind rather than waited for.
+fn rex(prog: &str, args: &[&str], until: Instant) -> Result<Value> {
+    let what = || format!("{prog} {}", args.join(" "));
+    let mut child = Command::new(prog)
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("running rex (is this a Rex terminal?)")?;
-    if !out.status.success() {
-        bail!(
-            "rex {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(p) = pipe {
+                let _ = p.take(MAX_OUT + 1).read_to_end(&mut b);
+            }
+            let _ = tx.send(b);
+        });
+        rx
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let left = || until.saturating_duration_since(Instant::now());
+    let stop = |child: &mut std::process::Child, why: &str| -> anyhow::Error {
+        let _ = child.kill();
+        let _ = child.wait();
+        anyhow::anyhow!("{} {why}", what())
+    };
+    let Ok(stdout) = out.recv_timeout(left()) else {
+        return Err(stop(&mut child, "gave no answer in time"));
+    };
+    if stdout.len() as u64 > MAX_OUT {
+        return Err(stop(&mut child, "printed more than 1 MB"));
     }
-    serde_json::from_slice(&out.stdout).context("rex returned non-JSON")
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if left().is_zero() {
+            return Err(stop(&mut child, "did not exit in time"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    if !status.success() {
+        let stderr = err.recv_timeout(left()).unwrap_or_default();
+        bail!("{} failed: {}", what(), String::from_utf8_lossy(&stderr).trim());
+    }
+    serde_json::from_slice(&stdout).context("rex returned non-JSON")
 }
 
 /// One call per method per block, all blocks at once (each call is ~30 ms).
-fn probe(id: &str) -> [Value; 3] {
-    let call = |m: &str| rex(&["block", "call", "-b", id, m]).unwrap_or(Value::Null);
+fn probe(prog: &str, id: &str, until: Instant) -> [Value; 3] {
+    let call = |m: &str| rex(prog, &["block", "call", "-b", id, m], until).unwrap_or(Value::Null);
     std::thread::scope(|s| {
         let st = s.spawn(|| call("program_status"));
         let title = s.spawn(|| call("title"));
@@ -106,8 +150,13 @@ pub fn assemble(
 }
 
 pub fn collect(others: bool) -> Result<Value> {
-    let blocks = rex(&["block", "ls", "--json"])?;
-    let windows = rex(&["window", "ls", "--json"])?;
+    collect_by("rex", others, Instant::now() + Duration::from_secs(30))
+}
+
+/// `collect` with every `rex` call stopped at `until`.
+pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<Value> {
+    let blocks = rex(prog, &["block", "ls", "--json"], until)?;
+    let windows = rex(prog, &["window", "ls", "--json"], until)?;
     let ids: Vec<String> = blocks["blocks"]
         .as_array()
         .into_iter()
@@ -115,7 +164,7 @@ pub fn collect(others: bool) -> Result<Value> {
         .filter_map(|b| b["block_id"].as_str().map(str::to_string))
         .collect();
     let probes: Vec<[Value; 3]> = std::thread::scope(|s| {
-        let hs: Vec<_> = ids.iter().map(|id| s.spawn(move || probe(id))).collect();
+        let hs: Vec<_> = ids.iter().map(|id| s.spawn(move || probe(prog, id, until))).collect();
         hs.into_iter()
             .map(|h| h.join().unwrap_or([Value::Null, Value::Null, Value::Null]))
             .collect()
@@ -159,6 +208,22 @@ pub fn table(doc: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rex_that_stalls_or_floods_is_stopped_in_time() {
+        let dir = std::env::temp_dir().join(format!("faceplate-fake-rex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in [("slow", "sleep 30\n"), ("loud", "yes '{}'\n")] {
+            let fake = dir.join(name);
+            std::fs::write(&fake, format!("#!/bin/sh\n{body}")).unwrap();
+            std::process::Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
+            let start = Instant::now();
+            let got = collect_by(fake.to_str().unwrap(), true, Instant::now() + Duration::from_millis(500));
+            assert!(got.is_err(), "{name}");
+            assert!(start.elapsed() < Duration::from_secs(3), "{name}: {:?}", start.elapsed());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn assembles_one_row_per_pane() {

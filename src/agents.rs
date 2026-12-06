@@ -75,16 +75,22 @@ fn in_rex() -> bool {
     std::env::var_os("REX_BLOCK").is_some() || std::env::var_os("REX_SERVER").is_some()
 }
 
-/// Rex's pane states. Asking Rex runs `rex` a few times a pane and can take
-/// seconds, so after the first answer it is asked again in the background,
-/// at most every `REX_EVERY`, and each refresh uses the latest answer.
+/// The longest one lookup of Rex's pane states may take; past it, or on any
+/// error, the board reads the session files alone.
+const REX_DEADLINE: Duration = Duration::from_millis(1500);
+
+/// Rex's pane states. Asking Rex runs `rex` a few times a pane, so after the
+/// first answer it is asked again in the background, at most every
+/// `REX_EVERY`, and each refresh uses the latest answer. Every lookup stops
+/// at `REX_DEADLINE`, so a `rex` that never answers costs the opening read
+/// 1.5 s once and later reads nothing.
 fn rex_panes() -> Option<Vec<Pane>> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     static LAST: Mutex<Option<(Instant, Option<Vec<Pane>>)>> = Mutex::new(None);
     static ASKING: AtomicBool = AtomicBool::new(false);
     const REX_EVERY: Duration = Duration::from_secs(5);
-    let ask = || crate::fleet::collect(true).ok().map(|d| panes(&d));
+    let ask = || crate::fleet::collect_by("rex", true, Instant::now() + REX_DEADLINE).ok().map(|d| panes(&d));
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     match &*last {
         None => {

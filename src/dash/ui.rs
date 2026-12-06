@@ -1489,14 +1489,10 @@ impl Dash {
             return self.legend_caption(i, s);
         }
         match (&ps.data, error) {
-            (Ok(d), _) if hovered.is_some() => d
-                .caption(hovered.unwrap_or(0), &p.fmt)
-                .map(|c| (c, pal.text)),
+            (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
             (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
-            (Ok(d), None) if i == self.focus => {
-                d.caption(ps.selected, &p.fmt).map(|c| (c, pal.muted))
-            }
+            (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
             _ => None,
         }
     }

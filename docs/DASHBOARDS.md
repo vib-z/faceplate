@@ -429,7 +429,7 @@ value = "requests[].ms"
 
 ### stacked and grouped
 
-Several numbers per label, as one bar of parts (`stacked`, total on the right) or side by side (`grouped`, a value per bar). Wide data uses `series`; long data uses `group_by` and `split_by`.
+Several numbers per label, as one bar of parts (`stacked`, total on the right) or side by side (`grouped`, a value per bar). Wide data uses `series`; long data uses `group_by` and `split_by`. A stack adds its parts, so a negative part in a `stacked` or `area` chart is a panel error; `grouped` and `line` show signed values. With a series hidden, the total beside each stack is the total of the series shown, and the caption gives the full total and then that one: `total 13 · 10 shown`.
 
 ```toml
 [[panel]]

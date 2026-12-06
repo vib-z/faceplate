@@ -259,6 +259,11 @@ impl Matrix {
         (0..self.series.len()).map(|s| self.get(label, s)).sum()
     }
 
+    /// The total of some series at a label: the ones a chart shows.
+    pub fn total_of(&self, label: usize, series: &[usize]) -> f64 {
+        series.iter().map(|&s| self.get(label, s)).sum()
+    }
+
     /// One series over the labels.
     pub fn column(&self, series: usize) -> Vec<f64> {
         (0..self.labels.len()).map(|l| self.get(l, series)).collect()
@@ -431,7 +436,22 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
     Ok(match panel.kind {
         Kind::Histogram => histogram(panel, rows, skip)?,
         Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line | Kind::Bar => {
-            PanelData::Matrix(matrix(panel, rows, skip, Pick::Label))
+            let m = matrix(panel, rows, skip, Pick::Label);
+            // Stacks add their parts: a negative one would make the stack
+            // and its total disagree.
+            if matches!(panel.kind, Kind::Stacked | Kind::Area) {
+                let bad = (0..m.labels.len()).flat_map(|l| (0..m.series.len()).map(move |s| (l, s)));
+                if let Some((l, s, v)) = bad.filter_map(|(l, s)| Some((l, s, m.values[l][s]?))).find(|x| x.2 < 0.0) {
+                    return Err(format!(
+                        "a {} chart adds its parts, so none can be negative: {} is {} at {} (grouped or line show signed values)",
+                        if panel.kind == Kind::Area { "area" } else { "stacked" },
+                        m.series[s],
+                        fmt_num(v, &panel.fmt),
+                        m.labels[l],
+                    ));
+                }
+            }
+            PanelData::Matrix(m)
         }
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
         Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),

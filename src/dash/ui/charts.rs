@@ -320,6 +320,19 @@ impl Dash {
     }
 
     /// The series of a matrix that are not hidden.
+    /// The data's caption for item `item`. With series hidden, a label's
+    /// caption names the total of the ones shown after the full total.
+    pub(super) fn data_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
+        let c = d.caption(item, &self.dash.panels[i].fmt)?;
+        let PanelData::Matrix(m) = d else { return Some(c) };
+        let shown = self.shown(i, m);
+        if m.pick != cm::Pick::Label || m.series.len() < 2 || shown.len() == m.series.len() {
+            return Some(c);
+        }
+        let l = item.min(m.labels.len().checked_sub(1)?);
+        Some(format!("{c} · {} shown", fmt_num(m.total_of(l, &shown), &self.dash.panels[i].fmt)))
+    }
+
     fn shown(&self, i: usize, m: &Matrix) -> Vec<usize> {
         (0..m.series.len())
             .filter(|s| !self.series_off(i, &m.series[*s]))
@@ -571,7 +584,7 @@ impl Dash {
                     }
                     Kind::Stacked | Kind::Grouped | Kind::Bar => items(
                         (0..m.labels.len())
-                            .map(|l| (m.labels[l].clone(), n(shown.iter().map(|s| m.get(l, *s)).sum())))
+                            .map(|l| (m.labels[l].clone(), n(m.total_of(l, &shown))))
                             .collect(),
                         0,
                     ),
@@ -898,9 +911,7 @@ impl Dash {
         let view = body.height as usize;
         self.visible.borrow_mut()[i] = view.max(1);
         let offset = self.panels[i].offset.min(n.saturating_sub(view));
-        let totals: Vec<f64> = (0..n)
-            .map(|l| shown.iter().map(|s| m.get(l, *s).max(0.0)).sum())
-            .collect();
+        let totals: Vec<f64> = (0..n).map(|l| m.total_of(l, &shown)).collect();
         let max = totals.iter().copied().fold(0.0, f64::max).max(f64::EPSILON);
         let texts: Vec<String> = totals.iter().map(|t| fmt_num(*t, fmt)).collect();
         let vw = texts.iter().map(|t| width(t)).max().unwrap_or(1);
@@ -2911,6 +2922,28 @@ mod tests {
         let bins = json["bins"].as_array().unwrap();
         assert!(bins.iter().all(|b| b["from"].as_f64().is_some_and(f64::is_finite) && b["to"].as_f64().is_some_and(f64::is_finite)), "{json}");
         assert_eq!(bins.iter().map(|b| b["count"].as_f64().unwrap()).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn stacked_totals_agree_and_negative_parts_are_errors() {
+        let stack = |b: i64| {
+            adhoc(
+                "[[panel]]\ntitle = \"st\"\nsource = \"s\"\nkind = \"stacked\"\nlabel = \"r[].day\"\nseries = [\"r[].a\", \"r[].b\"]\n",
+                serde_json::json!({"r": [{"day": "Mon", "a": 10, "b": b}]}),
+            )
+        };
+        let err = stack(-8).panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(err.contains("-8") && err.contains("Mon"), "{err}");
+        let mut d = stack(3);
+        let caption = |d: &Dash| d.caption_text(0).unwrap();
+        assert!(text(&panel(&d, 0, 40, 6)).contains("13│"));
+        assert!(caption(&d).ends_with("total 13"), "{}", caption(&d));
+        // Hide b: the stack, its number and the one-line form say 10, and the
+        // caption keeps the full total, named as such.
+        key(&mut d, KeyCode::Char('2'));
+        assert!(text(&panel(&d, 0, 40, 6)).contains("10│"));
+        assert!(d.compact_line(0, 30).spans.iter().map(|s| s.content.as_ref()).collect::<String>().contains("Mon 10"));
+        assert!(caption(&d).ends_with("total 13 · 10 shown"), "{}", caption(&d));
     }
 
     #[test]

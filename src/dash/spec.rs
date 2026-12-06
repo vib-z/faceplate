@@ -284,6 +284,10 @@ pub enum ColumnSpec {
         /// Where the number sits in its row's series (or else the column):
         /// a small `├─●─┤`.
         range: Option<bool>,
+        /// A compare table: the subheading this feature sits under.
+        group: Option<String>,
+        /// A compare table: "down" when the lowest number is best.
+        good: Option<String>,
     },
 }
 
@@ -422,6 +426,11 @@ pub struct PanelSpec {
     pub cohort: Option<bool>,
     /// Calendar: draw the latest month as a grid of days with week totals.
     pub month: Option<bool>,
+    /// Table: a compare table, options across (a row each) and features
+    /// down (a column each), the first column naming the options.
+    pub versus: Option<bool>,
+    /// Compare table: the option to star.
+    pub recommend: Option<String>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,
@@ -528,6 +537,10 @@ pub struct Column {
     pub spark: Option<Expr>,
     pub delta: bool,
     pub range: bool,
+    /// A compare table's subheading for this feature.
+    pub group: Option<String>,
+    /// A compare table: the lowest number is best.
+    pub good_down: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1196,8 +1209,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .columns
         .iter()
         .map(|c| {
-            let (path, title, format, prefix, suffix, priority, meter, extras) = match c {
-                ColumnSpec::Path(path) => (path, None, None, None, None, None, false, (None, false, false)),
+            let (path, title, format, prefix, suffix, priority, meter, extras, cmp) = match c {
+                ColumnSpec::Path(path) => (path, None, None, None, None, None, false, (None, false, false), (None, None)),
                 ColumnSpec::Full {
                     path,
                     title,
@@ -1209,6 +1222,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     spark,
                     delta,
                     range,
+                    group,
+                    good,
                 } => (
                     path,
                     title.clone(),
@@ -1218,7 +1233,14 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     *priority,
                     meter.unwrap_or(false),
                     (spark.clone(), delta.unwrap_or(false), range.unwrap_or(false)),
+                    (group.clone(), good.clone()),
                 ),
+            };
+            let (group, good) = cmp;
+            let good_down = match good.as_deref().map(str::trim) {
+                None | Some("up") => false,
+                Some("down") => true,
+                Some(other) => bail!("{what}: a column's good is \"up\" or \"down\", not {other:?}"),
             };
             let (spark, delta, range) = extras;
             let spark = spark.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?;
@@ -1240,6 +1262,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 spark,
                 delta,
                 range,
+                group: group.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()),
+                good_down,
             })
         })
         .collect::<Result<Vec<_>>>()?;

@@ -531,6 +531,20 @@ def motion():
     return {"queues": queues, "sync": sync, "timers": timers, "flags": flags, "voice": voice}
 
 
+def plans(s):
+    """Made-up plans for the compare table. Team's API allowance changes
+    every twenty seconds, so the best mark moves between Pro and Team."""
+    team_api = 40000 + (s // 20 % 2) * 20000
+    return [
+        {"name": "Free", "price": 0, "seats": 1, "storage": 5, "api": 1000, "sso": False, "audit": False,
+         "support": "community", "sla": None},
+        {"name": "Pro", "price": 12, "seats": 10, "storage": 100, "api": 50000,
+         "sso": {"value": True, "note": "Google only"}, "audit": False, "support": "email", "sla": 99.9},
+        {"name": "Team", "price": 30, "seats": 50, "storage": 1000, "api": team_api, "sso": True, "audit": True,
+         "support": "priority", "sla": 99.99},
+    ]
+
+
 def cards():
     """For the card kinds: section stats with last month's figures (they
     tick every few seconds, so a stat card's change line moves)."""
@@ -648,7 +662,7 @@ def cards():
             net.append({"date": date, "net": -round(500 + 900 * noise("refund", d, 1))})
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
             "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention,
-            "files": files, "net": net}
+            "files": files, "net": net, "plans": plans(s)}
 
 
 def markets():

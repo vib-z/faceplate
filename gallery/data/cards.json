@@ -1488,5 +1488,43 @@
    "date": "2026-12-05",
    "net": 167
   }
+ ],
+ "plans": [
+  {
+   "name": "Free",
+   "price": 0,
+   "seats": 1,
+   "storage": 5,
+   "api": 1000,
+   "sso": false,
+   "audit": false,
+   "support": "community",
+   "sla": null
+  },
+  {
+   "name": "Pro",
+   "price": 12,
+   "seats": 10,
+   "storage": 100,
+   "api": 50000,
+   "sso": {
+    "value": true,
+    "note": "Google only"
+   },
+   "audit": false,
+   "support": "email",
+   "sla": 99.9
+  },
+  {
+   "name": "Team",
+   "price": 30,
+   "seats": 50,
+   "storage": 1000,
+   "api": 40000,
+   "sso": true,
+   "audit": true,
+   "support": "priority",
+   "sla": 99.99
+  }
  ]
 }

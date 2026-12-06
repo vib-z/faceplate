@@ -6706,6 +6706,114 @@ format = "int"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### compare_table
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "compare_table · plans"
+source = "cards"
+kind = "table"
+versus = true
+recommend = "Pro"
+columns = [
+  { path = "plans[].name", title = "Plan" },
+  { path = "plans[].price", title = "Price a month", format = "int", prefix = "$", good = "down", group = "Billing" },
+  { path = "plans[].seats", title = "Seats", format = "int", group = "Usage" },
+  { path = "plans[].storage", title = "Storage", format = "int", suffix = " GB", group = "Usage" },
+  { path = "plans[].api", title = "API calls a month", format = "int", group = "Usage" },
+  { path = "plans[].sso", title = "Single sign-on", group = "Security" },
+  { path = "plans[].audit", title = "Audit log", group = "Security" },
+  { path = "plans[].support", title = "Support", group = "Support" },
+  { path = "plans[].sla", title = "Uptime SLA", format = "number", suffix = "%", group = "Support" },
+]
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ compare_table · plans ─────╮
+│‹1/3›           Free        │
+│  Price a mon…  $0 ▲ best   │
+╰ Free · Price a month… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ compare_table · plans ───────────────────────── just now ╮
+│                     Free       ★ Pro     Team            │
+│Billing                                                   │
+│  Price a month      $0 ▲       $12       $30             │
+│Usage                                                     │
+│  Seats              1          10        50 ▲            │
+│  Storage            5 GB       100 GB    1,000 GB ▲      │
+│  API calls a month  1,000      50,000 ▲  40,000          │
+│Security                                                  │
+│  Single sign-on     —          ✓         ✓               │
+│  Audit log          —          —         ✓               │
+│Support                                                   │
+│  Support            community  email     priority        │
+│  Uptime SLA         —          99.9%     99.99% ▲        │
+│                                                          │
+│                                                          │
+│                                                          │
+╰ Free · Price a month · $0 · ▲ best ──────────────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ compare_table · plans ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                      Free           ★ Pro           Team                                                                                                     │
+│Billing                                                                                                                                                       │
+│  Price a month       $0 ▲ best      $12             $30                                                                                                      │
+│Usage                                                                                                                                                         │
+│  Seats               1              10              50 ▲ best                                                                                                │
+│  Storage             5 GB           100 GB          1,000 GB ▲ best                                                                                          │
+│  API calls a month   1,000          50,000 ▲ best   40,000                                                                                                   │
+│Security                                                                                                                                                      │
+│  Single sign-on      —              ✓               ✓                                                                                                        │
+│  Audit log           —              —               ✓                                                                                                        │
+│Support                                                                                                                                                       │
+│  Support             community      email           priority                                                                                                 │
+│  Uptime SLA          —              99.9%           99.99% ▲ best                                                                                            │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰ Free · Price a month · $0 · ▲ best ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### month_grid
 
 ```toml

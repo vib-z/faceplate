@@ -220,7 +220,8 @@ impl Dash {
     }
 
     fn filters(&self, i: usize) -> bool {
-        matches!(self.dash.panels.get(i).map(|p| p.kind), Some(Kind::Table | Kind::List | Kind::Tree))
+        // A compare table's features are few and fixed: nothing to filter.
+        self.dash.panels.get(i).is_some_and(|p| matches!(p.kind, Kind::Table | Kind::List | Kind::Tree) && !crate::dash::cards::is_versus(p))
     }
 
     /// `/`: start typing a filter for the focused table or list.
@@ -664,13 +665,24 @@ impl Dash {
                         buf.set_stringn(x, y, fit(&c[j], cw, right[j]), cw, row);
                     }
                 }
-                if let Some(was) = old.get(c[0].as_str()).and_then(|o| o.get(j)).filter(|o| **o != c[j]) {
-                    let text = super::charts::trunc(&c[j], num_w);
-                    let same = was.chars().zip(text.chars()).take_while(|(a, b)| a == b).count();
+                // Numbers go through the shared gate, which counts them and
+                // holds them all still when most changed at once. Words, and
+                // a group's subtotals (the news), flash as they change.
+                let was = old.get(c[0].as_str()).and_then(|o| o.get(j));
+                let text = super::charts::trunc(&c[j], num_w);
+                let same = match was {
+                    Some(was) if right[j] && !is_head => self.flash_from(i, Some(was.as_str()), &c[j]),
+                    Some(was) => (*was != c[j]).then(|| was.chars().zip(text.chars()).take_while(|(a, b)| a == b).count()),
+                    None => None,
+                };
+                if let Some(same) = same {
                     let head: String = text.chars().take(same).collect();
                     let tail: String = text.chars().skip(same).collect();
                     let start = if right[j] { num_x as usize + num_w - chars(&text) } else { num_x as usize };
-                    buf.set_stringn((start + chars(&head)) as u16, y, &tail, num_w, row.add_modifier(Modifier::BOLD));
+                    // A header is bold already: its subtotal flashes in the
+                    // panel's colour too.
+                    let st = if is_head && !reversed { self.st(color).add_modifier(Modifier::BOLD) } else { row.add_modifier(Modifier::BOLD) };
+                    buf.set_stringn((start + chars(&head)) as u16, y, &tail, num_w, st);
                 }
                 // After the number: the row's sparkline, its last point marked,
                 // then where the number sits in its range.

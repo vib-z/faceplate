@@ -918,7 +918,7 @@ pub fn print_buffer(buf: &ratatui::buffer::Buffer) -> String {
     (0..buf.area.height)
         .map(|y| {
             (0..buf.area.width)
-                .map(|x| buf[(x, y)].symbol().to_string())
+                .map(|x| views::terminal_safe(buf[(x, y)].symbol()))
                 .collect::<String>()
                 .trim_end()
                 .to_string()
@@ -934,8 +934,19 @@ pub fn print_buffer(buf: &ratatui::buffer::Buffer) -> String {
 /// Validate a spec and dry-run every panel against the cache (seeded from
 /// `ID=FILE` results first). Returns whether everything passed.
 pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
+    check_to(name, seeds, &mut std::io::stdout().lock())
+}
+
+/// `check`, written to `out`. Every line is terminal-safe: a spec's or a
+/// result's control characters are written out, never sent.
+fn check_to(name: &str, seeds: &[String], out: &mut dyn std::io::Write) -> Result<bool> {
+    macro_rules! say {
+        ($($t:tt)*) => {
+            writeln!(out, "{}", views::terminal_safe(&format!($($t)*)))?
+        };
+    }
     let (name, dash) = load(name)?;
-    println!(
+    say!(
         "spec ok: {} ({} sources, {} panels, {} actions)",
         dash.title,
         dash.sources.len(),
@@ -976,7 +987,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         for i in local {
             let s = &dash.sources[i];
             if ask.contains(&i) {
-                println!("  --  source {:?}: {NOT_OPENED}", s.id);
+                say!("  --  source {:?}: {NOT_OPENED}", s.id);
                 continue;
             }
             match rt.block_on(fetch_local(&s.fetch, &dash.dir)) {
@@ -989,13 +1000,13 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
                 Err(e) => {
                     ok = false;
                     states[i].now = None;
-                    println!("  ✕   source {:?}: {e:#}", s.id);
+                    say!("  ✕   source {:?}: {e:#}", s.id);
                 }
             }
         }
     }
     for s in dash.sources.iter().filter(|s| s.every.is_some()) {
-        println!(
+        say!(
             "  live  source {:?}: every {}",
             s.id,
             ui::fmt_every(s.every.unwrap_or(0))
@@ -1006,14 +1017,14 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         let head = format!("panel {} {:?} ({:?})", i + 1, p.title, p.kind).to_lowercase();
         let Some(s) = p.source else {
             if let Ok(d @ model::PanelData::Image { .. }) = model::evaluate(p, None) {
-                println!("  ok  {head}: {}", charts_model::summary(&d, &p.fmt));
+                say!("  ok  {head}: {}", charts_model::summary(&d, &p.fmt));
                 continue;
             }
-            println!("  ok  {head}: static text");
+            say!("  ok  {head}: static text");
             continue;
         };
         let Some(now) = &states[s].now else {
-            println!(
+            say!(
                 "  --  {head}: no cached result for source {:?} yet (pass --seed {}=FILE, or open the dashboard)",
                 dash.sources[s].id, dash.sources[s].id
             );
@@ -1023,7 +1034,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             Ok(d) => d,
             Err(e) => {
                 ok = false;
-                println!("  ✕   {head}: {e}");
+                say!("  ✕   {head}: {e}");
                 continue;
             }
         };
@@ -1072,12 +1083,12 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             ),
         };
         let warnings = empty_paths(p, &now.result);
-        println!(
+        say!(
             "  {}  {head}: {summary}",
             if warnings.is_empty() { "ok" } else { "!!" }
         );
         for w in warnings {
-            println!("        {w}");
+            say!("        {w}");
         }
     }
     for a in &dash.actions {
@@ -1100,7 +1111,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             Ok(v) => format!("with the first row: {v}"),
             Err(e) => format!("({e:#})"),
         };
-        println!(
+        say!(
             "  key {}  {}: {} {filled}",
             a.key,
             a.label,
@@ -1396,6 +1407,52 @@ mod tests {
         let (_, changed) = load(&path).unwrap();
         assert_eq!(unconfirmed(&changed, &[0]), [0]);
         ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_output_writes_control_characters_out() {
+        let dir = scratch("controls");
+        std::fs::write(
+            dir.join("data.json"),
+            r#"{"v": "red\u001b[31m alert\u0007", "n": 2}"#,
+        )
+        .unwrap();
+        let spec = r#"title = "Bell\u0007"
+[[source]]
+id = "s"
+file = "data.json"
+[[panel]]
+title = "P\u001b[2J"
+source = "s"
+kind = "kpi"
+value = "v"
+[[panel]]
+title = "N"
+source = "s"
+kind = "text"
+"#;
+        std::fs::write(dir.join("t.toml"), spec).unwrap();
+        let path = dir.join("t.toml").to_string_lossy().into_owned();
+        let clean = |t: &str| t.chars().all(|c| c == '\n' || !c.is_control());
+        let mut out = vec![];
+        check_to(&path, &[], &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            clean(&text) && text.contains("spec ok: Bell\\u{7}"),
+            "{text:?}"
+        );
+        let (_, dash) = load(&path).unwrap();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(
+            0,
+            Fetched {
+                at: views::now(),
+                result: fetch(Fetch::File(dir.join("data.json"))).unwrap(),
+            },
+        );
+        let printed = print(&d, 60);
+        assert!(clean(&printed), "{printed:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

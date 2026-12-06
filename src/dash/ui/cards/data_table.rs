@@ -230,6 +230,7 @@ impl Dash {
             let ps = &mut self.panels[i];
             ps.offset = top.min(len.saturating_sub(view));
             ps.selected = top;
+            ps.unpicked = false;
             return Some(None);
         }
         let selected = self.panels[i].selected;
@@ -394,6 +395,30 @@ select = true
         fewer["tasks"].as_array_mut().unwrap().remove(1);
         feed(&mut d, fewer);
         assert_eq!(id(&d), Some(json!("T-102")));
+    }
+
+    /// Cards verify, new finding 1: a refresh that replaces every record
+    /// leaves the row action no target until a row is picked again.
+    #[test]
+    fn a_full_refresh_leaves_the_row_action_no_target_until_a_fresh_pick() {
+        let spec = "[[panel]]\nid = \"recs\"\ntitle = \"Recs\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }]\n\n[[action]]\nkey = \"x\"\nlabel = \"Echo\"\nexec = [\"echo\", \"{id}\"]\npanel = \"recs\"\n";
+        let recs = |names: &[&str]| json!({"r": names.iter().map(|n| json!({"id": n.to_lowercase(), "name": n})).collect::<Vec<_>>()});
+        let mut d = fed(spec, recs(&["Alpha", "Beta", "Gamma", "Delta"]), 100);
+        d.interactive = true;
+        d.hold_still();
+        press(&mut d, KeyCode::Down);
+        assert_eq!(d.selected_row(0).unwrap()["name"], "Beta");
+        feed(&mut d, recs(&["Xray", "Alpha", "Beta", "Gamma", "Delta"]));
+        assert_eq!(d.selected_row(0).unwrap()["name"], "Beta");
+        feed(&mut d, recs(&["One", "Two", "Three", "Four"]));
+        assert_eq!(d.selected_row(0), None, "no record the owner picked");
+        d.request_action(0);
+        assert!(d.popup.is_none(), "the action is not armed: {:?}", d.status);
+        // A fresh pick arms it again.
+        press(&mut d, KeyCode::Down);
+        assert_eq!(d.selected_row(0).unwrap()["name"], "Four");
+        d.request_action(0);
+        assert!(d.popup.is_some());
     }
 
     #[test]

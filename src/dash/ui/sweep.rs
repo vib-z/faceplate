@@ -467,7 +467,4 @@ macro_rules! known {
     };
 }
 
-known! {
-    orderbook_exp_under: "orderbook · BTC-USD (sim)", ExpUnder;
-    trades_exp_under: "trades · BTC-USD tape (sim)", ExpUnder;
-}
+known! {}

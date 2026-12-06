@@ -1164,9 +1164,10 @@ fn unrankable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
             return Err(format!("{} at {} is {i}, {past}", m.series[s], m.labels[l]));
         }
         if matches!(agg, Agg::Sum | Agg::Avg) && wholes.len() > 1 && wholes.len() == vals.len() {
-            let sum: i128 = wholes.iter().sum();
-            if !exact(sum) {
-                return Err(format!("{} at {} adds up to {sum}, {past}", m.series[s], m.labels[l]));
+            match wholes.iter().try_fold(0i128, |a, b| a.checked_add(*b)) {
+                Some(sum) if !exact(sum) => return Err(format!("{} at {} adds up to {sum}, {past}", m.series[s], m.labels[l])),
+                Some(_) => {}
+                None => return Err(format!("{} at {} adds up past what can be added exactly, so it cannot be ranked against values near it", m.series[s], m.labels[l])),
             }
         }
         Ok(())
@@ -1919,6 +1920,11 @@ mod tests {
         let rows = json!({"r": [{"t": "W1", "k": "a", "v": two53}, {"t": "W1", "k": "a", "v": 0}, {"t": "W1", "k": "b", "v": two53}, {"t": "W1", "k": "b", "v": 1}]});
         let e = eval(split, rows).unwrap_err();
         assert!(e.contains("b at W1") && e.contains("adds up to 9007199254740993") && e.contains("exactly"), "{e}");
+        // Final 1: two samples of 2^126 overflowed the whole-number sum and panicked.
+        let big = "85070591730234615865843651857942052864";
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": big}, {"t": "W1", "k": "a", "v": big}, {"t": "W1", "k": "b", "v": 10}]});
+        let e = eval(split, rows).unwrap_err();
+        assert!(e.contains("a at W1") && e.contains("exactly"), "{e}");
         // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
         let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);

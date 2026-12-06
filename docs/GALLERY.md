@@ -7289,4 +7289,104 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### radar
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "radar · product scores, out of 10"
+source = "charts2"
+kind = "radar"
+label = "scores[].axis"
+series = ["scores[].ours", "scores[].rival"]
+max = 10
+format = "int"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ radar · product scores, out╮
+│6 axes                      │
+│ours best quality 9 · …     │
+╰ quality · ours 9… ─────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ radar · product scores, out of 10 ───────────── just now ╮
+│● ours  ▲ rival                                           │
+│                          quality                         │
+│                           ⡀⠄●⠄⡀                          │
+│                        ⡀⠂⡡⠔⠉▲⠢⢄⠁⠄⡀                       │
+│                 ux  ⠄⡂⣁⠔⢊⡠⠔⠉⠅⠉⠖⡳⢤⣀⠁⡂⠄ speed              │
+│                     ⠅●⡡▲⡊  ⢀⠅⡀  ⡁⢮▲ ⠅                    │
+│                     ⠅ ⣯⠃ ⢑⠊⡀⠅⡀⢓⠁⡔⢩⠇ ⠅                    │
+│                     ⠅ ⢸  ⢐⡀⠂⠅⠂●⡎ ⢸  ⠅                    │
+│                     ⠅ ▲●⠂⠁⠁⠂⠕⢈⠎⢀⣢▲⡀ ⠅                    │
+│               docs  ⠅⡂⠁⠈⠙⠷⡖⠢▲⣞⠩⠑   ⠅⠃ cost               │
+│                       ⠁⠂⠄ ⠈⠣●  ⡀⠄⠂⠁                      │
+│                          ⠁⠂⠄⡅⠄⠂                          │
+│                          support                         │
+│ours best quality 9 · worst cost 3 · …                    │
+╰ quality · ours 9 · rival 7 ──────────────────────────────╯
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ radar · product scores, out of 10 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                               quality                                                                                        │
+│                                                                ⡀⠄●⠄⡀                                                                                         │
+│                                                             ⡀⠂⣁⠔⠉▲⠢⡀⠁⠂⡀                                                                                      │
+│                                                      ux ⡀⠄⠂⢁⠤⠊⣀⠔⠊⠅⠋⠞⠶⣄ ⠁⠂⠄⡀speed                                                              ● ours  ▲ rival│
+│                                                         ⡂●⠒⡁⡤⠖⠁  ⡅  ⠁⠂⠝●▲⠁⡂                                                          quality       9        7│
+│                                                         ⡂ ⡇▲⠁⠂⡄⠄⠁⠅⠁⠄⡄⠂⡱⡃⡇ ⡂                                                          speed         7        8│
+│                                                         ⡂ ⠸⡇  ⠅⠁⡂⠅⡂⠁⣢⠊ ⡺  ⡂                                                          cost          3        6│
+│                                                         ⡂ ⢠⣇ ⡀⠅⡁ ⠅ ●⠇⡀⢀⡇  ⡂                                                          support       8        5│
+│                                                         ⡂ ▲●⠧⣀⣀ ⠁⠇⢡⣃⠤⡒▲⠂⡀ ⡂                                                          docs          6        7│
+│                                                    docs ⠂⠅⡀  ⠈⠣⡍⡑▲⡏⠄⠂   ⡀⠅⠂cost                                                      ux            8        6│
+│                                                            ⠁⠂⡀ ⠈⠢●   ⡀⠂⠁                                                                                     │
+│                                                               ⠁⠂⠄⡅⠄⠂⠁                                                                                        │
+│                                                               support                                                                                        │
+│ours best quality 9 · worst cost 3 · rival best speed 8 · worst support 5 · 6 axes                                                                            │
+╰ quality · ours 9 · rival 7 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

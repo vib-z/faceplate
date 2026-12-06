@@ -314,7 +314,8 @@ impl Dash {
                 let net = [ends.clone(), vec![Span::styled(format!(" · net {}", c2::signed(last.to - start, fmt)), muted)]].concat();
                 let mut forms = vec![movers, net, ends];
                 if let Some((k, sum, stated)) = wf.mismatch {
-                    let warn = Span::styled(format!(" · ✕ steps sum {} not {}", n(sum), n(stated)), self.st(pal.bad));
+                    let (a, b) = c2::apart(sum, stated, fmt);
+                    let warn = Span::styled(format!(" · ✕ steps sum {a} not {b}"), self.st(pal.bad));
                     let _ = k;
                     forms = forms.into_iter().map(|f| [f, vec![warn.clone()]].concat()).collect();
                 }
@@ -1387,7 +1388,8 @@ fn waterfall_summary(w: &c2::Waterfall, fmt: &NumFmt) -> String {
         format!("{steps} steps"),
     ];
     if let Some((k, sum, stated)) = w.mismatch {
-        parts.insert(0, format!("✕ the steps add up to {}, {} says {}", fmt_num(sum, fmt), w.steps[k].label, fmt_num(stated, fmt)));
+        let (a, b) = c2::apart(sum, stated, fmt);
+        parts.insert(0, format!("✕ the steps add up to {a}, {} says {b}", w.steps[k].label));
     }
     parts.join(" · ")
 }

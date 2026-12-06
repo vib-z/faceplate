@@ -2432,6 +2432,7 @@ impl Dash {
         }
         if let Some(t) = to {
             self.panels[i].selected = t;
+            self.panels[i].unpicked = false;
             self.view_of(i).reveal.set(true);
         }
         Some(None)
@@ -3066,9 +3067,10 @@ fields = { at = "start", what = "title" }
                 key(&mut d, KeyCode::Char(c));
             }
             feed(&mut d, after);
-            // The selection follows lead; with lead gone it falls to core.
-            let now = if kept { "block:a3" } else { "block:b7" };
-            assert_eq!(d.selected_row(0).unwrap()["block_id"], now);
+            // The selection follows lead; with lead gone and no row it
+            // could follow, nothing is picked.
+            let now = d.selected_row(0).map(|r| r["block_id"].clone());
+            assert_eq!(now, kept.then(|| json!("block:a3")));
             key(&mut d, KeyCode::Enter);
             match &d.popup {
                 Some(Popup::Confirm { command: Some(c), .. }) => {

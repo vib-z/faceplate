@@ -75,6 +75,10 @@ pub struct PanelState {
     /// The KPI's number in the previous fetch, for the change line.
     pub prev_number: Option<f64>,
     pub selected: usize,
+    /// A refresh replaced every item the selection could follow: focus
+    /// stays where it was, but there is no picked row to act on until a
+    /// key or click picks one.
+    pub unpicked: bool,
     pub offset: usize,
     /// Collaboration panels: scroll, follow, filter and folding.
     pub collab: agents::View,
@@ -284,6 +288,7 @@ impl Dash {
                     data: Err("no data yet".into()),
                     prev_number: None,
                     selected: 0,
+                    unpicked: false,
                     offset: 0,
                     collab: Default::default(),
                     changed: None,
@@ -350,7 +355,10 @@ impl Dash {
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
                 .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
-            ps.selected = super::model::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected, p.key.as_ref());
+            match super::model::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected, p.key.as_ref()) {
+                Some(k) => ps.selected = k,
+                None => ps.unpicked = true,
+            }
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
@@ -530,6 +538,7 @@ impl Dash {
         let view = self.view(panel);
         let ps = &mut self.panels[panel];
         ps.selected = item.min(len - 1);
+        ps.unpicked = false;
         if ps.selected < ps.offset {
             ps.offset = ps.selected;
         } else if ps.selected >= ps.offset + view {
@@ -570,7 +579,7 @@ impl Dash {
 
     fn selected_row(&self, panel: usize) -> Option<Value> {
         let ps = &self.panels[panel];
-        ps.data.as_ref().ok()?.row(ps.selected)
+        ps.data.as_ref().ok().filter(|_| !ps.unpicked)?.row(ps.selected)
     }
 
     pub fn open_detail(&mut self, panel: usize) {
@@ -627,6 +636,10 @@ impl Dash {
             return;
         }
         let action = &self.dash.actions[a];
+        if action.panel.is_some_and(|p| self.panels[p].unpicked) {
+            self.status = Some(("the rows were replaced: pick a row first".into(), true));
+            return;
+        }
         let row = action.panel.and_then(|p| self.selected_row(p));
         if action.input.is_some() {
             let target = match (action.panel, &row) {

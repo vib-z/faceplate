@@ -43,6 +43,7 @@ mod table;
 mod pages;
 mod plots;
 pub(crate) mod states;
+mod title;
 #[cfg(test)]
 mod sweep;
 
@@ -50,6 +51,7 @@ mod sweep;
 pub use compact::SUMMARY_WIDTH;
 pub use inspect::copy;
 pub use motion::Frames;
+pub use title::Title;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {

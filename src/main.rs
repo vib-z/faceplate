@@ -356,7 +356,14 @@ fn place(cli: &Cli) -> Result<()> {
     let out = if cli.float {
         rex::float(args, cli.focus)?
     } else {
-        rex::split(args, cli.focus)?
+        // A board's pane starts with its title, before any data.
+        let label = match &cli.cmd {
+            Cmd::Dash { name: Some(n), target: None, .. } if n != "gallery" => {
+                dash::load(n).map(|(_, d)| d.title).unwrap_or_else(|_| "mcp-view".into())
+            }
+            _ => "mcp-view".into(),
+        };
+        rex::split(args, cli.focus, &label)?
     };
     println!("{}", serde_json::to_string(&out)?);
     Ok(())

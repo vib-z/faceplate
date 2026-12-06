@@ -842,7 +842,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         d.charts.picker = Some(images::probe());
     }
     let mut frames = ui::Frames::default();
-    let mut last_state = String::new();
+    let mut title = ui::Title::default();
     let result = (|| -> Result<()> {
         loop {
             let mut fetched = false;
@@ -864,10 +864,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             } else {
                 "idle"
             };
-            if state != last_state {
-                crate::rex::report(state, None, Some(&d.dash.title));
-                last_state = state.to_string();
-            }
+            title.report(&d, state);
             // Draws only on change; idle writes nothing.
             frames.draw(&mut term, &d)?;
             if !event::poll(Duration::from_millis(100))? {
@@ -920,6 +917,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     })();
     crate::ui::restore_terminal();
     crate::rex::report("idle", None, None);
+    title.restore();
     write_cache(&name, &d.dash, &d.sources)?;
     result
 }

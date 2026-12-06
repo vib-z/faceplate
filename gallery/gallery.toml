@@ -781,3 +781,13 @@ kind = "sankey"
 items = "funnel"
 format = "compact"
 size = "large"
+
+[[panel]]
+title = "radial · activity rings today"
+source = "charts2"
+kind = "radial"
+label = "activity[].ring"
+value = "activity[].done"
+max = "activity[].goal"
+format = "number"
+size = "large"

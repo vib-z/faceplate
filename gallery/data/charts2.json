@@ -416,5 +416,22 @@
       "target": "Lapsed",
       "value": 720
     }
+  ],
+  "activity": [
+    {
+      "ring": "Move",
+      "done": 420,
+      "goal": 600
+    },
+    {
+      "ring": "Exercise",
+      "done": 27,
+      "goal": 60
+    },
+    {
+      "ring": "Stand",
+      "done": 12,
+      "goal": 12
+    }
   ]
 }

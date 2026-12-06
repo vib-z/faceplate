@@ -24,6 +24,7 @@ use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 use crate::motion::EIGHTHS_V as VB;
 
+mod radial;
 mod sankey;
 
 /// One texture per series, so columns read without colour.
@@ -40,7 +41,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -70,6 +71,7 @@ impl Dash {
             Kind::Waterfall => 14,
             Kind::Depth => 14,
             Kind::Sankey => 14,
+            Kind::Radial => 12,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -90,6 +92,7 @@ impl Dash {
             PanelData::Charts2(Data::Waterfall(w)) => self.draw_waterfall(f, i, r, w, hovered),
             PanelData::Charts2(Data::Depth(b)) => self.draw_depth(f, i, r, b, hovered),
             PanelData::Charts2(Data::Sankey(s)) => self.draw_sankey(f, i, r, s, hovered),
+            PanelData::Charts2(Data::Rings(rings)) => self.draw_radial(f, i, r, rings, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -232,6 +235,35 @@ impl Dash {
                 }
                 ladder(forms)
             }
+            PanelData::Charts2(Data::Rings(rings)) => {
+                let colour = |k: usize| if rings.len() == 1 { self.panel_color(i) } else { pal.series(k) };
+                let full = |x: &c2::Ring| if x.max > 0.0 && x.value >= x.max { " ✓" } else { "" };
+                let mut long = vec![];
+                let mut short = vec![];
+                for (k, x) in rings.iter().enumerate() {
+                    if k > 0 {
+                        long.push(Span::styled(" · ", self.st(pal.line)));
+                        short.push(Span::styled(" · ", self.st(pal.line)));
+                    }
+                    long.push(Span::styled(format!("{} ", x.label), text));
+                    long.push(Span::styled(format!("{} / {} {}{}", n(x.value), n(x.max), x.pct(), full(x)), self.st(colour(k))));
+                    short.push(Span::styled(format!("{} ", x.label), text));
+                    short.push(Span::styled(format!("{}{}", x.pct(), full(x)), self.st(colour(k))));
+                }
+                let x = &rings[0];
+                let name = if x.label.is_empty() { String::new() } else { format!("{} ", x.label) };
+                let pips = vec![
+                    Span::styled(name.clone(), text),
+                    Span::styled(radial::pips(x.frac(), 10), self.st(colour(0))),
+                    Span::styled(format!(" {}{}", x.pct(), full(x)), strong),
+                ];
+                let last = vec![Span::styled(format!("{name}{}{}", x.pct(), full(x)), strong)];
+                ladder(if rings.len() == 1 {
+                    vec![[pips.clone(), vec![Span::styled(format!(" · {} / {}", n(x.value), n(x.max)), muted)]].concat(), pips, last]
+                } else {
+                    vec![long, short, last]
+                })
+            }
             PanelData::Charts2(Data::Sankey(s)) => {
                 let head = vec![Span::styled(n(s.inflow()), strong), Span::styled(" in", text)];
                 let stages = Span::styled(format!(" · {} stages", s.stages()), muted);
@@ -295,6 +327,7 @@ impl Dash {
             Some(Kind::Combo) => vec![("← →", "walk the columns; the edge gives both series at the one picked")],
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
+            Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
             Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
             _ => vec![],
         }
@@ -1063,6 +1096,16 @@ impl Dash {
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
         let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Rings(rings))) => rings
+                .iter()
+                .map(|x| {
+                    let was = match before {
+                        Some(PanelData::Charts2(Data::Rings(o))) => o.iter().find(|y| y.label == x.label).map(|y| y.frac() * 100.0),
+                        _ => None,
+                    };
+                    (format!("{} ", x.label), Some(x.frac() * 100.0), was)
+                })
+                .collect(),
             Ok(PanelData::Charts2(Data::Sankey(s))) => {
                 let was = match before {
                     Some(PanelData::Charts2(Data::Sankey(o))) => Some(o.inflow()),
@@ -1518,6 +1561,22 @@ pub(crate) mod tests {
         crate::dash::print_buffer(buf)
     }
 
+    /// Braille dots drawn in anything but the track's colour: what is filled.
+    pub(crate) fn filled_dots(d: &Dash, w: u16, h: u16) -> usize {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+        let track = d.palette.line;
+        t.backend()
+            .buffer()
+            .content()
+            .iter()
+            .filter(|c| c.fg != track)
+            .filter_map(|c| c.symbol().chars().next())
+            .filter(|c| ('\u{2801}'..='\u{28ff}').contains(c))
+            .map(|c| (c as u32 - 0x2800).count_ones() as usize)
+            .sum()
+    }
+
     /// The gallery panel titled `title`, at rest on its data.
     pub(crate) fn gallery(title: &str) -> Dash {
         crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title])
@@ -1634,6 +1693,7 @@ pub(crate) mod tests {
     pub(crate) fn braille(s: &str) -> usize {
         s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count()
     }
+
 
     #[test]
     fn a_combo_puts_columns_on_one_axis_and_a_line_on_the_other() {
@@ -1868,6 +1928,63 @@ pub(crate) mod tests {
         let still = one(spec, data(6.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 80, 14)), body(&rest));
+    }
+
+    #[test]
+    fn radial_rings_fill_clockwise_with_their_numbers_beside() {
+        let d = gallery("radial · activity rings today");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("70%"), "{w}x{h}:\n{s}");
+        }
+        let wide = draw(&d, 80, 14);
+        for needle in ["● Move 420 / 600 70%", "● Exercise 27 / 60 45%", "● Stand 12 / 12 100% ✓", "3 rings · 1 full · lowest Exercise 45%"] {
+            assert!(wide.contains(needle), "{needle}:\n{wide}");
+        }
+        assert!(braille(&wide) > 60, "{wide}");
+        let rows = draw(&d, 26, 8);
+        assert!(rows.contains("Exercise ▰") && rows.contains("45%"), "{rows}");
+        assert!(draw(&d, 80, 3).contains("Move 420 / 600 70% · Exercise 27 / 60 45% · Stand 12 / 12 100% ✓"), "{}", draw(&d, 80, 3));
+        // One ring: its percent in the middle, pips in one row.
+        let spec = "kind = \"radial\"\nvalue = \"v\"\nmax = 600";
+        let one_ring = one(spec, json!({"v": 599.6}));
+        let s = draw(&one_ring, 50, 12);
+        assert!(s.contains("99%") && !s.contains("100%"), "never rounds up to full: {s}");
+        assert!(draw(&one_ring, 50, 3).contains("▰▰▰▰▰▰▰▰▰▱ 99%"), "{}", draw(&one_ring, 50, 3));
+        // Odd data: over the max fills it, no max, a negative, empty, huge.
+        let over = one(spec, json!({"v": 900}));
+        assert!(draw(&over, 50, 12).contains("150%"), "{}", draw(&over, 50, 12));
+        assert!(draw(&one("kind = \"radial\"\nvalue = \"v\"\nmax = 0", json!({"v": 1})), 50, 12).contains("—"));
+        assert!(draw(&one(spec, json!({"v": -1})), 50, 8).contains("✕"));
+        let odd = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"", json!({"r": [{"k": "東京", "v": 1e300}, {"k": "b", "v": 0}]}));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            let s = draw(&odd, w, h);
+            assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
+        }
+    }
+
+    #[test]
+    fn rings_sweep_from_twelve_and_settle_to_a_change() {
+        let spec = "kind = \"radial\"\nvalue = \"v\"\nmax = 100";
+        let mut d = one(spec, json!({"v": 75}));
+        at(&d, 1000);
+        let rest = draw(&d, 50, 14);
+        let dots: Vec<usize> = (100..=105).map(|f| { at(&d, f); filled_dots(&d, 50, 14) }).collect();
+        assert!(dots.windows(2).all(|w| w[0] <= w[1]) && dots[0] < dots[4], "{dots:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 50, 14), rest);
+        at(&d, 200);
+        feed(&mut d, json!({"v": 40}));
+        at(&d, 1200);
+        let after = draw(&d, 50, 14);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 50, 14)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 50, 14)), body(&after));
+        let still = one(spec, json!({"v": 75}));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 50, 14)), body(&rest));
     }
 
     #[test]

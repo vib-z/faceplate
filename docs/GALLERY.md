@@ -6410,4 +6410,104 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### radial
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "radial · activity rings today"
+source = "charts2"
+kind = "radial"
+label = "activity[].ring"
+value = "activity[].done"
+max = "activity[].goal"
+format = "number"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ radial · activity rings tod╮
+│Move 70%                    │
+│3 rings · 1 full · …        │
+╰ Move 420 / 600 · 70% ──────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ radial · activity rings today ───────────────── just now ╮
+│   ⢀⣠⣴⣶⣿⣿⣿⣿⣶⣦⣄⡀                                           │
+│ ⢀⣴⣿⠟⣫⣵⣶⣶⣶⣶⣮⣝⠻⣿⣦⡀                                         │
+│⢀⣾⡿⣡⣿⠟⣠⣴⣶⣶⣮⣝⠻⣿⣌⢿⣷⡀                                        │
+│⣼⣿⢱⣿⢀⣾⡿⠋⠉⠉⠙⢿⣷⡹⣿⡎⣿⣧  ● Move 420 / 600 70%                  │
+│⣿⣿⢸⣿⢸⣿⡇    ⢸⣿⡇⣿⡇⣿⣿  ● Exercise 27 / 60 45%                │
+│⢀⣀⡀⣿⠈⢿⣷⣄⣀⣀⣠⣾⡿⣱⣿⢇⣿⡟  ● Stand 12 / 12 100% ✓                │
+│⠈⢿⣷⡀⣿⣦⠙⠻⠿⠿⢟⣫⣴⣿⢋⣾⡿⠁                                        │
+│ ⠈⠻⣿⣦⣄⡀⠿⠿⠿⠈⢟⣫⣴⣿⠟⠁                                         │
+│   ⠈⠙⠻⠿⣿⣿⣿⣿⠿⠟⠋⠁                                           │
+│3 rings · 1 full · lowest Exercise 45%                    │
+╰ Move 420 / 600 · 70% ────────────────────────────────────╯
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ radial · activity rings today ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│   ⢀⣠⣴⣶⣿⣿⣿⣿⣶⣦⣄⡀                                                                                                                                               │
+│ ⢀⣴⣿⠟⣫⣵⣶⣶⣶⣶⣮⣝⠻⣿⣦⡀                                                                                                                                             │
+│⢀⣾⡿⣡⣿⠟⣠⣴⣶⣶⣮⣝⠻⣿⣌⢿⣷⡀                                                                                                                                            │
+│⣼⣿⢱⣿⢀⣾⡿⠋⠉⠉⠙⢿⣷⡹⣿⡎⣿⣧  ● Move 420 / 600 70%                                                                                                                      │
+│⣿⣿⢸⣿⢸⣿⡇    ⢸⣿⡇⣿⡇⣿⣿  ● Exercise 27 / 60 45%                                                                                                                    │
+│⢀⣀⡀⣿⠈⢿⣷⣄⣀⣀⣠⣾⡿⣱⣿⢇⣿⡟  ● Stand 12 / 12 100% ✓                                                                                                                    │
+│⠈⢿⣷⡀⣿⣦⠙⠻⠿⠿⢟⣫⣴⣿⢋⣾⡿⠁                                                                                                                                            │
+│ ⠈⠻⣿⣦⣄⡀⠿⠿⠿⠈⢟⣫⣴⣿⠟⠁                                                                                                                                             │
+│   ⠈⠙⠻⠿⣿⣿⣿⣿⠿⠟⠋⠁                                                                                                                                               │
+│3 rings · 1 full · lowest Exercise 45%                                                                                                                        │
+╰ Move 420 / 600 · 70% ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

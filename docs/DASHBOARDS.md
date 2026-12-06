@@ -847,6 +847,22 @@ items = "funnel"                # rows such as { source = "Google", target = "Si
 format = "compact"
 ```
 
+### radial
+
+Progress toward a goal as rings: activity rings, a quota, a budget used, several goals side by side. Each ring fills clockwise from twelve o'clock to its share of its `max`, in braille over a dim track, outer ring first, each in its own colour (a single ring in the panel's). A ring past its max is full, and its numbers say how far past (`900 / 600 150%`). Percents are cut, never rounded up: 599.6 of 600 reads `99%`. Beside the rings, a row each: `● Move 420 / 600 70%`, and `✓` after a ring that reached its max, so a full ring never relies on colour. A single ring carries its percent in the middle. A narrow box keeps only each ring's percent beside it, then draws a row per ring instead: `Exercise ▰▰▰▱▱▱ 27 / 60 45%`. The last line reads `3 rings · 1 full · lowest Exercise 45%`, or for one ring `1 ring · 30% to go`. `value` gives each ring's amount, with `label` or `group_by` for several; `max` is a number, a path read once, or a path per row (`activity[].goal`); without it each ring is measured against the largest. A negative amount is a panel error. In one row: `Move 420 / 600 70% · Exercise 27 / 60 45% · Stand 12 / 12 100% ✓`, then the percents alone; a single ring reads `▰▰▰▰▰▰▰▱▱▱ 70% · 420 / 600`. Arrows walk the rings; hovering a ring or its row gives `Move 420 / 600 · 70%`. `warn` and `bad` apply to each ring's percent.
+
+Motion: while the first data loads, a ring skeleton in shades with the scan. Then every ring sweeps clockwise from twelve o'clock in steps of the clock face (15° each) to its share, within 500 ms. On a change a ring settles to its new share in eighths within 300 ms, and its numbers go bold from the first changed digit, unless most rings changed at once. A ring crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest each ring stops at its share with its numbers beside it; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Activity"
+source = "health"
+kind = "radial"
+label = "activity[].ring"
+value = "activity[].done"
+max = "activity[].goal"
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

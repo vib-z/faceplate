@@ -1119,6 +1119,30 @@ const WRITER_WORDS: &[&str] = &[
 ];
 
 /// The word that makes `argv` look like a command that writes, if any.
+/// What an argument could say: itself, or for a flag each value it could
+/// carry. The command's option grammar is unknown, so in a group of short
+/// flags any letter may take the rest as its value (-sXPOST: XPOST, POST),
+/// a value can follow = (--method=POST, -X=POST), and an argument with a
+/// space holds its later words as values (-sX POST).
+fn flag_values(a: &str) -> Vec<String> {
+    let flag = match (a.strip_prefix("--"), a.strip_prefix('-')) {
+        (Some(long), _) => Some((long, false)),
+        (None, Some(short)) => Some((short, true)),
+        (None, None) => None,
+    };
+    let Some((rest, short)) = flag else { return vec![a.to_ascii_lowercase()] };
+    let mut words = rest.split_whitespace();
+    let head = words.next().unwrap_or("");
+    let mut out: Vec<String> = words.map(str::to_ascii_lowercase).collect();
+    let (name, value) = head.split_once('=').map_or((head, None), |(n, v)| (n, Some(v)));
+    out.extend(value.map(str::to_ascii_lowercase));
+    if short {
+        out.extend(name.char_indices().skip(1).map(|(k, _)| name[k..].to_ascii_lowercase()));
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
 pub fn writer_word(argv: &[String]) -> Option<String> {
     let program = argv
         .first()
@@ -1130,16 +1154,7 @@ pub fn writer_word(argv: &[String]) -> Option<String> {
         .chain(
             argv.iter()
                 .skip(1)
-                .filter_map(|a| {
-                    // A flag's value can say it too: --method=POST, -X=POST,
-                    // and a short option's attached value, -XPOST.
-                    let value = match (a.strip_prefix("--"), a.strip_prefix('-')) {
-                        (Some(long), _) => long.split_once('=')?.1,
-                        (None, Some(short)) => short.split_once('=').map_or_else(|| short.get(1..).unwrap_or(""), |(_, v)| v),
-                        (None, None) => a,
-                    };
-                    (!value.is_empty()).then(|| value.to_ascii_lowercase())
-                }),
+                .flat_map(|a| flag_values(a)),
         )
         .find(|w| views::write_verb(w) || WRITER_WORDS.contains(&w.as_str()))
 }

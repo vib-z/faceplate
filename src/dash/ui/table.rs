@@ -91,6 +91,27 @@ pub fn record_ids(rows: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// Each row's key for an update's flash: its `id` (or `key`, `uuid`) as
+/// typed, else its first cell, with how many rows before it share that,
+/// so two rows of one name each find their own old row.
+fn flash_keys(cells: &[Vec<String>], rows: &[Value]) -> Vec<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    cells
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            let r = rows.get(k).unwrap_or(&Value::Null);
+            let base = match ["id", "key", "uuid"].iter().find_map(|f| r.get(*f).filter(|v| !v.is_null())) {
+                Some(id) => format!("id {id}"),
+                None => format!("cell {}", c.first().map_or("", |s| s.trim())),
+            };
+            let n = seen.entry(base.clone()).or_default();
+            *n += 1;
+            format!("{base} #{n}")
+        })
+        .collect()
+}
+
 /// A cell's facet text: its text without the glyph the renderer puts
 /// before a state word (`✓ done` is done). A sign stays: −5 is not 5.
 pub fn facet_value(cell: &str) -> String {
@@ -241,21 +262,30 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
                 .facets
                 .iter()
                 .map(|&j| {
+                    // Indexed by the value's JSON text: one pass, however
+                    // many values.
                     let mut n: Vec<(Value, String, usize)> = vec![];
+                    let mut at: HashMap<String, usize> = HashMap::new();
                     for (c, r, _) in &both {
                         let t = facet_value(c.get(j).map_or("", String::as_str));
                         if t.is_empty() {
                             continue;
                         }
                         let v = raw(j, r);
-                        match n.iter_mut().find(|x| x.0 == v) {
-                            Some(x) => x.2 += 1,
-                            None => n.push((v, t, 1)),
+                        match at.get(&v.to_string()) {
+                            Some(&x) => n[x].2 += 1,
+                            None => {
+                                at.insert(v.to_string(), n.len());
+                                n.push((v, t, 1));
+                            }
                         }
                     }
-                    let texts: Vec<String> = n.iter().map(|x| x.1.clone()).collect();
+                    let mut reads: HashMap<String, usize> = HashMap::new();
+                    for x in &n {
+                        *reads.entry(x.1.clone()).or_default() += 1;
+                    }
                     for x in n.iter_mut() {
-                        if texts.iter().filter(|t| **t == x.1).count() > 1 {
+                        if reads[&x.1] > 1 {
                             x.1 = x.0.to_string();
                         }
                     }
@@ -518,19 +548,21 @@ impl Dash {
                     if !col(j).is_some_and(|c| c.range) {
                         return vec![];
                     }
-                    let all: Vec<f64> = values[j].iter().flatten().copied().collect();
+                    // The column's low and high once, not once a row.
+                    let (alo, ahi) = values[j].iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
                     let span = |xs: &[f64], v: f64| {
                         let lo = xs.iter().copied().fold(v, f64::min);
                         let hi = xs.iter().copied().fold(v, f64::max);
                         if hi > lo { (v - lo) / (hi - lo) } else { 0.5 }
                     };
+                    let on_all = |v: f64| if ahi > alo { (v - alo) / (ahi - alo) } else { 0.5 };
                     (0..rows.len())
                         .map(|k| {
                             let v = values[j][k]?;
                             let s: Vec<f64> = sparks[j].get(k).map_or(vec![], |s| s[s.len().saturating_sub(SPARK)..].iter().flatten().copied().collect());
                             Some(match Some(s).filter(|s| !s.is_empty()) {
                                 Some(s) => span(&s, v),
-                                None => span(&all, v),
+                                None => on_all(v),
                             })
                         })
                         .collect()
@@ -540,9 +572,23 @@ impl Dash {
             let text_w: Vec<usize> = (0..n)
                 .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
                 .collect();
-            (values, tops, text_w, ranges, spark_text)
+            // Each row's old row for an update's flash, and each group's
+            // header row: per revision, so a frame looks up, never scans.
+            let was_at: Vec<Option<usize>> = match &ps.before {
+                Some(PanelData::Table { cells: was, rows: was_rows, .. }) => {
+                    let old: HashMap<String, usize> = flash_keys(was, was_rows).into_iter().enumerate().map(|(k, s)| (s, k)).collect();
+                    flash_keys(cells, rows).iter().map(|s| old.get(s).copied()).collect()
+                }
+                _ => vec![],
+            };
+            let heads: HashMap<String, usize> = match grouped {
+                true => (0..cells.len()).filter(|&k| groups::is_head(&cells[k])).map(|k| (groups::key(rows.get(k)), k)).collect(),
+                false => HashMap::new(),
+            };
+            (values, tops, text_w, ranges, spark_text, was_at, heads)
         });
         let (values, tops, text_w, ranges, spark_text) = (&prep.0, &prep.1, &prep.2, &prep.3, &prep.4);
+        let (was_at, heads) = (&prep.5, &prep.6);
         // A spark or a range is extra: it shows when the column has room for
         // it, and a narrow table drops it before it drops the column.
         let plain = |j: usize| if meter(j) { text_w[j] + 1 + METER } else if right[j] { text_w[j] } else { text_w[j].min(40) };
@@ -660,31 +706,28 @@ impl Dash {
         };
         // A group just opened: its rows cascade in, one a frame.
         let tick = self.tick();
-        let mut unopened = vec![false; cells.len()];
-        if let Some((g, t0)) = self.charts.arrange.get(&i).and_then(|a| a.opened.clone()).filter(|_| grouped && !tick.still) {
-            let s = tick.frame.saturating_sub(t0) as usize;
-            let mut pos = None;
-            for k in 0..cells.len() {
-                if head(k) {
-                    pos = (groups::key(rows.get(k)) == g).then_some(0);
-                } else if let Some(n) = pos.as_mut() {
-                    unopened[k] = *n >= s;
-                    *n += 1;
-                }
-            }
-            if unopened.contains(&true) {
-                self.moving();
-            }
+        // The opened group's header, its row count and the frames since.
+        let opened = self
+            .charts
+            .arrange
+            .get(&i)
+            .and_then(|a| a.opened.clone())
+            .filter(|_| grouped && !tick.still)
+            .and_then(|(g, t0)| {
+                let h = *heads.get(&g)?;
+                Some((h, groups::counts(rows.get(h)).0, tick.frame.saturating_sub(t0) as usize))
+            });
+        let unopened = |k: usize| opened.is_some_and(|(h, n, s)| k > h && k <= h + n && k - h - 1 >= s);
+        if opened.is_some_and(|(_, n, s)| s < n) {
+            self.moving();
         }
         // An update: a changed cell goes bold from its first changed character.
-        let old: HashMap<&str, &Vec<String>> = match (&ps.before, self.updating(i, self.tick())) {
-            (Some(PanelData::Table { cells: was, .. }), Some(_)) => {
-                was.iter().filter_map(|c| Some((c.first()?.as_str(), c))).collect()
-            }
-            _ => HashMap::new(),
+        let was_cells: &[Vec<String>] = match (&ps.before, self.updating(i, self.tick())) {
+            (Some(PanelData::Table { cells: was, .. }), Some(_)) => was,
+            _ => &[],
         };
         for (k, c) in cells.iter().enumerate().skip(offset).take(view) {
-            if arriving.get(k) == Some(&true) || order(k) >= landed || unopened[k] {
+            if arriving.get(k) == Some(&true) || order(k) >= landed || unopened(k) {
                 continue;
             }
             let y = top + (k - offset) as u16;
@@ -762,7 +805,7 @@ impl Dash {
                 // Numbers go through the shared gate, which counts them and
                 // holds them all still when most changed at once. Words, and
                 // a group's subtotals (the news), flash as they change.
-                let was = old.get(c[0].as_str()).and_then(|o| o.get(j));
+                let was = was_at.get(k).copied().flatten().and_then(|o| was_cells.get(o)).and_then(|o| o.get(j));
                 let text = super::charts::trunc(&c[j], num_w);
                 let same = match was {
                     Some(was) if right[j] && !is_head => self.flash_from(i, Some(was.as_str()), &c[j]),

@@ -196,6 +196,24 @@ columns = [
         assert!(c.iter().any(|c| c.starts_with("▸ 1|")) && c.iter().any(|c| c.starts_with("▾ \"1\"|")), "{c:#?}");
     }
 
+    /// Review finding 18: 10,000 rows in 10,000 groups with a facet on the
+    /// group and a range column, arranged, drawn and exported. Linear work
+    /// takes milliseconds; the quadratic scans it had took seconds.
+    #[test]
+    fn ten_thousand_groups_facets_and_ranges_take_linear_time() {
+        let spec = "[[panel]]\ntitle = \"Big\"\nsource = \"s\"\nkind = \"table\"\ngroup_by = \"r[].g\"\nfacets = [\"G\"]\ncolumns = [{ path = \"r[].g\", title = \"G\" }, { path = \"r[].v\", title = \"V\", range = true }]\n";
+        let rows: Vec<Value> = (0..10_000).map(|k| json!({"g": format!("g{k}"), "v": (k * 37 % 1000) as f64})).collect();
+        let t0 = std::time::Instant::now();
+        let d = fed(spec, json!({"r": rows}), 100);
+        d.hold_still();
+        panel(&d, 160, 40);
+        let (p, data) = (&d.dash.panels[0], d.panels[0].data.as_ref().unwrap());
+        let j = crate::dash::cards::table_json(p, data);
+        let took = t0.elapsed();
+        assert_eq!(j["groups"].as_array().map(Vec::len), Some(10_000));
+        assert!(took.as_millis() < 1500, "took {took:?}");
+    }
+
     /// The whole board drawn as a frame is, the flash count included.
     fn frame(d: &Dash, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();

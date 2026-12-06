@@ -3,7 +3,8 @@
 //! shows its header alone. Grouping happens after the filter and the sort,
 //! so rows keep the sort inside their group and groups go by subtotal.
 
-use std::collections::BTreeSet;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
 
@@ -77,22 +78,32 @@ pub fn group(
     // Each group by its value as typed; no value (missing, null or empty)
     // is one group of its own. Its name is the value as shown, with a
     // string in quotes where another group shows the same.
+    // Indexed by the value's JSON text, so 10,000 groups take one pass.
     let mut typed: Vec<(Value, Vec<usize>)> = vec![];
+    let mut at: HashMap<String, usize> = HashMap::new();
     for (k, r) in rows.iter().enumerate() {
         let v = Some(by.at(r, skip)).filter(|v| v != "").unwrap_or(Value::Null);
-        match typed.iter_mut().find(|x| x.0 == v) {
-            Some(x) => x.1.push(k),
-            None => typed.push((v, vec![k])),
+        match at.entry(v.to_string()) {
+            Entry::Occupied(e) => typed[*e.get()].1.push(k),
+            Entry::Vacant(e) => {
+                e.insert(typed.len());
+                typed.push((v, vec![k]));
+            }
         }
     }
     let shown = |v: &Value| if v.is_null() { "(none)".to_string() } else { display(v, &NumFmt::default()) };
+    let names: Vec<String> = typed.iter().map(|(v, _)| shown(v)).collect();
+    let mut reads: HashMap<&str, usize> = HashMap::new();
+    for n in &names {
+        *reads.entry(n.as_str()).or_default() += 1;
+    }
     let mut groups: Vec<(String, Vec<usize>, Value)> = typed
         .iter()
-        .map(|(v, ks)| {
-            let clash = typed.iter().any(|(o, _)| o != v && shown(o) == shown(v));
+        .zip(&names)
+        .map(|((v, ks), name)| {
             let name = match v {
-                Value::String(s) if clash => Value::String(s.clone()).to_string(),
-                _ => shown(v),
+                Value::String(s) if reads[name.as_str()] > 1 => Value::String(s.clone()).to_string(),
+                _ => name.clone(),
             };
             (name, ks.clone(), v.clone())
         })

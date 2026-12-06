@@ -51,7 +51,8 @@ impl Command {
         let cwd = std::fs::canonicalize(dir)
             .with_context(|| format!("the spec's folder {}", dir.display()))?;
         let program = if first.contains('/') {
-            cwd.join(first)
+            // "./x" shows and is kept as "/folder/x": the same file.
+            cwd.join(first).components().collect()
         } else {
             on_path(first).ok_or_else(|| anyhow!("{first:?} is not on PATH"))?
         };
@@ -60,11 +61,6 @@ impl Command {
             .ok_or_else(|| anyhow!("{} is not a UTF-8 path", program.display()))?
             .to_string();
         Ok(Command { program, cwd, args: args.to_vec() })
-    }
-
-    /// The runner's argv: the resolved program, then the arguments.
-    pub fn argv(&self) -> Vec<String> {
-        std::iter::once(self.program.clone()).chain(self.args.iter().cloned()).collect()
     }
 
     /// The confirm's lines. Every value is a quoted literal with tabs,

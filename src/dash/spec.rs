@@ -353,6 +353,9 @@ pub struct Source {
     /// Live refresh interval in seconds: the source's, else the dashboard's;
     /// connector sources never faster than `CONNECTOR_FLOOR_SECS`.
     pub every: Option<u64>,
+    /// An exec source's command, resolved once when the spec loads, or why
+    /// it could not be. `None` until then, and a command never runs without it.
+    pub run: Option<Result<super::command::Command, String>>,
 }
 
 /// A connector refresh is a `claude -p` run that costs money: a typo like
@@ -605,6 +608,7 @@ impl Dashboard {
                 );
                 sources.push(Source {
                     id: s.id.clone(),
+                    run: None,
                     fetch,
                     every: every.map(|e| {
                         if connector {

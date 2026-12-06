@@ -2940,7 +2940,7 @@ fields = { at = "start", what = "title" }
                 assert!(s.contains(&format!("{a:?}")), "the preview shows {a:?}:\n{s}");
             }
             let rt = tokio::runtime::Runtime::new().unwrap();
-            let out = rt.block_on(crate::dash::fetch_local(&crate::dash::spec::Fetch::Exec(c.argv()), &c.cwd)).unwrap();
+            let out = rt.block_on(crate::dash::run_command(&c, &c.program)).unwrap();
             let got: Vec<&str> = out["content"][0]["text"].as_str().unwrap().split_terminator('\0').collect();
             assert_eq!(got, c.args, "the child's argv is the preview's");
             std::fs::remove_dir_all(dir).ok();

@@ -211,6 +211,82 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 `motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. Numbers, ages and countdowns stay live. Every `--print` snapshot is drawn still.
 
+## Panels for people and agents
+
+Seventeen more kinds show people and agents working together: who is busy, who waits on you, what they ran and what they changed. Each row reads as text, with Rex's glyph plus the data's own word (`▲ blocked`, `◐ working`, `✓ done`, `○ idle`, `✕ error`, `· unknown`), never colour alone. Rows keep the data's order, so nothing jumps while you read it. Instead, the title counts what needs you: `✕ 1 error · ▲ 1 blocked`.
+
+These kinds need no paths. Each reads its rows from `items`, or else from the first list in the result. Each column, called a role, has default names it looks for. `fields` points a role elsewhere when the names differ.
+
+```toml
+[[panel]]
+title = "Deploys"
+source = "ci"
+kind = "jobprogress"
+items = "runs[0].steps"
+fields = { name = "label", state = "conclusion", secs = "took" }
+```
+
+| Kind | Shows | Roles (the first name it looks for) |
+|---|---|---|
+| `agents` | each agent's state, how long it has been in it, and what it last said; the one waiting longest | `label`, `state`, `since`, `msg` |
+| `needs` | a card per blocked or failed agent, longest wait first, with its question verbatim and the panel's action keys under it | `label`, `state`, `since`, `question`, `where` |
+| `tasks` | a plan or checklist with owners and `7/10 done`; Markdown `- [x]` lines work as they are | `title`, `done`, `status`, `owner` |
+| `jobprogress` | one job's steps with times, `step 2 of 6`, a bar for the whole job, elapsed and ETA | `name`, `state`, `started`, `ended`, `secs`, `expected` |
+| `calls` | the commands and tools an agent ran: `✓ Ran cargo build  ok · 4.2s`, then the last three lines of output | `command`, `verb`, `exit`, `duration`, `output`, `at` |
+| `log` | log lines with their level; follows the newest until you move up | `time`, `level`, `msg` (plain text lines work too) |
+| `feed` | who did what, newest first, under day headings | `at`, `who`, `what` |
+| `thread` | a conversation, oldest first, under day headings; follows the newest | `who`, `text`, `at` |
+| `kanban` | cards in lanes; columns when wide, one lane with tabs when narrow | `status`, `title`, `owner`; `lanes = [...]` sets the order |
+| `approvals` | requests waiting on you, pending first, with risk and age | `what`, `who`, `risk`, `at`, `status` |
+| `alert` | the worst open condition in large type, then the rest | `severity`, `message`, `since` |
+| `checks` | a grid of health checks: `✕ search down timeout` | `name`, `status`, `latency_ms`, `last` |
+| `quota` | usage against a limit: a bar, the percent with a word at 80% (`high`) and 100% (`full`), the amounts and when it resets | `name`, `used`, `limit`, `unit`, `resets` |
+| `diffstat` | files changed with `+added −removed`; reads `git diff --numstat` output as it is | `path`, `added`, `removed` |
+| `diff` | a unified diff: file headers with counts, hunks, both line numbers, `+` and `-` | the text, or `diff`, `patch` or `text` in an object |
+| `inspect` | any JSON as a tree that folds | none |
+| `clock` | the time in large digits, other zones under it, or a countdown | `zones = ["UTC", "Asia/Kolkata"]`, `until`, `since` |
+
+Where a motion kind is close, use the plainer one when it is enough:
+
+- `status` lists state words. `agents` adds how long each has been in its state, its last message, the attention counts and actions on the selected agent.
+- `steps` lists steps. `jobprogress` adds a bar and ETA for the whole job. `tasks` adds owners and reads Markdown checklists.
+- `meter` is any number against a max with your own `warn` and `bad`. `quota` knows units (`124k of 200k tokens`, `$18.40 of $25.00`) and reset times.
+- `approvals` is for requests an agent files. `needs` is for agents stuck on a question.
+
+Any row that turns done, error or blocked raises a toast, as in the motion kinds. A panel narrower than 12 columns draws a tiny form: the most urgent glyph and one number, such as `✕ 1 error`. One row high, it draws a one-line summary. `gallery/agents.toml` shows every kind on made-up data, and `docs/GALLERY.md` has captures at three sizes.
+
+### The Rex fleet
+
+`mcp-view rex-status --json` prints every pane in the Rex session as JSON: its label and block id, its Rex state word and message, when that state began, its window, title and program. `--others` leaves out the pane the dashboard runs in. `gallery/fleet.toml` builds the board on it with no pane named in the file:
+
+```toml
+[[source]]
+id = "fleet"
+exec = ["mcp-view", "rex-status", "--json", "--others"]
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "fleet"
+kind = "needs"
+
+[[action]]
+key = "m"
+label = "Answer"
+panel = "needs"
+input = "Your answer (Enter submits it in that pane)"
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+confirm = "Send this answer to the pane?"
+```
+
+### Actions that run a command
+
+An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The y/N confirm shows the exact command, quoted, before anything runs. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it.
+
+### Keys in these panels
+
+`/` filters the focused panel, Enter keeps the filter and Esc clears it. `f` pauses or follows a log, thread or call list, and End follows too. `w` wraps a log's long lines. `←` and `→` move between kanban lanes and fold an inspect tree. `[` and `]`, or `p` and `n`, jump between a diff's hunks. PgUp, PgDn, Home, End, `g` and `G` move as usual. A spec action on the same letter wins over a panel's own key, and `?` lists the keys of the focused panel.
+
 ## For agents: `--json`
 
 ```sh
@@ -386,4 +462,4 @@ size = "large"
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.

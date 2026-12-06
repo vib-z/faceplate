@@ -426,16 +426,17 @@ pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> 
     let Some(secs) = span.secs else {
         return (back == 0).then_some(rows);
     };
-    // To the millisecond: a whole second would move a time across the edge.
-    let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch_ms(&r.by.at(row, skip))).collect();
+    // To the precision a time was written in: rounding it, to a second or
+    // a millisecond, would move it across the edge.
+    let at: Vec<Option<i128>> = rows.iter().map(|row| super::collab::epoch_ns(&r.by.at(row, skip))).collect();
     let Some(newest) = at.iter().flatten().max().copied() else { return Some(vec![]) };
-    let span = secs as i64 * 1000;
+    let span = i128::from(secs) * 1_000_000_000;
     // Edges past the clock's range clamp: no time lies beyond them.
-    let inside = |back: u32, t: &Option<i64>| {
-        let end = newest.saturating_sub(span.saturating_mul(i64::from(back)));
+    let inside = |back: u32, t: &Option<i128>| {
+        let end = newest.saturating_sub(span.saturating_mul(i128::from(back)));
         t.is_some_and(|t| t > end.saturating_sub(span) && t <= end)
     };
-    let start = newest.saturating_sub(span.saturating_mul(i64::from(back) + 1));
+    let start = newest.saturating_sub(span.saturating_mul(i128::from(back) + 1));
     if back > 0 && at.iter().flatten().min().is_some_and(|&oldest| oldest > start) {
         return None;
     }

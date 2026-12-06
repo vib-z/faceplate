@@ -300,6 +300,21 @@ range_by = "days[].date"
 range = "30d"
 "#;
 
+    /// Verify finding 5: a window keeps a time's precision below the
+    /// millisecond. Codex's one-second window ending at 12:00:01.000700:
+    /// 12:00:00.000800 is inside it, 12:00:00.000600 is not.
+    #[test]
+    fn a_window_keeps_times_below_the_millisecond() {
+        let kpi = "[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"rows[].n\"\nagg = \"sum\"\nranges = [\"1s\", \"all\"]\nrange = \"1s\"\nrange_by = \"rows[].at\"\n";
+        let total = |older: &str| {
+            let rows = json!({"rows": [{"at": "2026-02-10T12:00:01.000700Z", "n": 1}, {"at": older, "n": 9}]});
+            crate::dash::json_view(&fed(kpi, rows, 100))["panels"][0]["range"]["total"].clone()
+        };
+        assert_eq!(total("2026-02-10T12:00:00.000800Z"), json!(10.0), "inside by 100 µs");
+        assert_eq!(total("2026-02-10T12:00:00.000600Z"), json!(1.0), "outside by 100 µs");
+        assert_eq!(total("2026-02-10T12:00:00.000700Z"), json!(1.0), "the edge itself is the window before's");
+    }
+
     /// Review finding 13: the window before is judged by what the data
     /// covers, not by its row count; one the data starts inside says so;
     /// and a change from zero takes the new value's sign.

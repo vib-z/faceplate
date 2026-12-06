@@ -333,33 +333,41 @@ pub fn level(word: &str) -> Level {
 }
 
 /// Unix milliseconds from epoch seconds or milliseconds, RFC 3339, or a
-/// civil date-time without an offset (read in the local time zone), each
-/// to the precision it was written in, down to the millisecond.
+/// civil date-time without an offset (read in the local time zone): the
+/// millisecond a time falls in.
 pub fn epoch_ms(v: &Value) -> Option<i64> {
+    epoch_ns(v).and_then(|ns| i64::try_from(ns.div_euclid(1_000_000)).ok())
+}
+
+/// `epoch_ms` to the nanosecond, the precision a time was written in.
+pub fn epoch_ns(v: &Value) -> Option<i128> {
     match v {
         Value::Number(n) => {
             let n = n.as_f64()?;
-            (n > 1e8).then(|| if n > 1e11 { n } else { n * 1000.0 } as i64)
+            // Whole milliseconds, then what is left below one: a product
+            // in nanoseconds would lose the last digits of a float.
+            let ms = if n > 1e11 { n } else { n * 1000.0 };
+            (n > 1e8).then(|| ms.floor() as i128 * 1_000_000 + ((ms - ms.floor()) * 1e6).round() as i128)
         }
         // A refresh windows the same times again and again: each text is
         // read once.
         // ponytail: 4096 texts, then the memo starts over.
         Value::String(s) => {
             thread_local! {
-                static READ: std::cell::RefCell<std::collections::HashMap<String, Option<i64>>> = Default::default();
+                static READ: std::cell::RefCell<std::collections::HashMap<String, Option<i128>>> = Default::default();
             }
-            if let Some(ms) = READ.with(|r| r.borrow().get(s.as_str()).copied()) {
-                return ms;
+            if let Some(ns) = READ.with(|r| r.borrow().get(s.as_str()).copied()) {
+                return ns;
             }
-            let ms = text_ms(v, s);
+            let ns = text_ns(v, s);
             READ.with(|r| {
                 let mut r = r.borrow_mut();
                 if r.len() >= 4096 {
                     r.clear();
                 }
-                r.insert(s.clone(), ms);
+                r.insert(s.clone(), ns);
             });
-            ms
+            ns
         }
         _ => None,
     }
@@ -367,26 +375,26 @@ pub fn epoch_ms(v: &Value) -> Option<i64> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many texts `epoch_ms` read afresh, for the refresh test.
+    /// How many texts `epoch_ns` read afresh, for the refresh test.
     pub static READ_TIMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `epoch_ms` of a text, read afresh.
-fn text_ms(v: &Value, s: &str) -> Option<i64> {
+/// `epoch_ns` of a text, read afresh.
+fn text_ns(v: &Value, s: &str) -> Option<i128> {
     #[cfg(test)]
     READ_TIMES.with(|n| n.set(n.get() + 1));
     let s = s.trim();
     if let Ok(t) = s.parse::<Timestamp>() {
-        return Some(t.as_millisecond());
+        return Some(t.as_nanosecond());
     }
     let civil = s.replace(' ', "T");
     if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
-        return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+        return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_nanosecond());
     }
     if let Ok(d) = s.parse::<jiff::civil::Date>() {
-        return d.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+        return d.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_nanosecond());
     }
-    to_number(v).and_then(|n| epoch_ms(&Value::from(n)))
+    to_number(v).and_then(|n| epoch_ns(&Value::from(n)))
 }
 
 /// `epoch_ms` in whole seconds.

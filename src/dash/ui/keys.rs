@@ -126,6 +126,7 @@ impl Dash {
                 ),
                 ("Enter", "the rows behind it"),
             ],
+            Some(Kind::Toggle) if self.flips(i) => vec![("space", "flip the selected switch (asks first)")],
             _ => vec![],
         }
     }

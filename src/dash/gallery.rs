@@ -206,7 +206,7 @@ mod tests {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
         let kinds: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 53, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        assert_eq!(kinds.len(), 55, "add the new kind to gallery/gallery.toml: {kinds:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

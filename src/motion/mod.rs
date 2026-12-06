@@ -330,6 +330,29 @@ pub fn thinking_text(w: [u8; 3]) -> String {
     w.iter().map(|i| DOTS3[usize::from(*i).min(2)]).collect()
 }
 
+/// cell-motion's Toggle in two braille cells: a thin track and a knob one
+/// dot column wide at one of four places, 0 (off) to 3 (on), so a flip
+/// moves in four steps.
+pub fn toggle(place: usize) -> String {
+    let k = place.min(3);
+    // Dot bits by column: the knob fills all four rows, the track the middle two.
+    let col = |c: usize| match (c == k, c % 2 == 0) {
+        (true, true) => 0x47,
+        (true, false) => 0xB8,
+        (false, true) => 0x06,
+        (false, false) => 0x30,
+    };
+    (0..2)
+        .filter_map(|cell| char::from_u32(0x2800 + col(2 * cell) + col(2 * cell + 1)))
+        .collect()
+}
+
+/// cell-motion's Thinking as three cells (`·•●` rolling, 1.2 s): the mark for
+/// work in flight with no progress to show, such as an agent that is working.
+pub fn thinking_cells(t: f64) -> String {
+    thinking_text(thinking(t, 1.2))
+}
+
 pub fn breathe_text(lvl: u8) -> &'static str {
     SHADES[1 + usize::from(lvl).min(3)]
 }
@@ -650,5 +673,12 @@ mod tests {
         assert!(path.windows(2).all(|w| w[0] <= w[1]), "monotone: {path:?}");
         assert!(path.iter().all(|v| (v / 12.5).fract() == 0.0), "eighths: {path:?}");
         assert_eq!(settle(10.0, 20.0, SETTLE), 20.0);
+    }
+
+    #[test]
+    fn toggle_moves_its_knob_in_four_steps() {
+        let all: Vec<String> = (0..4).map(toggle).collect();
+        assert_eq!(all, ["⡷⠶", "⢾⠶", "⠶⡷", "⠶⢾"]);
+        assert_eq!(toggle(9), "⠶⢾");
     }
 }

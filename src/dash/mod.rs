@@ -564,11 +564,13 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     if d.dash.panels.iter().any(|p| p.kind == spec::Kind::Image) {
         d.charts.picker = Some(images::probe());
     }
+    let mut frames = ui::Frames::default();
     let mut last_state = String::new();
     let result = (|| -> Result<()> {
         loop {
             let mut fetched = false;
             while let Ok(m) = rx.try_recv() {
+                frames.touch();
                 fetched |= matches!(m, Msg::Fetched(..));
                 apply(&mut d, m);
             }
@@ -588,11 +590,13 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                 crate::rex::report(state, None, Some(&d.dash.title));
                 last_state = state.to_string();
             }
-            term.draw(|f| d.draw(f))?;
+            // Draws only on change; idle writes nothing.
+            frames.draw(&mut term, &d)?;
             if !event::poll(Duration::from_millis(100))? {
                 continue;
             }
             let ev = event::read()?;
+            frames.touch();
             let mut effect = match &ev {
                 Event::Key(k) if k.kind == KeyEventKind::Press => d.key(*k),
                 Event::Mouse(m) => d.mouse(*m),

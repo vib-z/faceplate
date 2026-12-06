@@ -253,6 +253,7 @@ impl Dash {
                     .unwrap_or_default();
                 vec![Span::styled(first, self.st(pal.text))]
             }
+            PanelData::Collab(c) => self.collab_line(c, w, crate::views::now()),
             other => vec![Span::styled(
                 other
                     .caption(0, &p.fmt)

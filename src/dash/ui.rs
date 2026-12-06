@@ -38,6 +38,7 @@ mod table;
 mod pages;
 
 pub use inspect::copy;
+pub use motion::Frames;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -705,6 +706,9 @@ impl Dash {
         if let Some(effect) = self.collab_key(k) {
             return effect;
         }
+        if let Some(effect) = self.motion_key(k) {
+            return effect;
+        }
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
@@ -1228,7 +1232,9 @@ impl Dash {
             | Kind::Level
             | Kind::Tape
             | Kind::Countdown
-            | Kind::Typewriter => self.motion_height(i),
+            | Kind::Typewriter
+            | Kind::Toggle
+            | Kind::Listening => self.motion_height(i),
         }
     }
 
@@ -1497,7 +1503,11 @@ impl Dash {
     }
 
     fn draw_kpi(&self, f: &mut Frame, i: usize, r: Rect, v: &Value, color: Color) {
-        let style = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        // Past `warn` or `bad`: that tone and word; a crossing pulses (motion).
+        let alarm = self.kpi_alarm(i);
+        let style = Style::default()
+            .fg(alarm.map_or(color, |a| a.0))
+            .add_modifier(Modifier::BOLD | alarm.map_or(Modifier::empty(), |a| a.2));
         let (rows, _) = self.kpi_text(i, v, r.width);
         let mut lines: Vec<Line> = if r.height >= 4 || rows.len() == 1 {
             rows.into_iter()
@@ -1509,7 +1519,11 @@ impl Dash {
                 style,
             ))]
         };
-        lines.push(self.change_line(i, to_number(v), r.width));
+        let mut change = self.change_line(i, to_number(v), r.width);
+        if let Some((c, word, m)) = alarm {
+            change.spans.push(Span::styled(format!("  {word}"), self.st(c).add_modifier(m)));
+        }
+        lines.push(change);
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         let area = Rect::new(r.x, top, r.width, r.bottom() - top);
         f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
@@ -1946,9 +1960,13 @@ impl Dash {
         let view = r.height as usize;
         let offset = ps.offset.min(items.len().saturating_sub(view));
         let focused = i == self.focus;
+        let arriving = self.arriving(i);
         for (k, (label, detail, _)) in items.iter().skip(offset).take(view).enumerate() {
             let idx = offset + k;
             let y = r.y + k as u16;
+            if arriving.get(idx) == Some(&true) {
+                continue;
+            }
             let mut ls = self.st(pal.text);
             if focused && idx == ps.selected {
                 ls = ls.add_modifier(Modifier::REVERSED);

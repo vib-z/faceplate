@@ -416,7 +416,9 @@ def fleet():
 
 def motion():
     """For the motion kinds: queues with a backlog and a drain rate, a sync
-    with gigabytes up and down, and timers in seconds left (negative: overdue)."""
+    with gigabytes up and down, timers in seconds left (negative: overdue),
+    feature flags that flip now and then, and a voice note that records for
+    a minute and a half in every two."""
     s = int(NOW)
     queues = [{"name": "email", "backlog": int(24 + 22 * math.sin(s / 9)), "per_sec": 3.5},
               {"name": "webhooks", "backlog": 0, "per_sec": 9.0},
@@ -427,7 +429,13 @@ def motion():
     timers = [{"name": name, "left_s": span - (s + off) % span, "span_s": span}
               for name, span, off in [("Focus", 1500, 0), ("Standup", 3600, 900), ("Code freeze", 14400, 3000)]]
     timers.append({"name": "Invoice run", "left_s": -60 - s % 600, "span_s": 3600})
-    return {"queues": queues, "sync": sync, "timers": timers}
+    flags = [{"name": name, "on": (s // period) % 2 == 1}
+             for name, period in [("dark-mode", 900), ("beta-search", 420), ("new-billing", 1800), ("audit-log", 86400)]]
+    t = (s + 2) % 120
+    take = t < 90
+    voice = {"recording": take, "level": round(0.25 + 0.6 * abs(math.sin(s / 3)), 2) if take else None,
+             "seconds": t if take else 90}
+    return {"queues": queues, "sync": sync, "timers": timers, "flags": flags, "voice": voice}
 
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,

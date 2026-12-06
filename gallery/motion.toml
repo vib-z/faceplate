@@ -123,6 +123,21 @@ kind = "status"
 value = "deployments[0].state"
 
 [[panel]]
+id = "flags"
+title = "Flags"
+source = "motion"
+kind = "toggle"
+label = "flags[].name"
+value = "flags[].on"
+
+[[panel]]
+title = "Voice note"
+source = "motion"
+kind = "listening"
+value = "voice.level"
+elapsed = "voice.seconds"
+
+[[panel]]
 title = "Queues"
 source = "motion"
 kind = "queue"
@@ -174,3 +189,10 @@ title = "Log tail"
 source = "logs"
 kind = "typewriter"
 value = "text"
+
+[[action]]
+key = "t"
+label = "Flip flag"
+panel = "flags"
+exec = ["echo", "set flag", "{name}", "to", "{to_word}"]
+confirm = "Flip the selected flag?"

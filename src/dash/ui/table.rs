@@ -396,7 +396,12 @@ impl Dash {
         }
         let focused = i == self.focus;
         let color = self.panel_color(i);
+        // New rows cascade in: those not yet arrived stay blank.
+        let arriving = self.arriving(i);
         for (k, c) in cells.iter().enumerate().skip(offset).take(view) {
+            if arriving.get(k) == Some(&true) {
+                continue;
+            }
             let y = top + (k - offset) as u16;
             let mut row = self.st(pal.text);
             if focused && ps.selected == k {

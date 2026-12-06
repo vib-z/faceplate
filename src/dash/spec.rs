@@ -129,6 +129,8 @@ pub enum Kind {
     Tape,
     Countdown,
     Typewriter,
+    Toggle,
+    Listening,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1093,7 +1095,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Queue
         | Kind::Level
         | Kind::Tape
-        | Kind::Countdown => need(value.is_some(), "needs value")?,
+        | Kind::Countdown
+        | Kind::Toggle
+        | Kind::Listening => need(value.is_some(), "needs value")?,
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
@@ -1171,7 +1175,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Heartbeat
         | Kind::Status
         | Kind::Queue
-        | Kind::Countdown => {
+        | Kind::Countdown
+        | Kind::Toggle
+        | Kind::Listening => {
             if rows.is_some() {
                 Size::Medium
             } else {

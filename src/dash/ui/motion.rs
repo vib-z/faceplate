@@ -1,8 +1,9 @@
 //! Motion panels (progress, steps, meter, heartbeat, status, queue, transfer,
-//! level, tape, countdown, typewriter) and the motion the whole dashboard
-//! uses: the needle while refreshing, a KPI that settles in eighths, a ping on
-//! a panel whose data just changed, a breathing mark on whatever waits for the
-//! owner, and a skeleton with a scan where data is still loading.
+//! level, tape, countdown, typewriter, toggle, listening) and the motion the
+//! whole dashboard uses: the needle while refreshing, a KPI that settles in
+//! eighths, a ping on a panel whose data just changed, new rows that cascade
+//! in, a breathing mark on whatever waits for the owner, and a skeleton with
+//! a scan where data is still loading. `frames` draws only on change.
 //!
 //! Drawing is a pure function of (data, frame, wall clock). `Clock` pins both
 //! for tests; `still` (reduced motion, `--print`) rests every animation on its
@@ -25,6 +26,12 @@ use crate::dash::model::motion::Item;
 use crate::dash::spec::Kind;
 use crate::motion as m;
 
+mod alarm;
+mod frames;
+mod pace;
+mod switches;
+pub use frames::Frames;
+
 /// What a drawing reads the time from.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clock {
@@ -34,6 +41,10 @@ pub struct Clock {
     pub still: bool,
     /// A fixed wall clock in Unix seconds (tests); None reads the system.
     pub now: Option<i64>,
+    /// Set while drawing when anything on screen animates, so the next tick
+    /// draws again; otherwise the dashboard waits for data, input or the
+    /// next second.
+    pub moving: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +72,26 @@ pub struct Toast {
 
 /// Four seconds of frames.
 const TOAST_FRAMES: u64 = 40;
+/// Every one-shot effect after a change ends within this many frames.
+const ONE_SHOT: u64 = 24;
+/// Most frames a cascade takes: up to this many new rows arrive one a
+/// frame; more arrive a few a frame.
+const CASCADE: usize = 8;
+
+/// A row's identity for the cascade: its first text, or for a log, feed or
+/// thread its whole line.
+fn row_key(d: &PanelData, k: usize) -> Option<String> {
+    use crate::dash::collab::Collab;
+    match d {
+        PanelData::List(items) => items.get(k).map(|x| x.0.clone()),
+        PanelData::Table { cells, .. } => cells.get(k)?.first().cloned(),
+        PanelData::Motion(items) => items.get(k).map(|x| x.label.clone()),
+        PanelData::Collab(Collab::Log(x)) => x.get(k).map(|x| format!("{} {}", x.time, x.text)),
+        PanelData::Collab(Collab::Feed(x)) => x.get(k).map(|x| format!("{} {} {}", x.when, x.who, x.what)),
+        PanelData::Collab(Collab::Thread(x)) => x.get(k).map(|x| format!("{:?} {} {}", x.at, x.who, x.text)),
+        _ => None,
+    }
+}
 /// The log keeps this many.
 const TOAST_LOG: usize = 500;
 
@@ -138,6 +169,8 @@ pub fn scrolls(k: Kind) -> bool {
             | Kind::Queue
             | Kind::Transfer
             | Kind::Countdown
+            | Kind::Toggle
+            | Kind::Listening
     )
 }
 
@@ -231,14 +264,25 @@ impl Dash {
         self.clock.get().now.unwrap_or_else(crate::views::now)
     }
 
+    /// This frame animates: draw again on the next tick.
+    fn moving(&self) {
+        let mut c = self.clock.get();
+        c.moving = true;
+        self.clock.set(c);
+    }
+
     /// Frames since panel `i`'s data last changed; None when still or never.
+    /// The one-shot effects that read it (ping, settle, flash, check,
+    /// cascade, typewriter, alarm) all finish within `ONE_SHOT` frames.
     pub(super) fn since(&self, i: usize, tick: Tick) -> Option<u64> {
         if tick.still {
             return None;
         }
-        self.panels[i]
-            .changed
-            .map(|c| tick.frame.saturating_sub(c))
+        let s = tick.frame.saturating_sub(self.panels[i].changed?);
+        if s < ONE_SHOT {
+            self.moving();
+        }
+        Some(s)
     }
 
     /// The refresh needle: Cursor's two-cell needle, a step a frame.
@@ -247,6 +291,7 @@ impl Dash {
         if t.still {
             "⠒⠤".into()
         } else {
+            self.moving();
             m::needle(t.t(), 0.8, 8, 1)
         }
     }
@@ -256,7 +301,63 @@ impl Dash {
     pub(super) fn ping(&self, i: usize) -> Option<&'static str> {
         let tick = self.tick();
         let at = self.panels[i].pinged.filter(|_| !tick.still)?;
-        m::ping_glyph(tick.frame.saturating_sub(at))
+        let g = m::ping_glyph(tick.frame.saturating_sub(at))?;
+        self.moving();
+        Some(g)
+    }
+
+    /// Cascade: the rows of panel `i` that came with its last change and
+    /// have not arrived yet, by row index. New rows arrive top down, one a
+    /// frame (a few a frame when many came), within `CASCADE` frames. Rows
+    /// already there keep their place throughout. The first data and
+    /// reduced motion draw every row at once. A list, table, log or feed
+    /// drawer skips the rows marked here.
+    pub(crate) fn arriving(&self, i: usize) -> Vec<bool> {
+        let ps = &self.panels[i];
+        let (Some(s), Some(before), Ok(now)) = (self.since(i, self.tick()), &ps.before, &ps.data) else {
+            return vec![];
+        };
+        if s >= CASCADE as u64 {
+            return vec![];
+        }
+        let mut old: std::collections::HashMap<String, usize> = Default::default();
+        for k in 0..before.len() {
+            if let Some(key) = row_key(before, k) {
+                *old.entry(key).or_default() += 1;
+            }
+        }
+        let new: Vec<bool> = (0..now.len())
+            .map(|k| match row_key(now, k).map(|key| old.get_mut(&key)) {
+                Some(Some(n)) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                Some(_) => true,
+                None => false,
+            })
+            .collect();
+        let per = new.iter().filter(|n| **n).count().div_ceil(CASCADE).max(1);
+        let shown = (s as usize + 1) * per;
+        let mut rank = 0;
+        new.into_iter()
+            .map(|n| {
+                rank += usize::from(n);
+                n && rank > shown
+            })
+            .collect()
+    }
+
+    /// Work in flight with no progress to show: cell-motion's Thinking, three
+    /// dots rolling at 1.2 s. Reduced motion rests on Rex's `◐`. The agents
+    /// lane draws its working rows with this too.
+    pub(crate) fn thinking(&self, color: Color) -> Span<'static> {
+        let t = self.tick();
+        if t.still {
+            Span::styled(State::Working.glyph(), self.st(color))
+        } else {
+            self.moving();
+            Span::styled(m::thinking_cells(t.t()), self.st(color))
+        }
     }
 
     /// A shade breathing at 0.4 Hz: something waits for the owner.
@@ -265,6 +366,7 @@ impl Dash {
         if t.still {
             "▓"
         } else {
+            self.moving();
             m::breathe_text(m::breathe(t.t(), 2.5))
         }
     }
@@ -377,7 +479,8 @@ impl Dash {
         let kind = self.dash.panels[i].kind;
         if self.single(i) && scrolls(kind) {
             return match kind {
-                Kind::Status => 3,
+                Kind::Status | Kind::Toggle => 3,
+                Kind::Listening => 4,
                 Kind::Countdown => 6,
                 _ => 5,
             };
@@ -411,6 +514,9 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi) {
+            return self.toast_crossings(i);
+        }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
             return;
         }
@@ -466,6 +572,8 @@ impl Dash {
         if live.is_empty() {
             return;
         }
+        // Drawn until each one's four seconds are up.
+        self.moving();
         let pal = &self.palette;
         let inner_w = live.iter().map(|t| t.text.chars().count() + 2).max().unwrap_or(0).max(7);
         let w = (inner_w as u16 + 2).min(area.width);
@@ -530,7 +638,12 @@ impl Dash {
         let pal = &self.palette;
         let tick = self.tick();
         let w = r.width as usize;
-        let t = if tick.still { 0.4 } else { tick.t() };
+        let t = if tick.still {
+            0.4
+        } else {
+            self.moving();
+            tick.t()
+        };
         let sweep = m::scan(t, w, 1.6);
         if r.height < 3 {
             let line = Line::from(vec![
@@ -702,14 +815,24 @@ impl Dash {
                     parts.glyph = Some(Span::raw(" "));
                     parts.graphic = true;
                     parts.text = vec![Span::styled(self.pct_text(i, it, tick), self.st(pal.text))];
+                    // Once there is a previous result, every row keeps room
+                    // for its pace so bars never shift.
+                    if p.source.is_some_and(|s| self.sources[s].prev.is_some()) {
+                        parts.text.push(match self.pace(i, it) {
+                            Some(pc @ pace::Pace::Stalled(_)) => Span::styled(format!(" {:>7}", pc.short()), self.st(pal.warn)),
+                            Some(pc) => Span::styled(format!(" {:>7}", pc.short()), self.st(pal.muted)),
+                            None => Span::raw("        "),
+                        });
+                    }
                 }
             }
             Kind::Meter => {
                 parts.graphic = true;
-                let mut t = vec![Span::styled(self.pct_text(i, it, tick), self.st(pal.text))];
+                let al = self.alarm(i, it.value, self.before(i, &it.label).and_then(|b| b.value), tick);
+                let mut t = vec![Span::styled(self.pct_text(i, it, tick), self.st(pal.text).add_modifier(al))];
                 let word = it.value.and_then(|v| self.tone(i, v));
                 t.push(match word {
-                    Some((c, w)) => Span::styled(format!(" {w:<4}"), self.st(c)),
+                    Some((c, w)) => Span::styled(format!(" {w:<4}"), self.st(c).add_modifier(al)),
                     None if p.warn.is_some() || p.bad.is_some() => Span::raw("     "),
                     None => Span::raw(""),
                 });
@@ -724,6 +847,8 @@ impl Dash {
                     {
                         Span::styled(m::moon_text(v), self.st(color))
                     }
+                    // An agent at work with no progress to show thinks.
+                    (Kind::Status, State::Working, None) => self.thinking(color),
                     _ => self.state_glyph(i, it, st, tick, color),
                 });
                 let word = match (p.kind, st, it.value) {
@@ -790,6 +915,19 @@ impl Dash {
                 if u >= 1.0 && d >= 1.0 {
                     parts.glyph = Some(Span::styled(m::CHECK, self.st(pal.good)));
                 }
+            }
+            Kind::Toggle => {
+                parts.glyph = Some(self.switch(i, it, tick, color));
+                parts.text = vec![self.switch_word(it, color)];
+                if it.value != Some(1.0) {
+                    parts.label = self.st(pal.muted);
+                }
+            }
+            Kind::Listening => {
+                let mut words = self.listening_words(i, it, color);
+                parts.glyph = Some(words.remove(0));
+                parts.graphic = true;
+                parts.text = words.split_off(1);
             }
             _ => {}
         }
@@ -884,6 +1022,9 @@ impl Dash {
                     // Rest with the pulse in the middle of the line.
                     period * (cells as f64 / 2.0 + 3.0) / (cells as f64 + 3.0)
                 } else {
+                    if age < stale {
+                        self.moving();
+                    }
                     tick.t()
                 };
                 let c = if age >= stale { pal.line } else { color };
@@ -894,6 +1035,10 @@ impl Dash {
             }
             // Rows hold still; only a single queue swells (its one loop).
             Kind::Queue => self.queue_dots(it, Tick { still: true, ..tick }, w, color),
+            Kind::Listening => {
+                let n = w.min(16);
+                vec![self.bars(it, tick, n, color), Span::raw(" ".repeat(w - n))]
+            }
             Kind::Transfer => {
                 let (u, d) = self.transfer_fracs(i, it, tick);
                 let half = w.saturating_sub(1) / 2;
@@ -940,6 +1085,7 @@ impl Dash {
         };
         let head = match it.other {
             Some(r) if r > 0.0 && !tick.still => {
+                self.moving();
                 let q = m::queue(tick.t(), r.min(3.0));
                 ["·", "∙", "•", "●"][(q * 3.0).round() as usize]
             }
@@ -989,8 +1135,12 @@ impl Dash {
             }
         }
         let focused = i == self.focus;
+        let arriving = self.arriving(i);
         for (row, ((k, it), part)) in shown.iter().zip(parts).enumerate() {
             let y = r.y + row as u16;
+            if arriving.get(*k) == Some(&true) {
+                continue;
+            }
             let mut spans: Vec<Span> = vec![];
             if gw > 0 {
                 let g = part.glyph.unwrap_or_else(|| Span::raw(""));
@@ -1125,6 +1275,7 @@ impl Dash {
                 ))
                 .into()
             }
+            Kind::Toggle | Kind::Listening => self.switches_summary(kind, items, color),
             _ => text(format!("{n} items")).into(),
         }
     }
@@ -1160,9 +1311,15 @@ impl Dash {
                     }
                 } else {
                     tail.push(Span::styled(pct.clone(), self.st(pal.muted)));
+                    match self.pace(i, it).filter(|_| p.kind == Kind::Progress) {
+                        Some(pc @ pace::Pace::Stalled(_)) => tail.push(Span::styled(format!(" · {}", pc.long()), self.st(pal.warn))),
+                        Some(pc) => tail.push(Span::styled(format!(" · {}", pc.long()), self.st(pal.muted))),
+                        None => {}
+                    }
                 }
+                let al = self.alarm(i, it.value, self.before(i, &it.label).and_then(|b| b.value), tick);
                 if let Some((tc, word)) = tone {
-                    tail.push(Span::styled(format!(" {word}"), self.st(tc)));
+                    tail.push(Span::styled(format!(" {word}"), self.st(tc).add_modifier(al)));
                 }
                 let bar = Line::from(vec![Span::styled(fill, self.st(c)), Span::styled(track, self.st(pal.line))]);
                 if r.height >= 3 {
@@ -1183,7 +1340,11 @@ impl Dash {
             }
             Kind::Status => {
                 let st = self.item_state(i, it);
-                let mut spans = vec![self.state_glyph(i, it, st, tick, color), Span::raw(" ")];
+                let glyph = match (st, it.value) {
+                    (State::Working, None) => self.thinking(color),
+                    _ => self.state_glyph(i, it, st, tick, color),
+                };
+                let mut spans = vec![glyph, Span::raw(" ")];
                 spans.push(Span::styled(it.state.clone(), bold(self.word_color(st))));
                 if it.label != p.title && r.height >= 2 {
                     lines.push(Line::from(Span::styled(it.label.clone(), self.st(pal.muted))));
@@ -1312,6 +1473,23 @@ impl Dash {
                     lines.push(Line::from(Span::styled(format!("{} both done", m::CHECK), self.st(pal.good))));
                 }
             }
+            Kind::Toggle => {
+                if it.label != p.title && r.height >= 2 {
+                    lines.push(Line::from(Span::styled(it.label.clone(), self.st(pal.muted))));
+                }
+                lines.push(Line::from(vec![self.switch(i, it, tick, color), Span::raw(" "), self.switch_word(it, color)]));
+            }
+            Kind::Listening => {
+                let words = self.listening_words(i, it, color);
+                if r.height >= 2 {
+                    lines.push(Line::from(self.bars(it, tick, w.saturating_sub(2).clamp(1, 32), color)));
+                    lines.push(Line::from(words));
+                } else {
+                    let mut l = vec![self.bars(it, tick, w.saturating_sub(18).clamp(1, 8), color), Span::raw(" ")];
+                    l.extend(words);
+                    lines.push(Line::from(l));
+                }
+            }
             _ => {}
         }
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
@@ -1340,12 +1518,14 @@ impl Dash {
         let last = items.last().expect("not empty");
         let newest = last.value.unwrap_or(0.0);
         let tone = self.tone(i, newest);
+        let (now, was) = self.newest(i, items);
+        let al = self.alarm(i, now, was, tick);
         let mut label = vec![Span::styled(
             fmt_num(newest, &p.fmt),
-            Style::default().fg(tone.map_or(color, |t| t.0)).add_modifier(Modifier::BOLD),
+            Style::default().fg(tone.map_or(color, |t| t.0)).add_modifier(Modifier::BOLD | al),
         )];
         if let Some((c, w)) = tone {
-            label.push(Span::styled(format!(" {w}"), self.st(c)));
+            label.push(Span::styled(format!(" {w}"), self.st(c).add_modifier(al)));
         }
         let lw = width(&label) as u16 + 1;
         let cols = r.width.saturating_sub(lw).max(1) as usize;
@@ -1459,7 +1639,12 @@ impl Dash {
         let held = tick.still
             || fits
             || matches!(self.hover, Some(Hit::Item(h, _) | Hit::Panel(h)) if h == i);
-        let offset = if held { 0 } else { m::marquee(strip.len(), w, tick.frame) };
+        let offset = if held {
+            0
+        } else {
+            self.moving();
+            m::marquee(strip.len(), w, tick.frame)
+        };
         let y = r.y + r.height.saturating_sub(1) / 2;
         let mut spans = vec![];
         let mut x = r.x;
@@ -1519,13 +1704,13 @@ mod tests {
     /// The time gallery/data was frozen at: 2026-12-05 19:46:40 UTC.
     pub const NOW: i64 = 1_796_500_000;
 
-    fn gallery() -> Dashboard {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/gallery/motion.toml"
-        ))
-        .unwrap();
+    fn spec(path: &str) -> Dashboard {
+        let text = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap();
         Dashboard::parse(&text).unwrap()
+    }
+
+    fn gallery() -> Dashboard {
+        spec("gallery/motion.toml")
     }
 
     fn data(name: &str) -> Value {
@@ -1541,9 +1726,21 @@ mod tests {
 
     /// The same, with only the panels titled `keep` (all when empty).
     fn sample_of(frame: u64, keep: &[&str]) -> Dash {
-        let mut dash = gallery();
+        load("gallery/motion.toml", frame, keep)
+    }
+
+    /// A spec whose sources are files in gallery/data, at a pinned frame and
+    /// time, with only the panels titled `keep` (all when empty).
+    pub fn load(path: &str, frame: u64, keep: &[&str]) -> Dash {
+        let mut dash = spec(path);
         if !keep.is_empty() {
+            let kept: Vec<usize> =
+                (0..dash.panels.len()).filter(|&k| keep.contains(&dash.panels[k].title.as_str())).collect();
             dash.panels.retain(|p| keep.contains(&p.title.as_str()));
+            // Actions name panels by index: follow the ones kept.
+            for a in &mut dash.actions {
+                a.panel = a.panel.and_then(|p| kept.iter().position(|&k| k == p));
+            }
         }
         let files: Vec<String> = dash
             .sources
@@ -1572,13 +1769,13 @@ mod tests {
         );
         d.clock.set(Clock {
             pinned: Some(frame),
-            still: false,
             now: Some(NOW),
+            ..Clock::default()
         });
         d
     }
 
-    fn screen(d: &Dash, w: u16, h: u16) -> String {
+    pub fn screen(d: &Dash, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         crate::dash::print_buffer(t.backend().buffer())
@@ -1611,28 +1808,34 @@ mod tests {
         let big = screen(&d, 160, 120);
         for want in [
             "✓ fetch sources", "20.0s", "◐ parse", "running", "pending", "1 of 6", "cdn", "warn",
-            "32s ago", "○ stale 1m", "▲ research", "✕ ERROR", "28 · 3.5/s", "✓ empty", "stalled",
+            "32s ago", "○ stale 1m", "▲   research", "✕ ERROR", "28 · 3.5/s", "✓ empty", "stalled",
             "↑ 71%", "50% ↓", "ACME 176.83 ▼2.53", "8:20 left", "overdue 7m", "150.1 bad",
-            "19:43:43 INFO",
+            "19:43:43 INFO", "⠶⢾ dark-mode", "⡷⠶ beta-search", "● recording 0:42",
         ] {
             assert!(big.contains(want), "{want:?} missing:\n{big}");
         }
     }
 
     #[test]
-    fn states_are_rex_words_with_static_glyphs_and_one_loop_in_the_title() {
+    fn states_are_rex_words_and_only_working_rows_think() {
         let keep = ["Agents", "Last activity", "Queues"];
         let (a, b) = (sample_of(3, &keep), sample_of(13, &keep));
         let (a, b) = (screen(&a, 160, 60), screen(&b, 160, 60));
         for want in [
-            "▲ research", "◐ core", "○ review", " 2 blocked ╮", "▒ research", "▓ charts", "░ agents",
+            "▲   research", "●•· core", "○   review", " 2 blocked ╮", "▒ research", "▓ charts", "░ agents",
         ] {
             assert!(a.contains(want), "{want:?} missing:\n{a}");
         }
-        // Rows hold still between frames; only the title's mark may move.
-        let rows = |s: &str| -> Vec<String> { s.lines().filter(|l| !l.contains("blocked ╮")).map(String::from).collect() };
-        assert_eq!(rows(&a), rows(&b));
-        assert_ne!(a, b, "the title breathes");
+        assert!(b.contains("●·· core"), "Thinking rolls on:\n{b}");
+        // Other rows hold still between frames; the title breathes.
+        let calm = |s: &str| -> Vec<String> {
+            s.lines().filter(|l| !l.contains("working") && !l.contains("blocked ╮")).map(String::from).collect()
+        };
+        assert_eq!(calm(&a), calm(&b));
+        let still = sample_of(3, &keep);
+        still.hold_still();
+        let still = screen(&still, 160, 60);
+        assert!(still.contains("◐ core") && still.contains("▲ research"), "{still}");
     }
 
     #[test]
@@ -1718,6 +1921,82 @@ mod tests {
         for want in ["1 of 6 done", "step 2 of 6 · parse", "2 blocked", "4 fresh · 3 stale", "next: Focus", "35 queued in"] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
         }
+    }
+
+    #[test]
+    fn new_rows_cascade_in_top_down_and_old_rows_hold_their_place() {
+        let mut d = load("gallery/gallery.toml", 100, &["list · health checks", "table · watchlist"]);
+        let adds = [
+            ("checks", "checks", [json!({"name": "billing", "status": "up"}), json!({"name": "ledger", "status": "down"})]),
+            (
+                "prices",
+                "symbols",
+                [
+                    json!({"symbol": "NEWCO", "last": 12.5, "change_percent": 1.2}),
+                    json!({"symbol": "ZETA", "last": 3.25, "change_percent": -0.4}),
+                ],
+            ),
+        ];
+        for (id, key, rows) in adds {
+            let s = d.dash.sources.iter().position(|x| x.id == id).unwrap();
+            let mut next = d.sources[s].now.clone().unwrap();
+            let list = next.result["structuredContent"][key].as_array_mut().unwrap();
+            // An old row whose value changed is not new: it stays drawn.
+            if let Some(last) = list[0].get_mut("last") {
+                *last = json!(999.5);
+            }
+            for (k, r) in rows.into_iter().enumerate() {
+                list.insert(k, r);
+            }
+            d.set_fetched(s, next);
+        }
+        let row_of = |text: &str, needle: &str| text.lines().position(|l| l.contains(needle));
+        let first = screen(&d, 160, 40);
+        for want in ["billing", "NEWCO", "api", "999.5"] {
+            assert!(first.contains(want), "{want:?} arrives first or stays:\n{first}");
+        }
+        for later in ["ledger", "ZETA"] {
+            assert!(!first.contains(later), "{later:?} waits a frame:\n{first}");
+        }
+        d.clock.set(Clock { pinned: Some(101), ..d.clock.get() });
+        let next = screen(&d, 160, 40);
+        for want in ["billing", "ledger", "NEWCO", "ZETA"] {
+            assert!(next.contains(want), "{want:?} has arrived:\n{next}");
+        }
+        for old in ["api", "999.5"] {
+            assert_eq!(row_of(&first, old), row_of(&next, old), "{old} never moves");
+        }
+        // Reduced motion draws every row at once.
+        d.clock.set(Clock { pinned: Some(100), ..d.clock.get() });
+        d.hold_still();
+        let still = screen(&d, 160, 40);
+        assert!(still.contains("ledger") && still.contains("ZETA"), "{still}");
+    }
+
+    #[test]
+    fn new_log_lines_cascade_in_at_the_bottom() {
+        let mut d = load("gallery/gallery.toml", 100, &["log · follows the newest line"]);
+        let s = d.dash.sources.iter().position(|x| x.id == "logs").unwrap();
+        let mut next = d.sources[s].now.clone().unwrap();
+        let lines = next.result["structuredContent"]["lines"].as_array_mut().unwrap();
+        for m in ["first new line", "second new line", "third new line"] {
+            lines.push(json!({"time": "2026-12-05T19:46:41Z", "level": "info", "source": "api", "message": m}));
+        }
+        d.set_fetched(s, next);
+        let at = |d: &mut Dash, frame: u64| {
+            d.clock.set(Clock { pinned: Some(frame), ..d.clock.get() });
+            screen(d, 120, 30)
+        };
+        // Rows only: the caption on the border names the newest line at once.
+        let shown = |t: &str| {
+            ["first", "second", "third"]
+                .map(|w| t.lines().any(|l| l.starts_with('│') && l.contains(&format!("{w} new line"))))
+        };
+        assert_eq!(shown(&at(&mut d, 100)), [true, false, false]);
+        assert_eq!(shown(&at(&mut d, 101)), [true, true, false]);
+        assert_eq!(shown(&at(&mut d, 102)), [true, true, true]);
+        d.hold_still();
+        assert_eq!(shown(&at(&mut d, 100)), [true, true, true], "reduced motion: all at once");
     }
 
     #[test]

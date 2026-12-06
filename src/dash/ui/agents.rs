@@ -528,6 +528,12 @@ impl Dash {
 
     /// One line at height 1: the panel's summary, led by its most urgent glyph.
     fn draw_compact(&self, f: &mut Frame, _i: usize, r: Rect, c: &Collab, now: i64) {
+        f.render_widget(Paragraph::new(Line::from(self.collab_line(c, r.width as usize, now))), r);
+    }
+
+    /// The panel in one line: the most urgent glyph, then its summary. Core's
+    /// line and compact forms draw this (`compact_line`).
+    pub(super) fn collab_line(&self, c: &Collab, w: usize, now: i64) -> Vec<Span<'static>> {
         let worst = match c {
             Collab::Agents(a) => a.iter().map(|x| x.state).min(),
             Collab::Tasks(t) => t.iter().map(|x| x.state).min(),
@@ -542,9 +548,9 @@ impl Dash {
             let (g, col) = self.collab_glyph(s);
             spans.push(Span::styled(format!("{g} "), self.st(col)));
         }
-        let room = (r.width as usize).saturating_sub(spans.iter().map(Span::width).sum());
+        let room = w.saturating_sub(spans.iter().map(Span::width).sum());
         spans.push(Span::styled(fit(&c.summary(now), room), self.st(self.palette.text)));
-        f.render_widget(Paragraph::new(Line::from(spans)), r);
+        spans
     }
 
     // -----------------------------------------------------------------------
@@ -2658,6 +2664,28 @@ mod tests {
         let d = dash(&all);
         let (t, _) = render(&d, 160, 60);
         assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+    }
+
+    #[test]
+    fn folded_into_one_line_each_kind_says_its_summary() {
+        let all: Vec<usize> = (0..gallery().panels.len()).collect();
+        let d = dash(&all);
+        let (t, s) = render(&d, 40, 12);
+        assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+        assert!(s.contains("  Agents      ✕ 1 error · 1 blocked"), "the most urgent first:\n{s}");
+        let (t, s) = render(&d, 80, 24);
+        assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+        for want in [
+            "Plan            ▲ 2/7 done · 1 blocked",
+            "Deploy web      ◐ step 4 of 6: migrate database · 66%",
+            "Health          ✕ 6/8 up · down: search",
+            "Countdown       ",
+            "Waiting on you  ✕ 2 waiting on you · longest: motion",
+            "Diff            2 files · +5 −3 · 3 hunks",
+        ] {
+            assert!(s.contains(want), "{want:?} missing:\n{s}");
+        }
+        assert!(!s.contains("0 items"), "a clock shows its time:\n{s}");
     }
 
     #[test]

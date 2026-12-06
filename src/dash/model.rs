@@ -369,7 +369,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         }
         None => vec![&root],
     };
-    if panel.kind.is_card() {
+    if panel.kind.is_card() || super::cards::is_board(panel) {
         return super::cards::evaluate(panel, &root, &rows, skip).map(PanelData::Card);
     }
     if panel.kind.is_charts2() {

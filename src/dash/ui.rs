@@ -326,7 +326,7 @@ impl Dash {
             let earlier = prev.and_then(|r| evaluate(p, Some(r)).ok());
             let data = evaluate(p, now)
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
-                .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref()));
+                .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.

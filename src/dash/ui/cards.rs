@@ -4,6 +4,7 @@
 //! parts as it narrows, and motion in four states (entrance, update,
 //! attention, rest) built on `ui/motion`.
 
+mod board;
 mod data_table;
 mod tool_calls;
 mod tokens;
@@ -67,6 +68,7 @@ impl Dash {
         match self.card(i) {
             Some(Card::Stat(s)) => 2 + 3 + 1 + 1 + 1 + u16::from(s.note.is_some()),
             Some(Card::Tokens(_)) => self.tokens_height(i),
+            Some(Card::Board(b)) => b.len() as u16 + 2,
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -102,6 +104,7 @@ impl Dash {
         match c {
             Card::Stat(s) => self.draw_stat(f, i, r, s, color, hovered),
             Card::Tokens(t) => self.draw_tokens(f, i, r, t, color, hovered),
+            Card::Board(b) => self.draw_board(f, i, r, b, color, hovered),
         }
     }
 
@@ -285,6 +288,7 @@ impl Dash {
         match c {
             Card::Stat(s) => self.stat_line(i, s, w),
             Card::Tokens(t) => self.tokens_line(i, t, w),
+            Card::Board(b) => self.board_line(i, b, w),
         }
     }
 
@@ -337,6 +341,7 @@ impl Dash {
                 forms.into_iter().nth(n.saturating_sub(2)).unwrap_or_default()
             }
             Card::Tokens(t) => self.tokens_line(i, t, 24),
+            Card::Board(b) => self.board_line(i, b, 24),
         }
     }
 

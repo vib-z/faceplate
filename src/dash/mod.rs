@@ -324,7 +324,8 @@ async fn fetch_local(s: &spec::Source, dir: &Path) -> Result<Value> {
         // Off the runtime's workers: a slow disk never holds a fetch thread.
         Fetch::File(p) => {
             let path = dir.join(p);
-            let text = tokio::task::spawn_blocking(move || read_file(&path))
+            let root = s.filled.then(|| dir.to_path_buf());
+            let text = tokio::task::spawn_blocking(move || read_file(&path, root.as_deref()))
                 .await
                 .context("the file read stopped")??;
             Ok(json!({"content": [{"type": "text", "text": text}]}))
@@ -404,12 +405,22 @@ async fn run_command(c: &command::Command, name: &str) -> Result<Value> {
 /// A file source's text. Links are followed: a source reads what its owner
 /// names. The file a path leads to passes the same no-secrets name check as
 /// the spec's spelling, and only a regular file is read: a pipe or a device
-/// is refused before anything waits on it.
-fn read_file(path: &Path) -> Result<String> {
+/// is refused before anything waits on it. A path filled from a filter must
+/// lead inside `root`, the board's folder, links and all.
+fn read_file(path: &Path, root: Option<&Path>) -> Result<String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let reading = || format!("reading {}", path.display());
     let real = std::fs::canonicalize(path).with_context(reading)?;
+    if let Some(root) = root
+        && !real.starts_with(std::fs::canonicalize(root).with_context(reading)?)
+    {
+        bail!(
+            "{} leads to {}, outside the board's folder, and a file path filled from a filter stays inside it",
+            path.display(),
+            real.display()
+        );
+    }
     let name = real
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -1244,6 +1255,7 @@ mod tests {
             fetch,
             every: None,
             run: None,
+            filled: false,
         };
         prepare(&mut s, dir);
         s
@@ -1288,6 +1300,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Review finding 3: a file path filled from a filter stays inside the
+    /// board's folder, by its name and by where it leads.
+    #[test]
+    fn a_file_path_filled_from_a_filter_stays_in_the_boards_folder() {
+        let root = scratch("inside");
+        let (dir, out) = (root.join("board"), root.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("east.json"), r#"{"n": 9}"#).unwrap();
+        std::fs::write(dir.join("west.json"), r#"{"n": 1}"#).unwrap();
+        std::os::unix::fs::symlink(out.join("east.json"), dir.join("east.json")).unwrap();
+        let board = |file: &str, options: &str| {
+            let spec = format!("title = \"t\"\n[[filter]]\nid = \"region\"\noptions = {options}\n[[source]]\nid = \"s\"\nfile = {file:?}\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n");
+            std::fs::write(dir.join("board.toml"), spec).unwrap();
+            load(dir.join("board.toml").to_str().unwrap()).map(|l| l.1).map_err(|e| format!("{e:#}"))
+        };
+        let outside = out.join("east.json").display().to_string();
+        for (file, options, left) in [
+            ("{filter.region}", format!("[\"west.json\", {outside:?}]"), outside.clone()),
+            ("{filter.region}.json", r#"["west", "../outside/east"]"#.to_string(), "../outside/east.json".into()),
+            (&format!("{}/{{filter.region}}.json", out.display()), r#"["east"]"#.to_string(), outside.clone()),
+        ] {
+            let e = board(file, &options).unwrap_err();
+            assert!(e.contains(&format!("source \"s\": {left:?} leaves the board's folder, and a file path filled from a filter stays inside it")), "{e}");
+        }
+        // A link out of the folder is refused when it is read.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut dash = board("{filter.region}.json", r#"["west", "east"]"#).unwrap();
+        let read = |dash: &spec::Dashboard| rt.block_on(fetch_local(&dash.sources[0], &dash.dir)).map_err(|e| format!("{e:#}"));
+        assert!(read(&dash).is_ok(), "west is inside");
+        dash.filters.list[0].active = 1;
+        blocks::apply(&mut dash, None);
+        let e = read(&dash).unwrap_err();
+        let real = std::fs::canonicalize(out.join("east.json")).unwrap();
+        assert!(e.contains(&format!("east.json leads to {}, outside the board's folder", real.display())), "{e}");
+        // A path written out in full still reads where its owner names.
+        std::fs::write(dir.join("board.toml"), format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = {outside:?}\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n")).unwrap();
+        let (_, plain) = load(dir.join("board.toml").to_str().unwrap()).unwrap();
+        assert!(read(&plain).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

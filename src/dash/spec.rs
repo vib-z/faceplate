@@ -521,6 +521,9 @@ pub struct Source {
     /// An exec source's command, resolved once when the spec loads, or why
     /// it could not be. `None` until then, and a command never runs without it.
     pub run: Option<Result<super::command::Command, String>>,
+    /// Its fetch is filled from a board filter, so a file it reads must be
+    /// inside the board's folder.
+    pub filled: bool,
 }
 
 /// A connector refresh is a `claude -p` run that costs money: a typo like
@@ -798,6 +801,7 @@ impl Dashboard {
                 sources.push(Source {
                     id: s.id.clone(),
                     run: None,
+                    filled: false,
                     fetch,
                     every: every.map(|e| {
                         if connector {

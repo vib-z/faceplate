@@ -640,9 +640,20 @@ impl Filters {
     }
 
     /// Every taker filled with `list`'s values passes the checks a source
-    /// passes: it only reads and names no secret.
+    /// passes: it only reads and names no secret. A file path also stays
+    /// inside the board's folder: no root and no `..`.
     pub fn check(&self, list: &[Filter]) -> Result<()> {
-        self.takers.iter().try_for_each(|t| super::spec::check_fetch(&format!("source {:?}", t.id), &fill(&t.fetch, list)))
+        self.takers.iter().try_for_each(|t| {
+            let what = format!("source {:?}", t.id);
+            let fetch = fill(&t.fetch, list);
+            super::spec::check_fetch(&what, &fetch)?;
+            if let Fetch::File(p) = &fetch
+                && !p.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
+            {
+                bail!("{what}: {:?} leaves the board's folder, and a file path filled from a filter stays inside it", p.display().to_string());
+            }
+            Ok(())
+        })
     }
 
     /// The chosen value of each filter, by id: what persists per board.
@@ -779,6 +790,7 @@ pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnM
             note(Err(anyhow::anyhow!("{what}: the program cannot be a {{filter}}")));
         }
         takers.push(Taker { source: i, id: s.id.clone(), fetch: s.fetch.clone(), uses });
+        s.filled = true;
         s.fetch = fill(&s.fetch, &list);
     }
     let filters = Filters { list, takers };

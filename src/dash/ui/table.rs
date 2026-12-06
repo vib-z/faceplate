@@ -586,9 +586,9 @@ impl Dash {
         if let Some((g, t0)) = self.charts.arrange.get(&i).and_then(|a| a.opened.clone()).filter(|_| grouped && !tick.still) {
             let s = tick.frame.saturating_sub(t0) as usize;
             let mut pos = None;
-            for (k, c) in cells.iter().enumerate() {
+            for k in 0..cells.len() {
                 if head(k) {
-                    pos = (groups::name(c) == g).then_some(0);
+                    pos = (groups::key(rows.get(k)) == g).then_some(0);
                 } else if let Some(n) = pos.as_mut() {
                     unopened[k] = *n >= s;
                     *n += 1;

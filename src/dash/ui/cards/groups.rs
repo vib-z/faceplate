@@ -22,10 +22,11 @@ impl Dash {
         }
         let Ok(PanelData::Table { cells, .. }) = &self.panels[i].data else { return None };
         let sel = self.panels[i].selected.min(cells.len().checked_sub(1)?);
+        let Ok(PanelData::Table { rows, .. }) = &self.panels[i].data else { return None };
         let at = (0..=sel).rev().find(|&k| groups::is_head(&cells[k]))?;
-        let g = groups::name(&cells[at]).to_string();
+        let g = groups::key(rows.get(at));
         let shut = cells[at][0].starts_with(FOLDED);
-        let names: Vec<String> = cells.iter().filter(|c| groups::is_head(c)).map(|c| groups::name(c).to_string()).collect();
+        let names: Vec<String> = (0..cells.len()).filter(|&k| groups::is_head(&cells[k])).map(|k| groups::key(rows.get(k))).collect();
         let action_key = |c: char| self.dash.actions.iter().any(|a| a.key == c);
         let fold_all = !action_key('F');
         let frame = self.tick().frame;
@@ -50,7 +51,7 @@ impl Dash {
         }
         self.rearrange(i);
         let head = match &self.panels[i].data {
-            Ok(PanelData::Table { cells, .. }) => cells.iter().position(|c| groups::is_head(c) && groups::name(c) == g),
+            Ok(PanelData::Table { cells, rows, .. }) => (0..cells.len()).position(|k| groups::is_head(&cells[k]) && groups::key(rows.get(k)) == g),
             _ => None,
         };
         if let Some(k) = head {
@@ -164,6 +165,35 @@ columns = [
 
     fn key(d: &mut Dash, code: KeyCode) {
         d.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// Review finding 7: 1 and "1", missing and "(none)", USD and EUR.
+    #[test]
+    fn groups_are_their_values_as_typed_and_units_never_add_up() {
+        let money = SPEC.replace("format = \"int\"", "format = \"money\"");
+        let mut d = fed(&money, json!({"rows": [
+            {"team": 1, "item": "a", "status": "ok", "amount": 10},
+            {"team": "1", "item": "b", "status": "ok", "amount": -3},
+            {"item": "c", "status": "ok", "amount": 5},
+            {"team": "(none)", "item": "d", "status": "ok", "amount": 20},
+            {"team": "Mixed", "item": "e", "status": "ok", "amount": 10, "currency": "USD"},
+            {"team": "Mixed", "item": "f", "status": "ok", "amount": 20, "currency": "EUR"},
+        ]}), 100);
+        d.hold_still();
+        let heads: Vec<String> = cells(&d).into_iter().filter(|c| c.starts_with('▾')).collect();
+        for want in ["▾ 1||$10.00", "▾ \"1\"||-$3.00", "▾ (none)||$5.00", "▾ \"(none)\"||$20.00", "▾ Mixed||10 USD · 20 EUR"] {
+            assert!(heads.contains(&want.to_string()), "{want} in {heads:#?}");
+        }
+        let (p, data) = (&d.dash.panels[0], d.panels[0].data.as_ref().unwrap());
+        let j = crate::dash::cards::table_json(p, data);
+        let mixed = j["groups"].as_array().unwrap().iter().find(|g| g["group"] == "Mixed").unwrap().clone();
+        assert_eq!(mixed["subtotals"]["Amount"], json!({"USD": 10.0, "EUR": 20.0}));
+        // Folding the number 1 leaves the string "1" open.
+        let at = cells(&d).iter().position(|c| c.starts_with("▾ 1|")).unwrap();
+        d.panels[0].selected = at;
+        key(&mut d, KeyCode::Left);
+        let c = cells(&d);
+        assert!(c.iter().any(|c| c.starts_with("▸ 1|")) && c.iter().any(|c| c.starts_with("▾ \"1\"|")), "{c:#?}");
     }
 
     /// The whole board drawn as a frame is, the flash count included.

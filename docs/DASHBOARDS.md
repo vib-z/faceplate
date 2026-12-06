@@ -924,7 +924,7 @@ Item                   Status             Amount
 ▸ Design  3 rows                       $7,900.00
 ```
 
-The header row carries the group's name, how many rows it has and a subtotal under each number column: their sum, or `agg` (`avg`, `min`, `max`, `count`, `first`, `last`). Rows keep the table's sort inside their group; groups go by the sort column's subtotal when it has one, else by the first subtotal, high to low, else by size. Sorting by the first column puts groups in name order too. Rows with no group value gather under `(none)`. The filter works on rows; a group with none left goes.
+The header row carries the group's name, how many rows it has and a subtotal under each number column: their sum, or `agg` (`avg`, `min`, `max`, `count`, `first`, `last`). Rows keep the table's sort inside their group; groups go by the sort column's subtotal when it has one, else by the first subtotal, high to low, else by size. Sorting by the first column puts groups in name order too. Rows with no group value gather under `(none)`. A group is its value as written, so the number `1` and the text `"1"` are two groups, and the text `"(none)"` is not the rows with no value; where two groups would read the same, the text one is shown in quotes. A subtotal never adds across units: when a group's rows carry different `currency` or `unit` fields, the header gives one subtotal per unit in plain numbers, `10 USD · 20 EUR`, and `--json` gives them as `{"USD": 10, "EUR": 20}`. The filter works on rows; a group with none left goes.
 
 It is a table option rather than a kind of its own: every table column works here, and a grouped table can be a data table too.
 

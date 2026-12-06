@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use crate::dash::mapping::{Agg, NumFmt, aggregate, display};
+use crate::dash::mapping::{Agg, NumFmt, aggregate, display, to_number};
 use crate::dash::spec::{Kind, Panel};
 
 /// A header's glyph when its group is open, and when it is folded.
@@ -23,6 +23,18 @@ pub fn is_grouped(p: &Panel) -> bool {
 /// A header row: its first cell starts with a fold glyph.
 pub fn is_head(cells: &[String]) -> bool {
     cells.first().is_some_and(|c| c.starts_with(OPEN) || c.starts_with(FOLDED))
+}
+
+/// The group a header row stands for, as typed: 1 and "1" are two groups,
+/// and rows with no value are one group apart from a literal "(none)".
+/// Folds go by it.
+pub fn key(row: Option<&Value>) -> String {
+    row.and_then(|r| r.get("group")).map_or_else(String::new, Value::to_string)
+}
+
+/// A row's unit: its `currency` or `unit` field, if any.
+fn unit(row: &Value) -> Option<String> {
+    ["currency", "unit"].iter().find_map(|f| row.get(*f).filter(|v| !v.is_null())).map(|v| display(v, &NumFmt::default()))
 }
 
 /// The group a header row names.
@@ -58,20 +70,53 @@ pub fn group(
 ) -> (Vec<Vec<String>>, Vec<Value>) {
     let Some(by) = &p.group_by else { return (cells, rows) };
     let skip = p.rows.as_ref().map_or(0, Vec::len);
-    let mut groups: Vec<(String, Vec<usize>)> = vec![];
+    // Each group by its value as typed; no value (missing, null or empty)
+    // is one group of its own. Its name is the value as shown, with a
+    // string in quotes where another group shows the same.
+    let mut typed: Vec<(Value, Vec<usize>)> = vec![];
     for (k, r) in rows.iter().enumerate() {
-        let v = by.at(r, skip);
-        let g = if v.is_null() || v == "" { "(none)".to_string() } else { display(&v, &NumFmt::default()) };
-        match groups.iter_mut().find(|x| x.0 == g) {
+        let v = Some(by.at(r, skip)).filter(|v| v != "").unwrap_or(Value::Null);
+        match typed.iter_mut().find(|x| x.0 == v) {
             Some(x) => x.1.push(k),
-            None => groups.push((g, vec![k])),
+            None => typed.push((v, vec![k])),
         }
     }
+    let shown = |v: &Value| if v.is_null() { "(none)".to_string() } else { display(v, &NumFmt::default()) };
+    let mut groups: Vec<(String, Vec<usize>, Value)> = typed
+        .iter()
+        .map(|(v, ks)| {
+            let clash = typed.iter().any(|(o, _)| o != v && shown(o) == shown(v));
+            let name = match v {
+                Value::String(s) if clash => Value::String(s.clone()).to_string(),
+                _ => shown(v),
+            };
+            (name, ks.clone(), v.clone())
+        })
+        .collect();
     let sums = summed(p, right);
     let agg = p.agg.unwrap_or(Agg::Sum);
+    // A subtotal of one unit, or one per unit when the rows mix them
+    // (`currency` or `unit` on the row): never one sum across them.
     let total = |ks: &[usize], j: usize| {
-        let vals: Vec<Value> = ks.iter().map(|&k| p.columns[j].expr.at(&rows[k], skip)).filter(|v| !v.is_null()).collect();
-        aggregate(agg, &vals)
+        let vals: Vec<(Option<String>, Value)> =
+            ks.iter().map(|&k| (unit(&rows[k]), p.columns[j].expr.at(&rows[k], skip))).filter(|(_, v)| !v.is_null()).collect();
+        let mut units: Vec<Option<String>> = vec![];
+        for (u, v) in &vals {
+            if to_number(v).is_some() && !units.contains(u) {
+                units.push(u.clone());
+            }
+        }
+        if units.len() < 2 || matches!(agg, Agg::Count | Agg::First | Agg::Last) {
+            return aggregate(agg, &vals.into_iter().map(|(_, v)| v).collect::<Vec<_>>());
+        }
+        let by: Map<String, Value> = units
+            .into_iter()
+            .filter_map(|u| {
+                let these: Vec<Value> = vals.iter().filter(|(x, _)| *x == u).map(|(_, v)| v.clone()).collect();
+                Some((u.unwrap_or_else(|| "no unit".into()), aggregate(agg, &these)?))
+            })
+            .collect();
+        Some(Value::Object(by))
     };
     let num = |v: Option<Value>| v.as_ref().and_then(Value::as_f64).unwrap_or(f64::NEG_INFINITY);
     let by_col = match sort {
@@ -90,26 +135,31 @@ pub fn group(
                 let o = key[a].total_cmp(&key[b]);
                 (if desc { o.reverse() } else { o }).then_with(|| groups[a].0.cmp(&groups[b].0))
             });
-            let mut slots: Vec<Option<(String, Vec<usize>)>> = groups.into_iter().map(Some).collect();
+            let mut slots: Vec<Option<(String, Vec<usize>, Value)>> = groups.into_iter().map(Some).collect();
             groups = order.into_iter().filter_map(|k| slots[k].take()).collect();
         }
         _ => groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0))),
     }
     let mut out_cells = vec![];
     let mut out_rows = vec![];
-    for (g, ks) in &groups {
-        let shut = folded.contains(g);
+    for (g, ks, v) in &groups {
+        let shut = folded.contains(&v.to_string());
         let mut head = vec![String::new(); p.columns.len()];
         head[0] = format!("{}{g}", if shut { FOLDED } else { OPEN });
         let mut subtotals = Map::new();
         for &j in &sums {
             let Some(v) = total(ks, j) else { continue };
             let c = &p.columns[j];
-            head[j] = if c.delta { super::delta_text(&v, &c.fmt) } else { display(&v, &c.fmt) };
+            head[j] = match &v {
+                // Mixed units: each said with its own, in plain numbers.
+                Value::Object(by) => by.iter().map(|(u, x)| format!("{} {u}", display(x, &NumFmt::default()))).collect::<Vec<_>>().join(" · "),
+                _ if c.delta => super::delta_text(&v, &c.fmt),
+                _ => display(&v, &c.fmt),
+            };
             subtotals.insert(c.title.clone(), v);
         }
         let waiting = ks.iter().filter(|&&k| needs_owner(&cells[k])).count();
-        let mut value = json!({"group": g, "rows": ks.len(), "folded": shut, "subtotals": subtotals});
+        let mut value = json!({"group": v, "rows": ks.len(), "folded": shut, "subtotals": subtotals});
         if waiting > 0 {
             value["waiting"] = json!(waiting);
         }

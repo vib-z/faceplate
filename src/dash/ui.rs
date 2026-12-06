@@ -1014,8 +1014,12 @@ impl Dash {
             }
             KeyCode::PageDown => self.move_by(self.view(self.focus) as i64),
             KeyCode::PageUp => self.move_by(-(self.view(self.focus) as i64)),
-            KeyCode::Home | KeyCode::Char('g') => self.select(self.focus, 0),
-            KeyCode::End | KeyCode::Char('G') => self.select(self.focus, usize::MAX),
+            // `g` and `G` are not reserved: a spec action on either wins.
+            KeyCode::Char(c @ ('g' | 'G')) if !self.dash.actions.iter().any(|a| a.key == c) => {
+                self.select(self.focus, if c == 'g' { 0 } else { usize::MAX })
+            }
+            KeyCode::Home => self.select(self.focus, 0),
+            KeyCode::End => self.select(self.focus, usize::MAX),
             KeyCode::Enter => self.open_detail(self.focus),
             KeyCode::Char('?') => self.popup = Some(Popup::Help),
             KeyCode::Char('@') => self.open_toasts(),

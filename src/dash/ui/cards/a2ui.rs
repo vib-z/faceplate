@@ -203,6 +203,12 @@ impl Dash {
         let i = self.focus;
         let n = self.a2ui(i)?.buttons.len();
         let view = self.view(i) as i64;
+        // `g` and `G` are not reserved: a spec action on either wins.
+        if let KeyCode::Char(c @ ('g' | 'G')) = k.code
+            && self.dash.actions.iter().any(|a| a.key == c)
+        {
+            return None;
+        }
         match k.code {
             KeyCode::Down | KeyCode::Char('j') => self.a2ui_scroll(i, 1),
             KeyCode::Up | KeyCode::Char('k') => self.a2ui_scroll(i, -1),
@@ -662,6 +668,19 @@ mod tests {
         assert!(matches!(d.popup, Some(Popup::Confirm { action: 0, .. })), "{:?} {:?}", d.popup, d.status);
         // Identity is the component and action, not the context's id.
         assert_eq!(d.panels[0].data.as_ref().unwrap().identity(0, None).unwrap(), "a2ui ack ack");
+    }
+
+    #[test]
+    fn an_action_on_g_or_big_g_wins_over_scrolling() {
+        for c in ['g', 'G'] {
+            let spec = format!("{SPEC}{}", ACK.replace("key = \"a\"", &format!("key = \"{c}\"")));
+            let mut d = fed(&spec, card(1), 100);
+            d.interactive = true;
+            d.hold_still();
+            frame(&d, 60, 20);
+            key(&mut d, KeyCode::Char(c));
+            assert!(matches!(d.popup, Some(Popup::Confirm { action: 0, .. })), "{c}: {:?} {:?}", d.popup, d.status);
+        }
     }
 
     #[test]

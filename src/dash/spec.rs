@@ -182,12 +182,17 @@ pub struct ActionSpec {
     pub url: Option<String>,
     /// Reuse a source's server (connector, command or URL).
     pub source: Option<String>,
+    #[serde(default)]
     pub tool: String,
     #[serde(default = "empty")]
     pub args: Value,
     /// The panel whose selected row fills `{path}` templates in `args`.
     pub panel: Option<String>,
     pub confirm: Option<String>,
+    /// Run a command instead of a tool: argv, no shell, `{path}` templates.
+    pub exec: Option<Vec<String>>,
+    /// Ask for a line of text first; `{input}` in `exec` or `args` is it.
+    pub input: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +203,8 @@ pub struct ActionSpec {
 pub enum Via {
     Connector(String),
     Mcp(Target),
+    /// An action's `exec`: the filled argv is its args.
+    Exec,
 }
 
 impl Via {
@@ -208,6 +215,7 @@ impl Via {
             }
             Via::Mcp(Target::Stdio { command }) => format!("{tool} on {}", command.join(" ")),
             Via::Mcp(Target::Http { url }) => format!("{tool} on {url}"),
+            Via::Exec => "a command".into(),
         }
     }
 }
@@ -293,6 +301,8 @@ pub struct Action {
     pub args: Value,
     pub panel: Option<usize>,
     pub confirm: String,
+    /// Asked for before the confirm; fills `{input}`.
+    pub input: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -308,7 +318,7 @@ pub struct Dashboard {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhl";
+pub const RESERVED_KEYS: &str = "qrR?jkhl/";
 
 fn via(
     what: &str,
@@ -337,6 +347,7 @@ fn no_secrets(what: &str, via: &Via, args: &Value) -> Result<()> {
             }
             strings.push(url.clone());
         }
+        Via::Exec => {}
     }
     if let Some(s) = strings.iter().find(|s| views::looks_secret(s)) {
         bail!("{what}: {s:?} looks like it holds a secret, and spec files never hold secrets");
@@ -496,12 +507,34 @@ impl Dashboard {
                     _ => bail!("{what}: key must be one character"),
                 };
                 if RESERVED_KEYS.contains(key) {
-                    bail!("{what}: key {key:?} is taken (q r R ? j k h l are the dashboard's own)");
+                    let own: Vec<String> = RESERVED_KEYS.chars().map(String::from).collect();
+                    bail!("{what}: key {key:?} is taken ({} are the dashboard's own)", own.join(" "));
                 }
                 if actions.iter().any(|o| o.key == key) {
                     bail!("{what}: key {key:?} is used twice");
                 }
+                if let Some(argv) = &a.exec {
+                    let alone = a.connector.is_none()
+                        && a.command.is_none()
+                        && a.url.is_none()
+                        && a.source.is_none()
+                        && a.tool.is_empty()
+                        && a.args.as_object().is_some_and(|o| o.is_empty());
+                    if !alone {
+                        bail!("{what}: exec runs a command, so give no connector, command, url, source, tool or args");
+                    }
+                    if argv.is_empty() || argv[0].is_empty() {
+                        bail!("{what}: exec needs a program");
+                    }
+                } else if a.tool.is_empty() {
+                    bail!("{what}: give a tool, or exec to run a command");
+                }
+                let args = match &a.exec {
+                    Some(argv) => Value::from(argv.clone()),
+                    None => a.args.clone(),
+                };
                 let v = match &a.source {
+                    _ if a.exec.is_some() => Via::Exec,
                     Some(id) if a.connector.is_none() && a.command.is_none() && a.url.is_none() => {
                         match sources.iter().find(|s| &s.id == id).map(|s| &s.fetch) {
                             Some(Fetch::Tool { via, .. }) => via.clone(),
@@ -514,15 +547,23 @@ impl Dashboard {
                     Some(_) => bail!("{what}: give one of connector, command, url or source"),
                     None => via(&what, &a.connector, &a.command, &a.url)?,
                 };
-                if !a.args.is_object() {
+                if !args.is_object() && a.exec.is_none() {
                     bail!("{what}: args must be a table");
                 }
-                no_secrets(&what, &v, &a.args)?;
-                let mut uses_row = false;
-                walk_templates(&a.args, &mut |s| {
-                    uses_row |= !templates(s)?.is_empty();
+                no_secrets(&what, &v, &args)?;
+                let (mut uses_row, mut uses_input) = (false, false);
+                walk_templates(&args, &mut |s| {
+                    for (start, end, _) in templates(s)? {
+                        match &s[start + 1..end - 1] {
+                            "input" => uses_input = true,
+                            _ => uses_row = true,
+                        }
+                    }
                     Ok(())
                 })?;
+                if uses_input && a.input.is_none() {
+                    bail!("{what}: {{input}} needs input = \"what to ask\"");
+                }
                 let panel = match &a.panel {
                     Some(id) => Some(
                         panels
@@ -540,12 +581,13 @@ impl Dashboard {
                     label: a.label.clone(),
                     via: v,
                     tool: a.tool.clone(),
-                    args: a.args.clone(),
+                    args,
                     panel,
                     confirm: a
                         .confirm
                         .clone()
                         .unwrap_or_else(|| format!("Run {}?", a.label)),
+                    input: a.input.clone(),
                 });
                 Ok(())
             })();

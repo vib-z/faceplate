@@ -68,6 +68,11 @@ pub enum Popup {
     ReadOnly {
         tools: Vec<String>,
     },
+    /// An action's `input`: a line of text, typed before the confirm.
+    Input {
+        action: usize,
+        text: String,
+    },
     Result {
         title: String,
         lines: Vec<String>,
@@ -110,6 +115,18 @@ pub enum Effect {
     Run { action: usize, args: Value },
     ReadOnly(bool),
     Quit,
+}
+
+/// One argument as a shell would need it typed, so a confirm shows exactly
+/// what runs: plain words bare, the rest in single quotes.
+fn shell_word(w: &str) -> String {
+    let plain = !w.is_empty()
+        && w.chars().all(|c| c.is_alphanumeric() || "-_./:=@%+,".contains(c));
+    if plain {
+        w.to_string()
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
 }
 
 /// May an action run now? Only from a person at a terminal, never in
@@ -423,8 +440,29 @@ impl Dash {
             self.status = Some((why.into(), true));
             return;
         }
+        if self.dash.actions[a].input.is_some() {
+            self.popup = Some(Popup::Input {
+                action: a,
+                text: String::new(),
+            });
+            return;
+        }
+        self.confirm_action(a, None);
+    }
+
+    /// Fill the action from the selected row (and the typed input), then
+    /// ask y/N with the exact call.
+    fn confirm_action(&mut self, a: usize, input: Option<String>) {
         let action = &self.dash.actions[a];
-        let row = action.panel.and_then(|p| self.selected_row(p));
+        let mut row = action.panel.and_then(|p| self.selected_row(p));
+        if let Some(text) = input {
+            match &mut row {
+                Some(Value::Object(m)) => {
+                    m.insert("input".into(), Value::String(text));
+                }
+                _ => row = Some(serde_json::json!({ "input": text })),
+            }
+        }
         match super::spec::fill(&action.args, row.as_ref()) {
             Ok(args) => self.popup = Some(Popup::Confirm { action: a, args }),
             Err(e) => self.status = Some((format!("{}: {e:#}", action.label), true)),
@@ -492,6 +530,28 @@ impl Dash {
                     KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter | KeyCode::Char('?')
                 ) {
                     self.popup = None;
+                }
+                None
+            }
+            Popup::Input { action, text } => {
+                match code {
+                    KeyCode::Char(c) => text.push(c),
+                    KeyCode::Backspace => {
+                        text.pop();
+                    }
+                    KeyCode::Enter if text.trim().is_empty() => {
+                        self.status = Some(("type something first, or Esc".into(), true));
+                    }
+                    KeyCode::Enter => {
+                        let (a, text) = (*action, std::mem::take(text));
+                        self.popup = None;
+                        self.confirm_action(a, Some(text));
+                    }
+                    KeyCode::Esc => {
+                        self.popup = None;
+                        self.status = Some(("cancelled; nothing was sent".into(), false));
+                    }
+                    _ => {}
                 }
                 None
             }
@@ -599,7 +659,7 @@ impl Dash {
                 Some(Hit::Close | Hit::Outside)
                     if !matches!(
                         self.popup,
-                        Some(Popup::Confirm { .. } | Popup::ReadOnly { .. })
+                        Some(Popup::Confirm { .. } | Popup::ReadOnly { .. } | Popup::Input { .. })
                     ) =>
                 {
                     self.popup = None;
@@ -1781,6 +1841,12 @@ impl Dash {
                 .into_iter()
                 .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))
                 .collect::<Vec<_>>();
+                let own = self.collab_help();
+                if !own.is_empty() {
+                    l.push(Line::from(""));
+                    l.extend(own.into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
+                    l.push(Line::from(""));
+                }
                 for a in &self.dash.actions {
                     l.push(Line::from(vec![
                         Span::styled(format!("{:<20}", a.key), self.st(pal.accent)),
@@ -1788,6 +1854,52 @@ impl Dash {
                     ]));
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
+            }
+            Popup::Input { action, text } => {
+                let a = &self.dash.actions[*action];
+                let ask = a.input.clone().unwrap_or_default();
+                let l = vec![
+                    Line::from(Span::styled(ask, Style::default().fg(pal.text).add_modifier(Modifier::BOLD))),
+                    Line::from(""),
+                    Line::from(vec![
+                        Span::styled("› ", self.st(pal.accent)),
+                        Span::styled(crate::translate::clean(text), self.st(pal.text)),
+                        Span::styled("▏", self.st(pal.accent)),
+                    ]),
+                    Line::from(""),
+                    Line::from(Span::styled(
+                        "Enter  show what will run · Esc  cancel",
+                        self.st(pal.muted),
+                    )),
+                ];
+                (a.label.clone(), pal.accent, l, vec![], 0)
+            }
+            Popup::Confirm { action, args } if self.dash.actions[*action].via == Via::Exec => {
+                let a = &self.dash.actions[*action];
+                let command = super::exec_argv(args)
+                    .iter()
+                    .map(|w| shell_word(&crate::translate::clean(w)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let l = vec![
+                    Line::from(Span::styled(
+                        a.confirm.clone(),
+                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(""),
+                    Line::from(Span::styled("runs, without a shell:", self.st(pal.muted))),
+                    Line::from(Span::styled(format!("  {command}"), self.st(pal.text))),
+                ];
+                (
+                    a.label.clone(),
+                    pal.warn,
+                    l,
+                    vec![
+                        ("y  Yes, run it".into(), Hit::Yes, pal.warn),
+                        ("n  No".into(), Hit::No, pal.text),
+                    ],
+                    0,
+                )
             }
             Popup::Confirm { action, args } => {
                 let a = &self.dash.actions[*action];

@@ -292,7 +292,7 @@ fn spawn_refresh(rt: &tokio::runtime::Runtime, dash: &Dashboard, ids: &[usize], 
                     args: args.clone(),
                 },
             )),
-            Fetch::File(_) | Fetch::Exec(_) => {
+            Fetch::File(_) | Fetch::Exec(_) | Fetch::Tool { via: Via::Exec, .. } => {
                 let (fetch, dir, tx) = (s.fetch.clone(), dash.dir.clone(), tx.clone());
                 rt.spawn(async move {
                     let msg = match fetch_local(&fetch, &dir).await {
@@ -352,6 +352,7 @@ fn spawn_action(
     action: &Action,
     args: Value,
     tx: &Sender<Msg>,
+    dir: &Path,
 ) {
     let tx = tx.clone();
     match &action.via {
@@ -383,7 +384,32 @@ fn spawn_action(
                 });
             });
         }
+        Via::Exec => {
+            let argv = exec_argv(&args);
+            let dir = dir.to_path_buf();
+            rt.spawn(async move {
+                let result = fetch_local(&Fetch::Exec(argv), &dir)
+                    .await
+                    .map_err(|e| format!("{e:#}"));
+                let _ = tx.send(Msg::ActionDone {
+                    action: index,
+                    result,
+                });
+            });
+        }
     }
+}
+
+/// An exec action's filled args as argv: strings as they are, other values
+/// as they print.
+pub fn exec_argv(args: &Value) -> Vec<String> {
+    args.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().map_or_else(|| mapping::display(v, &mapping::NumFmt::default()), String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn result_lines(result: &Value) -> Vec<String> {
@@ -592,7 +618,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                     d.action_running = true;
                     d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
                     let a = d.dash.actions[action].clone();
-                    spawn_action(&rt, action, &a, args, &tx);
+                    spawn_action(&rt, action, &a, args, &tx, &d.dash.dir);
                 }
                 None => {}
             }
@@ -808,6 +834,15 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
                 .ok()?
                 .row(0)
         });
+        // An input action shows where the typed text goes.
+        let row = match (row, &a.input) {
+            (Some(Value::Object(mut m)), Some(_)) => {
+                m.insert("input".into(), "<input>".into());
+                Some(Value::Object(m))
+            }
+            (None, Some(_)) => Some(json!({ "input": "<input>" })),
+            (row, _) => row,
+        };
         let filled = match spec::fill(&a.args, row.as_ref()) {
             Ok(v) => format!("with the first row: {v}"),
             Err(e) => format!("({e:#})"),

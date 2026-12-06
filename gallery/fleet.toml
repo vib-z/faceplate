@@ -1,0 +1,37 @@
+# The Rex session as an agent board: every pane, its state, and what it
+# last said. Run it inside Rex: mcp-view dash gallery/fleet.toml
+# rex-status reads the session live; this file names no pane.
+title = "Fleet"
+refresh_every = "5s"
+
+[[source]]
+id = "fleet"
+exec = ["mcp-view", "rex-status", "--json", "--others"]
+
+[[panel]]
+id = "agents"
+title = "Agents"
+source = "fleet"
+kind = "agents"
+
+[[panel]]
+title = "Waiting on you"
+source = "fleet"
+kind = "approvals"
+items = "blocks"
+fields = { what = "msg ?? title", who = "label", status = "state", at = "since" }
+
+[[action]]
+key = "f"
+label = "Focus pane"
+panel = "agents"
+exec = ["rex", "focus", "{block_id}"]
+confirm = "Jump to this pane?"
+
+[[action]]
+key = "m"
+label = "Message"
+panel = "agents"
+input = "Message to send to the pane (Enter submits it there)"
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+confirm = "Send this message to the pane?"

@@ -126,3 +126,35 @@ kind = "thread"
 title = "Config"
 source = "config"
 kind = "inspect"
+
+# Actions ask y/N with the exact command first. These only echo, so the
+# gallery shows the flow without changing anything.
+
+[[action]]
+key = "m"
+label = "Message"
+panel = "agents"
+input = "Message to the selected agent"
+exec = ["echo", "would send to {label}:", "{input}"]
+confirm = "Send this message?"
+
+[[action]]
+key = "a"
+label = "Approve"
+panel = "approvals"
+exec = ["echo", "approved", "{id}", "({what})"]
+confirm = "Approve the selected request?"
+
+[[action]]
+key = "d"
+label = "Deny"
+panel = "approvals"
+exec = ["echo", "denied", "{id}"]
+confirm = "Deny the selected request?"
+
+[[action]]
+key = ">"
+label = "Move right"
+panel = "board"
+exec = ["echo", "move card {id} to {lane_next}"]
+confirm = "Move the selected card one lane right?"

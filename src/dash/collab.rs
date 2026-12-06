@@ -1079,7 +1079,22 @@ impl Collab {
             Collab::Job(x) => x.get(i)?.row.clone(),
             Collab::Log(x) => x.get(i)?.row.clone(),
             Collab::Feed(x) => x.get(i)?.row.clone(),
-            Collab::Kanban { cards, .. } => cards.get(i)?.row.clone(),
+            // A card says its lane and its neighbours, for actions that move it.
+            Collab::Kanban { cards, lanes } => {
+                let c = cards.get(i)?;
+                let mut row = match &c.row {
+                    Value::Object(m) => m.clone(),
+                    other => serde_json::Map::from_iter([("value".to_string(), other.clone())]),
+                };
+                row.insert("lane".into(), lanes[c.lane].clone().into());
+                if let Some(next) = lanes.get(c.lane + 1) {
+                    row.insert("lane_next".into(), next.clone().into());
+                }
+                if let Some(prev) = c.lane.checked_sub(1).and_then(|p| lanes.get(p)) {
+                    row.insert("lane_prev".into(), prev.clone().into());
+                }
+                Value::Object(row)
+            }
             Collab::Approvals(x) => x.get(i)?.row.clone(),
             Collab::Alert(x) => x.get(i)?.row.clone(),
             Collab::Clock { .. } => return None,

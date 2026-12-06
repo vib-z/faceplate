@@ -1775,6 +1775,12 @@ impl Dash {
             self.keep_visible(i);
             return Some(None);
         }
+        // A key an action claims is the action's.
+        if let KeyCode::Char(c) = k.code
+            && action_key(c)
+        {
+            return None;
+        }
         let now = crate::views::now();
         let (vis, extra) = match &self.panels[i].data {
             Ok(PanelData::Collab(c)) => {
@@ -1801,7 +1807,7 @@ impl Dash {
         let mut to: Option<usize> = None;
         let code = k.code;
         match (code, &extra) {
-            (KeyCode::Char('/'), _) if !action_key('/') && kind != Kind::Clock => {
+            (KeyCode::Char('/'), _) if kind != Kind::Clock => {
                 self.panels[i].collab.editing = true;
                 return Some(None);
             }
@@ -1810,10 +1816,17 @@ impl Dash {
                 self.keep_visible(i);
                 return Some(None);
             }
-            (KeyCode::Char('w'), _) if kind == Kind::Log && !action_key('w') => {
+            (KeyCode::Char('w'), _) if kind == Kind::Log => {
                 let v = &mut self.panels[i].collab;
                 v.wrap_flipped = !v.wrap_flipped;
                 return Some(None);
+            }
+            (KeyCode::Char('f'), _) if self.follows(i) => {
+                let paused = self.view_of(i).paused.get();
+                self.pause(i, !paused);
+                if paused {
+                    to = vis.last().copied();
+                }
             }
             (KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l'), Extra::Lanes(lanes)) => {
                 let right = matches!(code, KeyCode::Right | KeyCode::Char('l'));
@@ -1896,6 +1909,41 @@ impl Dash {
             self.view_of(i).reveal.set(true);
         }
         Some(None)
+    }
+
+    /// The focused panel's own keys for `?`, leaving out any an action takes.
+    pub(super) fn collab_help(&self) -> Vec<String> {
+        let Some(p) = self.dash.panels.get(self.focus).filter(|p| p.kind.is_collab()) else {
+            return vec![];
+        };
+        let mut keys: Vec<(&str, &str)> = vec![];
+        if p.kind != Kind::Clock {
+            keys.push(("/", "filter this panel (Enter keeps it, Esc clears)"));
+            keys.push(("Home End  g G", "first, last"));
+        }
+        match p.kind {
+            Kind::Log | Kind::Thread => {
+                keys.push(("f", "pause or follow the newest line (End follows too)"))
+            }
+            Kind::Inspect => keys.push(("← → Enter", "fold and unfold")),
+            Kind::Kanban => keys.push(("← →", "the next lane")),
+            Kind::Checks => keys.push(("↑ ↓", "a row of the grid")),
+            _ => {}
+        }
+        if p.kind == Kind::Log {
+            keys.push(("w", "wrap or cut long lines"));
+        }
+        let taken = |k: &str| {
+            k.chars().count() == 1 && self.dash.actions.iter().any(|a| k.starts_with(a.key))
+        };
+        let mut out = vec![format!("in {}:", p.title)];
+        for (k, what) in keys {
+            let k: String = k.split("  ").filter(|k| !taken(k)).collect::<Vec<_>>().join("  ");
+            if !k.trim().is_empty() {
+                out.push(format!("{k:<20}{what}"));
+            }
+        }
+        out
     }
 
     /// After the filter changes, the selection stays on something shown.
@@ -2239,6 +2287,61 @@ mod tests {
         key(&mut d, KeyCode::Enter);
         let (_, s) = render(&d, 60, 16);
         assert!(s.contains("owner {2 keys}") && s.contains("wakes: \"07:30\"") && !s.contains("lanes"), "{s}");
+    }
+
+    #[test]
+    fn an_input_action_asks_then_confirms_the_exact_command() {
+        let mut d = dash(&[title_index("Agents")]);
+        d.dash.actions.retain(|a| a.key == 'm');
+        d.dash.actions[0].panel = Some(0);
+        d.interactive = true;
+        render(&d, 100, 14);
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Down);
+        assert_eq!(key(&mut d, KeyCode::Char('m')), None);
+        assert!(matches!(d.popup, Some(Popup::Input { .. })), "m asks for the message first");
+        key(&mut d, KeyCode::Enter);
+        assert!(matches!(d.popup, Some(Popup::Input { .. })), "an empty message is not sent");
+        for c in "use stepped, it's calmer".chars() {
+            key(&mut d, KeyCode::Char(c));
+        }
+        let (_, s) = render(&d, 100, 14);
+        assert!(s.contains("› use stepped, it's calmer▏"), "{s}");
+        key(&mut d, KeyCode::Enter);
+        let (_, s) = render(&d, 100, 14);
+        assert!(
+            s.contains("echo 'would send to motion:' 'use stepped, it'\\''s calmer'"),
+            "the confirm shows the exact command, quoted:\n{s}"
+        );
+        let Some(Effect::Run { args, .. }) = key(&mut d, KeyCode::Char('y')) else {
+            panic!("y runs it")
+        };
+        assert_eq!(
+            crate::dash::exec_argv(&args),
+            ["echo", "would send to motion:", "use stepped, it's calmer"]
+        );
+        key(&mut d, KeyCode::Char('m'));
+        key(&mut d, KeyCode::Char('x'));
+        key(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none(), "Esc cancels");
+    }
+
+    #[test]
+    fn exec_actions_are_checked_when_the_spec_loads() {
+        let base = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"x.json\"\n[[panel]]\nid = \"p\"\ntitle = \"P\"\nsource = \"s\"\nkind = \"kanban\"\n";
+        let err = |action: &str| {
+            Dashboard::parse(&format!("{base}[[action]]\nkey = \"x\"\nlabel = \"X\"\n{action}"))
+                .err()
+                .map(|e| format!("{e:#}"))
+                .unwrap_or_default()
+        };
+        assert!(err("exec = [\"echo\", \"{input}\"]").contains("{input} needs input"));
+        assert!(err("exec = [\"echo\"]\ntool = \"t\"\nconnector = \"c\"").contains("exec runs a command"));
+        assert!(err("exec = []").contains("exec needs a program"));
+        assert!(err("connector = \"c\"").contains("give a tool, or exec"));
+        assert!(err("exec = [\"echo\", \"{id}\"]").contains("name the panel"));
+        assert_eq!(err("exec = [\"echo\", \"{lane_next}\"]\npanel = \"p\""), "");
+        assert_eq!(err("exec = [\"echo\", \"{input}\"]\ninput = \"Say\""), "", "input alone needs no panel");
     }
 
     #[test]

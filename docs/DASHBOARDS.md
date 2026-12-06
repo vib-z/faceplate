@@ -390,7 +390,7 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
 
 `data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
 
-`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
+`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. Each panel carries `error`, what a person sees, and `source_error`, its source's latest failure, so a source that fails behind a panel already in error still makes a line. So does a source with no panel: that line lists every source and no panels. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
 
 What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
 

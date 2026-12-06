@@ -665,7 +665,7 @@ pub fn json_view(d: &Dash) -> Value {
         .enumerate()
         .map(|(i, (p, ps))| {
             let source_error = p.source.and_then(|s| d.sources[s].error.clone());
-            let error = match (&ps.data, source_error) {
+            let error = match (&ps.data, source_error.clone()) {
                 (Err(e), Some(s)) if e == "no data yet" => Some(s),
                 (Err(e), _) => Some(e.clone()),
                 (Ok(_), Some(s)) => Some(format!("refresh failed: {s}")),
@@ -679,6 +679,7 @@ pub fn json_view(d: &Dash) -> Value {
                 "previous": ps.prev_number,
                 "caption": d.caption_text(i),
                 "error": error,
+                "source_error": source_error,
             })
         })
         .collect();

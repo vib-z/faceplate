@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::mapping::{
-    Agg, Expr, NumFmt, aggregate, data_root, display, error_text, to_number, walk,
+    Agg, Expr, NumFmt, aggregate, display, error_text, to_number, walk,
 };
 use super::spec::{Kind, Max, Panel, Sort};
 
@@ -452,7 +452,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
     if let Some(e) = error_text(result) {
         return Err(e);
     }
-    let root = data_root(result);
+    let root = super::mapping::shared_root(result);
     if let Some(cfg) = &panel.collab {
         return super::collab::evaluate(panel.kind, cfg, &root).map(PanelData::Collab);
     }

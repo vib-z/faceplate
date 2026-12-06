@@ -59,8 +59,27 @@ impl Dash {
         }
     }
 
+    /// Panel `i`'s cards now and before its last change, reduced once a
+    /// revision of its data: a draw reads them and reduces nothing.
+    fn with_cards<R>(&self, i: usize, f: impl FnOnce(&[Metric], &[Metric]) -> R) -> R {
+        let rev = self.panels[i].rev;
+        if self.blocks.cards.borrow().get(&i).is_none_or(|c| c.0 != rev) {
+            let now = self.metrics_in(i, self.panels[i].data.as_ref().ok());
+            let before = self.metrics_in(i, self.panels[i].before.as_ref());
+            self.blocks.cards.borrow_mut().insert(i, (rev, now, before));
+        }
+        let cards = self.blocks.cards.borrow();
+        let (_, now, before) = &cards[&i];
+        f(now, before)
+    }
+
     pub(super) fn metrics_of(&self, i: usize) -> Vec<Metric> {
-        self.metrics_in(i, self.panels[i].data.as_ref().ok())
+        self.with_cards(i, |now, _| now.to_vec())
+    }
+
+    /// Card `k`'s number before the last change.
+    fn value_before(&self, i: usize, k: usize) -> Option<f64> {
+        self.with_cards(i, |_, before| before.get(k).and_then(|c| c.value))
     }
 
     fn card_of(&self, i: usize) -> usize {
@@ -137,7 +156,7 @@ impl Dash {
         if let Some(s) = self.entry(i).filter(|s| *s < m::SETTLE) {
             return Some((m::settle(0.0, v, s), v));
         }
-        let before = self.metrics_in(i, self.panels[i].before.as_ref()).get(k).and_then(|c| c.value);
+        let before = self.value_before(i, k);
         Some(match (self.since(i, self.tick()), before) {
             (Some(s), Some(b)) if s < m::SETTLE => (m::settle(b, v, s), v),
             _ => (v, v),
@@ -151,7 +170,7 @@ impl Dash {
         let Some((shown, exact)) = self.card_value(i, k, c) else {
             return vec![Span::styled("—", self.st(self.palette.muted))];
         };
-        let old = self.metrics_in(i, self.panels[i].before.as_ref()).get(k).and_then(|o| o.value);
+        let old = self.value_before(i, k);
         let mut text = write(shown, exact, &c.fmt);
         let mut was = old.map(|o| write(o, o, &c.fmt));
         if cells(&text) > room {
@@ -422,6 +441,26 @@ range = "30d"
         let mut h: Vec<String> = d.charts.hidden.get(&1).into_iter().flatten().cloned().collect();
         h.sort();
         h
+    }
+
+    /// Review finding 17: on a metric strip with a previous sample, a draw
+    /// reduces no series; the cards' numbers are reduced once a change.
+    #[test]
+    fn a_draw_reduces_no_series_once_the_data_is_in() {
+        let mut d = fed(TABS, visitors(), 100);
+        let mut newer = visitors();
+        newer["days"][90]["desktop"] = json!(999);
+        let result = json!({"content": [{"type": "text", "text": newer.to_string()}]});
+        d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result });
+        assert!(d.panels[0].before.is_some(), "a previous sample");
+        screen(&d, 160, 40);
+        let runs = || b::REDUCED.with(|n| n.get());
+        let before = runs();
+        for frame in 101..104 {
+            at(&d, frame);
+            screen(&d, 160, 40);
+        }
+        assert_eq!(runs() - before, 0, "three draws reduced again");
     }
 
     /// Review finding 9: the chosen card is kept by its title, so a refresh

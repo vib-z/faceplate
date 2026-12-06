@@ -536,12 +536,42 @@ pub fn display(v: &Value, f: &NumFmt) -> String {
     crate::translate::clean(&s).replace('\n', " ")
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many results `data_root` parsed, for the refresh test.
+    pub static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What a panel's paths read: `structuredContent`, else the text content
 /// parsed as JSON when it is JSON (as `render` does), else the text itself.
 pub fn data_root(result: &Value) -> Value {
+    #[cfg(test)]
+    PARSED.with(|n| n.set(n.get() + 1));
     let mut v = raw_root(result);
     text_tables(&mut v);
     v
+}
+
+/// `data_root`, parsed once a result: a refresh evaluates every panel, and
+/// every range window, over the same result. The last few results stay.
+// ponytail: four results, FIFO; a board refreshing more sources at once re-parses.
+pub fn shared_root(result: &Value) -> std::rc::Rc<Value> {
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    thread_local! {
+        static ROOTS: RefCell<VecDeque<(Value, Rc<Value>)>> = const { RefCell::new(VecDeque::new()) };
+    }
+    ROOTS.with(|roots| {
+        let mut roots = roots.borrow_mut();
+        if let Some((_, root)) = roots.iter().find(|(raw, _)| raw == result) {
+            return root.clone();
+        }
+        let root = Rc::new(data_root(result));
+        if roots.len() == 4 {
+            roots.pop_front();
+        }
+        roots.push_back((result.clone(), root.clone()));
+        root
+    })
 }
 
 /// Text tables some servers send ("day|views\n2026-12-01|40", or Markdown

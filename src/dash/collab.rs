@@ -341,22 +341,52 @@ pub fn epoch_ms(v: &Value) -> Option<i64> {
             let n = n.as_f64()?;
             (n > 1e8).then(|| if n > 1e11 { n } else { n * 1000.0 } as i64)
         }
+        // A refresh windows the same times again and again: each text is
+        // read once.
+        // ponytail: 4096 texts, then the memo starts over.
         Value::String(s) => {
-            let s = s.trim();
-            if let Ok(t) = s.parse::<Timestamp>() {
-                return Some(t.as_millisecond());
+            thread_local! {
+                static READ: std::cell::RefCell<std::collections::HashMap<String, Option<i64>>> = Default::default();
             }
-            let civil = s.replace(' ', "T");
-            if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
-                return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+            if let Some(ms) = READ.with(|r| r.borrow().get(s.as_str()).copied()) {
+                return ms;
             }
-            if let Ok(d) = s.parse::<jiff::civil::Date>() {
-                return d.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
-            }
-            to_number(v).and_then(|n| epoch_ms(&Value::from(n)))
+            let ms = text_ms(v, s);
+            READ.with(|r| {
+                let mut r = r.borrow_mut();
+                if r.len() >= 4096 {
+                    r.clear();
+                }
+                r.insert(s.clone(), ms);
+            });
+            ms
         }
         _ => None,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many texts `epoch_ms` read afresh, for the refresh test.
+    pub static READ_TIMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `epoch_ms` of a text, read afresh.
+fn text_ms(v: &Value, s: &str) -> Option<i64> {
+    #[cfg(test)]
+    READ_TIMES.with(|n| n.set(n.get() + 1));
+    let s = s.trim();
+    if let Ok(t) = s.parse::<Timestamp>() {
+        return Some(t.as_millisecond());
+    }
+    let civil = s.replace(' ', "T");
+    if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
+        return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+    }
+    if let Ok(d) = s.parse::<jiff::civil::Date>() {
+        return d.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+    }
+    to_number(v).and_then(|n| epoch_ms(&Value::from(n)))
 }
 
 /// `epoch_ms` in whole seconds.

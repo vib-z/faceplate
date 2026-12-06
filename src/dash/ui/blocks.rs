@@ -40,6 +40,9 @@ pub struct State {
     switched: HashMap<usize, (u64, usize)>,
     /// When a panel's chart began to retrace after what it shows changed.
     traced: HashMap<usize, u64>,
+    /// Each metric tabs panel's cards over its data and over its data
+    /// before the last change, reduced once a revision of that data.
+    cards: std::cell::RefCell<HashMap<usize, (u64, Vec<crate::dash::blocks::Metric>, Vec<crate::dash::blocks::Metric>)>>,
     /// Each metric tabs panel's chosen card: where it is, and its title,
     /// which finds it again when a refresh reorders the cards.
     tab: HashMap<usize, (usize, String)>,

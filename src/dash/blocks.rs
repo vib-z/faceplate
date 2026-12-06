@@ -349,6 +349,13 @@ pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times `metrics` reduced a chart's series, for the test that
+    /// a draw does not.
+    pub static REDUCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A metric tabs panel as the chart it copies, for evaluation.
 pub fn as_driven(panel: &Panel) -> Option<Panel> {
     let t = panel.blocks.tabs.as_ref()?;
@@ -370,6 +377,8 @@ pub struct Metric {
 /// spec's cards, or one per series summed.
 pub fn metrics(tabs: &Tabs, fmt: &NumFmt, now: &super::model::PanelData, prior: Option<&super::model::PanelData>) -> Vec<Metric> {
     use super::model::PanelData;
+    #[cfg(test)]
+    REDUCED.with(|n| n.set(n.get() + 1));
     let PanelData::Matrix(m) = now else { return vec![] };
     let cards: Vec<Card> = if tabs.cards.is_empty() {
         m.series.iter().map(|s| Card { series: s.clone(), title: s.clone(), agg: Agg::Sum, fmt: None }).collect()

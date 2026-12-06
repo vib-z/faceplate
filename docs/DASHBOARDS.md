@@ -1805,7 +1805,7 @@ When the tabs do not fit the border, the tab on show stands with arrows and the 
 
 A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
 
-Motion. In: the tab row draws in from the corner over the first frames, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
+Motion. In: the tabs enter from the corner whole, one a frame, each with the separator before it, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
 
 ## Keys and mouse
 

@@ -69,6 +69,7 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     // Absolute once: a command's path and its working folder both start here.
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
     dash.dir = std::path::absolute(dir.unwrap_or(Path::new(".")))?;
+    dash.spec = std::fs::canonicalize(&path)?;
     Ok((name, dash))
 }
 
@@ -78,6 +79,9 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CacheFile {
+    /// The spec file these results belong to; another's are not read.
+    #[serde(default)]
+    spec: String,
     sources: BTreeMap<String, CachedSource>,
 }
 
@@ -90,30 +94,84 @@ struct CachedSource {
     prev: Option<Fetched>,
 }
 
-fn cache_file(name: &str) -> PathBuf {
-    views::cache_dir().join(format!("dash-{name}.json"))
+/// One file per spec file: two dashboards named alike in different folders
+/// never share results.
+fn cache_file(name: &str, dash: &Dashboard) -> PathBuf {
+    // FNV-1a: stable across Rust releases, unlike the std hasher.
+    let hash = dash
+        .spec
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        });
+    views::cache_dir().join(format!("dash-{name}-{hash:016x}.json"))
 }
 
-fn call_key(s: &spec::Source) -> String {
-    s.fetch.describe()
+/// What a source reads or runs, resolved: a file's path; a command's
+/// program as found on PATH, its working folder and each argument; a tool,
+/// its server and arguments. JSON, so no two keep the same text.
+fn source_key(s: &spec::Source, dir: &Path) -> String {
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let v = match &s.fetch {
+        Fetch::File(p) => {
+            let p = dir.join(p);
+            json!({ "file": path(&std::fs::canonicalize(&p).unwrap_or(p)) })
+        }
+        Fetch::Exec(argv) => json!({ "exec": {
+            "program": path(&program(&argv[0], dir)),
+            "cwd": path(dir),
+            "args": &argv[1..],
+        }}),
+        Fetch::Tool { via, tool, args } => {
+            let via = match via {
+                Via::Connector(server) => json!({ "connector": server }),
+                Via::Mcp(crate::mcp::Target::Stdio { command }) => json!({ "command": command }),
+                Via::Mcp(crate::mcp::Target::Http { url }) => json!({ "url": url }),
+                Via::Exec => json!("exec"),
+            };
+            json!({ "tool": tool, "via": via, "args": args })
+        }
+    };
+    v.to_string()
 }
 
-fn read_cache(name: &str) -> CacheFile {
-    std::fs::read_to_string(cache_file(name))
+/// An exec program as it runs: a path with a slash starts at the spec's
+/// folder; a bare name is the first executable of that name on PATH.
+fn program(name: &str, dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    if name.contains('/') {
+        return dir.join(name);
+    }
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join(name))
+                .find(|p| {
+                    p.metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })
+        })
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+fn read_cache(name: &str, dash: &Dashboard) -> CacheFile {
+    std::fs::read_to_string(cache_file(name, dash))
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str::<CacheFile>(&t).ok())
+        .filter(|c| c.spec == dash.spec.to_string_lossy())
         .unwrap_or_default()
 }
 
 pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
-    let mut cache = read_cache(name);
+    let mut cache = read_cache(name, dash);
     dash.sources
         .iter()
         .map(|s| {
             let c = cache
                 .sources
                 .remove(&s.id)
-                .filter(|c| c.call == call_key(s))
+                .filter(|c| c.call == source_key(s, &dash.dir))
                 .unwrap_or_default();
             SourceState {
                 now: c.now,
@@ -126,6 +184,7 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
 
 fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<()> {
     let file = CacheFile {
+        spec: dash.spec.to_string_lossy().into_owned(),
         sources: dash
             .sources
             .iter()
@@ -134,7 +193,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
                 (
                     s.id.clone(),
                     CachedSource {
-                        call: call_key(s),
+                        call: source_key(s, &dash.dir),
                         now: st.now.clone(),
                         prev: st.prev.clone(),
                     },
@@ -142,7 +201,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
             })
             .collect(),
     };
-    views::write_json(&cache_file(name), &file)
+    views::write_json(&cache_file(name, dash), &file)
 }
 
 // ---------------------------------------------------------------------------
@@ -228,11 +287,8 @@ async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
                 .context("the file read stopped")??
         }
         Fetch::Exec(argv) => {
-            let program = match Path::new(&argv[0]) {
-                p if p.is_relative() && argv[0].contains('/') => dir.join(p),
-                p => p.to_path_buf(),
-            };
-            let mut cmd = tokio::process::Command::new(&program);
+            // The program the cache and the owner's trust name is the one run.
+            let mut cmd = tokio::process::Command::new(program(&argv[0], dir));
             cmd.args(&argv[1..])
                 .current_dir(dir)
                 .stdin(Stdio::null())
@@ -1139,6 +1195,50 @@ mod tests {
         );
         assert!(read(Fetch::Exec(vec!["printf".into(), "%s".into(), "{}".into()])).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dashboards_alike_in_name_keep_their_own_cached_results() {
+        let dir = scratch("cache");
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"data.json\"\n\
+            [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n";
+        for (k, folder) in ["first", "second"].iter().enumerate() {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("same.toml"), spec).unwrap();
+            std::fs::write(
+                dir.join(folder).join("data.json"),
+                format!(r#"{{"n": {}}}"#, k + 1),
+            )
+            .unwrap();
+        }
+        let (name, first) = load(dir.join("first/same.toml").to_str().unwrap()).unwrap();
+        let (_, second) = load(dir.join("second/same.toml").to_str().unwrap()).unwrap();
+        let mut d = Dash::new(first.clone(), Palette::preset(Preset::Terminal), vec![]);
+        let result = fetch(Fetch::File(dir.join("first/data.json"))).unwrap();
+        d.set_fetched(0, Fetched { at: 100, result });
+        write_cache(&name, &d.dash, &d.sources).unwrap();
+        assert!(
+            cached_states(&name, &first)[0].now.is_some(),
+            "its own results come back"
+        );
+        assert!(
+            cached_states(&name, &second)[0].now.is_none(),
+            "another folder's never do"
+        );
+        for dash in [&first, &second] {
+            let _ = std::fs::remove_file(cache_file(&name, dash));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // Argument boundaries are part of a command's key.
+        let exec = |argv: &[&str]| spec::Source {
+            fetch: Fetch::Exec(argv.iter().map(|a| a.to_string()).collect()),
+            ..first.sources[0].clone()
+        };
+        let here = Path::new("/tmp");
+        assert_ne!(
+            source_key(&exec(&["echo", "a b"]), here),
+            source_key(&exec(&["echo", "a", "b"]), here)
+        );
     }
 
     #[test]

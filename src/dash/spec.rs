@@ -428,6 +428,8 @@ pub struct Dashboard {
     pub title: String,
     /// The spec file's folder: `file` paths and `exec` commands start here.
     pub dir: PathBuf,
+    /// The spec file, canonical, once loaded from one (the cache's key).
+    pub spec: PathBuf,
     pub stale_after_secs: u64,
     pub sources: Vec<Source>,
     pub panels: Vec<Panel>,
@@ -776,6 +778,7 @@ impl Dashboard {
         Ok(Dashboard {
             title: spec.title,
             dir: PathBuf::from("."),
+            spec: PathBuf::new(),
             stale_after_secs,
             sources,
             panels,

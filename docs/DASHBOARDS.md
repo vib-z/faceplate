@@ -581,7 +581,7 @@ value = "steps[].n"
 
 ### treemap
 
-Parts of a whole as tiles, largest first (squarified). A label is one tile: rows that share a `label` merge as with `group_by`, by `agg` (a sum unless it says otherwise), so `label = "deals[].owner"` gives a tile per owner. Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
+Parts of a whole as tiles, largest first (squarified). A label is one tile: rows that share a `label` merge as with `group_by`, by `agg` (a sum unless it says otherwise), so `label = "deals[].owner"` gives a tile per owner. Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it. A box under six rows lists the parts instead, each `name value share` whole on its row, and counts the ones with no room: `Lead $101.8k 29% · +4`.
 
 ```toml
 [[panel]]

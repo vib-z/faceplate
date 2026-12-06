@@ -2530,18 +2530,48 @@ impl Dash {
         }
         let (sel, hov) = self.picks(i, hovered);
         if r.height < 6 {
-            let mut spans = vec![];
-            for (n, k) in order.iter().enumerate() {
-                if n > 0 {
-                    spans.push(Span::styled(" · ", self.st(pal.muted)));
+            // Each "name value share" whole on its row; a name alone on a row
+            // and still too wide is cut, never its numbers. The last row
+            // counts what has no room: "· +3".
+            let (w, max_rows) = (r.width as usize, r.height as usize);
+            let mut lines: Vec<Line<'static>> = vec![];
+            let mut row: Vec<Span<'static>> = vec![];
+            let mut used = 0;
+            let mut n = 0;
+            while n < order.len() {
+                let k = order[n];
+                let tail = format!(" {} {}", axis(pts[k].value, fmt), cm::share_text(pts[k].value, total));
+                let left = order.len() - n - 1;
+                let last = lines.len() + 1 == max_rows;
+                let reserve = if last && left > 0 { cells(&format!(" · +{left}")) } else { 0 };
+                let sep = if row.is_empty() { 0 } else { 3 };
+                let room = w.saturating_sub(used + sep + reserve);
+                let name = &pts[k].label;
+                let fits = cells(name) + cells(&tail) <= room;
+                if !fits && !row.is_empty() && !last {
+                    lines.push(Line::from(std::mem::take(&mut row)));
+                    used = 0;
+                    continue;
                 }
-                spans.push(Span::styled(pts[*k].label.clone(), self.label_style(*k, sel, hov)));
-                spans.push(Span::styled(
-                    format!(" {} {}", axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)),
-                    self.st(pal.text),
-                ));
+                if !fits && !(row.is_empty() && room > cells(&tail) + 1) {
+                    let more = format!("{}+{}", if row.is_empty() { "" } else { " · " }, order.len() - n);
+                    row.push(Span::styled(more, self.st(pal.muted)));
+                    break;
+                }
+                let name = if fits { name.clone() } else { trunc(name, room - cells(&tail)) };
+                if sep > 0 {
+                    row.push(Span::styled(" · ", self.st(pal.muted)));
+                }
+                used += sep + cells(&name) + cells(&tail);
+                row.push(Span::styled(name, self.label_style(k, sel, hov)));
+                row.push(Span::styled(tail, self.st(pal.text)));
+                n += 1;
             }
-            return self.text_lines(f, r, vec![Line::from(spans)]);
+            if !row.is_empty() {
+                lines.push(Line::from(row));
+            }
+            f.render_widget(Paragraph::new(lines), r);
+            return;
         }
         let labelled = |t: &Rect| t.width >= 5 && t.height >= 2;
         // Parts too small to name, said in words under the map.
@@ -3500,6 +3530,37 @@ mod tests {
         let area = Rect::new(0, 0, w, h);
         for (r, hit) in d.hits.borrow().iter() {
             assert!(r.area() == 0 || area.contains(r.as_position()) && r.right() <= area.right() && r.bottom() <= area.bottom(), "{hit:?} at {r:?} outside {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn a_treemap_text_keeps_each_entry_on_one_line() {
+        let title = "treemap · pipeline value by stage";
+        let d = gallery(&[title]);
+        let inner = |l: &str| l.trim_start_matches('│').trim_end_matches('│').trim().to_string();
+        // Every entry, from a box wide enough for all of them on one line.
+        let wide = text(&panel(&d, 0, 300, 4));
+        let entries: Vec<String> = inner(wide.lines().nth(1).unwrap()).split(" · ").map(str::to_string).collect();
+        assert!(entries.len() > 3, "{wide}");
+        for w in 20..90 {
+            for h in [3, 4, 5] {
+                let t = text(&panel(&d, 0, w, h));
+                let mut seen = 0;
+                for row in t.lines().skip(1).take(h as usize - 2).map(inner).filter(|l| !l.is_empty()) {
+                    for part in row.split(" · ") {
+                        let whole = entries.contains(&part.to_string());
+                        let counted = part.strip_prefix('+').is_some_and(|n| n.parse::<usize>().is_ok());
+                        // A name too wide for any row is cut; its numbers never are.
+                        let cut = part.split_once("… ").is_some_and(|(_, nums)| entries.iter().any(|e| e.ends_with(&format!(" {nums}"))));
+                        assert!(whole || counted || cut, "{w}x{h}: {part:?} is not a whole entry\n{t}");
+                        seen += usize::from(whole || cut);
+                        if let Some(n) = part.strip_prefix('+') {
+                            seen += n.parse::<usize>().unwrap();
+                        }
+                    }
+                }
+                assert_eq!(seen, entries.len(), "{w}x{h}: every entry shown or counted\n{t}");
+            }
         }
     }
 

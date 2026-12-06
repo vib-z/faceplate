@@ -3674,8 +3674,8 @@ size = "large"
 ```text
  ◆ Gallery · eve…  ⟳ refresh
 ╭ treemap · pipeline value by╮
-│Negotiation $129.2k 37% ·   │
-│Lead $101.8k 29% · Won      │
+│Negotiation $129.2k 37%     │
+│Lead $101.8k 29% · +4       │
 ╰ Lead · $101,796.00 (4… ────╯
   : commands  ? help  q quit
 ```

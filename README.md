@@ -8,6 +8,12 @@ faceplate: live terminal dashboards that you and your agents both read. Each boa
 
 It runs in any terminal. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
 
+## Why it exists
+
+The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture of what is happening, one they can both check and rely on before they act.
+
+faceplate is the first step. A board shows live data to you, and the same board reaches your agents as JSON. An agent can write a board, read it back and act on what it shows, within the limits you set. Other terminal dashboards are made for a person to look at. faceplate is made for people and agents to work from together.
+
 ## Install
 
 Rust 1.90 or newer:

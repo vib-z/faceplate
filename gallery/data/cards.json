@@ -717,5 +717,79 @@
    "domain": "granite.example",
    "revenue": 2930
   }
+ ],
+ "spend": [
+  {
+   "team": "Engineering",
+   "item": "Cloud hosting",
+   "status": "approved",
+   "amount": 18400
+  },
+  {
+   "team": "Engineering",
+   "item": "CI minutes",
+   "status": "approved",
+   "amount": 4100
+  },
+  {
+   "team": "Engineering",
+   "item": "Laptops",
+   "status": "pending",
+   "amount": 12600
+  },
+  {
+   "team": "Engineering",
+   "item": "Monitoring",
+   "status": "approved",
+   "amount": 3900
+  },
+  {
+   "team": "Sales",
+   "item": "Conference booth",
+   "status": "approved",
+   "amount": 9800
+  },
+  {
+   "team": "Sales",
+   "item": "CRM seats",
+   "status": "approved",
+   "amount": 7400
+  },
+  {
+   "team": "Sales",
+   "item": "Travel",
+   "status": "pending",
+   "amount": 5200
+  },
+  {
+   "team": "Design",
+   "item": "Font licences",
+   "status": "approved",
+   "amount": 1900
+  },
+  {
+   "team": "Design",
+   "item": "Prototype tool",
+   "status": "blocked",
+   "amount": 2400
+  },
+  {
+   "team": "Design",
+   "item": "User research",
+   "status": "approved",
+   "amount": 3600
+  },
+  {
+   "team": "Support",
+   "item": "Help desk seats",
+   "status": "approved",
+   "amount": 4800
+  },
+  {
+   "team": "Support",
+   "item": "Phone line",
+   "status": "approved",
+   "amount": 1100
+  }
  ]
 }

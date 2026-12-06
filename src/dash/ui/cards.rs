@@ -5,6 +5,7 @@
 //! attention, rest) built on `ui/motion`.
 
 mod board;
+mod groups;
 mod data_table;
 mod tool_calls;
 mod tokens;
@@ -370,7 +371,7 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
-        self.data_key(k)
+        self.group_key(k).or_else(|| self.data_key(k))
     }
 
     /// Keys the focused card answers, for help.
@@ -378,6 +379,11 @@ impl Dash {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
+            Some(Kind::Table) if self.is_grouped(i) => vec![
+                ("←", "fold the selected row's group"),
+                ("→", "open a folded group"),
+                ("F", "fold every group, or open them all"),
+            ],
             Some(Kind::Table) if self.is_data_table(i) => {
                 let p = &self.dash.panels[i];
                 let mut keys = vec![];

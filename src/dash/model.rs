@@ -191,11 +191,14 @@ impl PanelData {
                 };
                 format!("{} · {}{n}", p.label, super::mapping::fmt_num(p.value, fmt))
             }),
-            PanelData::Table { headers, cells, .. } => cells.get(i).map(|c| {
+            PanelData::Table { headers, cells, rows, .. } => cells.get(i).map(|c| {
+                if super::cards::groups::is_head(c) && rows.get(i).is_some_and(|r| r.get("group").is_some()) {
+                    return super::cards::groups::caption(headers, c, rows.get(i));
+                }
                 headers
                     .iter()
                     .zip(c)
-                    .map(|(h, v)| format!("{h}: {v}"))
+                    .map(|(h, v)| format!("{h}: {}", v.trim_start()))
                     .collect::<Vec<_>>()
                     .join(" · ")
             }),

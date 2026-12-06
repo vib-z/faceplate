@@ -500,6 +500,10 @@ pub(super) mod tests {
     fn folded_panels_open_from_the_more_line_by_key_or_click() {
         use crossterm::event::KeyCode;
         let mut d = board();
+        // One pinned frame and wall clock, past the first data's entrance:
+        // the board drawn twice is the same however long the presses took.
+        d.panels.iter_mut().for_each(|p| p.changed = None);
+        d.clock.set(super::super::motion::Clock { pinned: Some(1_000), now: Some(crate::views::now()), ..Default::default() });
         let s = screen(&d, 80, 24);
         press(&mut d, KeyCode::Char('m'));
         assert!(d.zoom && d.focus == 6, "m opens the first folded panel");

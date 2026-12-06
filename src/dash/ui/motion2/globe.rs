@@ -112,6 +112,7 @@ pub(crate) fn facing(p: &Spot) -> (f64, f64) {
 
 /// Braille dots, `w` × `h` cells; each dot is in a layer and the highest
 /// layer in a cell gives it its colour.
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Dots {
     pub w: usize,
     pub h: usize,
@@ -290,25 +291,37 @@ impl Dash {
         let entrance = self.entry(i);
 
         // The outline from 12 o'clock, the land, then the routes.
-        let mut dots = Dots::new(gw as usize, d as usize);
         let c = 2.0 * f64::from(d);
         let rad = c - 1.0;
         let to_dot = |(x, y): (f64, f64)| (c + x * rad, c - y * rad);
+        // The land: thousands of coast points projected, so kept until the
+        // size, the facing or the entrance's sweep changes.
+        let mut dots = if entrance.is_none_or(|e| e >= 1) {
+            let sweep = moves::along(entrance.map(|e| e - 1), 3);
+            let key = (gw, d, face, sweep);
+            self.memory(i, |mem| match &mem.land {
+                Some((k, land)) if *k == key => land.clone(),
+                _ => {
+                    let mut land = Dots::new(gw as usize, d as usize);
+                    for &v in coast() {
+                        if let Some(p) = project(v, face).filter(|p| (p.0 + 1.0) / 2.0 <= sweep) {
+                            let (x, y) = to_dot(p);
+                            land.set(x, y, LAND);
+                        }
+                    }
+                    mem.land = Some((key, land.clone()));
+                    land
+                }
+            })
+        } else {
+            Dots::new(gw as usize, d as usize)
+        };
         let limb = 4 * d as usize * 3;
         let traced = moves::trace(limb, 2, 0, entrance);
         for k in 0..traced {
             let a = k as f64 / limb as f64 * std::f64::consts::TAU;
             let (x, y) = to_dot((a.sin(), a.cos()));
             dots.set(x, y, LIMB);
-        }
-        if entrance.is_none_or(|e| e >= 1) {
-            let sweep = moves::along(entrance.map(|e| e - 1), 3);
-            for &v in coast() {
-                if let Some(p) = project(v, face).filter(|p| (p.0 + 1.0) / 2.0 <= sweep) {
-                    let (x, y) = to_dot(p);
-                    dots.set(x, y, LAND);
-                }
-            }
         }
         let since = self.since(i, self.tick());
         let old_routes: Vec<(String, String)> = match self.before2(i) {
@@ -538,6 +551,20 @@ mod tests {
         let arc = great_circle(unit(0.0, 0.0), unit(90.0, 0.0), 2);
         assert!((arc[1][0] - 45f64.to_radians().cos()).abs() < 1e-9, "the middle of the arc is half way round");
         assert_eq!(facing(&Spot { label: String::new(), lat: 35.7, lon: 139.7, value: None, state: None, at: None, row: Value::Null }), (135.0, 30.0));
+    }
+
+    #[test]
+    fn the_land_is_kept_between_frames_and_redrawn_for_a_new_box() {
+        let mut d = board(GLOBE);
+        d.hold_still();
+        feed(&mut d, 0, world("Tokyo", None));
+        let key = |d: &crate::dash::ui::Dash| d.memory(0, |m| m.land.as_ref().map(|l| l.0));
+        let a = shot(&d, 0, 100, 30);
+        let first = key(&d).expect("the land is kept");
+        assert_eq!(shot(&d, 1, 100, 30), a, "a redraw from the kept land is the same");
+        assert_eq!(key(&d), Some(first));
+        shot(&d, 2, 60, 16);
+        assert_ne!(key(&d), Some(first), "a new box draws the land again");
     }
 
     #[test]

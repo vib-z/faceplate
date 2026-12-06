@@ -281,6 +281,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A panel whose data changes pings once in its title (`· ∘ ○ ◌`). A feed that changes on every refresh pings once, then stays quiet until ten seconds pass without a change.
 - A KPI, a bar or a meter settles on its new value in eighths within 300 ms. So do a chart's shapes when its data changes: a gauge's bar and dial, pie slices, waffle cells, funnel stages, histogram columns, stacked and grouped bars, an area's bands and a bullet's bars. A bar that is new grows in from its baseline. The printed numbers are the new ones from the first frame.
 - A changed price on a tape goes bold from its first changed digit for 300 ms. Its `▲` or `▼` stays until the next change. When over a quarter of the values change at once, none flash.
+- Any panel's changed number goes bold from its first changed digit the same way. When over half of a panel's numbers change in one refresh, none of them flash, since that is a new picture and not news about one number. A single changed number always flashes.
 - A step or status that turns done draws its check in once (`⠄ ⢄ ⢤ ⢼ ✓`).
 - A panel with anything blocked breathes in its title: `▓ 1 blocked`. The confirm and read-only prompts breathe the same way while they wait for you.
 - A panel with no data yet shows its shape in shade glyphs with a scan across it, and the word `loading`.

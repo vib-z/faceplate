@@ -264,6 +264,8 @@ pub struct Dash {
     pub blocks: blocks::State,
     /// What the motion2 kinds remember between frames, by panel.
     m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
+    /// The values each panel flashed or held still since its data changed.
+    flashes: RefCell<std::collections::HashMap<usize, motion::Tally>>,
     /// Where each icicle is zoomed.
     icicle: std::collections::HashMap<usize, charts2::Zoom>,
 }
@@ -313,6 +315,7 @@ impl Dash {
             last_mode: Cell::new(None),
             blocks: Default::default(),
             m2: RefCell::new(Default::default()),
+            flashes: RefCell::new(Default::default()),
             icicle: Default::default(),
         };
         d.sources
@@ -1099,6 +1102,16 @@ impl Dash {
     }
 
     pub fn draw(&self, f: &mut Frame) {
+        self.draw_frame(f);
+        // A panel whose values mostly changed at once flashed some of them
+        // before its count was in, so the frame is drawn again without them.
+        if self.counted_flashes() {
+            f.buffer_mut().reset();
+            self.draw_frame(f);
+        }
+    }
+
+    fn draw_frame(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
         let area = f.area();
         if self.palette.background != Color::Reset {

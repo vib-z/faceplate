@@ -416,7 +416,6 @@ macro_rules! known {
 
 known! {
     share_area_wide_text: "share_area · visits by channel, share", WideText;
-    depth_min: "depth · BTC-USD order book", Min;
     waterfall_zero: "waterfall · MRR movement this month", Zero;
     waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
     tree_long_decor: "tree · a project by lines", LongDecor;

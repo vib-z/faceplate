@@ -583,6 +583,8 @@ impl Data {
             Data::Sankey(s) => s.links.len(),
             Data::Rings(r) => r.len(),
             Data::Ranges(r) => r.len(),
+            // No periods, nothing ranked.
+            Data::Bump(b) if b.m.labels.is_empty() => 0,
             Data::Bump(b) => b.m.series.len(),
             Data::Boxes(b) => b.len(),
             Data::Icicle(t) => t.order.len(),

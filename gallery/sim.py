@@ -602,8 +602,18 @@ def cards():
     swing = 300 if (s // 10) % 2 else -300
     leaders = [{"name": n, "domain": d, "revenue": v + (swing if n == "Dune Labs" else 0) + (s // 5 % 7) * 10}
                for n, d, v in accounts]
+    # Made-up spend by team for the grouped table; one line is blocked, and
+    # a cloud bill grows every five seconds.
+    lines = [("Engineering", "Cloud hosting", "approved", 18200), ("Engineering", "CI minutes", "approved", 4100),
+             ("Engineering", "Laptops", "pending", 12600), ("Engineering", "Monitoring", "approved", 3900),
+             ("Sales", "Conference booth", "approved", 9800), ("Sales", "CRM seats", "approved", 7400),
+             ("Sales", "Travel", "pending", 5200), ("Design", "Font licences", "approved", 1900),
+             ("Design", "Prototype tool", "blocked", 2400), ("Design", "User research", "approved", 3600),
+             ("Support", "Help desk seats", "approved", 4800), ("Support", "Phone line", "approved", 1100)]
+    spend = [{"team": t, "item": n, "status": st, "amount": v + (s // 5 % 12) * 25 * (n == "Cloud hosting")}
+             for t, n, st, v in lines]
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders}
+            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend}
 
 
 def markets():

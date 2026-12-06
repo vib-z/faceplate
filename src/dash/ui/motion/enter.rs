@@ -348,6 +348,40 @@ mod tests {
         assert_eq!(screen(&still, 80, 20), rest, "reduced motion");
     }
 
+    /// A KPI's big digits roll up from zero on the entrance clock, as an
+    /// odometer's do, and hold their place: the number is as wide on every
+    /// frame. The rest frame has the value.
+    #[test]
+    fn kpi_digits_roll_up_from_zero_in_place() {
+        for title in ["kpi · ACME last price", "kpi · requests per second"] {
+            let rest = screen(&load("gallery/gallery.toml", 100, &[title]), 80, 20);
+            let frames: Vec<String> = (100..106)
+                .map(|f| {
+                    let mut d = load("gallery/gallery.toml", 100, &[title]);
+                    d.enter();
+                    d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                    screen(&d, 80, 20)
+                })
+                .collect();
+            assert_ne!(frames[0], rest, "{title}: frame one rolls\n{}", frames[0]);
+            assert_ne!(frames[0], frames[2], "{title}: and keeps rolling");
+            assert_eq!(frames[4], rest, "{title}: the value by the fifth frame");
+            // Every digit keeps its cell: the price's `$` stands where it
+            // stands at rest on every frame.
+            let dollar = |s: &str| s.lines().find_map(|l| l.chars().position(|c| c == '$'));
+            if title.contains("price") {
+                assert!(dollar(&rest).is_some(), "{rest}");
+                for f in &frames {
+                    assert_eq!(dollar(f), dollar(&rest), "{title}: the digits hold their place\n{f}");
+                }
+            }
+            let mut still = load("gallery/gallery.toml", 100, &[title]);
+            still.hold_still();
+            still.enter();
+            assert_eq!(screen(&still, 80, 20), rest, "{title}: reduced motion");
+        }
+    }
+
     /// A heatmap and a calendar develop: every cell is there from the first
     /// frame, its shade deepening a step a frame to its own; the axes, the
     /// scale and the numbers stand.

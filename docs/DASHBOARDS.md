@@ -55,8 +55,8 @@ Panel fields:
 |---|---|---|
 | `value` | all but text and table | the number (kpi, gauge, bar, line, sparkline) or the right-hand text (list) |
 | `label` | bar, line, sparkline, pie, list | each item's name |
-| `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
-| `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
+| `group_by` | bar, line, sparkline, pie; table | one item per distinct value, in first-seen order; a table gathers its rows under a header per value (see [grouped_table](#grouped_table)) |
+| `agg` | kpi, gauge, grouped series, grouped table subtotals | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
 | `columns` | table | paths, or `{ path, title, format, priority, meter, spark, delta, range }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
@@ -271,7 +271,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. Every word and number is final from the first frame.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. A KPI's big digits roll up from zero as an odometer's do, each in its own place, and its change line comes once they land. Every word and number is final from the first frame.
 - New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive. The rows of a log, a feed, steps, calls and quota cascade in the same way.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
@@ -433,6 +433,9 @@ Chart fields, on top of the panel fields above:
 | `stack` | column_chart | `true` stacks the series in one column, with the total over it |
 | `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
 | `target` | combo | a number or a path read once: a threshold on the line's axis |
+| `low`, `high` | range_bar | paths to each row's low and high (a 52-week range, a forecast band) |
+| `open`, `close` | range_bar | a path to a mark on the track, `┊`: the open, else the previous close; the move from it shows as `▲ +1.2%` |
+| `shared` | range_bar | `true` puts every row on one axis, from the lowest low to the highest high (default: each row's own range fills its track) |
 | `grid` | radar | the web behind the shapes: `polygon` (default), `circle` or `none` |
 | `window` | depth | the price range either side of the mid, in percent of it (default: out to the farthest level) |
 
@@ -761,6 +764,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
@@ -794,6 +798,41 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### grouped_table
+
+After shadcn's data table with grouped rows and TanStack Table's grouping. A `table` panel with `group_by` gathers its rows under a header row per group:
+
+```text
+Item                   Status             Amount
+▾ Engineering  4 rows                 $39,000.00
+  Cloud hosting        approved       $18,400.00
+  Laptops              pending        $12,600.00
+▸ Design  3 rows                       $7,900.00
+```
+
+The header row carries the group's name, how many rows it has and a subtotal under each number column: their sum, or `agg` (`avg`, `min`, `max`, `count`, `first`, `last`). Rows keep the table's sort inside their group; groups go by the sort column's subtotal when it has one, else by the first subtotal, high to low, else by size. Sorting by the first column puts groups in name order too. Rows with no group value gather under `(none)`. The filter works on rows; a group with none left goes.
+
+It is a table option rather than a kind of its own: every table column works here, and a grouped table can be a data table too.
+
+- Keys: `←` folds the selected row's group, `→` opens a folded group, `F` folds every group, or opens them all when all are folded.
+- One line: `4 groups · 12 rows · top Engineering $39,000.00`, whole parts only, with `▲ 1 blocked` when a fold hides one.
+- Hover a header: `Design · 3 rows · Amount: $7,900.00 · 1 blocked or failed`.
+- `--print` shows every group open. `--json` adds `groups`, each with its `group`, `rows`, `folded`, `subtotals` and `items`; `rows` holds the data rows alone.
+- **Motion**: in, the headers arrive top down, then the open groups' rows. Update: a changed subtotal goes bold from its first changed digit, as table cells do. Opening a group cascades its rows in, one a frame; folding is immediate. Attention: a folded group that hides a blocked, failed or error row turns its `▸` to the bad role, and the title says so with a breathing `▓ 1 blocked or failed in Design`, the panel's one loop. Rest: groups, sizes and subtotals.
+
+```toml
+[[panel]]
+title = "Spend by team"
+source = "finance"
+kind = "table"
+group_by = "spend[].team"
+columns = [
+  { path = "spend[].item", title = "Item" },
+  { path = "spend[].status", title = "Status" },
+  { path = "spend[].amount", title = "Amount", format = "money" },
+]
 ```
 
 ### leaderboard
@@ -1256,6 +1295,54 @@ kind = "radar"
 label = "scores[].axis"
 series = ["scores[].ours", "scores[].rival"]
 max = 10
+```
+
+### range_bar
+
+Where a value sits between a low and a high, a row each: a price in its 52-week range, a reading in its normal band, a forecast's range. It is the `bullet` kind's variant for a range instead of a target. Each row reads `ACME  176.8 124.2 ├───────────┊●──────┤ 198.2 71% of range  ▲ +1.2%`: the label, the value, the low, a track from `├` to `┤` with `●` at the value and `┊` at the mark (`open`, else `close`), the high, where the value sits in words and its move from the mark. A value past either end sits on that end and reads `above range` or `below range`; a low equal to its high reads `flat range`. `bands` shade the track between their edges (`─`, `┄`, `═`), on the value's scale as for `bullet`. With `shared = true` every row sits on one axis, from the lowest low to the highest high, labelled over the rows, so the rows compare. As the box narrows, the low and high go first, then the move, then the words; the value always stays. The last line reads `INITC at its high 88.4 · lowest UMBRL 3% of range · 6 rows`. Rows read `label`, `value`, `low` and `high` paths; a row missing one is left out, and a word where a number goes, or a low over its high, is a panel error. In one row: `ACME 176.8 ├─────●──┤ 71% of range ▲ +1.2%`, then without the track, then the value. Arrows walk the rows; hovering one gives `ACME 176.8 · range 124.2–198.2 · 71% of range · ▲ from 174.7`. `warn` and `bad` apply to each row's value.
+
+Motion: while the first data loads, a skeleton of tracks in shades with the scan. Then the tracks trace left to right, and the markers slide from the low to their values, on the board's entrance clock, within 500 ms. On a change a marker settles to its new place within 300 ms and its value goes bold from the first changed digit, unless most rows moved at once. A value that passes its high or its low reads `new high` or `new low` in the accent, pulses reversed twice, then holds bold, with a toast (`Stocks: ACME 199.1 new high`); a value crossing `warn` or `bad` does the same with its word. At rest every row reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "52-week range"
+source = "quotes"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+```
+
+### bump
+
+Rank over time: top pages by visits each week, a league table, which product leads each month. Ranks are worked out per period from the values, highest first (`sort = "asc"` ranks the lowest first, for times and costs); a tie goes to the name first in order. #1 is the top row and the ranks run down the left (`#1` to `#5`). Each item is a braille line joining its ranks, with its own mark at every period (`● ▲ ◆ ■ ○ ◇`), so lines read apart without colour. At the right, by its last rank, each item gives its name and its last move in places: `■ signup ▲1`, `○ changelog ▲2`, `◆ blog ▼1`, or `=` when it never moved. The first and last periods sit under the plot. Picking an item draws it in the accent and mutes the rest. A box too small for a row per rank and two columns per period lists the standings: `#1 signup ▲1 · was #4 in W1`. The last line reads `leader signup since W6 · biggest climb changelog ▲2 in W8 · 5 items over 8 periods`. It reads data as `column_chart` does, with `label` for the periods and `series` (or `split_by`) for the items; an item with no value in a period is left out of that period's ranks and its line skips it. In one row: the standings as far as they fit, `#1 signup ▲1 · #2 changelog ▲2 · #3 pricing ▼1`. Arrows walk the items; hovering a line or a name gives `docs · #3 → #4 in W8 · W8 780`.
+
+Motion: while the first data loads, a skeleton of lines in shades with the scan. Then the lines trace in period by period, left to right, on the board's entrance clock, within 500 ms. On a change an item whose rank moved slides to its new row in dot steps within 300 ms, and the rest stay still. At rest every line and name reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Top pages"
+source = "analytics"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup"]
+```
+
+### boxplot
+
+How samples spread, a group per row on one shared axis: request latency by service, build times by runner, order sizes by region. Each row reads `api ├────▒▒│▒────┤ ·  ·  p50 188 · IQR 157–203`: whiskers `├─` `─┤` out to the furthest samples within 1.5 IQR of the box, the box `▒` from p25 to p75, the median as a bold `│`, and every sample past the whiskers as `·`. The median and quartiles stand beside each row as numbers; in a narrow box they go first, and the hover keeps them. The axis under the rows runs between round numbers around every sample (`0`, `300`, `600`). Quartiles are nearest-rank values, so each is a real sample. The last line reads `widest search IQR 196–306 · highest p50 search 257 · 8 outliers · 165 samples · 4 groups`, or for one group its middle. `value` gives the samples: a number per row, or a list of numbers per row (`latency[].ms`), with `label` or `group_by` for the groups. A word among the samples is skipped; samples too far apart to share an axis are a panel error. In one row: `api p50 188 · IQR 157–203 · 2 outliers`, then shorter. Arrows walk the groups; hovering a row gives `api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257 · mean 193 · 2 outliers`.
+
+Motion: while the first data loads, a skeleton of boxes in shades with the scan. Then each box opens out from its median, and its whiskers reach out after it, on the board's entrance clock, within 500 ms; the outliers land last. On a change the box, whiskers and median settle to their new places within 300 ms, and a median that changed goes bold from its first changed digit, unless most groups moved at once. At rest every row reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Latency by service"
+source = "metrics"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"          # a list of samples per service
 ```
 
 ## Mapping language

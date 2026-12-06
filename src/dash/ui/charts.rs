@@ -20,7 +20,7 @@ use ratatui::{
     },
 };
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -64,6 +64,8 @@ pub struct ChartsState {
     /// Layout a panel's draw made from its data at a size, by panel: the
     /// data revision and rect it was made for, and the work.
     memo: RefCell<HashMap<usize, (u64, Rect, Rc<dyn Any>)>>,
+    /// Layouts `memo` has made, so a test counts work instead of timing it.
+    made: Cell<usize>,
 }
 
 impl Dash {
@@ -77,6 +79,7 @@ impl Dash {
         {
             return v;
         }
+        self.charts.made.set(self.charts.made.get() + 1);
         let v = Rc::new(make());
         self.charts.memo.borrow_mut().insert(i, (rev, r, v.clone()));
         v
@@ -3576,20 +3579,6 @@ mod tests {
     fn redraws_reuse_their_layout_and_drawing_never_decodes() {
         use crate::dash::images;
         use serde_json::json;
-        // The least time a redraw at one size took: noise only adds.
-        let hot = |d: &Dash| {
-            let _ = panel(d, 0, 150, 50);
-            (0..7)
-                .map(|_| {
-                    let t0 = std::time::Instant::now();
-                    for _ in 0..4 {
-                        let _ = panel(d, 0, 150, 50);
-                    }
-                    t0.elapsed() / 4
-                })
-                .min()
-                .unwrap()
-        };
         let flow = |n: usize| {
             let jobs: Vec<serde_json::Value> = (0..n)
                 .map(|k| json!({"name": format!("job {k}"), "needs": if k == 0 { vec![] } else { vec![format!("job {}", (k - 1) / 2)] }, "status": "success", "duration": k % 90}))
@@ -3603,11 +3592,19 @@ mod tests {
                 json!({ "r": rows }),
             )
         };
-        // A hover or a tick redraws what is on screen: a screenful costs the
-        // same however much data is behind it.
-        for (name, small, big) in [("flow", flow(300), flow(2000)), ("table", table(300), table(5000))] {
-            let (s, b) = (hot(&small), hot(&big));
-            assert!(b * 2 <= s * 3, "{name}: a redraw took {b:?} for the big input, {s:?} for the small one");
+        // A hover or a tick redraws what is on screen: the work from the
+        // data, however much of it, is made once for its revision and size,
+        // and every redraw after reuses it. Counted, not timed, so a busy
+        // machine cannot fail it.
+        for (name, d) in [("flow", flow(2000)), ("table", table(5000))] {
+            let _ = panel(&d, 0, 150, 50);
+            let made = d.charts.made.get();
+            assert!(made >= 1, "{name}: the first draw makes its layout");
+            for t in 0..6 {
+                d.clock.set(super::super::motion::Clock { pinned: Some(200 + t), ..d.clock.get() });
+                let _ = panel(&d, 0, 150, 50);
+            }
+            assert_eq!(d.charts.made.get(), made, "{name}: redraws and ticks reuse the layout");
         }
         // A data: picture is decoded off the draw, like a file or a URL.
         let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAADklEQVR4nGP4z8DAAMYADvsC/gkcFjQAAAAASUVORK5CYII=";

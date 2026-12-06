@@ -415,6 +415,8 @@ Chart fields, on top of the panel fields above:
 | `dial` | gauge | `true` draws a half-circle dial instead of a bar |
 | `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
 
+A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
+
 Series show their own glyph as well as their colour: stacked bars fill with `█ ▓ ▒ ░`, the others mark with `■ ● ▲ ◆ ▼ ★`. Click a legend entry, or press its number 1 to 9, to hide or show that series. A spec action on the same key wins.
 
 ### histogram
@@ -579,7 +581,7 @@ value = "steps[].n"
 
 ### treemap
 
-Parts of a whole as tiles, largest first (squarified). A label is one tile: rows that share a `label` merge as with `group_by`, by `agg` (a sum unless it says otherwise), so `label = "deals[].owner"` gives a tile per owner. Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
+Parts of a whole as tiles, largest first (squarified). A label is one tile: rows that share a `label` merge as with `group_by`, by `agg` (a sum unless it says otherwise), so `label = "deals[].owner"` gives a tile per owner. Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it. A box under six rows lists the parts instead, each `name value share` whole on its row, and counts the ones with no room: `Lead $101.8k 29% · +4`.
 
 ```toml
 [[panel]]

@@ -125,6 +125,47 @@ pub(super) fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, style: St
     }
 }
 
+/// A summary of " · " parts laid on at most `rows` rows of `w` cells: whole
+/// parts only, and " · …" after the last that fits when some are left out,
+/// so a number is never cut.
+pub(super) fn part_rows(s: &str, w: usize, rows: usize) -> Vec<String> {
+    let parts: Vec<&str> = s.split(" · ").collect();
+    let mut out: Vec<String> = vec![];
+    let mut k = 0;
+    while k < parts.len() && out.len() < rows {
+        let start = k;
+        let mut line = String::new();
+        while k < parts.len() {
+            let next = if k == start { parts[k].to_string() } else { format!("{line} · {}", parts[k]) };
+            if cells(&next) > w {
+                break;
+            }
+            line = next;
+            k += 1;
+        }
+        if k == start {
+            // A part wider than a row.
+            break;
+        }
+        out.push(line);
+    }
+    if k < parts.len() {
+        // Drop whole parts from the end of the last row until "· …" fits.
+        let last = out.pop().unwrap_or_default();
+        let mut kept: Vec<&str> = if last.is_empty() { vec![] } else { last.split(" · ").collect() };
+        while !kept.is_empty() && cells(&kept.join(" · ")) + 4 > w {
+            kept.pop();
+        }
+        out.push(if kept.is_empty() { "…".into() } else { format!("{} · …", kept.join(" · ")) });
+    }
+    out
+}
+
+/// One row of `part_rows`.
+pub(super) fn fit_parts(s: &str, w: u16) -> String {
+    part_rows(s, w as usize, 1).pop().unwrap_or_default()
+}
+
 /// Put a one-cell marker where nothing is written yet.
 pub(super) fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
     if buf.area.contains(ratatui::layout::Position { x, y }) && buf[(x, y)].symbol() == " " {
@@ -897,7 +938,8 @@ impl Dash {
                 self.hit(Rect::new(r.x + k as u16, r.y, 1, 1), Hit::Item(i, k * per));
             }
             let (x, y) = if r.height == 1 { (r.x + w as u16 + 1, r.y) } else { (r.x, r.y + 1) };
-            put(f.buffer_mut(), x, y, &stats, r.right().saturating_sub(x), self.st(pal.muted));
+            let room = r.right().saturating_sub(x);
+            put(f.buffer_mut(), x, y, &fit_parts(&stats, room), room, self.st(pal.muted));
             return;
         }
         let yl = axis(max, &NumFmt::default());
@@ -911,7 +953,7 @@ impl Dash {
         let barw = bw - gap;
         let top = r.y + 1;
         let bottom = top + bars_h - 1;
-        put(f.buffer_mut(), r.x, r.y, &stats, r.width, self.st(pal.muted));
+        put(f.buffer_mut(), r.x, r.y, &fit_parts(&stats, r.width), r.width, self.st(pal.muted));
         let buf = f.buffer_mut();
         put(buf, r.x, top, &format!("{yl:>w$}", w = (left - 1) as usize), left, self.st(pal.muted));
         put(buf, r.x, bottom, &format!("{:>w$}", "0", w = (left - 1) as usize), left, self.st(pal.muted));
@@ -1433,7 +1475,7 @@ impl Dash {
                 put(buf, r.x, y, &line, r.width, self.st(pal.text));
                 y += 1;
             }
-            put(f.buffer_mut(), r.x, y, &summary, r.width, self.st(pal.muted));
+            put(f.buffer_mut(), r.x, y, &fit_parts(&summary, r.width), r.width, self.st(pal.muted));
             if y + 1 < r.bottom() {
                 put(f.buffer_mut(), r.x, y + 1, &total_text, r.width, self.st(pal.muted));
             }
@@ -1494,7 +1536,7 @@ impl Dash {
                     spans.push(Span::styled(format!("   {peak}"), self.st(pal.muted)));
                 }
             } else {
-                put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
+                put(f.buffer_mut(), r.x, y + 1, &fit_parts(&summary, r.width), r.width, self.st(pal.muted));
                 if rows_left >= 4 {
                     put(f.buffer_mut(), r.x, y + 2, &total_text, r.width, self.st(pal.muted));
                 }
@@ -1595,7 +1637,8 @@ impl Dash {
                 y += 1;
             }
             let rest = Rect::new(r.x, y, r.width, r.bottom().saturating_sub(y));
-            self.text_lines(f, rest, vec![Line::from(Span::styled(summary, self.st(pal.muted)))]);
+            let lines = part_rows(&summary, r.width as usize, rest.height as usize);
+            self.text_lines(f, rest, lines.into_iter().map(|l| Line::from(Span::styled(l, self.st(pal.muted)))).collect());
             return;
         }
         // Weeks are columns (Monday on top), months label the first row.
@@ -1644,9 +1687,10 @@ impl Dash {
             }
             if r.height >= 10 && 18 + cells(&summary) > r.width as usize {
                 spans.push(Span::styled("more", self.st(pal.muted)));
-                put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
+                put(f.buffer_mut(), r.x, y + 1, &fit_parts(&summary, r.width), r.width, self.st(pal.muted));
             } else {
-                spans.push(Span::styled(format!("more   {summary}"), self.st(pal.muted)));
+                let room = r.width.saturating_sub(Line::from(spans.clone()).width() as u16 + 7);
+                spans.push(Span::styled(format!("more   {}", fit_parts(&summary, room)), self.st(pal.muted)));
             }
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
         }
@@ -1681,11 +1725,12 @@ impl Dash {
         // than 8 columns says nothing a line of text does not.
         let plot_w = r.width.checked_sub(yw + 1).filter(|w| *w >= 8);
         let (Some(plot_w), false) = (plot_w, r.height < 3) else {
-            return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
+            let lines = part_rows(&stats, r.width as usize, r.height as usize);
+            return self.text_lines(f, r, lines.into_iter().map(|l| Line::from(Span::styled(l, self.st(pal.muted)))).collect());
         };
         let g = Rect::new(r.x + yw + 1, r.y + 1, plot_w, r.height - 2);
         let buf = f.buffer_mut();
-        put(buf, r.x, r.y, &stats, r.width, self.st(pal.muted));
+        put(buf, r.x, r.y, &fit_parts(&stats, r.width), r.width, self.st(pal.muted));
         // A one-row plot has no room for both ends; the line above gives them.
         if g.height >= 2 {
             put(buf, r.x, g.y, &format!("{:>w$}", ylabels[0], w = yw as usize), yw, self.st(pal.muted));
@@ -1948,7 +1993,7 @@ impl Dash {
             None => "nothing coming up".into(),
         };
         let bottom = r.bottom() - 1;
-        put(f.buffer_mut(), r.x, bottom, &summary, r.width, self.st(pal.text));
+        put(f.buffer_mut(), r.x, bottom, &fit_parts(&summary, r.width), r.width, self.st(pal.text));
         if r.height == 1 {
             return;
         }
@@ -2485,18 +2530,48 @@ impl Dash {
         }
         let (sel, hov) = self.picks(i, hovered);
         if r.height < 6 {
-            let mut spans = vec![];
-            for (n, k) in order.iter().enumerate() {
-                if n > 0 {
-                    spans.push(Span::styled(" · ", self.st(pal.muted)));
+            // Each "name value share" whole on its row; a name alone on a row
+            // and still too wide is cut, never its numbers. The last row
+            // counts what has no room: "· +3".
+            let (w, max_rows) = (r.width as usize, r.height as usize);
+            let mut lines: Vec<Line<'static>> = vec![];
+            let mut row: Vec<Span<'static>> = vec![];
+            let mut used = 0;
+            let mut n = 0;
+            while n < order.len() {
+                let k = order[n];
+                let tail = format!(" {} {}", axis(pts[k].value, fmt), cm::share_text(pts[k].value, total));
+                let left = order.len() - n - 1;
+                let last = lines.len() + 1 == max_rows;
+                let reserve = if last && left > 0 { cells(&format!(" · +{left}")) } else { 0 };
+                let sep = if row.is_empty() { 0 } else { 3 };
+                let room = w.saturating_sub(used + sep + reserve);
+                let name = &pts[k].label;
+                let fits = cells(name) + cells(&tail) <= room;
+                if !fits && !row.is_empty() && !last {
+                    lines.push(Line::from(std::mem::take(&mut row)));
+                    used = 0;
+                    continue;
                 }
-                spans.push(Span::styled(pts[*k].label.clone(), self.label_style(*k, sel, hov)));
-                spans.push(Span::styled(
-                    format!(" {} {}", axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)),
-                    self.st(pal.text),
-                ));
+                if !fits && !(row.is_empty() && room > cells(&tail) + 1) {
+                    let more = format!("{}+{}", if row.is_empty() { "" } else { " · " }, order.len() - n);
+                    row.push(Span::styled(more, self.st(pal.muted)));
+                    break;
+                }
+                let name = if fits { name.clone() } else { trunc(name, room - cells(&tail)) };
+                if sep > 0 {
+                    row.push(Span::styled(" · ", self.st(pal.muted)));
+                }
+                used += sep + cells(&name) + cells(&tail);
+                row.push(Span::styled(name, self.label_style(k, sel, hov)));
+                row.push(Span::styled(tail, self.st(pal.text)));
+                n += 1;
             }
-            return self.text_lines(f, r, vec![Line::from(spans)]);
+            if !row.is_empty() {
+                lines.push(Line::from(row));
+            }
+            f.render_widget(Paragraph::new(lines), r);
+            return;
         }
         let labelled = |t: &Rect| t.width >= 5 && t.height >= 2;
         // Parts too small to name, said in words under the map.
@@ -3456,6 +3531,69 @@ mod tests {
         for (r, hit) in d.hits.borrow().iter() {
             assert!(r.area() == 0 || area.contains(r.as_position()) && r.right() <= area.right() && r.bottom() <= area.bottom(), "{hit:?} at {r:?} outside {w}x{h}");
         }
+    }
+
+    #[test]
+    fn a_treemap_text_keeps_each_entry_on_one_line() {
+        let title = "treemap · pipeline value by stage";
+        let d = gallery(&[title]);
+        let inner = |l: &str| l.trim_start_matches('│').trim_end_matches('│').trim().to_string();
+        // Every entry, from a box wide enough for all of them on one line.
+        let wide = text(&panel(&d, 0, 300, 4));
+        let entries: Vec<String> = inner(wide.lines().nth(1).unwrap()).split(" · ").map(str::to_string).collect();
+        assert!(entries.len() > 3, "{wide}");
+        for w in 20..90 {
+            for h in [3, 4, 5] {
+                let t = text(&panel(&d, 0, w, h));
+                let mut seen = 0;
+                for row in t.lines().skip(1).take(h as usize - 2).map(inner).filter(|l| !l.is_empty()) {
+                    for part in row.split(" · ") {
+                        let whole = entries.contains(&part.to_string());
+                        let counted = part.strip_prefix('+').is_some_and(|n| n.parse::<usize>().is_ok());
+                        // A name too wide for any row is cut; its numbers never are.
+                        let cut = part.split_once("… ").is_some_and(|(_, nums)| entries.iter().any(|e| e.ends_with(&format!(" {nums}"))));
+                        assert!(whole || counted || cut, "{w}x{h}: {part:?} is not a whole entry\n{t}");
+                        seen += usize::from(whole || cut);
+                        if let Some(n) = part.strip_prefix('+') {
+                            seen += n.parse::<usize>().unwrap();
+                        }
+                    }
+                }
+                assert_eq!(seen, entries.len(), "{w}x{h}: every entry shown or counted\n{t}");
+            }
+        }
+    }
+
+    #[test]
+    fn summary_lines_drop_whole_parts_and_say_so() {
+        let titles = [
+            ("histogram · p95 latency over the last minute (ms)", "n "),
+            ("calendar · daily activity", " total · "),
+            ("scatter · deals by days open and value (dot size: seats)", " points · "),
+        ];
+        let d = gallery(&titles.map(|t| t.0));
+        let inner = |l: &str| l.trim_start_matches('│').trim_end_matches('│').trim_end().to_string();
+        for (k, (title, needle)) in titles.iter().enumerate() {
+            // The whole summary, from a box wide enough for it.
+            let wide = text(&panel(&d, k, 200, 14));
+            let row = wide.lines().map(inner).find(|l| l.contains(needle)).unwrap();
+            let at = row.find(needle).unwrap();
+            let from = row[..at].char_indices().rev().find(|(_, c)| *c == ' ').map_or(0, |(p, _)| p + 1);
+            let full = row[from..].to_string();
+            let first = full.split(" · ").next().unwrap().to_string();
+            for w in 24..80 {
+                let t = text(&panel(&d, k, w, 14));
+                let Some(got) = t.lines().map(inner).find_map(|l| l.find(&first).map(|at| l[at..].to_string())) else { continue };
+                if got == full {
+                    continue;
+                }
+                let head = got.strip_suffix(" · …").unwrap_or_else(|| panic!("{title} at {w}: {got:?} is cut without …\n{t}"));
+                assert!(full.starts_with(&format!("{head} · ")), "{title} at {w}: {got:?} is not whole parts of {full:?}");
+            }
+        }
+        assert_eq!(part_rows("18 points · x 6–57 · y 2,015–43.2k · r 0.42", 38, 1), ["18 points · x 6–57 · y 2,015–43.2k · …"]);
+        assert_eq!(part_rows("18 points · x 6–57 · y 2,015–43.2k · r 0.42", 24, 2), ["18 points · x 6–57", "y 2,015–43.2k · r 0.42"]);
+        assert_eq!(part_rows("a · b · c", 0, 1), ["…"]);
     }
 
     #[test]

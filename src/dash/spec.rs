@@ -388,6 +388,9 @@ pub struct PanelSpec {
     pub alert: Option<f64>,
     /// Bar: rank the rows as a leaderboard, with moves and initials.
     pub rank: Option<bool>,
+    /// Heatmap: read rows as cohorts and columns as periods, each cell a
+    /// share of the cohort's first period.
+    pub cohort: Option<bool>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,

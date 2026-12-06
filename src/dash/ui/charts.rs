@@ -360,6 +360,8 @@ impl Dash {
             Kind::Area => 12,
             Kind::Heatmap => match data {
                 Some(PanelData::Matrix(m)) => (m.series.len() as u16 + 4).clamp(6, 20),
+                // A cohort table.
+                Some(PanelData::Card(_)) => self.card_height(i).clamp(6, 20),
                 _ => 8,
             },
             Kind::Calendar => 12,

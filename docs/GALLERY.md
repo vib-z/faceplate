@@ -6417,6 +6417,105 @@ columns = [
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### cohort
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "cohort · weekly retention"
+source = "cards"
+kind = "heatmap"
+group_by = "retention[].cohort"
+split_by = "retention[].week"
+value = "retention[].active"
+cohort = true
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ cohort · weekly retention ─╮
+│W44  █100  ▓ 60  ▒ 45  ▒ 38 │
+│W45  █100  ▓ 65  ▒ 49  ▒ 41 │
+╰ W44 · W0 · 100% · 1,025… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ cohort · weekly retention ───────────────────── just now ╮
+│cohort         W0    W1    W2    W3    W4    W5    W6   +2│
+│W44 · 1,025  █100  ▓ 60  ▒ 45  ▒ 38  ▒ 34  ▒ 31  ▒ 30     │
+│W45 · 1,013  █100  ▓ 65  ▒ 49  ▒ 41  ▒ 38  ▒ 33  ▒ 28     │
+│W46 · 1,273  █100  ▓ 65  ▓ 50  ▒ 39  ▒ 38  ▒ 33  ▒ 26     │
+│W47 · 1,292  █100  ▓ 65  ▓ 51  ▒ 38  ▒ 36  ▒ 31           │
+│W48 ·   906  █100  ▓ 61  ▒ 47  ▒ 41  ▒ 36                 │
+│W49 · 1,069  █100  ▓ 61  ▓ 51  ▒ 40                       │
+│W50 · 1,155  █100  ▓ 60  ▓ 50                             │
+│W51 ·   965  █100  ▓ 61                                   │
+│W52 · 1,063  █100                                         │
+│avg          █100  ▓ 62  ▒ 49  ▒ 39  ▒ 37  ▒ 32  ▒ 28     │
+╰ W44 · W0 · 100% · 1,025 of 1,025 ────────────────────────╯
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ cohort · weekly retention ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│cohort         W0    W1    W2    W3    W4    W5    W6    W7    W8                                                                                             │
+│W44 · 1,025  █100  ▓ 60  ▒ 45  ▒ 38  ▒ 34  ▒ 31  ▒ 30  ░ 20  ░ 20                                                                                             │
+│W45 · 1,013  █100  ▓ 65  ▒ 49  ▒ 41  ▒ 38  ▒ 33  ▒ 28  ▒ 25                                                                                                   │
+│W46 · 1,273  █100  ▓ 65  ▓ 50  ▒ 39  ▒ 38  ▒ 33  ▒ 26                                                                                                         │
+│W47 · 1,292  █100  ▓ 65  ▓ 51  ▒ 38  ▒ 36  ▒ 31                                                                                                               │
+│W48 ·   906  █100  ▓ 61  ▒ 47  ▒ 41  ▒ 36                                                                                                                     │
+│W49 · 1,069  █100  ▓ 61  ▓ 51  ▒ 40                                                                                                                           │
+│W50 · 1,155  █100  ▓ 60  ▓ 50                                                                                                                                 │
+│W51 ·   965  █100  ▓ 61                                                                                                                                       │
+│W52 · 1,063  █100                                                                                                                                             │
+│avg          █100  ▓ 62  ▒ 49  ▒ 39  ▒ 37  ▒ 32  ▒ 28  ░ 23  ░ 20                                                                                             │
+╰ W44 · W0 · 100% · 1,025 of 1,025 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### tool_calls
 
 ```toml

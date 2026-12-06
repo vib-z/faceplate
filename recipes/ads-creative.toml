@@ -62,5 +62,5 @@ columns = [
   { path = "ad_entities[].amount_spent.value", title = "Spend", format = "money" },
   { path = "ad_entities[].ctr ?? \"-\"", title = "CTR %" },
   { path = "ad_entities[].cpm.value ?? \"-\"", title = "CPM", format = "money" },
-  { path = "ad_entities[].purchase_roas ?? \"-\"", title = "ROAS" },
+  { path = "ad_entities[].purchase_roas ?? \"-\"", title = "ROAS", format = "number", suffix = "x" },
 ]

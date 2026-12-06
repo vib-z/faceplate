@@ -1559,6 +1559,32 @@ Under 80 columns the chip row folds into one header word, `filters 2`. `f` opens
 
 Motion. In: the chips draw with the header. Update: a changed chip's value goes bold for 300 ms and the panels it feeds show the refresh needle until their data lands. Attention: none. Rest: the chips with their values; reduced motion and `--print` show it at once.
 
+### tab_group
+
+Panels in one box, one at a time, after shadcn's Tabs in its dashboard example (`Outline · Past Performance · Key Personnel`). A `tab_group` panel names the panels it shows, by id or title; each one stays a whole panel, with its own source, selection and scroll, and the group only chooses which one draws. The tabs sit in the top border where the title was, each with its item count when its panel holds rows: `╭[Outline 16]· Past performance 3 · Key personnel 2 ──`. The box is as tall as the tallest of them needs, so switching never moves the board.
+
+```toml
+[[panel]]
+title = "Proposal"
+kind = "tab_group"
+panels = ["outline", "past", "personnel"]
+size = "full"                  # optional: the first panel's size
+
+[[panel]]
+id = "outline"
+title = "Outline"
+source = "work"
+kind = "table"
+```
+
+The focus rests on the panel on show, so its own keys and clicks work as they would anywhere. `[` and `]` show the tab before or after, round, and a click on a tab shows it; a diff panel keeps `[` and `]` for its hunks, so there use the clicks. Tab walks the board past the hidden panels. Choosing a hidden panel by name (the palette, or anything that focuses it) brings its tab up. Hovering a tab gives that panel's one line in the bottom border (`Key personnel · 2 rows`).
+
+When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group is `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is named when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. `--json` gives the group `tabs` (each panel's id, title and count) and `active`.
+
+A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
+
+Motion. In: the tab row draws in from the corner over the first frames, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
+
 ## Keys and mouse
 
 Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. A long value wraps under its value column; a list of numbers shows its shape and range (`▁▂▄▆█ 20 values · 23.03–25.26`) above every number; a list of objects shows one item a row (`• symbol ACME · last 176.83`). From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

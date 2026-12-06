@@ -385,7 +385,7 @@ impl Dash {
     pub(super) fn draw_line_form(&self, f: &mut Frame, i: usize, r: Rect) {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
-        let focused = i == self.focus;
+        let focused = i == self.slot(self.focus);
         // No room at all: nothing to draw, and nothing to click.
         if r.is_empty() {
             return;

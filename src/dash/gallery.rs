@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 39] = [
+const DATA: [(&str, &str); 40] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -40,6 +40,7 @@ const DATA: [(&str, &str); 39] = [
     ("patch", include_str!("../../gallery/data/patch.json")),
     ("motion", include_str!("../../gallery/data/motion.json")),
     ("visitors", include_str!("../../gallery/data/visitors.json")),
+    ("proposal", include_str!("../../gallery/data/proposal.json")),
     ("cards", include_str!("../../gallery/data/cards.json")),
     ("markets", include_str!("../../gallery/data/markets.json")),
     ("inbox", include_str!("../../gallery/data/inbox.json")),
@@ -87,7 +88,12 @@ mod tests {
         // The feeds' own moment (their "updated"), so ages and clocks hold still.
         crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         let mut one = dash.clone();
-        one.panels = vec![dash.panels[panel].clone()];
+        // A tab group keeps the panels it shows, numbered after it.
+        let kids = dash.panels[panel].blocks.group.as_ref().map_or(vec![], |g| g.children.clone());
+        one.panels = std::iter::once(panel).chain(kids.iter().copied()).map(|i| dash.panels[i].clone()).collect();
+        if let Some(g) = &mut one.panels[0].blocks.group {
+            g.children = (1..=kids.len()).collect();
+        }
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
         // Captures are snapshots: every animation rests on its still frame.
         d.hold_still();
@@ -108,10 +114,12 @@ mod tests {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
         let mut out = String::new();
         let mut seen = vec![];
+        // A tab group's panels show in its capture, not as their kinds'.
+        let held: Vec<usize> = dash.panels.iter().filter_map(|p| p.blocks.group.as_ref()).flat_map(|g| g.children.clone()).collect();
         for (i, p) in dash.panels.iter().enumerate().rev() {
             // A table variant (a spark table) gets its own capture.
             let kind = crate::dash::cards::variant(p).map_or_else(|| p.kind.name(), str::to_string);
-            if seen.contains(&kind) {
+            if seen.contains(&kind) || held.contains(&i) {
                 continue;
             }
             seen.push(kind.clone());

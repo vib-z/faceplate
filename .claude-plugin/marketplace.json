@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "faceplate",
-      "source": "./",
+      "source": "./plugins/faceplate",
       "description": "Build, check and read faceplate boards: live terminal dashboards that you and your agents both work from."
     }
   ]

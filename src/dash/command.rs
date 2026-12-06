@@ -31,7 +31,7 @@ impl Command {
         }
         let end = raw.iter().position(|r| *r == "--").unwrap_or(raw.len());
         for (i, (r, v)) in raw.iter().zip(&argv).enumerate() {
-            for path in r.split('{').skip(1).filter_map(|t| t.split_once('}')).map(|(p, _)| p.trim()) {
+            for path in paths_in(r) {
                 if path.rsplit('.').next() == Some("block_id") {
                     let id = super::exec_argv(&Value::from(vec![super::spec::fill(&Value::from(format!("{{{path}}}")), row)?]));
                     if !is_block_id(&id[0]) {
@@ -78,6 +78,34 @@ impl Command {
         out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {a:?}", i + 1)));
         out
     }
+}
+
+/// The `{path}`s in one template string.
+fn paths_in(s: &str) -> impl Iterator<Item = &str> {
+    s.split('{').skip(1).filter_map(|t| t.split_once('}')).map(|(p, _)| p.trim())
+}
+
+/// Which row an action is for: the value of each `{path}` its args use,
+/// `{input}` aside. Two rows with the same values are the same target.
+pub fn target(args: &Value, row: &Value) -> Vec<(String, Value)> {
+    let mut strings = vec![];
+    let mut walk = vec![args];
+    while let Some(v) = walk.pop() {
+        match v {
+            Value::String(s) => strings.push(s.as_str()),
+            Value::Array(a) => walk.extend(a),
+            Value::Object(o) => walk.extend(o.values()),
+            _ => {}
+        }
+    }
+    let mut out: Vec<(String, Value)> = vec![];
+    for p in strings.into_iter().flat_map(paths_in) {
+        if p != "input" && !out.iter().any(|(q, _)| q == p) {
+            let v = super::spec::fill(&Value::from(format!("{{{p}}}")), Some(row)).unwrap_or(Value::Null);
+            out.push((p.to_string(), v));
+        }
+    }
+    out
 }
 
 /// `block:` then letters, digits and dashes, as Rex writes a block's ID.

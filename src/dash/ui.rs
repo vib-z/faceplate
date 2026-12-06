@@ -98,10 +98,14 @@ pub enum Popup {
     ReadOnly {
         tools: Vec<String>,
     },
-    /// An action's `input`: a line of text, typed before the confirm.
+    /// An action's `input`: a line of text, typed before the confirm. `row`
+    /// is the row selected when it opened, the one the answer goes to;
+    /// `target` says which, for the popup.
     Input {
         action: usize,
         text: String,
+        row: Option<Value>,
+        target: String,
     },
     Result {
         title: String,
@@ -555,21 +559,37 @@ impl Dash {
             self.status = Some((why.into(), true));
             return;
         }
-        if self.dash.actions[a].input.is_some() {
+        let action = &self.dash.actions[a];
+        let row = action.panel.and_then(|p| self.selected_row(p));
+        if action.input.is_some() {
+            let target = match (action.panel, &row) {
+                (Some(p), Some(r)) => {
+                    let ps = &self.panels[p];
+                    let caption = ps.data.as_ref().ok().and_then(|d| d.caption(ps.selected, &self.dash.panels[p].fmt));
+                    let ids = super::command::target(&action.args, r)
+                        .iter()
+                        .map(|(k, v)| format!("{k} {}", super::command::visible(&v.to_string())))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    caption.into_iter().chain((!ids.is_empty()).then_some(ids)).collect::<Vec<_>>().join(" · ")
+                }
+                _ => String::new(),
+            };
             self.popup = Some(Popup::Input {
                 action: a,
                 text: String::new(),
+                row,
+                target,
             });
             return;
         }
-        self.confirm_action(a, None);
+        self.confirm_action(a, None, row);
     }
 
-    /// Fill the action from the selected row (and the typed input), then
-    /// ask y/N with the exact call.
-    fn confirm_action(&mut self, a: usize, input: Option<String>) {
+    /// Fill the action from `row` (and the typed input), then ask y/N with
+    /// the exact call.
+    fn confirm_action(&mut self, a: usize, input: Option<String>, mut row: Option<Value>) {
         let action = &self.dash.actions[a];
-        let mut row = action.panel.and_then(|p| self.selected_row(p));
         if let Some(text) = input {
             match &mut row {
                 Some(Value::Object(m)) => {
@@ -694,7 +714,7 @@ impl Dash {
                 }
                 None
             }
-            Popup::Input { action, text } => {
+            Popup::Input { action, text, row, .. } => {
                 match code {
                     KeyCode::Char(c) => text.push(c),
                     KeyCode::Backspace => {
@@ -704,9 +724,25 @@ impl Dash {
                         self.status = Some(("type something first, or Esc".into(), true));
                     }
                     KeyCode::Enter => {
-                        let (a, text) = (*action, std::mem::take(text));
+                        let (a, text, row) = (*action, std::mem::take(text), row.take());
                         self.popup = None;
-                        self.confirm_action(a, Some(text));
+                        // The row the popup opened on, if a refresh kept it.
+                        let action = &self.dash.actions[a];
+                        if let (Some(p), Some(r)) = (action.panel, &row) {
+                            let want = super::command::target(&action.args, r);
+                            let kept = self.panels[p].data.as_ref().ok().is_some_and(|d| {
+                                (0..d.len()).filter_map(|j| d.row(j)).any(|x| super::command::target(&action.args, &x) == want)
+                            });
+                            if !kept {
+                                let what = want.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ");
+                                self.status = Some((
+                                    format!("{}: {what} is gone since the popup opened; nothing was sent", action.label),
+                                    true,
+                                ));
+                                return None;
+                            }
+                        }
+                        self.confirm_action(a, Some(text), row);
                     }
                     KeyCode::Esc => {
                         self.popup = None;
@@ -2129,11 +2165,25 @@ impl Dash {
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
             }
-            Popup::Input { action, text } => {
+            Popup::Input {
+                action,
+                text,
+                target,
+                ..
+            } => {
                 let a = &self.dash.actions[*action];
                 let ask = a.input.clone().unwrap_or_default();
-                let l = vec![
-                    Line::from(Span::styled(ask, Style::default().fg(pal.text).add_modifier(Modifier::BOLD))),
+                let mut l = vec![Line::from(Span::styled(
+                    ask,
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                ))];
+                if !target.is_empty() {
+                    l.push(Line::from(vec![
+                        Span::styled("for  ", self.st(pal.muted)),
+                        Span::styled(target.clone(), self.st(pal.accent)),
+                    ]));
+                }
+                l.extend([
                     Line::from(""),
                     Line::from(vec![
                         Span::styled("› ", self.st(pal.accent)),
@@ -2145,7 +2195,7 @@ impl Dash {
                         "Enter  show what will run · Esc  cancel",
                         self.st(pal.muted),
                     )),
-                ];
+                ]);
                 (a.label.clone(), pal.accent, l, vec![], 0)
             }
             Popup::Confirm {

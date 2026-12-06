@@ -2775,7 +2775,8 @@ mod tests {
         d.request_action(exec);
         out.push(d.popup.take().unwrap());
         for (a, input) in [(exec, Some("hello".to_string())), (tool, None)] {
-            d.confirm_action(a, input);
+            let row = d.dash.actions[a].panel.and_then(|p| d.selected_row(p));
+            d.confirm_action(a, input, row);
             out.push(d.popup.take().expect("a confirm"));
         }
         out.extend([
@@ -2828,7 +2829,9 @@ mod tests {
     /// one.
     fn stub_dash(exec: &str, block: &str) -> (Dash, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("mcp-view-stub-{}-{}", std::process::id(), block.len() + exec.len()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("mcp-view-stub-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let stub = dir.join("stub");
         std::fs::write(&stub, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n").unwrap();
@@ -2889,6 +2892,41 @@ mod tests {
         // The program is the spec's, never a row's.
         let e = Dashboard::parse("title = \"t\"\n[[action]]\nkey = \"x\"\nlabel = \"X\"\nexec = [\"{tool}\", \"a\"]\n").unwrap_err();
         assert!(format!("{e:#}").contains("program cannot be a {template}"), "{e:#}");
+    }
+
+    #[test]
+    fn an_answer_goes_to_the_row_it_was_typed_for() {
+        let send = r#"["./stub", "send", "--submit", "-b", "{block_id}", "--", "{input}"]"#;
+        let feed = |d: &mut Dash, rows: Value| {
+            let result = json!({"content": [{"type": "text", "text": rows.to_string()}]});
+            d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        };
+        let a = json!({"label": "lead", "state": "blocked", "block_id": "block:a3"});
+        let b = json!({"label": "core", "state": "blocked", "block_id": "block:b7"});
+        for (after, kept) in [(json!([b, a]), true), (json!([b]), false)] {
+            let (mut d, dir) = stub_dash(send, "block:a3");
+            d.request_action(0);
+            let (_, s) = render(&d, 100, 30);
+            assert!(s.contains("for  lead") && s.contains("block_id \"block:a3\""), "the popup names its target:\n{s}");
+            for c in "yes".chars() {
+                key(&mut d, KeyCode::Char(c));
+            }
+            feed(&mut d, after);
+            assert_eq!(d.selected_row(0).unwrap()["block_id"], "block:b7", "a refresh moved the selection onto core");
+            key(&mut d, KeyCode::Enter);
+            match &d.popup {
+                Some(Popup::Confirm { command: Some(c), .. }) => {
+                    assert!(kept);
+                    assert_eq!(c.args[3], "block:a3", "still lead's pane");
+                }
+                other => {
+                    assert!(!kept, "{other:?}");
+                    let (m, err) = d.status.clone().unwrap();
+                    assert!(err && m.contains("block_id \"block:a3\" is gone") && m.contains("nothing was sent"), "{m}");
+                }
+            }
+            std::fs::remove_dir_all(dir).ok();
+        }
     }
 
     #[test]

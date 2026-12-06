@@ -765,6 +765,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `calendar` with `month = true` | a month grid: the latest month as seven columns of days, each its number and value, today reversed, a total per week and the month in one line (see [month_grid](#month_grid)) | `month`, `warn`, `bad`, `format` |
 | `heatmap` with `cohort = true` | a cohort table: a row per cohort with its size, a column per period, each cell a shade and a percent, a weighted average at the foot (see [cohort](#cohort)) | `cohort` |
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
@@ -801,6 +802,39 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### month_grid
+
+After shadcn's calendar and the month views of trading journals. A `calendar` with `month = true` draws the month of its latest dated row as a grid, Monday first:
+
+```text
+   Mon    Tue    Wed    Thu    Fri    Sat    Sun  week
+            1      2      3      4      5      6
+        +$621  −$177   −$30         +$400        +$814
+     7      8      9     10     11     12     13
+Dec +$814 · 2 up · 2 down · best 1 Dec +$621
+```
+
+`label` is the date (`2026-12-09`, a time after it is fine) and `value` the day's figure; rows on the same day add up, and a day no row fell on shows its number alone. When any day is below zero the month reads as gains and losses: values carry `+` and `−`, gains in the good role and losses in the bad. Otherwise each day carries a shade of the best day. Today's number is reversed. A day past `bad` is bold in the bad role (set `warn` above `bad` when low is bad: `warn = -50`, `bad = -100`). Days take two lines when the month fits, one line with the value beside the number when it does not, then the number and `▲ ▼ ·` or a shade, then the glyph alone. A day never grows wider than its value and a few cells.
+
+- Keys: `←→` move a day, `↑↓` a week, `Home` and `End` the month's ends. Enter shows the day's value and rows.
+- One line: `Dec +$814 · 2 up · 2 down · best 1 Dec +$621`, whole parts only.
+- Hover a day: `Wed 2 Dec · −$177.00 · 1 event`.
+- `--json`: `month`, the `days` with a value (`date`, `value`, `events`), `weeks`, `total`, `up`, `down` and `best`.
+- **Motion**: in, the weeks arrive top down, a row a frame, their values and totals growing. Update: a changed day settles on its new figure in steps and its changed digits flash bold, its week's total with it; at midnight the today mark moves once. Attention: when the latest day is past `bad`, the title breathes `▓ Sat 5 Dec past bad`, the panel's one loop. Rest: the month.
+
+```toml
+[[panel]]
+title = "Net sales by day"
+source = "shop"
+kind = "calendar"
+month = true
+label = "days[].date"
+value = "days[].net"
+format = "money"
+warn = -50
+bad = -100
 ```
 
 ### cohort

@@ -6706,6 +6706,107 @@ format = "int"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### month_grid
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "month_grid · net sales by day"
+source = "cards"
+kind = "calendar"
+month = true
+label = "net[].date"
+value = "net[].net"
+format = "money"
+warn = -50
+bad = -100
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ month_grid · net sales by d╮
+│Mon Tue Wed Thu Fri Sat Sun │
+│     1▲  2▼  3▼  4▲  5▲  6  │
+╰ Tue 1 Dec · +$621.00… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ month_grid · net sales by day ───────────────── just now ╮
+│   Mon    Tue    Wed    Thu    Fri    Sat    Sun  week    │
+│            1      2      3      4      5      6          │
+│        +$621  −$177   −$80  +$433  +$176        +$973    │
+│     7      8      9     10     11     12     13          │
+│                                                          │
+│    14     15     16     17     18     19     20          │
+│                                                          │
+│    21     22     23     24     25     26     27          │
+│                                                          │
+│    28     29     30     31                               │
+│                                                          │
+│Dec +$973 · 3 up · 2 down · best 1 Dec +$621              │
+╰ Tue 1 Dec · +$621.00 · 3 events ─────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ month_grid · net sales by day ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│     Mon      Tue      Wed      Thu      Fri      Sat      Sun  week                                                                                          │
+│                1        2        3        4        5        6                                                                                                │
+│            +$621    −$177     −$80    +$433    +$176          +$973                                                                                          │
+│       7        8        9       10       11       12       13                                                                                                │
+│                                                                                                                                                              │
+│      14       15       16       17       18       19       20                                                                                                │
+│                                                                                                                                                              │
+│      21       22       23       24       25       26       27                                                                                                │
+│                                                                                                                                                              │
+│      28       29       30       31                                                                                                                           │
+│                                                                                                                                                              │
+│Dec +$973 · 3 up · 2 down · best 1 Dec +$621                                                                                                                  │
+╰ Tue 1 Dec · +$621.00 · 3 events ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### tool_calls
 
 ```toml

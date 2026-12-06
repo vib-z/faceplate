@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 mod board;
 pub mod tree;
 pub mod cohort;
+pub mod month;
 pub mod groups;
 pub use board::Entry;
 
@@ -83,6 +84,13 @@ pub struct Config {
     pub rank: bool,
     /// A heatmap read as cohorts (`cohort = true`).
     pub cohort: bool,
+    /// A calendar drawn as a month grid (`month = true`).
+    pub month: bool,
+}
+
+/// A calendar drawn as a month grid.
+pub fn is_month(p: &Panel) -> bool {
+    p.kind == Kind::Calendar && p.cards.as_ref().is_some_and(|c| c.month)
 }
 
 /// A heatmap drawn as a cohort table.
@@ -107,6 +115,12 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
     if p.cohort.is_some() && p.kind != Kind::Heatmap {
         bail!("cohort works on heatmap panels");
     }
+    if p.month.is_some() && p.kind != Kind::Calendar {
+        bail!("month works on calendar panels");
+    }
+    if p.kind == Kind::Calendar && p.month == Some(true) {
+        return Ok(Some(Config { items: None, fields: BTreeMap::new(), period: None, note: None, good_down: false, rank: false, cohort: false, month: true }));
+    }
     if p.kind == Kind::Heatmap && p.cohort == Some(true) {
         return Ok(Some(Config {
             items: None,
@@ -116,6 +130,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
             good_down: false,
             rank: false,
             cohort: true,
+            month: false,
         }));
     }
     if p.kind == Kind::Tree {
@@ -132,7 +147,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         if fields.contains_key("id") && !fields.contains_key("parent") {
             bail!("fields: id needs parent: a tree reads either paths, or id and parent");
         }
-        return Ok(Some(Config { items: None, fields, period: None, note: None, good_down: false, rank: false, cohort: false }));
+        return Ok(Some(Config { items: None, fields, period: None, note: None, good_down: false, rank: false, cohort: false, month: false }));
     }
     if p.kind == Kind::Bar && p.rank == Some(true) {
         if let Some(bad) = p.fields.keys().find(|k| *k != "detail") {
@@ -150,7 +165,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
             note: None,
             good_down: false,
             rank: true,
-            cohort: false,
+            cohort: false, month: false,
         }));
     }
     if !p.kind.is_card() {
@@ -186,7 +201,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         note: p.note.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty()),
         good_down,
         rank: false,
-        cohort: false,
+        cohort: false, month: false,
     }))
 }
 
@@ -208,6 +223,8 @@ pub enum Card {
     /// A cohort table: a heatmap with `cohort = true`.
     Cohort(cohort::Cohort),
     Tree(Vec<tree::Node>),
+    /// A month grid: a calendar with `month = true`.
+    Month(month::Month),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -452,6 +469,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Bar if cfg.rank => Ok(Card::Board(board::evaluate(panel, rows, skip, cfg.fields.get("detail")))),
         Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
         Kind::Tree => Ok(Card::Tree(tree::evaluate(panel, rows, skip, &cfg.fields))),
+        Kind::Calendar if cfg.month => Ok(Card::Month(month::evaluate(panel, rows, skip))),
         k => Err(format!("{} is not a card", k.name())),
     }
 }
@@ -515,6 +533,7 @@ impl Card {
             Card::Board(b) => b.len(),
             Card::Cohort(c) => c.len(),
             Card::Tree(t) => t.len(),
+            Card::Month(m) => m.len(),
         }
     }
 
@@ -526,6 +545,7 @@ impl Card {
             Card::Board(b) => b.first().map(|e| e.value),
             Card::Cohort(c) => c.average(1),
             Card::Tree(t) => t.first().map(|n| n.value),
+            Card::Month(m) => Some(m.total()).filter(|_| m.len() > 0),
         }
     }
 
@@ -549,6 +569,7 @@ impl Card {
             Card::Tree(t) => t.get(i).map(|n| {
                 json!({"path": n.path, "value": n.value, "state": n.word, "row": n.row})
             }),
+            Card::Month(m) => (i < m.len()).then(|| json!({"date": m.iso(i), "value": m.values[i], "events": m.events[i]})),
         }
     }
 
@@ -563,6 +584,7 @@ impl Card {
                 Some(format!("{} {}", c.cohorts.get(r)?, c.periods.get(p)?))
             }
             Card::Tree(t) => t.get(k).map(|n| n.path.clone()),
+            Card::Month(m) => (k < m.len()).then(|| m.iso(k)),
         }
     }
 
@@ -601,6 +623,7 @@ impl Card {
             Card::Board(b) => b.get(i).map(|e| board::caption(e, fmt)),
             Card::Cohort(c) => c.caption(i, fmt),
             Card::Tree(t) => tree::caption(t, i, fmt),
+            Card::Month(m) => m.caption(i, fmt),
         }
     }
 
@@ -621,6 +644,7 @@ impl Card {
             },
             Card::Cohort(c) => format!("{} cohorts: {}", c.cohorts.len(), c.summary()),
             Card::Tree(t) => tree::summary(t, fmt),
+            Card::Month(m) => m.summary(fmt),
         }
     }
 
@@ -653,6 +677,7 @@ impl Card {
             Card::Board(b) => json!({"rows": b.iter().map(board::json).collect::<Vec<_>>()}),
             Card::Cohort(c) => c.json(),
             Card::Tree(t) => tree::json(t),
+            Card::Month(m) => m.json(),
         }
     }
 }
@@ -697,6 +722,7 @@ pub fn variant(p: &Panel) -> Option<&'static str> {
         Kind::Calls if p.collab.as_ref().is_some_and(|c| c.tool_calls) => Some("tool_calls"),
         Kind::Bar if is_board(p) => Some("leaderboard"),
         Kind::Heatmap if is_cohort(p) => Some("cohort"),
+        Kind::Calendar if is_month(p) => Some("month_grid"),
         Kind::Table if p.columns.iter().any(|c| c.spark.is_some() || c.delta || c.range) => Some("spark_table"),
         _ => None,
     }

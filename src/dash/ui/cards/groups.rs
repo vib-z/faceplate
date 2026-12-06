@@ -166,6 +166,63 @@ columns = [
         d.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
+    /// The whole board drawn as a frame is, the flash count included.
+    fn frame(d: &Dash, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        t
+    }
+
+    /// Where `needle` sits on the screen: its first cell.
+    fn find(t: &ratatui::Terminal<ratatui::backend::TestBackend>, needle: &str) -> (u16, u16) {
+        let buf = t.backend().buffer();
+        for y in 0..buf.area.height {
+            let row: Vec<&str> = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+            let text = row.concat();
+            if let Some(b) = text.find(needle) {
+                return (text[..b].chars().count() as u16, y);
+            }
+        }
+        panic!("{needle} is not on screen");
+    }
+
+    #[test]
+    fn when_most_amounts_change_only_the_subtotals_flash() {
+        use ratatui::style::Modifier;
+        let scaled = |k: f64| {
+            let mut v = rows(18000.0);
+            for r in v["rows"].as_array_mut().unwrap() {
+                r["amount"] = json!((r["amount"].as_f64().unwrap() * k).round());
+            }
+            v
+        };
+        let mut d = fed(SPEC, rows(18000.0), 100);
+        d.panels[0].selected = 99;
+        at(&d, 200);
+        // Every amount up 10%: a new picture, so no row's amount flashes,
+        // while each group's subtotal does.
+        feed(&mut d, scaled(1.1));
+        let t = frame(&d, 80, 20);
+        let buf = t.backend().buffer();
+        let (x, y) = find(&t, "2,090");
+        assert!(!buf[(x, y)].modifier.contains(Modifier::BOLD), "Fonts, 1,900 to 2,090, holds still");
+        // Design's subtotal, 4,300 to 4,730: "730" in the panel's colour.
+        let (x, y) = find(&t, "4,730");
+        assert_eq!(Some(buf[(x + 2, y)].fg), d.st(d.panel_color(0)).fg, "the subtotal flashes");
+        assert_ne!(Some(buf[(x, y)].fg), d.st(d.panel_color(0)).fg, "from its first changed digit");
+        // One amount changes: it flashes, with its group's subtotal.
+        let mut d = fed(SPEC, rows(18000.0), 100);
+        d.panels[0].selected = 99;
+        at(&d, 200);
+        feed(&mut d, rows(18500.0));
+        let t = frame(&d, 80, 20);
+        let buf = t.backend().buffer();
+        let (x, y) = find(&t, "18,500");
+        assert!(buf[(x + 3, y)].modifier.contains(Modifier::BOLD) && !buf[(x, y)].modifier.contains(Modifier::BOLD));
+        let (x, y) = find(&t, "31,100");
+        assert_eq!(Some(buf[(x + 1, y)].fg), d.st(d.panel_color(0)).fg);
+    }
+
     #[test]
     fn rows_gather_under_their_groups_with_subtotals_and_groups_go_by_subtotal() {
         let d = fed(SPEC, rows(18000.0), 100);

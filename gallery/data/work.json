@@ -1,0 +1,24 @@
+{
+  "jobs": [
+    {"name": "build", "done": 132, "total": 200, "took": 41.5},
+    {"name": "test", "done": 40, "total": 40, "took": 3.14},
+    {"name": "lint", "done": 18, "total": 18, "took": 1.2},
+    {"name": "deploy", "done": 0, "total": 10}
+  ],
+  "release": {"done": 7, "total": 12},
+  "steps": [
+    {"name": "Lint", "progress": 1, "took": 2.4},
+    {"name": "Typecheck", "progress": 0.4},
+    {"name": "Bundle", "progress": 0},
+    {"name": "Deploy", "progress": 0}
+  ],
+  "agents": [
+    {"name": "agent-1", "state": "working"},
+    {"name": "agent-2", "state": "waiting"},
+    {"name": "agent-3", "state": "done"},
+    {"name": "agent-4", "state": "failed"},
+    {"name": "agent-5", "state": "queued"}
+  ],
+  "deploy": {"state": "deploying"},
+  "notes": "# Release notes\n- Steps draw a check when they finish\n- Meters take a tone past warn and bad\n- **Everything** reads as text in a capture"
+}

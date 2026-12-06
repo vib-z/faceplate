@@ -166,6 +166,8 @@ pub struct PanelSpec {
     /// Transfer: the two directions.
     pub up: Option<String>,
     pub down: Option<String>,
+    /// Progress and steps: seconds taken; a finished line shows it.
+    pub elapsed: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -283,6 +285,7 @@ pub struct Panel {
     pub rate: Option<Expr>,
     pub up: Option<Expr>,
     pub down: Option<Expr>,
+    pub elapsed: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -311,7 +314,7 @@ pub struct Dashboard {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhl";
+pub const RESERVED_KEYS: &str = "qrR?jkhln";
 
 fn via(
     what: &str,
@@ -745,6 +748,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     let rate = expr(&p.rate)?;
     let up = expr(&p.up)?;
     let down = expr(&p.down)?;
+    let elapsed = expr(&p.elapsed)?;
     let stale_secs = p
         .stale
         .as_deref()
@@ -866,7 +870,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
 
     let mut all: Vec<&Expr> = [&value, &label, &group_by].into_iter().flatten().collect();
     all.extend(columns.iter().map(|c| &c.expr));
-    all.extend([&delta, &rate, &up, &down].into_iter().flatten());
+    all.extend([&delta, &rate, &up, &down, &elapsed].into_iter().flatten());
     if let Some(Max::Expr(e)) = &max {
         all.push(e);
     }
@@ -939,6 +943,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         rate,
         up,
         down,
+        elapsed,
     })
 }
 

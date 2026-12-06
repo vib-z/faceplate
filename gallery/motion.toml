@@ -1,0 +1,149 @@
+# Every motion kind, from made-up data in gallery/data/. Open it with
+#   mcp-view dash gallery/motion.toml
+# and run gallery/simulate-motion.py beside it to see the data move.
+title = "Motion gallery"
+refresh_every = "1s"
+
+[[source]]
+id = "work"
+file = "data/work.json"
+
+[[source]]
+id = "system"
+file = "data/system.json"
+
+[[source]]
+id = "markets"
+file = "data/markets.json"
+
+[[source]]
+id = "schedule"
+file = "data/schedule.json"
+
+[[panel]]
+title = "Markets"
+source = "markets"
+kind = "tape"
+label = "quotes[].symbol"
+value = "quotes[].price"
+delta = "quotes[].change"
+
+[[panel]]
+id = "jobs"
+title = "Build jobs"
+source = "work"
+kind = "progress"
+label = "jobs[].name"
+value = "jobs[].done"
+max = "jobs[].total"
+elapsed = "jobs[].took"
+
+[[panel]]
+title = "Release"
+source = "work"
+kind = "progress"
+value = "release.done"
+max = "release.total"
+
+[[panel]]
+title = "Pipeline"
+source = "work"
+kind = "steps"
+label = "steps[].name"
+value = "steps[].progress"
+elapsed = "steps[].took"
+
+[[panel]]
+title = "Cores"
+source = "system"
+kind = "meter"
+label = "cores[].name"
+value = "cores[].usage"
+max = 100
+warn = 70
+bad = 90
+
+[[panel]]
+title = "Disk"
+source = "system"
+kind = "meter"
+value = "disk.used"
+max = "disk.size"
+suffix = " GB"
+warn = 400
+bad = 475
+
+[[panel]]
+title = "Services"
+source = "system"
+kind = "heartbeat"
+label = "services[].name"
+value = "services[].seen ?? services[].age"
+stale = "1h"
+
+[[panel]]
+id = "agents"
+title = "Agents"
+source = "work"
+kind = "status"
+label = "agents[].name"
+value = "agents[].state"
+
+[[panel]]
+title = "Deploy"
+source = "work"
+kind = "status"
+value = "deploy.state"
+
+[[panel]]
+title = "Queues"
+source = "system"
+kind = "queue"
+label = "queues[].name"
+value = "queues[].backlog"
+rate = "queues[].per_sec"
+
+[[panel]]
+title = "Email queue"
+source = "system"
+kind = "queue"
+value = "queues[0].backlog"
+rate = "queues[0].per_sec"
+
+[[panel]]
+title = "Sync"
+source = "system"
+kind = "transfer"
+up = "sync.sent"
+down = "sync.received"
+max = "sync.size"
+suffix = " GB"
+
+[[panel]]
+title = "Requests a second"
+source = "system"
+kind = "level"
+value = "requests[]"
+warn = 240
+bad = 270
+
+[[panel]]
+title = "Deadlines"
+source = "schedule"
+kind = "countdown"
+label = "deadlines[].name"
+value = "deadlines[].due"
+max = "4h"
+
+[[panel]]
+title = "Focus timer"
+source = "schedule"
+kind = "countdown"
+value = "focus.ends"
+max = "25m"
+
+[[panel]]
+title = "Notes"
+source = "work"
+kind = "typewriter"
+value = "notes"

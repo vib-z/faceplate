@@ -151,6 +151,14 @@ fn item(panel: &Panel, label: String, from: Src, skip: usize) -> Item {
         row: from.row(),
     };
     let l = it.label.clone();
+    if matches!(panel.kind, Kind::Progress | Kind::Steps) {
+        it.other = seconds(&from.other(panel, &panel.elapsed, skip));
+    }
+    let took = it
+        .other
+        .map(|t| format!(" · took {}", fmt_num(t, &NumFmt::default())))
+        .unwrap_or_default()
+        + if it.other.is_some() { "s" } else { "" };
     it.caption = match panel.kind {
         Kind::Progress | Kind::Meter => match it.value {
             Some(v) => {
@@ -159,16 +167,16 @@ fn item(panel: &Panel, label: String, from: Src, skip: usize) -> Item {
                 it.max = Some(m);
                 let pct = if m > 0.0 { v / m * 100.0 } else { 0.0 };
                 if panel.max.is_some() {
-                    format!("{l} · {} of {} · {pct:.0}%", fmt_num(v, f), fmt_num(m, f))
+                    format!("{l} · {} of {} · {pct:.0}%{took}", fmt_num(v, f), fmt_num(m, f))
                 } else {
-                    format!("{l} · {pct:.0}%")
+                    format!("{l} · {pct:.0}%{took}")
                 }
             }
             None => format!("{l} · {} (not a number)", it.state),
         },
         Kind::Steps => match it.value {
-            Some(v) if v.abs() <= 1.0 => format!("{l} · {:.0}%", v * 100.0),
-            _ => format!("{l} · {}", it.state),
+            Some(v) if v.abs() <= 1.0 => format!("{l} · {:.0}%{took}", v * 100.0),
+            _ => format!("{l} · {}{took}", it.state),
         },
         Kind::Status => format!("{l} · {}", it.state),
         Kind::Heartbeat | Kind::Countdown => {
@@ -220,6 +228,23 @@ fn item(panel: &Panel, label: String, from: Src, skip: usize) -> Item {
         _ => format!("{l} · {}", it.state),
     };
     it
+}
+
+/// Seconds: a number, or text like "3.1s", "4m" or "2h".
+fn seconds(v: &Value) -> Option<f64> {
+    if let Some(n) = to_number(v) {
+        return Some(n);
+    }
+    let s = v.as_str()?.trim();
+    let (n, unit) = s.split_at(s.find(|c: char| c.is_alphabetic())?);
+    let n: f64 = n.trim().parse().ok()?;
+    Some(match unit {
+        "s" => n,
+        "m" => n * 60.0,
+        "h" => n * 3600.0,
+        "ms" => n / 1000.0,
+        _ => return None,
+    })
 }
 
 /// A timestamp as Unix seconds, or a plain number of seconds (an age, or time

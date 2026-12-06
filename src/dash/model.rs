@@ -96,6 +96,14 @@ impl PanelData {
                 "detail": detail,
             })).collect::<Vec<_>>()}),
             PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+            PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
+                "label": x.label,
+                "value": x.value,
+                "max": x.max,
+                "other": x.other,
+                "state": x.state,
+                "text": x.caption,
+            })).collect::<Vec<_>>()}),
         }
     }
 

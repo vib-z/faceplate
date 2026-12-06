@@ -1,0 +1,8 @@
+{
+  "deadlines": [
+    {"name": "Code freeze", "due": "2026-12-06T10:08:17Z"},
+    {"name": "Design review", "due": "2026-12-06T12:14:05Z"},
+    {"name": "Invoice run", "due": "2026-12-06T09:59:05Z"}
+  ],
+  "focus": {"ends": "2026-12-06T10:16:05Z"}
+}

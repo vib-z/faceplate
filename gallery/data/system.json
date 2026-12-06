@@ -1,0 +1,22 @@
+{
+  "cores": [
+    {"name": "cpu0", "usage": 34},
+    {"name": "cpu1", "usage": 72},
+    {"name": "cpu2", "usage": 95},
+    {"name": "cpu3", "usage": 12}
+  ],
+  "disk": {"used": 412, "size": 500},
+  "requests": [120, 132, 128, 140, 151, 149, 160, 158, 171, 166, 180, 176, 190, 204, 198, 215, 230, 224, 241, 236, 252, 247, 268, 280],
+  "sync": {"sent": 1.2, "received": 2.8, "size": 3.5},
+  "services": [
+    {"name": "api", "seen": "2026-12-06T10:03:35Z"},
+    {"name": "db", "seen": "2026-12-06T10:02:05Z"},
+    {"name": "cache", "seen": "2026-12-06T07:04:05Z"},
+    {"name": "worker", "age": 12}
+  ],
+  "queues": [
+    {"name": "email", "backlog": 42, "per_sec": 3.5},
+    {"name": "webhooks", "backlog": 0, "per_sec": 9},
+    {"name": "exports", "backlog": 7, "per_sec": 0}
+  ]
+}

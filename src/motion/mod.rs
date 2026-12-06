@@ -40,12 +40,12 @@ pub fn secs(frame: u64) -> f64 {
 
 /// `MCP_VIEW_REDUCED_MOTION=1` (or true, yes, on) freezes every animation.
 pub fn reduced_by_env() -> bool {
-    std::env::var("MCP_VIEW_REDUCED_MOTION").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
+    reduced(std::env::var("MCP_VIEW_REDUCED_MOTION").ok().as_deref())
+        || reduced(std::env::var("REDUCE_MOTION").ok().as_deref())
+}
+
+fn reduced(v: Option<&str>) -> bool {
+    v.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 /// JavaScript's `Math.round` (halves go up), so frames match cell-motion's.
@@ -448,9 +448,13 @@ pub fn caret(t: f64) -> bool {
     step(t * 2.0) as u64 % 2 == 0
 }
 
-/// A number settling on a new value: eighths of the way per frame, eased.
+/// Frames a changed number takes to settle, and a changed value stays BOLD:
+/// 300 ms, inside the research report's 320 ms for a ticker.
+pub const SETTLE: u64 = 3;
+
+/// A number settling on a new value in eased eighths, there within `SETTLE`.
 pub fn settle(from: f64, to: f64, frames: u64) -> f64 {
-    step_to(from, to, frames as f64 / 8.0, 8)
+    step_to(from, to, frames as f64 / SETTLE as f64, 8)
 }
 
 #[cfg(test)]
@@ -642,7 +646,9 @@ mod tests {
         assert_eq!(reveal(90, 100, 1), 94, "new text only, at least four a frame");
         assert!(caret(0.0) && !caret(0.5) && caret(1.0));
         assert_eq!(settle(0.0, 100.0, 0), 0.0);
-        assert_eq!(settle(0.0, 100.0, 4), 50.0);
-        assert_eq!(settle(10.0, 20.0, 8), 20.0);
+        let path: Vec<f64> = (0..=SETTLE).map(|f| settle(0.0, 100.0, f)).collect();
+        assert!(path.windows(2).all(|w| w[0] <= w[1]), "monotone: {path:?}");
+        assert!(path.iter().all(|v| (v / 12.5).fract() == 0.0), "eighths: {path:?}");
+        assert_eq!(settle(10.0, 20.0, SETTLE), 20.0);
     }
 }

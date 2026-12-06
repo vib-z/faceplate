@@ -443,6 +443,13 @@ value = "n"
         let saved = [("a".to_string(), "del".to_string()), ("b".to_string(), "ete".to_string())].into();
         dash.filters.restore(&saved);
         assert_eq!(dash.filters.saved(), [("a".to_string(), "x".to_string()), ("b".to_string(), "y".to_string())].into(), "a saved pair that writes is not restored");
+        // Verify: a secret split between the spec and a value is refused too,
+        // in an exec's argv and in a tool's args.
+        let e = format!("{:#}", Dashboard::parse(&exec_board("[[filter]]\nid = \"k\"\noptions = [\"x\", \"en-fixture-only\"]", r#"["tool", "tok{filter.k}"]"#)).unwrap_err());
+        assert!(e.contains(r#"filter "k" = "en-fixture-only""#) && e.contains("secret"), "{e}");
+        let tool = "title = \"t\"\n[[filter]]\nid = \"k\"\noptions = [\"x\", \"en-fixture-only\"]\n[[source]]\nid = \"s\"\ncommand = [\"server\"]\ntool = \"list\"\nargs = { q = \"tok{filter.k}\" }\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"text\"\n";
+        let e = format!("{:#}", Dashboard::parse(tool).unwrap_err());
+        assert!(e.contains(r#"filter "k" = "en-fixture-only""#) && e.contains("secret"), "{e}");
     }
 
     /// The review's board: an echo of the choice in a text panel, and a

@@ -30,9 +30,17 @@ const LAT: (f64, f64) = (-58.0, 84.0);
 /// Steps a pulse takes along a route.
 const PULSE: u64 = 5;
 
+#[cfg(test)]
+thread_local! {
+    /// Arcs made on this thread, to prove a redraw makes none.
+    static ARCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Points along a route's arc in dots: a curve lifted above the straight
 /// line by a quarter of its length, `n` + 1 points from origin to end.
 pub(crate) fn arc(a: (f64, f64), b: (f64, f64), n: usize) -> Vec<(f64, f64)> {
+    #[cfg(test)]
+    ARCS.with(|c| c.set(c.get() + 1));
     let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
     let c = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0 - len / 4.0);
     (0..=n)
@@ -42,6 +50,15 @@ pub(crate) fn arc(a: (f64, f64), b: (f64, f64), n: usize) -> Vec<(f64, f64)> {
             (u * u * a.0 + 2.0 * u * t * c.0 + t * t * b.0, u * u * a.1 + 2.0 * u * t * c.1 + t * t * b.1)
         })
         .collect()
+}
+
+/// What a routes map makes once per data and box.
+struct Map {
+    land: Dots,
+    /// Each route's arc, in dots, wrapped at the seam.
+    paths: Vec<Vec<(f64, f64)>>,
+    /// Where each route stood in the data before the last change.
+    was: Vec<Option<usize>>,
 }
 
 impl Dash {
@@ -79,8 +96,12 @@ impl Dash {
         let cfg_dots = self.dash.panels[i].motion2.as_ref().is_some_and(|c| c.dots);
         let (dw, dh) = (2.0 * f64::from(mr.width), 4.0 * f64::from(mr.height));
         let to_dot = |lon: f64, lat: f64| ((lon + 180.0) / 360.0 * (dw - 1.0), (LAT.1 - lat.clamp(LAT.0, LAT.1)) / (LAT.1 - LAT.0) * (dh - 1.0));
-        // The land: thousands of coast points, drawn once per size.
-        let land = self.memo(i, mr, || {
+        // The map wraps: one turn of the globe is this many dots across.
+        let turn = dw - 1.0;
+        let old = self.old_routes(i);
+        // Made once per data and box: the land (thousands of coast points),
+        // each route's arc, and where each route stood before the change.
+        let map = self.memo(i, mr, || {
             let mut land = Dots::new(mr.width as usize, mr.height as usize);
             for &(lon, lat) in coast_deg().iter().filter(|p| (LAT.0..=LAT.1).contains(&p.1)) {
                 let (x, y) = to_dot(lon, lat);
@@ -90,20 +111,42 @@ impl Dash {
                 }
                 land.set(x, y, LAND);
             }
-            land
+            let paths = g
+                .routes
+                .iter()
+                .map(|rt| {
+                    // The shorter way round, wrapping at the seam.
+                    let (a, b) = (&g.places[rt.from], &g.places[rt.to]);
+                    let blon = a.lon + (b.lon - a.lon + 180.0).rem_euclid(360.0) - 180.0;
+                    arc(to_dot(a.lon, a.lat), to_dot(blon, b.lat), 64).into_iter().map(|(x, y)| (x.rem_euclid(turn), y)).collect()
+                })
+                .collect();
+            let was = match old {
+                Some(o) => {
+                    let mut at = std::collections::HashMap::new();
+                    for (j, x) in o.routes.iter().enumerate() {
+                        at.entry(o.route_key(x)).or_insert(j);
+                    }
+                    g.routes.iter().map(|rt| at.get(&g.route_key(rt)).copied()).collect()
+                }
+                None => vec![None; g.routes.len()],
+            };
+            Map { land, paths, was }
         });
-        let mut dots = (*land).clone();
+        // The same route before the last change.
+        let route_was = |k: usize| old.zip(map.was[k]).map(|(o, j)| &o.routes[j]);
+        let mut dots = map.land.clone();
+        let cell = |(x, y): (f64, f64)| (mr.x + (x / 2.0) as u16, mr.y + (y / 4.0) as u16);
         let entrance = self.entry(i);
         let since = self.since(i, self.tick());
         // The frame of the entrance each endpoint arrives on.
         let mut lands: Vec<Option<u64>> = vec![None; g.places.len()];
         let mut paths = vec![];
         for (k, rt) in g.routes.iter().enumerate() {
-            let (a, b) = (&g.places[rt.from], &g.places[rt.to]);
-            let pts = arc(to_dot(a.lon, a.lat), to_dot(b.lon, b.lat), 64);
+            let pts = &map.paths[k];
             // One after another on the way in; a new route traces on its own.
             let delay = k.min(2) as u64;
-            let shown = match (entrance, self.route_was(i, g, rt).is_some() || self.old_routes(i).is_none()) {
+            let shown = match (entrance, route_was(k).is_some() || old.is_none()) {
                 (Some(_), _) => moves::trace(pts.len(), 2, delay, entrance),
                 (None, false) => moves::trace(pts.len(), 4, 0, since),
                 (None, true) => pts.len(),
@@ -112,6 +155,11 @@ impl Dash {
                 lands[end] = Some(lands[end].map_or(at, |a| a.min(at)));
             }
             for (j, &(x, y)) in pts.iter().enumerate().take(shown) {
+                // The arc's own cells take the pointer, whatever its label does.
+                if j % 4 == 0 && j > 0 && j + 1 < pts.len() {
+                    let (cx, cy) = cell((x, y));
+                    self.hit(Rect::new(cx, cy, 1, 1), Hit::Item(i, k));
+                }
                 if rt.failed() && j % 6 >= 3 {
                     continue;
                 }
@@ -124,13 +172,13 @@ impl Dash {
             ARC => self.st(color),
             _ => self.st(pal.muted),
         });
-        let cell = |(x, y): (f64, f64)| (mr.x + (x / 2.0) as u16, mr.y + (y / 4.0) as u16);
 
         // The routes whose count rose: each carries a pulse.
         let rose: Vec<bool> = g
             .routes
             .iter()
-            .map(|rt| !rt.failed() && self.route_was(i, g, rt).is_some_and(|w| rt.count.is_some() && w.count < rt.count))
+            .enumerate()
+            .map(|(k, rt)| !rt.failed() && route_was(k).is_some_and(|w| rt.count.is_some() && w.count < rt.count))
             .collect();
         // Endpoints: a marker each, pinging as its arc lands, and again as
         // a pulse arrives.
@@ -162,11 +210,11 @@ impl Dash {
         let mut pulses: Vec<(u16, u16, &str)> = vec![];
         for (k, rt) in g.routes.iter().enumerate() {
             let (pts, shown) = &paths[k];
-            let was = self.route_was(i, g, rt);
+            let was = route_was(k);
             if rose[k] {
                 // The arc's own cells, so the trail sits right behind the head.
                 let mut path: Vec<(u16, u16)> = vec![];
-                for &p in pts {
+                for &p in pts.iter() {
                     let c = cell(p);
                     if path.last() != Some(&c) {
                         path.push(c);
@@ -213,12 +261,6 @@ impl Dash {
                 cx += n;
             }
             self.hit(spot, Hit::Item(i, k));
-            for (j, &p) in pts.iter().enumerate().step_by(4) {
-                let (x, y) = cell(p);
-                if j > 0 && j + 1 < pts.len() {
-                    self.hit(Rect::new(x, y, 1, 1), Hit::Item(i, k));
-                }
-            }
             taken.push(spot);
         }
 
@@ -336,6 +378,83 @@ mod tests {
                 {"from": "Tokyo", "to": "London", "rate": 300, "count": 10, "status": if failed { "failed" } else { "ok" }},
             ],
         })
+    }
+
+    /// The columns where route `k` takes the pointer.
+    fn arc_columns(d: &Dash, w: u16, h: u16, k: usize) -> Vec<u16> {
+        draw(d, 100, w, h);
+        let mut cols: Vec<u16> = (0..w).filter(|&x| (0..h).any(|y| d.hit_at(x, y) == Some(Hit::Item(0, k)))).collect();
+        cols.dedup();
+        cols
+    }
+
+    #[test]
+    fn a_route_across_the_antimeridian_goes_the_short_way() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lon: f64| json!({"name": n, "lat": 0.0, "lon": lon});
+        feed(&mut d, 0, json!({"places": [p("East", 170.0), p("West", -170.0)], "routes": [{"from": "East", "to": "West", "rate": 7}]}));
+        let cols = arc_columns(&d, 100, 14, 0);
+        assert!(!cols.is_empty() && cols.iter().all(|&x| !(15..85).contains(&x)), "near the seam only: {cols:?}\n{}", shot(&d, 100, 100, 14));
+    }
+
+    #[test]
+    fn a_redraw_makes_no_arcs_until_the_data_or_the_box_changes() {
+        let mut d = board(ROUTES);
+        let three = |n: u64| {
+            let mut v = net(n, false);
+            v["places"].as_array_mut().unwrap().push(json!({"name": "Sydney", "lat": -33.9, "lon": 151.2}));
+            v["routes"].as_array_mut().unwrap().push(json!({"from": "Tokyo", "to": "Sydney", "rate": 90, "count": 3}));
+            v
+        };
+        feed(&mut d, 0, three(10));
+        shot(&d, 40, 80, 24);
+        feed(&mut d, 100, three(11));
+        shot(&d, 100, 80, 24);
+        let made = ARCS.with(|c| c.get());
+        for f in [101, 102, 103, 110, 140] {
+            shot(&d, f, 80, 24);
+        }
+        assert_eq!(ARCS.with(|c| c.get()), made, "redraws, moving or at rest, reuse the arcs");
+        shot(&d, 140, 100, 24);
+        assert!(ARCS.with(|c| c.get()) > made, "a new box makes them again");
+    }
+
+    #[test]
+    fn an_impossible_rate_or_count_says_so() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lon: f64| json!({"name": n, "lat": 10.0, "lon": lon});
+        for (rt, says) in [
+            (json!({"from": "A", "to": "B", "rate": -3}), "routes row 1: rate -3 is below zero"),
+            (json!({"from": "A", "to": "B", "count": "NaN"}), "routes row 1: count NaN is not a finite number"),
+        ] {
+            feed(&mut d, 0, json!({"places": [p("A", 0.0), p("B", 40.0)], "routes": [rt]}));
+            let err = d.panels[0].data.as_ref().err().cloned().unwrap_or_default();
+            assert_eq!(err, says);
+        }
+    }
+
+    #[test]
+    fn an_arc_takes_the_pointer_without_a_rate() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lat: f64, lon: f64| json!({"name": n, "lat": lat, "lon": lon});
+        feed(&mut d, 0, json!({"places": [p("London", 51.5, -0.1), p("New York", 40.7, -74.0)], "routes": [{"from": "London", "to": "New York", "count": 4}]}));
+        let cols = arc_columns(&d, 80, 12, 0);
+        assert!(cols.len() >= 5, "the arc's cells: {cols:?}\n{}", shot(&d, 100, 80, 12));
+    }
+
+    #[test]
+    fn places_that_share_a_name_stay_apart_and_a_bare_name_must_be_one() {
+        let mut d = board(ROUTES);
+        let spring = |lat: f64, lon: f64| json!({"name": "Springfield", "lat": lat, "lon": lon});
+        feed(&mut d, 0, json!({"routes": [{"from": spring(42.0, -72.0), "to": spring(44.0, -123.0), "rate": 39}]}));
+        let Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+        assert_eq!(g.places.len(), 2, "{:?}", g.places);
+        assert_ne!(g.routes[0].from, g.routes[0].to, "no self-route");
+        // A bare name that two places share is an error, not the first match.
+        feed(&mut d, 100, json!({"places": [spring(42.0, -72.0), spring(44.0, -123.0), {"name": "Boston", "lat": 42.4, "lon": -71.1}],
+            "routes": [{"from": "Boston", "to": "Springfield", "rate": 3}]}));
+        let err = d.panels[0].data.as_ref().err().cloned().unwrap_or_default();
+        assert!(err.contains("Springfield") && err.contains("2 places"), "{err}");
     }
 
     #[test]

@@ -36,9 +36,11 @@ impl Dash {
             _ => None,
         };
         let (old, up) = match (&self.panels[i].before, now) {
+            // The wheels turn by the digits' size: -19 to -11 turns down,
+            // through -17, never past -10. A change of sign snaps.
             (Some(PanelData::Kpi(b)), Some(n)) if kind == Kind::Odometer => match to_number(b) {
-                Some(b) => (form(b), n >= b),
-                None => return rest(),
+                Some(b) if (b < 0.0) == (n < 0.0) => (form(b), n.abs() >= b.abs()),
+                _ => return rest(),
             },
             // The entrance: every digit rolls up from zero, on the entrance clock.
             (None, Some(_)) => {
@@ -48,6 +50,11 @@ impl Dash {
             }
             _ => return rest(),
         };
+        // Digits line up from the right, so a change of decimal places snaps.
+        let places = |t: &str| t.rsplit_once('.').map_or(0, |(_, f)| f.len());
+        if places(&old) != places(new) {
+            return rest();
+        }
         moves::rolled_big(&old, new, up, Some(s)).to_vec()
     }
 
@@ -122,6 +129,29 @@ mod tests {
         assert!(frames[4].contains(&big_text("131")[0]), "{}", frames[4]);
         assert!(!frames[1].contains("▲ +2"), "the change line waits for the roll:\n{}", frames[1]);
         assert!(frames[4].contains("▲ +2"), "{}", frames[4]);
+    }
+
+    #[test]
+    fn a_negative_number_rolls_through_the_values_between() {
+        let mut d = board(ODO);
+        feed(&mut d, 0, json!({"n": -19}));
+        feed(&mut d, 100, json!({"n": -11}));
+        let form = |v: f64| format!("{v}");
+        let frames: Vec<[String; 3]> = (100..104).map(|f| {
+            at(&d, f);
+            d.big_rows(0, "-11", &form).try_into().unwrap()
+        }).collect();
+        // -19 to -11 shrinks: the units wheel turns down, never through -10.
+        assert_eq!(frames, ["-17", "-15", "-13", "-11"].map(big_text), "{:#?}", frames);
+        // A change of sign snaps to the new value.
+        feed(&mut d, 200, json!({"n": 3}));
+        at(&d, 200);
+        assert_eq!(d.big_rows(0, "3", &form), big_text("3").to_vec());
+        // So does a change of decimal places.
+        feed(&mut d, 300, json!({"n": 1.5}));
+        feed(&mut d, 400, json!({"n": 1.25}));
+        at(&d, 401);
+        assert_eq!(d.big_rows(0, "1.25", &form), big_text("1.25").to_vec());
     }
 
     #[test]

@@ -258,20 +258,24 @@ impl Orbit {
         Ring::ALL.iter().map(|&r| (r, self.on(r).len())).filter(|x| x.1 > 0).collect()
     }
 
-    /// "working: core, charts · blocked: motion · idle: docs (done)".
-    pub fn rings_text(&self) -> String {
-        let ring = |r: Ring| {
-            let names: Vec<String> = self
-                .on(r)
+    /// Each ring that has satellites, with their names: `docs (done)` when
+    /// a state is not the ring's own.
+    pub fn roster(&self) -> Vec<(Ring, Vec<String>)> {
+        let names = |r: Ring| {
+            self.on(r)
                 .iter()
                 .map(|&k| match self.sats[k].state {
                     s @ (State::Done | State::Error | State::Todo) => format!("{} ({})", self.sats[k].name, s.word()),
                     _ => self.sats[k].name.clone(),
                 })
-                .collect();
-            format!("{}: {}", r.word(), names.join(", "))
+                .collect()
         };
-        self.counts().iter().map(|&(r, _)| ring(r)).collect::<Vec<_>>().join(" · ")
+        self.counts().iter().map(|&(r, _)| (r, names(r))).collect()
+    }
+
+    /// "working: core, charts · blocked: motion · idle: docs (done)".
+    pub fn rings_text(&self) -> String {
+        self.roster().iter().map(|(r, names)| format!("{}: {}", r.word(), names.join(", "))).collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -457,7 +461,8 @@ impl Tape {
         let mut out = vec![];
         if let Some(b) = buy {
             // abs: a sum of no sizes is -0.
-            out.push(format!("buy {}%", (b * 100.0).round().abs()));
+            // Short of the whole never reads 100%, above nothing never 0%.
+            out.push(format!("buy {}", super::charts2_model::pct_cut(b.abs(), 1.0)));
         }
         if let Some(r) = rate {
             out.push(format!("{}/s", fixed(r, if r < 10.0 { 1 } else { 0 }, true)));
@@ -484,8 +489,8 @@ pub struct Spot {
     pub lon: f64,
     pub value: Option<f64>,
     pub state: Option<super::collab::State>,
-    /// Its last event, in Unix seconds.
-    pub at: Option<i64>,
+    /// Its last event, in Unix seconds to the millisecond.
+    pub at: Option<f64>,
     pub row: Value,
 }
 
@@ -526,7 +531,10 @@ impl Geo {
 
     /// The place with the newest event, if any has a time.
     pub fn newest(&self) -> Option<usize> {
-        (0..self.places.len()).filter(|&k| self.places[k].at.is_some()).max_by_key(|&k| self.places[k].at)
+        (0..self.places.len())
+            .filter_map(|k| Some((k, self.places[k].at?)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
     }
 
     pub fn find(&self, label: &str) -> Option<usize> {
@@ -540,8 +548,9 @@ impl Geo {
 pub struct Thought {
     pub text: String,
     pub streaming: bool,
-    pub started: Option<i64>,
-    pub ended: Option<i64>,
+    /// Unix seconds to the millisecond.
+    pub started: Option<f64>,
+    pub ended: Option<f64>,
     pub secs: Option<f64>,
     pub steps: Vec<Step>,
     pub row: Value,
@@ -561,12 +570,15 @@ impl Thought {
         self.text.lines().count()
     }
 
-    /// Seconds it thought for: as the data says, from its start to its end,
-    /// or (while it streams) from its start to `now`.
+    /// Seconds it took: as the data says, else from its start to its end,
+    /// to the millisecond. The panel, its summary and JSON all read this.
+    pub fn took(&self) -> Option<f64> {
+        self.secs.or_else(|| Some(((self.ended? - self.started?) * 1000.0).round() / 1000.0))
+    }
+
+    /// Seconds it thought for, or (while it streams) from its start to `now`.
     pub fn elapsed(&self, now: i64) -> Option<f64> {
-        self.secs
-            .or_else(|| Some((self.ended? - self.started?) as f64))
-            .or_else(|| self.started.filter(|_| self.streaming).map(|s| (now - s).max(0) as f64))
+        self.took().or_else(|| self.started.filter(|_| self.streaming).map(|s| (now as f64 - s).max(0.0)))
     }
 }
 
@@ -575,8 +587,9 @@ impl Thought {
 pub struct Note {
     pub title: String,
     pub detail: String,
-    /// Unix seconds, when the time reads as one; `when` is the time as written.
-    pub at: Option<i64>,
+    /// Unix seconds to the millisecond, when the time reads as one; `when`
+    /// is the time as written.
+    pub at: Option<f64>,
     pub when: String,
     pub unread: bool,
     /// The data's own word for its type ("payment", "error").
@@ -734,6 +747,22 @@ fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
     if up { (price / g).ceil() * g } else { (price / g).floor() * g }
 }
 
+/// A duration: tenths below a second, so a short one never reads 0s or
+/// 1s; whole seconds, minutes and hours above.
+pub fn secs_text(s: f64) -> String {
+    if s > 0.0 && s < 0.95 {
+        format!("{:.1}s", (s * 10.0).ceil() / 10.0)
+    } else {
+        super::collab::dur_precise(s.round() as i64)
+    }
+}
+
+/// A clock time as Unix seconds to the millisecond: sorts and compares use
+/// it whole; only an age shown to a person rounds.
+fn moment(v: &Value) -> Option<f64> {
+    super::plots::instant(v).filter(|t| t.1).map(|t| t.0)
+}
+
 /// The most decimals a market price or size keeps as written.
 const DP: usize = 12;
 
@@ -765,7 +794,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Globe => geo(kind, cfg, root, &f).map(Data::Globe),
         Kind::Routes => geo(kind, cfg, root, &f).map(Data::Routes),
         Kind::Trades => tape(cfg, root, &f).map(Data::Tape),
-        Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f))),
+        Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f)?)),
         Kind::Carousel => Ok(Data::Deck(deck(cfg, root, &f))),
         Kind::Orbit => Ok(Data::Orbit(orbit(cfg, root, &f))),
         _ => Err(format!("{kind:?} is not one of these kinds")),
@@ -793,8 +822,15 @@ fn orbit(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Orbit
 }
 
 fn deck(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Card> {
-    // A number as a number; text that reads as one keeps how it was written.
-    let num = |v: &Value| (to_number(v).filter(|x| x.is_finite()), matches!(v, Value::String(_)).then(|| text(v)));
+    // A number as a number, a minus sign (−) as a minus; text that reads as
+    // one keeps how it was written.
+    let num = |v: &Value| {
+        let n = match v {
+            Value::String(s) => to_number(&Value::String(s.replace('\u{2212}', "-"))),
+            v => to_number(v),
+        };
+        (n.filter(|x| x.is_finite()), matches!(v, Value::String(_)).then(|| text(v)))
+    };
     super::plots::items(cfg.items.as_ref(), root)
         .into_iter()
         .filter(|r| r.is_object())
@@ -819,7 +855,7 @@ fn deck(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Ca
         .collect()
 }
 
-fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Beam {
+fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Beam, String> {
     let hub = match f("hub", root) {
         Value::Object(o) => o.get("name").map(text).unwrap_or_default(),
         v => text(&v),
@@ -830,21 +866,34 @@ fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Beam {
         .enumerate()
         .map(|(k, r)| {
             let dir = text(&f("dir", &r)).to_lowercase();
-            Edge {
-                name: Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("edge {}", k + 1)),
+            let name = Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("edge {}", k + 1));
+            let read = |role: &str| reading(&f(role, &r), role).map_err(|e| format!("{name}: {e}"));
+            Ok(Edge {
                 out: ["out", "sink", "to", "egress", "dest", "destination", "downstream", "output", "target"]
                     .iter()
                     .any(|w| dir.starts_with(w)),
-                rate: to_number(&f("rate", &r)).filter(|v| v.is_finite()),
-                count: to_number(&f("count", &r)).filter(|v| v.is_finite()),
+                rate: read("rate")?,
+                count: read("count")?,
+                name,
                 state: super::plots::state_of(&f("state", &r)),
                 error: text(&f("error", &r)),
                 at: super::collab::epoch(&f("at", &r)),
                 row: r.clone(),
-            }
+            })
         })
-        .collect();
-    Beam { hub: if hub.is_empty() { "hub".into() } else { hub }, edges }
+        .collect::<Result<_, String>>()?;
+    Ok(Beam { hub: if hub.is_empty() { "hub".into() } else { hub }, edges })
+}
+
+/// A rate or a running count: absent is None; present, it is a finite
+/// number at or above zero, or an error that says what it was.
+fn reading(v: &Value, role: &str) -> Result<Option<f64>, String> {
+    match (v, to_number(v)) {
+        (Value::Null, _) => Ok(None),
+        (_, Some(x)) if x.is_finite() && x >= 0.0 => Ok(Some(x)),
+        (_, Some(x)) if x < 0.0 => Err(format!("{role} {} is below zero", text(v))),
+        _ => Err(format!("{role} {} is not a finite number", text(v))),
+    }
 }
 
 fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Tape, String> {
@@ -912,7 +961,7 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
             lon,
             value: to_number(&f("value", r)).filter(|v| v.is_finite()),
             state: super::plots::state_of(&f("state", r)),
-            at: super::collab::epoch(&f("at", r)),
+            at: moment(&f("at", r)),
             row: r.clone(),
         })
     };
@@ -924,9 +973,15 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
         let mut end = |role: &str| -> Result<usize, String> {
             match f(role, r) {
                 Value::Null => Err(format!("routes row {}: {role} is missing", k + 1)),
+                // A place written out is the same place only by its id, or
+                // its name and coordinates both.
                 v @ Value::Object(_) => {
                     let s = spot(&v).ok_or_else(|| format!("routes row {}: {role} has no lat and lon", k + 1))?;
-                    Ok(match places.iter().position(|p| p.label == s.label && !s.label.is_empty()) {
+                    let same = |p: &Spot| match (p.row.get("id"), s.row.get("id")) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => p.label == s.label && p.lat == s.lat && p.lon == s.lon,
+                    };
+                    Ok(match places.iter().position(same) {
                         Some(at) => at,
                         None => {
                             places.push(s);
@@ -934,12 +989,21 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
                         }
                     })
                 }
+                // A name must be one place's id or name: two of a name is
+                // an error, not the first.
                 v => {
                     let name = text(&v);
-                    places
-                        .iter()
-                        .position(|p| p.label.eq_ignore_ascii_case(&name))
-                        .ok_or_else(|| format!("routes row {}: no place called {name}", k + 1))
+                    let by_id: Vec<usize> = (0..places.len()).filter(|&j| places[j].row.get("id").is_some_and(|id| text(id) == name)).collect();
+                    let named: Vec<usize> = (0..places.len()).filter(|&j| places[j].label.eq_ignore_ascii_case(&name)).collect();
+                    match (by_id.as_slice(), named.as_slice()) {
+                        ([one], _) | ([], [one]) => Ok(*one),
+                        ([], []) => Err(format!("routes row {}: no place called {name}", k + 1)),
+                        (_, many) => Err(format!(
+                            "routes row {}: {} places are called {name}; give each an id, or the {role} its lat and lon",
+                            k + 1,
+                            many.len().max(by_id.len())
+                        )),
+                    }
                 }
             }
         };
@@ -947,8 +1011,8 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
         routes.push(Route {
             from,
             to,
-            rate: to_number(&f("rate", r)).filter(|v| v.is_finite()),
-            count: to_number(&f("count", r)).filter(|v| v.is_finite()),
+            rate: reading(&f("rate", r), "rate").map_err(|e| format!("routes row {}: {e}", k + 1))?,
+            count: reading(&f("count", r), "count").map_err(|e| format!("routes row {}: {e}", k + 1))?,
             state: super::plots::state_of(&f("state", r)),
             row: r.clone(),
         });
@@ -965,7 +1029,12 @@ fn thought(obj: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Thought, St
         return Ok(Thought { text: s.clone(), streaming: false, started: None, ended: None, secs: None, steps: vec![], row: obj.clone() });
     }
     let raw = |role: &str| f(role, obj);
-    let ended = super::collab::epoch(&raw("ended"));
+    let (started, ended) = (moment(&raw("started")), moment(&raw("ended")));
+    if let (Some(s), Some(e)) = (started, ended)
+        && e < s
+    {
+        return Err(format!("ended {} is before started {}", text(&raw("ended")), text(&raw("started"))));
+    }
     let streaming = match (truthy(&raw("done")), super::plots::state_of(&raw("state"))) {
         (Some(done), _) => !done,
         (None, Some(st)) => st == super::collab::State::Working,
@@ -1006,7 +1075,7 @@ fn thought(obj: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Thought, St
     Ok(Thought {
         text: text_keep_lines(&raw("text")),
         streaming,
-        started: super::collab::epoch(&raw("started")),
+        started,
         ended,
         secs,
         steps,
@@ -1042,7 +1111,7 @@ fn notes(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<N
             Note {
                 title,
                 detail,
-                at: super::collab::epoch(&at),
+                at: moment(&at),
                 when: text(&at),
                 unread,
                 kind: s("type"),
@@ -1052,7 +1121,7 @@ fn notes(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<N
         })
         .collect();
     // Newest first; cards without a time keep their order at the end.
-    out.sort_by_key(|n| std::cmp::Reverse(n.at.unwrap_or(i64::MIN)));
+    out.sort_by(|a, b| b.at.unwrap_or(f64::MIN).total_cmp(&a.at.unwrap_or(f64::MIN)));
     out
 }
 
@@ -1305,7 +1374,7 @@ impl Data {
                 "{} · {}{}",
                 if t.streaming { "thinking" } else { "thought" },
                 super::collab::count(t.lines(), "line", "lines"),
-                t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
+                t.took().map(|s| format!(" · {}", secs_text(s))).unwrap_or_default()
             ),
             // "lead · 4 working · 2 blocked · 1 idle · working: core, …".
             Data::Orbit(o) => {
@@ -1407,7 +1476,7 @@ impl Data {
                 "text": t.text,
                 "streaming": t.streaming,
                 "lines": t.lines(),
-                "secs": t.secs.or_else(|| Some((t.ended? - t.started?) as f64)),
+                "secs": t.took(),
                 "started": t.started,
                 "ended": t.ended,
                 "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),

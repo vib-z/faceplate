@@ -58,9 +58,17 @@ impl Run {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Elbows made on this thread, to prove a redraw makes none.
+    static ELBOWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// An edge's cells from its node at (`sx`, `sy`) to its port at (`ex`,
 /// `ey`), turning at column `bx` when the rows differ.
 fn elbow(sx: i32, sy: i32, ex: i32, ey: i32, bx: i32) -> Vec<(i32, i32, Run)> {
+    #[cfg(test)]
+    ELBOWS.with(|c| c.set(c.get() + 1));
     let mut out = vec![];
     if sy == ey {
         out.extend((sx..ex).map(|x| (x, sy, Run::H)));
@@ -200,9 +208,30 @@ impl Dash {
             f.render_widget(Paragraph::new(Line::from(self.beam_line(i, b, r.width as usize))), r);
             return;
         }
-        let Some(lay) = layout(r, b) else {
+        let old = match self.before2(i) {
+            Some(Data::Beam(o)) => Some(o),
+            _ => None,
+        };
+        // Made once per data and box: the paths, and where each edge stood
+        // before the last change.
+        let made = self.memo(i, r, || {
+            let was: Vec<Option<usize>> = match old {
+                Some(o) => {
+                    let mut at = std::collections::HashMap::new();
+                    for (j, x) in o.edges.iter().enumerate() {
+                        at.entry(x.key()).or_insert(j);
+                    }
+                    b.edges.iter().map(|e| at.get(&e.key()).copied()).collect()
+                }
+                None => vec![None; b.edges.len()],
+            };
+            (layout(r, b), was)
+        });
+        let Some(lay) = &made.0 else {
             return self.draw_beam_list(f, i, r, b, color, hovered);
         };
+        // The same edge before the last change.
+        let edge_was = |k: usize| old.zip(made.1[k]).map(|(o, j)| &o.edges[j]);
         let (sel, hov) = self.picks(i, hovered);
         let entrance = self.entry(i);
         let since = self.since(i, self.tick());
@@ -259,7 +288,7 @@ impl Dash {
             if !rate.is_empty() && run_w >= rw + 4 {
                 let xs: Vec<u16> = p.cells[a..=z].iter().map(|c| c.0).collect();
                 let left = xs.iter().min().copied().unwrap_or(0) + ((run_w - rw - 2) / 2) as u16;
-                let old = self.edge_was(i, e).map(|w| self.edge_rate(i, w));
+                let old = edge_was(k).map(|w| self.edge_rate(i, w));
                 let spans = self.flash(i, old.as_deref(), &format!(" {rate} "), self.st(pal.text));
                 labels.push(Rect::new(left, p.node.y, rw as u16 + 2, 1));
                 let mut x = left;
@@ -271,7 +300,7 @@ impl Dash {
             }
             // A pulse along it: forward when its count rose, back from the
             // hub when it has just started failing.
-            let was = self.edge_was(i, e);
+            let was = edge_was(k);
             let rose = !e.failed() && was.is_some_and(|w| e.count.is_some() && w.count < e.count);
             let broke = e.failed() && was.is_some_and(|w| !w.failed());
             if (rose || broke)
@@ -368,6 +397,41 @@ mod tests {
     use super::*;
 
     const BEAM: &str = "kind = \"beam\"\nitems = \"edges\"\nsuffix = \"/min\"";
+
+    #[test]
+    fn a_redraw_makes_no_elbows_until_the_data_or_the_box_changes() {
+        let mut d = board(BEAM);
+        feed(&mut d, 0, feed_of(10, "ok"));
+        shot(&d, 40, 80, 14);
+        feed(&mut d, 100, feed_of(11, "ok"));
+        shot(&d, 100, 80, 14);
+        let made = ELBOWS.with(|c| c.get());
+        for f in [101, 102, 103, 110, 140] {
+            shot(&d, f, 80, 14);
+        }
+        assert_eq!(ELBOWS.with(|c| c.get()), made, "redraws, moving or at rest, reuse the paths");
+        shot(&d, 140, 100, 14);
+        assert!(ELBOWS.with(|c| c.get()) > made, "a new box makes them again");
+    }
+
+    #[test]
+    fn an_impossible_rate_or_count_says_so() {
+        let mut d = board(BEAM);
+        d.hold_still();
+        for (edge, says) in [
+            (json!({"name": "api", "rate": -5, "count": 10}), "api: rate -5 is below zero"),
+            (json!({"name": "api", "rate": 5, "count": -10}), "api: count -10 is below zero"),
+            (json!({"name": "api", "rate": "Infinity", "count": 1}), "api: rate Infinity is not a finite number"),
+            (json!({"name": "api", "rate": 1, "count": "NaN"}), "api: count NaN is not a finite number"),
+        ] {
+            feed(&mut d, 0, json!({"edges": [edge]}));
+            let s = shot(&d, 0, 80, 10);
+            assert!(s.contains(says) && !s.contains("-5/min"), "{s}");
+        }
+        // Absent is not invalid.
+        feed(&mut d, 0, json!({"edges": [{"name": "api"}]}));
+        assert!(d.panels[0].data.is_ok());
+    }
 
     fn edge(name: &str, out: bool, count: i64, state: &str) -> Value {
         json!({"name": name, "dir": if out { "out" } else { "in" }, "rate": count / 10, "count": count, "status": state, "error": if state == "error" { "401 Unauthorized" } else { "" }})

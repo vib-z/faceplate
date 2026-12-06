@@ -77,10 +77,30 @@ fn prior(before: Option<&PanelData>, label: &str, series: &str) -> Option<f64> {
     b.values[l][s]
 }
 
+/// Rows print adds under a chart for a list of `n`: none on screen, and at
+/// most 20, the last then saying how many more.
+fn print_rows(print: bool, n: usize) -> u16 {
+    if print { n.min(20) as u16 } else { 0 }
+}
+
+/// Of `len` rows in `view`, how many a page shows and how many the last
+/// row says it leaves out: a page cannot scroll, so a cut list says so.
+fn print_cut(print: bool, len: usize, view: usize) -> (usize, usize) {
+    match len.saturating_sub(view) {
+        k if print && k > 0 && view > 1 => (view - 1, k + 1),
+        _ => (view, 0),
+    }
+}
+
 impl Dash {
     pub(super) fn charts2_height(&self, i: usize) -> u16 {
         let n = self.len(i) as u16;
-        match self.dash.panels[i].kind {
+        let extra = match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Sankey(s))) => print_rows(self.print, s.links.len()),
+            Ok(PanelData::Charts2(Data::Bump(b))) => print_rows(self.print, b.m.series.len() + 1),
+            _ => 0,
+        };
+        extra + match self.dash.panels[i].kind {
             Kind::ColumnChart => 14,
             Kind::DivergingBar => (n + 3).clamp(5, 16),
             Kind::Combo => 14,
@@ -404,6 +424,11 @@ impl Dash {
                 let label = m.labels.get(item)?;
                 let shown = self.shown(i, m);
                 let total: f64 = shown.iter().filter_map(|s| m.values[item][*s]).sum();
+                // Nothing at all: the values, and no shares of them.
+                if total == 0.0 {
+                    let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], m.values[item][*s].map_or("—".into(), |v| fmt_num(v, &p.fmt)))).collect();
+                    return Some(format!("{label} · {} · a total of 0 has no shares", parts.join(" · ")));
+                }
                 let sh = share_area::shares(m, &shown, |l, s| m.values[l][s].unwrap_or(0.0));
                 let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], share_area::pct(sh[item][*s]))).collect();
                 let of = if total.is_finite() { fmt_num(total, &p.fmt) } else { "a total too large to add up".into() };
@@ -1379,7 +1404,8 @@ fn imbalance(b: &c2::Book) -> Option<f64> {
 /// it, and the deepest level counted.
 fn depth_at(b: &c2::Book, p: f64, bid: bool) -> (f64, Option<usize>) {
     let side = if bid { &b.bids } else { &b.asks };
-    let k = side.iter().take_while(|l| if bid { l.price >= p } else { l.price <= p }).count();
+    // Each side is sorted from the best price out: a binary search.
+    let k = side.partition_point(|l| if bid { l.price >= p } else { l.price <= p });
     match k {
         0 => (0.0, None),
         k => (side[k - 1].cum, Some(if bid { k - 1 } else { b.bids.len() + k - 1 })),
@@ -1556,11 +1582,19 @@ impl Dots {
     }
 
     fn set(&mut self, x: i64, y: i64) {
+        self.dot(x, y);
+    }
+
+    /// Sets a dot, and gives its cell when the cell held none before.
+    fn dot(&mut self, x: i64, y: i64) -> Option<usize> {
         if x < 0 || y < 0 || x >= self.w() || y >= self.h() {
-            return;
+            return None;
         }
         let (x, y) = (x as usize, y as usize);
-        self.bits[(y / 4) * self.cols + x / 2] |= Self::BITS[y % 4][x % 2];
+        let c = (y / 4) * self.cols + x / 2;
+        let was = self.bits[c];
+        self.bits[c] |= Self::BITS[y % 4][x % 2];
+        (was == 0).then_some(c)
     }
 
     /// Dots from one point to another, every step one dot. The segment is
@@ -2280,6 +2314,107 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn print_lists_a_sankeys_flows_and_a_bumps_ranks_by_period() {
+        // Review 20: at 90 wide, print gave node totals and one flow, not the 46% and 54% shares.
+        let flows = json!([
+            {"from": "Search", "to": "Signup", "value": 60}, {"from": "Referral", "to": "Signup", "value": 40},
+            {"from": "Signup", "to": "Basic", "value": 46}, {"from": "Signup", "to": "Pro", "value": 54},
+        ]);
+        let mut d = one("kind = \"sankey\"", flows);
+        d.print = true;
+        let s = draw(&d, 90, d.natural_height(0) + 2);
+        for flow in ["Search → Signup 60 · 100%", "Signup → Pro 54 · 54%", "Signup → Basic 46 · 46%", "Referral → Signup 40 · 100%"] {
+            assert!(s.contains(flow), "{flow}\n{s}");
+        }
+        assert!(s.contains('⣿') || s.contains('█'), "the plot stays above the list\n{s}");
+        // Review 20: A [7,2,4] and B [1,5,3] over W1 to W3 printed no ranks by period.
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].A\", \"m[].B\"]";
+        let mut d = one(spec, json!({"m": [{"t": "W1", "A": 7, "B": 1}, {"t": "W2", "A": 2, "B": 5}, {"t": "W3", "A": 4, "B": 3}]}));
+        d.print = true;
+        let s = draw(&d, 90, d.natural_height(0) + 2);
+        let row = |name: &str| s.lines().find(|l| l.starts_with(&format!("│{name} ")) && l.contains('#')).unwrap_or_else(|| panic!("{name}\n{s}")).to_string();
+        assert!(s.lines().any(|l| l.contains("W1  W2  W3")), "{s}");
+        assert!(row("A").contains("#1  #2  #1") && row("B").contains("#2  #1  #2"), "{s}");
+        // Not printing: the plot alone.
+        d.print = false;
+        assert!(!draw(&d, 90, 16).contains("W1  W2  W3"));
+    }
+
+    #[test]
+    fn a_range_past_its_line_says_warn_or_bad_beside_its_value_at_rest() {
+        // Review 21: Sensor = 70 on 0 to 100 with warn = 50 and bad = 90 printed no word.
+        let spec = "kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"\nwarn = 50\nbad = 90";
+        let d = one(spec, json!({"r": [{"k": "Sensor", "lo": 0, "v": 70, "hi": 100}, {"k": "Probe", "lo": 0, "v": 95, "hi": 100}, {"k": "Fan", "lo": 0, "v": 20, "hi": 100}]}));
+        d.hold_still();
+        let mut t = Terminal::new(TestBackend::new(90, 8)).unwrap();
+        t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+        let buf = t.backend().buffer().clone();
+        let s = crate::dash::print_buffer(&buf);
+        let row = |name: &str| s.lines().position(|l| l.contains(name)).unwrap_or_else(|| panic!("{name}\n{s}"));
+        assert!(s.lines().nth(row("Sensor")).unwrap().contains("70 warn"), "{s}");
+        assert!(s.lines().nth(row("Probe")).unwrap().contains("95 bad"), "{s}");
+        let fan = s.lines().nth(row("Fan")).unwrap();
+        assert!(!fan.contains("warn") && !fan.contains("bad"), "{s}");
+        // The value takes the line's colour, as on every kind.
+        let line = s.lines().nth(row("Sensor")).unwrap();
+        let x = line.chars().take_while(|c| *c != '7').count() as u16;
+        assert_eq!(buf[(x, row("Sensor") as u16)].fg, d.palette.warn, "{s}");
+        // The one-line form says it too.
+        assert!(draw(&d, 30, 1).contains("70 warn"), "{}", draw(&d, 30, 1));
+    }
+
+    #[test]
+    fn a_sankey_of_600_flows_lays_out_once_at_rest_and_repaints_a_pick() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        // Review 22: 600 flows laid out and drew every band again each frame,
+        // at rest and on every hover. Counted, not timed.
+        let links: Vec<Value> = (0..20).flat_map(|a| (0..30).map(move |b| json!({"from": format!("S{a}"), "to": format!("T{b}"), "value": 1 + (a * 7 + b * 3) % 11}))).collect();
+        let mut d = one("kind = \"sankey\"", Value::Array(links));
+        d.hold_still();
+        let accent = |d: &Dash, w: u16| {
+            let mut t = Terminal::new(TestBackend::new(w, 40)).unwrap();
+            t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+            t.backend().buffer().content().iter().filter(|c| c.fg == d.palette.accent && c.symbol().chars().all(|c| ('\u{2801}'..='\u{28ff}').contains(&c))).count()
+        };
+        assert!(draw(&d, 160, 40).contains('⣿'), "bands, not the list");
+        let made = d.charts.made.get();
+        assert!(made >= 1, "the first draw at rest makes the layout");
+        let mut picked = vec![];
+        for t in 0..6 {
+            d.key(KeyEvent::from(KeyCode::Down));
+            at(&d, 200 + t);
+            picked.push(accent(&d, 160));
+        }
+        assert_eq!(d.charts.made.get(), made, "picks and ticks reuse it");
+        assert!(picked.iter().all(|n| *n > 0), "and the picked band still draws in the accent: {picked:?}");
+        draw(&d, 150, 40);
+        assert_eq!(d.charts.made.get(), made + 1, "a new size lays out again");
+    }
+
+    #[test]
+    fn a_share_area_leaves_a_point_with_no_total_empty_at_any_width() {
+        use crate::dash::ui::Hit;
+        // Review 23: 50/50, zero, 50/50 showed a gap at 60 wide and lost it at 59.
+        let spec = "kind = \"share_area\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        let d = one(spec, json!({"m": [{"t": "W1", "a": 50, "b": 50}, {"t": "W2", "a": 0, "b": 0}, {"t": "W3", "a": 50, "b": 50}]}));
+        d.hold_still();
+        for w in 40..=80u16 {
+            let s = draw(&d, w, 12);
+            let plot: Vec<Vec<char>> = s.lines().skip(2).take(7).map(|l| l.chars().collect()).collect();
+            let (x0, x1) = (6, usize::from(w) - 2);
+            let blank = |x: usize| plot.iter().all(|row| row[x] == ' ');
+            let mid = x0 + (x1 - x0) / 2;
+            assert!(blank(mid) && !blank(x0) && !blank(x1 - 1), "{w}: W2 empty, W1 and W3 full\n{s}");
+            // The gap is W2's: hovering it names W2.
+            let hits = d.hits.borrow();
+            assert!(hits.iter().any(|(r, h)| *h == Hit::Item(0, 1) && r.x == mid as u16), "{w}: the gap's hit\n{s}");
+        }
+        let data = d.panels[0].data.clone().unwrap();
+        assert_eq!(d.data_caption(0, &data, 1).unwrap(), "W2 · a 0 · b 0 · a total of 0 has no shares");
+        assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 50% · b 50% · of 100");
+    }
+
+    #[test]
     fn a_sankey_grows_its_nodes_then_traces_its_bands() {
         let spec = "kind = \"sankey\"";
         let data = |v: f64| json!([{"source": "a", "target": "b", "value": v}, {"source": "a", "target": "c", "value": 4}, {"source": "b", "target": "d", "value": 2}]);
@@ -2771,6 +2906,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_icicle_zooms_into_the_tile_picked_when_siblings_share_a_name() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        // Review 19: the second of two tiles named Team (3) was picked, and Enter opened the first (9).
+        let spec = "kind = \"icicle\"\nitems = \"r\"\nfields = { id = \"id\", parent = \"parent\", label = \"name\", value = \"v\" }";
+        let data = json!({"r": [
+            {"id": "a", "name": "Team", "v": 9}, {"id": "b", "name": "Team", "v": 3},
+            {"id": "a1", "parent": "a", "name": "Alice", "v": 9}, {"id": "b1", "parent": "b", "name": "Bob", "v": 3},
+        ]});
+        let mut d = one(spec, data);
+        d.hold_still();
+        let key = |d: &mut Dash, c: KeyCode| d.key(KeyEvent::from(c));
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Right);
+        assert!(draw(&d, 80, 10).lines().last().unwrap().contains("Team · 3 · 25%"), "{}", draw(&d, 80, 10));
+        key(&mut d, KeyCode::Enter);
+        at(&d, 1000);
+        let s = draw(&d, 80, 10);
+        assert!(s.contains("Bob") && !s.contains("Alice"), "{s}");
+    }
+
+    #[test]
     fn icicles_draw_in_level_by_level_and_settle_on_a_change() {
         let spec = "kind = \"icicle\"";
         let data = |web: u32| json!([{"path": "eng/infra", "value": 50}, {"path": "eng/web", "value": web}, {"path": "sales/crm", "value": 30}, {"path": "sales/ads", "value": 10}]);
@@ -2871,3 +3027,4 @@ pub(crate) mod tests {
         assert_eq!(draw(&still, 40, 14), after);
     }
 }
+

@@ -497,8 +497,14 @@ pub struct Ring {
 
 impl Ring {
     /// The share of the ring filled, 0 to 1 (a value past its max fills it).
+    /// How far round the ring fills: the ratio, stopped at full. Geometry only.
     pub fn frac(&self) -> f64 {
-        if self.max > 0.0 && self.value.is_finite() { (self.value / self.max).clamp(0.0, 1.0) } else { 0.0 }
+        self.ratio().clamp(0.0, 1.0)
+    }
+
+    /// The value against its max, uncapped: what the text and the alarms read.
+    pub fn ratio(&self) -> f64 {
+        if self.max > 0.0 && self.value.is_finite() { self.value / self.max } else { 0.0 }
     }
 
     /// The percent, cut rather than rounded up: 99.6% of the way says 99%.
@@ -516,6 +522,8 @@ pub fn pct_cut(v: f64, max: f64) -> String {
     match v / max * 100.0 {
         p if p <= 0.0 => format!("{:.0}%", p.ceil()),
         p if p < 1.0 => "<1%".into(),
+        // Short of the max is never 100%, however close.
+        p if v < max => format!("{:.0}%", (p + 1e-9).floor().min(99.0)),
         p => format!("{:.0}%", (p + 1e-9).floor()),
     }
 }
@@ -1781,6 +1789,16 @@ mod tests {
         // Named nodes keep their names as ids.
         let d = c2("kind = \"sankey\"", json!({"links": [{"source": "A", "target": "B", "value": 3}]}));
         assert_eq!(d.json(&NumFmt::default())["links"][0], json!({"from": "A", "to": "B", "value": 3.0}));
+    }
+
+    #[test]
+    fn a_ring_short_of_its_max_never_reads_full_and_past_it_reads_past() {
+        // Review 17: 99.999999999999 of 100 read 100%.
+        let ring = |value: f64| Ring { label: "x".into(), value, max: 100.0, row: Value::Null };
+        assert_eq!(ring(99.999999999999).pct(), "99%");
+        assert_eq!(ring(100.0).pct(), "100%");
+        // Past the max: the text and the alarms read the whole ratio; only the fill stops at full.
+        assert_eq!((ring(150.0).pct(), ring(150.0).ratio(), ring(150.0).frac()), ("150%".to_string(), 1.5, 1.0));
     }
 
     #[test]

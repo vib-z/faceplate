@@ -1258,10 +1258,10 @@ impl Dash {
                 .iter()
                 .map(|x| {
                     let was = match before {
-                        Some(PanelData::Charts2(Data::Rings(o))) => o.iter().find(|y| y.label == x.label).map(|y| y.frac() * 100.0),
+                        Some(PanelData::Charts2(Data::Rings(o))) => o.iter().find(|y| y.label == x.label).map(|y| y.ratio() * 100.0),
                         _ => None,
                     };
-                    (format!("{} ", x.label), Some(x.frac() * 100.0), was)
+                    (format!("{} ", x.label), Some(x.ratio() * 100.0), was)
                 })
                 .collect(),
             Ok(PanelData::Charts2(Data::Sankey(s))) => {
@@ -2269,6 +2269,14 @@ pub(crate) mod tests {
         let data = d.panels[0].data.clone().unwrap();
         assert_eq!(d.data_caption(0, &data, 2).unwrap(), "A · out 40 to 2 flows");
         assert_eq!(d.data_caption(0, &data, 3).unwrap(), "B · in 30 from A");
+    }
+
+    #[test]
+    fn a_ring_past_its_max_can_cross_a_line_past_full() {
+        // Review 17: the alarm read the fill, capped at 100%, so 150 of 100 never crossed warn = 120.
+        let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"\nwarn = 120", json!({"r": [{"k": "Move", "v": 150, "max": 100}]}));
+        let watch = d.charts2_watch(0);
+        assert_eq!(watch[0].1, Some(150.0), "{watch:?}");
     }
 
     #[test]

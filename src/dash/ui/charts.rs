@@ -1503,12 +1503,15 @@ impl Dash {
             axis(dots.iter().map(|d| d.y).fold(f64::MAX, f64::min), fmt),
             axis(dots.iter().map(|d| d.y).fold(f64::MIN, f64::max), fmt),
         );
-        if r.height <= 4 || r.width < 16 {
-            return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
-        }
         let ylabels = [axis(yhi, fmt), axis(ylo, fmt)];
         let yw = ylabels.iter().map(|l| width(l)).max().unwrap_or(1);
-        let g = Rect::new(r.x + yw + 1, r.y + 1, r.width - yw - 1, r.height - 2);
+        // The y labels and their rule take their width first; a plot narrower
+        // than 8 columns says nothing a line of text does not.
+        let plot_w = r.width.checked_sub(yw + 1).filter(|w| *w >= 8);
+        let (Some(plot_w), false) = (plot_w, r.height <= 4) else {
+            return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
+        };
+        let g = Rect::new(r.x + yw + 1, r.y + 1, plot_w, r.height - 2);
         let buf = f.buffer_mut();
         put(buf, r.x, r.y, &stats, r.width, self.st(pal.muted));
         put(buf, r.x, g.y, &format!("{:>w$}", ylabels[0], w = yw as usize), yw, self.st(pal.muted));
@@ -1516,9 +1519,13 @@ impl Dash {
         for y in g.y..g.bottom() {
             put(buf, g.x - 1, y, "│", 1, self.st(pal.line));
         }
+        // Both ends of the x axis under the plot, or neither: the first line
+        // gives the range either way.
         let (xl, xh) = (axis(xlo, fmt), axis(xhi, fmt));
-        put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
-        put(buf, g.right().saturating_sub(width(&xh)), g.bottom(), &xh, width(&xh), self.st(pal.muted));
+        if width(&xl) + 1 + width(&xh) <= g.width {
+            put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
+            put(buf, g.right() - width(&xh), g.bottom(), &xh, width(&xh), self.st(pal.muted));
+        }
         let (w, h) = (f64::from(g.width) * 2.0, f64::from(g.height) * 4.0);
         let sx = |x: f64| ((x - xlo) / (xhi - xlo).max(f64::EPSILON) * (w - 1.0)).round();
         let sy = |y: f64| ((y - ylo) / (yhi - ylo).max(f64::EPSILON) * (h - 1.0)).round();
@@ -2596,6 +2603,16 @@ mod tests {
         d
     }
 
+    /// A dashboard of the given panels on one source `s` holding `data`.
+    pub(crate) fn adhoc(panels: &str, data: serde_json::Value) -> Dash {
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
+        let spec = format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{panels}");
+        let mut d = Dash::new(Dashboard::parse(&spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d
+    }
+
     fn text(t: &Terminal<TestBackend>) -> String {
         let buf = t.backend().buffer();
         (0..buf.area.height)
@@ -2757,6 +2774,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_narrow_scatter_with_wide_labels_falls_back_to_text() {
+        let d = adhoc(
+            "[[panel]]\ntitle = \"sc\"\nsource = \"s\"\nkind = \"scatter\"\nx = \"r[].x\"\ny = \"r[].y\"\nsuffix = \" ticks in a deliberately long unit\"\n",
+            serde_json::json!({"r": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]}),
+        );
+        for w in [16, 20, 30, 44] {
+            let s = text(&panel(&d, 0, w, 8));
+            assert!(s.contains("2 points"), "{w}: {s}");
+        }
+        // Wide enough for a plot: the x labels stay inside it.
+        let t = panel(&d, 0, 120, 10);
+        let s = text(&t);
+        assert!(s.contains('⠁') || s.contains('⡀') || s.contains('⢀') || s.contains('⠈'), "{s}");
     }
 
     #[test]

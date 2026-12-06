@@ -9,13 +9,18 @@ faceplate draws live dashboards in the terminal. A board is one TOML file: the s
 
 ## Install
 
-Check first: `command -v faceplate`. If it is missing, give the user one of these to run:
+Check first: `command -v faceplate`. If it is missing, give the user the line for their system (`uname -s`):
 
 ```sh
+# macOS
 brew install vib-z/tap/faceplate
+# Linux, x86_64 or arm64
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/vib-z/faceplate/releases/latest/download/faceplate-installer.sh | sh
-cargo install --git https://github.com/vib-z/faceplate --locked   # Rust 1.90 or newer
+# anywhere with Rust 1.90 or newer
+cargo install --git https://github.com/vib-z/faceplate --locked
 ```
+
+On macOS give the brew line, not the curl line: the shell installer skips its checksum check when `sha256sum` is missing, as it is on a stock Mac.
 
 The recipes and community boards read files from the repo, so clone `https://github.com/vib-z/faceplate` to use them.
 

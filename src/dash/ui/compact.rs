@@ -320,7 +320,12 @@ impl Dash {
                 format!("{}/{}", fmt_num(*value, &p.fmt), fmt_num(*max, &p.fmt)),
                 strong,
             )],
-            Ok(d @ PanelData::Bullets(_)) => self.chart_line(i, d, 12).unwrap_or_default().into_iter().take(1).collect(),
+            Ok(d @ PanelData::Bullets(_)) => self
+                .chart_line(i, d, 12)
+                .unwrap_or_default()
+                .into_iter()
+                .take(1)
+                .collect(),
             Ok(_) => vec![Span::styled("—", self.st(pal.muted))],
             Err(_) if p.source.is_some_and(|s| self.sources[s].error.is_some()) => {
                 vec![Span::styled("✕", self.st(pal.bad))]
@@ -445,8 +450,36 @@ impl Dash {
     }
 }
 
+/// Prose cut to `w` characters at a word end when one is near, ending in
+/// … when cut.
+pub(super) fn cut_words(s: &str, w: usize) -> String {
+    if s.chars().count() <= w {
+        return s.to_string();
+    }
+    if w == 0 {
+        return String::new();
+    }
+    let head: String = s.chars().take(w - 1).collect();
+    let next = s.chars().nth(w - 1);
+    let at_word_end = next == Some(' ');
+    let cut = match head.rfind(' ') {
+        Some(b) if !at_word_end && head[..b].chars().count() * 3 >= (w - 1) * 2 => &head[..b],
+        _ => head.as_str(),
+    };
+    format!("{}…", cut.trim_end().trim_end_matches('·').trim_end())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prose_is_cut_at_a_word_end_with_an_ellipsis() {
+        let s = "warning · queue is degraded · for 3m";
+        assert_eq!(cut_words(s, 40), s);
+        assert_eq!(cut_words(s, 32), "warning · queue is degraded…");
+        assert_eq!(cut_words(s, 12), "warning…");
+        assert_eq!(cut_words("abcdefgh", 4), "abc…");
+    }
+
     use super::*;
 
     #[test]

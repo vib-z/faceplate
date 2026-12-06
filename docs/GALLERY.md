@@ -177,7 +177,7 @@ size = "large"
 ╭ gauge · p95 ms as a dial: l╮
 │     570 ms of 1,000 ms     │
 │ ██████┃███████▊▓▓▓▓▓▓▓▓▓▓▓ │
-╰ gauge · p95 ms as a dial ──╯
+╰ gauge · p95 ms as a… ──────╯
   : commands  ? help  q quit
 ```
 
@@ -194,7 +194,7 @@ size = "large"
 │                 ⢸⣿⣿⠃        ⡎       ⠘⣿⣿⡇                 │
 │                    570 ms of 1,000 ms                    │
 │          57% · poor · 320 ms over target 250 ms          │
-╰ gauge · p95 ms as a dial: lower is better, target 250  ──╯
+╰ gauge · p95 ms as a dial: lower is better, target 250… ──╯
 
 
 
@@ -669,7 +669,7 @@ columns = [
 ╭ table · agents ── just now ╮
 │research     ▲ blocked      │
 │core         ◐ working      │
-╰ Agent: research · State: ──╯
+╰ Agent: research… ──────────╯
   : commands  ? help  q quit
 ```
 
@@ -686,7 +686,7 @@ columns = [
 │agents    ◐ working  reading the brief      ████▊░░░ $0.44│
 │recipes   ◐ working  running cargo test     ██████░░ $0.56│
 │review    ○ idle     waiting for input      ██████▏░ $0.58│
-╰ Agent: research · State: ▲ blocked · Last line: needs  ──╯
+╰ Agent: research · State: ▲ blocked · Last line: needs… ──╯
 
 
 
@@ -959,7 +959,7 @@ kind = "agents"
 ╭ agents · the board ────────╮
 │▲ blocked research     32s  │
 │◐ working core         56s  │
-╰ research · blocked for 3 ──╯
+╰ research · blocked for… ───╯
   : commands  ? help  q quit
 ```
 
@@ -1055,7 +1055,7 @@ size = "large"
 ╭ approvals · waiting on you ╮
 │● low    Add label to 30 Li…│
 │▲ medium Delete 14 stale pr…│
-╰ Raise ad budget to $300/ ──╯
+╰ Raise ad budget to… ───────╯
   : commands  ? help  q quit
 ```
 
@@ -1067,7 +1067,7 @@ size = "large"
 │● low    Add label to 30 Linear issues agent:agents     3m│
 │▲ medium Delete 14 stale preview depl…   deploy-bot    55s│
 │✕ high   Raise ad budget to $300/day      agent:ads    10s│
-╰ Raise ad budget to $300/day · high risk · agent:ads ·  ──╯
+╰ Raise ad budget to $300/day · high risk · agent:ads… ────╯
 
 
 
@@ -1151,7 +1151,7 @@ size = "medium"
 ╭ tasks · the plan ──────────╮
 │✓ Read the brief            │
 │✓ Port the generators       │
-╰ Read the brief · done ·  ──╯
+╰ Read the brief · done… ────╯
   : commands  ? help  q quit
 ```
 
@@ -1247,7 +1247,7 @@ size = "medium"
 ╭ jobprogress · a build ─────╮
 │◐ parse (2/6) running       │
 │17% · ETA 2m                │
-╰ fetch sources · done · 2 ──╯
+╰ fetch sources · done… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -1343,7 +1343,7 @@ size = "medium"
 ╭ checks · services ─────────╮
 │● api    up       262ms     │
 │● web    up       128ms     │
-╰ api · up · 262ms · check ──╯
+╰ api · up · 262ms… ─────────╯
   : commands  ? help  q quit
 ```
 
@@ -1439,7 +1439,7 @@ size = "large"
 ╭ log · follows the newest li╮
 │19:46:32 INFO  GET /api/ite…│
 │19:46:39 INFO  GET /api/ite…│
-╰ 19:46:39 · INFO · GET /a ──╯
+╰ 19:46:39 · INFO · GET… ────╯
   : commands  ? help  q quit
 ```
 
@@ -1535,7 +1535,7 @@ size = "medium"
 ╭ feed · team activity ──────╮
 │Today                       │
 │  19:46 raj        opened i…│
-╰ 2026-12-05T19:46:38Z · r ──╯
+╰ 2026-12-05T19:46:38Z… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -1631,7 +1631,7 @@ lanes = ["todo", "doing", "done"]
 ╭ kanban · tasks by status ──╮
 │todo 2 · doing 1 · done 7   │
 │• Review on another … charts│
-╰ Review on another model  ──╯
+╰ Review on another model… ──╯
   : commands  ? help  q quit
 ```
 
@@ -1818,7 +1818,7 @@ size = "medium"
 ╭ diffstat · this branch ────╮
 │src/dash/ui.rs     +263 −29 │
 │src/dash/model.rs   +14 −37 │
-╰ src/dash/ui.rs · +263 −2 ──╯
+╰ src/dash/ui.rs · +263… ────╯
   : commands  ? help  q quit
 ```
 
@@ -1914,7 +1914,7 @@ size = "medium"
 ╭ thread · owner and agents ─╮
 │agent:recipes · 19:46       │
 ││ Yes: watchlist, candles,  │
-╰ agent:recipes · 19:46 ·  ──╯
+╰ agent:recipes · 19:46… ────╯
   : commands  ? help  q quit
 ```
 
@@ -1935,7 +1935,7 @@ size = "medium"
 ││ Can you add a markets dashboard?                        │
 │agent:recipes · 19:46                                     │
 ││ Yes: watchlist, candles, movers. Checking shapes now.   │
-╰ agent:recipes · 19:46 · Yes: watchlist, candles, mover ──╯
+╰ agent:recipes · 19:46 · Yes: watchlist, candles,… ───────╯
 
 
 
@@ -2106,7 +2106,7 @@ size = "medium"
 ╭ needs · waiting on you ────╮
 │▲ blocked motion · night · …│
 │  QUESTION.md: which colour │
-╰ motion · blocked for 48s ──╯
+╰ motion · blocked for… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -2123,7 +2123,7 @@ size = "medium"
 │                                                          │
 │                                                          │
 │                                                          │
-╰ motion · blocked for 48s · night · QUESTION.md: which  ──╯
+╰ motion · blocked for 48s · night · QUESTION.md: which… ──╯
 
 
 
@@ -2202,7 +2202,7 @@ size = "large"
 ╭ calls · what the agent ran ╮
 │◐ Ran cargo test a…  running│
 │  └ running 12 tests        │
-╰ Ran cargo test agents ·  ──╯
+╰ Ran cargo test agents… ────╯
   : commands  ? help  q quit
 ```
 
@@ -2298,7 +2298,7 @@ size = "medium"
 ╭ quota · context and limits ╮
 │context       62%           │
 │5-hour limit  86% high      │
-╰ context · 62% · 124k of  ──╯
+╰ context · 62% · 124k of… ──╯
   : commands  ? help  q quit
 ```
 
@@ -2393,7 +2393,7 @@ kind = "diff"
 ╭ diff · the change itself ──╮
 │src/clock.rs  +3 −2         │
 │@@ -12,7 +12,8 @@ pub fn ti…│
-╰ src/clock.rs · src/clock ──╯
+╰ src/clock.rs · src/cloc… ──╯
   : commands  ? help  q quit
 ```
 
@@ -2589,7 +2589,7 @@ size = "large"
 ╭ stacked · signups by day an╮
 │Sun 22 N… █████▓▓▒        67│
 │Mon 23 N… ███████▓▓▒      86│
-╰ Sun 22 Nov · Free 47 · P ──╯
+╰ Sun 22 Nov · Free 47… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -2689,7 +2689,7 @@ size = "large"
 ╭ grouped · signups by weekda╮
 │Mon Free 139 · Pro 42 · Team│
 │Tue Free 137 · Pro 47 · Team│
-╰ Mon · Free 139 · Pro 42  ──╯
+╰ Mon · Free 139 · Pro 42… ──╯
   : commands  ? help  q quit
 ```
 
@@ -2788,7 +2788,7 @@ size = "large"
 ╭ line · p50 and p95 latency ╮
 │▅▅▇▇█▅▂▁▁ p50 38.3 · +1     │
 │                            │
-╰ 19:45 · p50 39.3 · p95 1 ──╯
+╰ 19:45 · p50 39.3 · p95… ───╯
   : commands  ? help  q quit
 ```
 
@@ -2885,7 +2885,7 @@ size = "large"
 ╭ area · requests per hour by╮
 │■ web  ▂▂▄▅▆▇▇▇███▇▆▅▄▃▁ 326│
 │● api  ▁▃▄▅▆▇▇████▇▆▅▄▃▁ 339│
-╰ 00 · web 250 · api 335 · ──╯
+╰ 00 · web 250 · api 335… ───╯
   : commands  ? help  q quit
 ```
 
@@ -3180,7 +3180,7 @@ size = "large"
 ╭ scatter · deals by days ope╮
 │22 points · x 19–111 · y    │
 │1,000–95.6k · r 0.95        │
-╰ Bluefin · x 22 · y 3,100 ──╯
+╰ Bluefin · x 22 · y… ───────╯
   : commands  ? help  q quit
 ```
 
@@ -3282,7 +3282,7 @@ size = "large"
 ╭ candles · ACME one-minute b╮
 │$176.83 ▼ -$0.15 (-0.08%)  1│
 │█▇▇▆▆▆▆▆▅▅▄▃▂▂▂▃▃▃▂▂▁▁▂▃▄▄▄▄│
-╰ 19:07 · O $176.99 H $177 ──╯
+╰ 19:07 · O $176.99 H… ──────╯
   : commands  ? help  q quit
 ```
 
@@ -3303,7 +3303,7 @@ size = "large"
 │                        ┃║║╵╵╵┃┃  ║║                      │
 │                              ┃│┃║║               $173.77 │
 │19:07                              19:46                  │
-╰ 19:07 · O $176.99 H $177.32 L $176.55 C $177.09 (+0.06 ──╯
+╰ 19:07 · O $176.99 H $177.32 L $176.55 C $177.09… ────────╯
 
 
 
@@ -3382,7 +3382,7 @@ size = "large"
 ╭ bullet · quarter goals, % o╮
 │Revenue █████▊░┃    87 / 100│
 │New cu… ██████▉┃ 104 / 100 ✓│
-╰ Revenue · 87 of target 1 ──╯
+╰ Revenue · 87 of target… ───╯
   : commands  ? help  q quit
 ```
 
@@ -3676,7 +3676,7 @@ size = "large"
 ╭ treemap · pipeline value by╮
 │Negotiation $129.2k 37% ·   │
 │Lead $101.8k 29% · Won      │
-╰ Lead · $101,796.00 (4 ro ──╯
+╰ Lead · $101,796.00 (4… ────╯
   : commands  ? help  q quit
 ```
 
@@ -3873,7 +3873,7 @@ size = "large"
 ╭ multiples · CPU % by host ─╮
 │web-1 33   web-2 40   …     │
 │                            │
-╰ web-1 · last 10:29 33 ·  ──╯
+╰ web-1 · last 10:29 33… ────╯
   : commands  ? help  q quit
 ```
 
@@ -4164,7 +4164,7 @@ size = "large"
 ╭ progress · build steps ────╮
 │✓ fetch sources        20.0s│
 │  parse  ░░░░░░░░░░░░░    0%│
-╰ fetch sources · 20s of 2 ──╯
+╰ fetch sources · 20s of… ───╯
   : commands  ? help  q quit
 ```
 
@@ -4263,7 +4263,7 @@ size = "medium"
 ╭ steps · the build ─────────╮
 │✓ fetch sources        20.0s│
 │◐ parse              running│
-╰ fetch sources · done · t ──╯
+╰ fetch sources · done… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -4366,7 +4366,7 @@ size = "large"
 ╭ meter · check latency ─────╮
 │api ███▋░░░░░░░░░░  26%     │
 │web █▊░░░░░░░░░░░░  13%     │
-╰ api · 262 ms of 1,000 ms ──╯
+╰ api · 262 ms of 1,000… ────╯
   : commands  ? help  q quit
 ```
 
@@ -4465,7 +4465,7 @@ size = "medium"
 ╭ heartbeat · agent activity ╮
 │▒ research           32s ago│
 │▒ core               56s ago│
-╰ research · last ping 32s ──╯
+╰ research · last ping… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -4662,7 +4662,7 @@ size = "medium"
 ╭ queue · backlogs ──────────╮
 │email ●∙∙∙∙∙∙ +21 28 · 3.5/s│
 │webhooks             ✓ empty│
-╰ email · 28 queued · 3.5/ ──╯
+╰ email · 28 queued… ────────╯
   : commands  ? help  q quit
 ```
 
@@ -4762,7 +4762,7 @@ size = "large"
 ╭ transfer · sync ───────────╮
 │ ████████▋░░░ ░░░░░░▌██████ │
 │ ↑ 71%                50% ↓ │
-╰ transfer · sync · up 2.5 ──╯
+╰ transfer · sync · up… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -4774,7 +4774,7 @@ size = "large"
 │ ███████████████████▎░░░░░░░ ░░░░░░░░░░░░░░██████████████ │
 │ ↑ 71% 2.5 GB of 3.5 GB           1.75 GB of 3.5 GB 50% ↓ │
 │                                                          │
-╰ transfer · sync · up 2.5 GB of 3.5 GB · down 1.75 GB o ──╯
+╰ transfer · sync · up 2.5 GB of 3.5 GB · down 1.75 GB… ───╯
 
 
 
@@ -5059,7 +5059,7 @@ size = "large"
 ╭ countdown · timers ────────╮
 │⠀⠹ Focus           8:20 left│
 │⣏⣹ Standup          58m left│
-╰ Focus · 500s left at the ──╯
+╰ Focus · 500s left at… ─────╯
   : commands  ? help  q quit
 ```
 
@@ -5350,7 +5350,7 @@ elapsed = "voice.seconds"
 ╭ listening · voice note ────╮
 │ ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▃▃▃▂▁▂▂▂▂▁▁ │
 │      ● recording 0:42      │
-╰ listening · voice note · ──╯
+╰ listening · voice note… ───╯
   : commands  ? help  q quit
 ```
 
@@ -5361,7 +5361,7 @@ elapsed = "voice.seconds"
 ╭ listening · voice note ──────────────────────── just now ╮
 │             ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▄▄▃▂▂▂▂▃▃▂▂▁▁▂▂▁▁             │
 │                     ● recording 0:42                     │
-╰ listening · voice note · recording · level 57% · 42s a ──╯
+╰ listening · voice note · recording · level 57% · 42s… ───╯
 
 
 

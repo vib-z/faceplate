@@ -677,6 +677,33 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_long_caption_is_cut_at_a_word_with_an_ellipsis() {
+        let msg = "the server closed the connection before it sent any reply at all";
+        let full = format!("✕ refresh failed: {msg}");
+        let mut d = board();
+        d.set_failed(0, msg.into());
+        for (w, h) in [(80, 24), (120, 40), (200, 60)] {
+            let s = screen(&d, w, h);
+            let line = s.lines().find(|l| l.contains("✕ refresh failed")).unwrap();
+            let shown = line[line.find("✕ refresh").unwrap()..]
+                .split(" ─")
+                .next()
+                .unwrap();
+            if shown != full {
+                let text = shown
+                    .strip_suffix('…')
+                    .unwrap_or_else(|| panic!("{w}x{h}: {line}"));
+                assert!(full.starts_with(text), "{w}x{h}: {line}");
+                assert_eq!(
+                    full[text.len()..].chars().next(),
+                    Some(' '),
+                    "{w}x{h}: {line}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_failed_or_running_fetch_keeps_the_data_on_screen() {
         let mut d = board();
         d.set_failed(0, "board.json: gone".into());

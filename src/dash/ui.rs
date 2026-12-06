@@ -1286,7 +1286,7 @@ impl Dash {
         };
         if let Some((c, color)) = self.caption(i, r.width) {
             let max = r.width.saturating_sub(4) as usize;
-            let c: String = c.chars().take(max.saturating_sub(2)).collect();
+            let c = compact::cut_words(&c, max.saturating_sub(2));
             block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
         }
         let inner = block.inner(r);

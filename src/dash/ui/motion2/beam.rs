@@ -218,6 +218,8 @@ impl Dash {
         );
         let buf = f.buffer_mut();
         let mut pulses: Vec<(u16, u16, &'static str, Style)> = vec![];
+        // The cells the rates take: a pulse passes under them.
+        let mut labels: Vec<Rect> = vec![];
         for (k, (e, p)) in b.edges.iter().zip(&lay.edges).enumerate() {
             let tone = if e.failed() { pal.bad } else { color };
             let mut st = self.st(tone);
@@ -259,6 +261,7 @@ impl Dash {
                 let left = xs.iter().min().copied().unwrap_or(0) + ((run_w - rw - 2) / 2) as u16;
                 let old = self.edge_was(i, e).map(|w| self.edge_rate(i, w));
                 let spans = self.flash(i, old.as_deref(), &format!(" {rate} "), self.st(pal.text));
+                labels.push(Rect::new(left, p.node.y, rw as u16 + 2, 1));
                 let mut x = left;
                 for sp in spans {
                     let cw = width(&sp.content);
@@ -272,14 +275,11 @@ impl Dash {
             let rose = !e.failed() && was.is_some_and(|w| e.count.is_some() && w.count < e.count);
             let broke = e.failed() && was.is_some_and(|w| !w.failed());
             if (rose || broke)
-                && let Some(h) = moves::travel(13, PULSE, since)
+                && let Some(h) = moves::travel(n, PULSE, since)
             {
-                // Upstream to downstream, or back for a break.
-                let at = |j: usize| {
-                    let j = j * (n - 1) / 12;
-                    let j = if broke { n - 1 - j } else { j };
-                    p.cells[along(j)]
-                };
+                // Cell by cell, upstream to downstream, or back for a
+                // break: the trail sits on the two cells behind the head.
+                let at = |j: usize| p.cells[along(if broke { n - 1 - j } else { j })];
                 let pst = Style::default().fg(tone);
                 for t in moves::trail(h).into_iter().flatten() {
                     let (x, y, _) = at(t);
@@ -290,7 +290,9 @@ impl Dash {
             }
         }
         for (x, y, g, st) in pulses {
-            put(buf, x, y, g, 1, st);
+            if !labels.iter().any(|l| l.contains(ratatui::layout::Position { x, y })) {
+                put(buf, x, y, g, 1, st);
+            }
         }
     }
 
@@ -441,12 +443,32 @@ mod tests {
         assert!(!rest.contains('•'));
         feed(&mut d, 100, feed_of(560, "ok"));
         let frames: Vec<String> = (100..107).map(|f| shot(&d, f, 80, 14)).collect();
-        assert!(frames[..PULSE as usize].iter().all(|s| s.contains('•')), "a pulse on each step:\n{}", frames[0]);
+        // A pulse on each step, but for one passing under the rate.
+        let seen = frames[..PULSE as usize].iter().filter(|s| s.contains('•')).count();
+        assert!(seen >= 3, "a pulse on the steps: {seen}\n{}", frames[0]);
         let spot = |s: &str| s.lines().enumerate().find_map(|(y, l)| l.chars().position(|c| c == '•').map(|x| (y, x)));
-        let spots: Vec<_> = frames[..5].iter().map(|s| spot(s)).collect();
+        let spots: Vec<_> = frames[..5].iter().filter_map(|s| spot(s)).collect();
         assert!(spots.windows(2).all(|w| w[0] != w[1]), "it moves every step: {spots:?}");
         assert!(!frames[6].contains('•'), "then rests");
         assert!(frames[6].contains("56/min"), "{}", frames[6]);
+    }
+
+    #[test]
+    fn the_pulse_passes_under_the_rate_with_its_trail_close_behind() {
+        let mut d = board(BEAM);
+        feed(&mut d, 0, feed_of(500, "ok"));
+        let rest = shot(&d, 50, 80, 14);
+        let row = |s: &str| s.lines().find(|l| l.contains("● stripe")).unwrap().to_string();
+        feed(&mut d, 100, feed_of(560, "ok"));
+        for f in 100..105 {
+            let s = shot(&d, f, 80, 14);
+            assert!(row(&s).contains(" 56/min ") || row(&s).contains(" 50/min "), "the rate reads whole while the pulse passes:\n{}", row(&s));
+            // On a straight run the trail is the two cells behind the head.
+            if let Some(l) = s.lines().find(|l| l.contains('•') && l.contains("stripe")) {
+                assert!(l.contains("··•") || l.contains("•··") || !l.contains('·'), "a close trail, not a dashed one:\n{l}");
+            }
+        }
+        assert_eq!(row(&shot(&d, 140, 80, 14)), row(&rest).replace("50/min", "56/min"));
     }
 
     #[test]
@@ -457,7 +479,7 @@ mod tests {
         let s = shot(&d, 140, 80, 14);
         assert!(s.contains("✕ stripe") && s.contains('╌'), "{s}");
         assert!(d.toasts.iter().any(|t| t.text.contains("stripe → agent failing: 401 Unauthorized")), "{:?}", d.toasts);
-        assert!(shot(&d, 101, 80, 14).contains('•'), "one pulse back from the hub");
+        assert!((100..105).any(|f| shot(&d, f, 80, 14).contains('•')), "one pulse back from the hub");
         let Ok(crate::dash::model::PanelData::Motion2(Data::Beam(b))) = &d.panels[0].data else { panic!() };
         let line = |w: usize| d.beam_line(0, b, w).iter().map(|s| s.content.to_string()).collect::<String>();
         assert_eq!(line(80), "3 in → agent → 2 out · ✕ 1 failing (stripe)");

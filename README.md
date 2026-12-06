@@ -1,6 +1,8 @@
 # faceplate
 
-Lost track of which of your coding agents is working, stuck or waiting on you? faceplate is the live board you and your agents both work from.
+Lost track of which of your coding agents is working, stuck or waiting on you? faceplate shows you, with no setup.
+
+Then put any live data beside them, from MCP tools, commands and files, on one board your agents read back as JSON and act on, within the limits you set. It is the live board you and your agents both work from.
 
 <!-- When the agents lane lands, docs/media/agents.gif (recorded from `faceplate agents --demo`) replaces this GIF or sits beside it. -->
 <img src="docs/media/hero.gif" width="640" alt="The motion gallery opening, then updating live">

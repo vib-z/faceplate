@@ -1,5 +1,6 @@
 //! Board filters: a chip row under the header, `Range [30d] · Region
-//! [all]`, folded into the header word `filters 2` under 80 columns. A
+//! [all]`, folded into the header word `filters 2` when the body beside
+//! the rail is under 80 columns. A
 //! click on a chip or `f` opens its options; choosing one fills the
 //! sources that take it and refetches only those, with the refresh needle
 //! on the panels they feed. The chip, the saved choice and the data change
@@ -25,8 +26,11 @@ use crate::motion as m;
 const CHIPS_MIN: u16 = 80;
 
 impl Dash {
-    fn chips_wide(&self, width: u16) -> bool {
-        self.print || width >= CHIPS_MIN
+    /// Chips or the header word, chosen once a frame from the body the
+    /// rail leaves (`w` by `h` before it), so exactly one of them shows.
+    pub(in crate::dash::ui) fn plan_chips(&self, w: u16, h: u16) {
+        let w = w - self.rail_cols(w, h);
+        self.blocks.chips.set(self.print || (w >= CHIPS_MIN && h >= 2));
     }
 
     /// A chip's value goes bold for 300 ms after it changes.
@@ -36,9 +40,9 @@ impl Dash {
 
     /// The header word that stands for the chip row on a narrow board:
     /// `filters 2`. A click opens the first filter.
-    pub(in crate::dash::ui) fn filters_word(&self, width: u16) -> Option<Span<'static>> {
+    pub(in crate::dash::ui) fn filters_word(&self) -> Option<Span<'static>> {
         let list = &self.dash.filters.list;
-        if list.is_empty() || self.chips_wide(width) {
+        if list.is_empty() || self.blocks.chips.get() {
             return None;
         }
         let pal = &self.palette;
@@ -54,7 +58,7 @@ impl Dash {
     /// The chip row at the top of `body`, and the body left under it.
     pub(in crate::dash::ui) fn draw_chips(&self, f: &mut Frame, body: Rect) -> Rect {
         let list = &self.dash.filters.list;
-        if list.is_empty() || body.height < 2 || !self.chips_wide(body.width) {
+        if list.is_empty() || !self.blocks.chips.get() {
             return body;
         }
         let pal = &self.palette;
@@ -458,6 +462,45 @@ value = "n"
         key(d, KeyCode::Char('f'));
         key(d, KeyCode::Down);
         d.key(KeyEvent::from(KeyCode::Enter))
+    }
+
+    /// Review finding 14: one choice, made from the width the rail leaves,
+    /// so at every width the header word or the chip row shows, never
+    /// both and never neither.
+    #[test]
+    fn beside_a_rail_the_word_or_the_chips_show_at_every_width() {
+        let spec = r#"title = "t"
+nav = "sidebar"
+[[filter]]
+id = "region"
+options = ["east", "west"]
+[[source]]
+id = "s"
+file = "{filter.region}.json"
+[[panel]]
+title = "A"
+source = "s"
+kind = "kpi"
+value = "n"
+[[panel]]
+title = "B"
+source = "s"
+kind = "kpi"
+value = "n"
+[[page]]
+title = "One"
+panels = ["A"]
+[[page]]
+title = "Two"
+panels = ["B"]
+"#;
+        let d = board(spec);
+        for w in 60..=120 {
+            let shown = screen(&d, w, 20);
+            let lines: Vec<&str> = shown.lines().collect();
+            let (word, chips) = (lines[0].contains("filters 1"), lines[1].contains("Region [east]"));
+            assert!(word != chips, "{w} columns: word {word}, chips {chips}\n{shown}");
+        }
     }
 
     /// Review finding 2: the chip, the saved choice and the data change

@@ -56,6 +56,8 @@ pub struct State {
     drawer: std::cell::Cell<Option<drawer::Open>>,
     /// The board is on its bento grid this frame.
     bento: std::cell::Cell<bool>,
+    /// The filters show as the chip row this frame, not the header word.
+    chips: std::cell::Cell<bool>,
     /// Data that landed for a filter choice still waiting on another source.
     staged: HashMap<usize, crate::dash::ui::Fetched>,
     /// Sources whose fetch in flight is for a choice given up.
@@ -267,6 +269,7 @@ impl Dash {
     /// and a drawer that closed is forgotten.
     pub(in crate::dash::ui) fn blocks_frame(&self, w: u16, h: u16) {
         self.plan_rail(w, h);
+        self.plan_chips(w, h);
         self.drawer_frame();
         self.blocks.bento.set(false);
     }

@@ -1190,7 +1190,7 @@ impl Dash {
         let muted = |t: String| Span::styled(t, self.st(p.muted));
         // Richest first. The title shortens before the age does, and the
         // refresh button always stays; the filters word goes last but one.
-        let word = self.filters_word(r.width);
+        let word = self.filters_word();
         let lead = || word.iter().flat_map(|w| [w.clone(), Span::raw("  ")]).collect::<Vec<_>>();
         let mut candidates: Vec<Vec<Span>> = vec![];
         for (long, age) in [

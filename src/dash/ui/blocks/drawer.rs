@@ -80,11 +80,16 @@ impl Dash {
         Some(e.at(&row, p.rows.as_ref().map_or(0, Vec::len))).filter(Value::is_array)
     }
 
-    /// Row `k`'s history in panel `i`: two numbers or more.
-    fn row_history(&self, i: usize, k: usize) -> Option<Vec<f64>> {
+    /// Row `k`'s history in panel `i`: two numbers or more (numbers written
+    /// as text count), or how many of its entries are not numbers. A gap is
+    /// never closed up: two samples apart would chart as neighbours.
+    fn row_history(&self, i: usize, k: usize) -> Option<Result<Vec<f64>, (usize, usize)>> {
         let Value::Array(xs) = self.history_of(i, k)? else { return None };
-        let ns: Vec<f64> = xs.iter().filter_map(Value::as_f64).collect();
-        (ns.len() >= 2).then_some(ns)
+        let ns: Vec<f64> = xs.iter().filter_map(|x| crate::dash::mapping::to_number(x).filter(|n| n.is_finite())).collect();
+        match xs.len() - ns.len() {
+            0 => (ns.len() >= 2).then_some(Ok(ns)),
+            bad => Some(Err((bad, xs.len()))),
+        }
     }
 
     /// The drawer's motion on panel `i`, `w` wide, noting it is on show;
@@ -119,13 +124,22 @@ impl Dash {
     /// in eighths, three rows tall when there is room. Gives back the rows
     /// it took.
     pub(in crate::dash::ui) fn draw_history(&self, f: &mut Frame, i: usize, r: Rect, m: &Motion) -> u16 {
-        let Some(all) = self.row_history(i, self.panels[i].selected) else { return 0 };
+        let Some(history) = self.row_history(i, self.panels[i].selected) else { return 0 };
         let tall: u16 = match r.height {
             0..=7 => return 0,
             8..=13 => 1,
             _ => 3,
         };
         let pal = &self.palette;
+        let all = match history {
+            Ok(all) => all,
+            Err((bad, of)) => {
+                let what = if bad == 1 { "is not a number" } else { "are not numbers" };
+                let line = format!("history · {bad} of {of} entries {what}: not charted");
+                f.render_widget(Paragraph::new(Span::styled(line, self.st(pal.muted))), Rect::new(r.x, r.y, r.width, 1));
+                return 2;
+            }
+        };
         // One value a column, sampled evenly when the drawer is narrow.
         let n = all.len().min(r.width as usize);
         let ns: Vec<f64> = (0..n).map(|k| all[if n == 1 { 0 } else { k * (all.len() - 1) / (n - 1) }]).collect();
@@ -236,6 +250,26 @@ source = "s"
 kind = "table"
 columns = [{ path = "people[].name", title = "Name" }, { path = "people[].role", title = "Role" }]
 "#;
+
+    /// Review finding 15: a history with an entry that is not a number is
+    /// not charted with the gap closed up; the drawer says why.
+    #[test]
+    fn a_history_with_a_gap_is_not_charted_and_says_why() {
+        let board = "[[panel]]\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\nhistory = \"rows[].h\"\ncolumns = [{ path = \"rows[].name\", title = \"Name\" }]\n";
+        let open = |h: Value| {
+            let mut d = fed(board, json!({"rows": [{"name": "one", "h": h}]}), 100);
+            d.focus = 0;
+            d.open_detail(0);
+            screen(&d, 120, 30);
+            d.clock.set(crate::dash::ui::motion::Clock { pinned: Some(200), ..Default::default() });
+            screen(&d, 120, 30)
+        };
+        let s = open(json!(["1", 3, null, "4", 8]));
+        assert!(s.contains("history · 1 of 5 entries is not a number: not charted"), "{s}");
+        assert_eq!(bars(&s), 0, "{s}");
+        let s = open(json!(["1", 3, "4", 8]));
+        assert!(s.contains("history · 4 points · 1–8 · now 8 ▲ +7"), "numbers written as text count: {s}");
+    }
 
     /// Review finding 12: related rows share the declared key, not any
     /// text: a healthy Search audit is not Billing's.

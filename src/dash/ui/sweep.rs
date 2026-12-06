@@ -433,7 +433,6 @@ known! {
     share_area_wide_text: "share_area · visits by channel, share", WideText;
     waterfall_zero: "waterfall · MRR movement this month", Zero;
     waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
-    tree_long_decor: "tree · a project by lines", LongDecor;
     diverging_bar_long_decor: "diverging_bar · movers, change %", LongDecor;
     waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;
     radar_long_decor: "radar · product scores, out of 10", LongDecor;

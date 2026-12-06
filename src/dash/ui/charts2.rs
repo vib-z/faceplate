@@ -2223,6 +2223,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_bump_leads_with_the_latest_period_and_dates_an_old_rank() {
+        // Review 10: the footer said `leader a` though only B ranked in W2.
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        let d = one(spec, json!({"m": [{"t": "W1", "a": 100, "b": 20}, {"t": "W2", "b": 30}]}));
+        d.hold_still();
+        for (w, h) in [(60, 10), (60, 3), (30, 8)] {
+            let s = draw(&d, w, h);
+            assert!(!s.contains("leader a"), "{w}x{h}:\n{s}");
+            assert!(s.contains("a #1 in W1"), "{w}x{h}:\n{s}");
+        }
+        assert!(draw(&d, 60, 10).contains("leader b"), "{}", draw(&d, 60, 10));
+    }
+
+    #[test]
     fn a_sankey_grows_its_nodes_then_traces_its_bands() {
         let spec = "kind = \"sankey\"";
         let data = |v: f64| json!([{"source": "a", "target": "b", "value": v}, {"source": "a", "target": "c", "value": 4}, {"source": "b", "target": "d", "value": 2}]);

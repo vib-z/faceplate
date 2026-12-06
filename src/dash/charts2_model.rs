@@ -522,11 +522,18 @@ impl Bump {
         seen.windows(2).rev().find(|w| w[0].1 != w[1].1).map(|w| (w[0].1, w[1].1, w[1].0))
     }
 
-    /// Items in order of their last rank.
+    /// Items as they stand now: those ranked in the latest period, by that
+    /// rank; then those it left out, by when they last ranked, latest first,
+    /// and their rank then.
     pub fn standing(&self) -> Vec<usize> {
         let mut s: Vec<usize> = (0..self.m.series.len()).filter(|&s| self.last(s).is_some()).collect();
-        s.sort_by_key(|&s| self.last(s).map_or(usize::MAX, |x| x.1));
+        s.sort_by_key(|&s| self.last(s).map_or((std::cmp::Reverse(0), usize::MAX), |(l, r)| (std::cmp::Reverse(l), r)));
         s
+    }
+
+    /// The item ranks in the latest period: its standing is current.
+    pub fn current(&self, s: usize) -> bool {
+        self.ranks.last().is_some_and(|r| r[s].is_some())
     }
 }
 
@@ -663,7 +670,9 @@ impl Data {
             Data::Bump(b) => {
                 let name = b.m.series.get(i)?;
                 let (l, r) = b.last(i)?;
+                let latest = b.m.labels.last()?;
                 Some(match b.last_move(i) {
+                    _ if !b.current(i) => format!("{name} · #{r} in {}, none in {latest} · {} {}", b.m.labels[l], b.m.labels[l], n(b.m.get(l, i))),
                     Some((from, to, at)) => format!("{name} · #{from} → #{to} in {} · {} {}", b.m.labels[at], b.m.labels[l], n(b.m.get(l, i))),
                     None => format!("{name} · #{r} throughout · {} {}", b.m.labels[l], n(b.m.get(l, i))),
                 })
@@ -882,12 +891,32 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             let mut m = matrix(Pick::Series);
             finite(&m)?;
             time_order(&mut m);
+            // A whole number past 2^53 lands on its float neighbour, where
+            // two values that differ can read equal: a rank on it is a guess.
+            for l in 0..m.labels.len() {
+                let mut lost = vec![];
+                for r in &m.rows[l] {
+                    inexact("", r, &mut lost);
+                }
+                // The series it landed in: the one named for its field, else the first that holds it.
+                let landed = |key: &str, f: f64| {
+                    let holds: Vec<usize> = (0..m.series.len()).filter(|s| m.values[l][*s] == Some(f)).collect();
+                    holds.iter().copied().find(|s| m.series[*s] == key).or(holds.first().copied())
+                };
+                if let Some((given, s)) = lost.iter().find_map(|(key, given, f)| landed(key, *f).map(|s| (given, s))) {
+                    return Err(format!(
+                        "{} at {} is {given}, past the 2^53 a number holds exactly, so it cannot be ranked against values near it",
+                        m.series[s], m.labels[l]
+                    ));
+                }
+            }
             let asc = panel.sort == Some(Sort::Asc);
             let ranks = (0..m.labels.len())
                 .map(|l| {
                     let mut have: Vec<usize> = (0..m.series.len()).filter(|&s| m.values[l][s].is_some()).collect();
                     have.sort_by(|&a, &b| {
-                        let (x, y) = (m.get(l, a), m.get(l, b));
+                        // Adding 0 makes -0 a plain 0, so the two tie.
+                        let (x, y) = (m.get(l, a) + 0.0, m.get(l, b) + 0.0);
                         (if asc { x.total_cmp(&y) } else { y.total_cmp(&x) }).then(m.series[a].cmp(&m.series[b]))
                     });
                     let mut r = vec![None; m.series.len()];
@@ -991,6 +1020,23 @@ fn number(cfg: &Config, r: &str, row: &Value, at: &str) -> Result<Option<f64>, S
 fn decimals(v: f64) -> usize {
     let s = format!("{v}");
     s.split_once('.').map_or(0, |(_, frac)| frac.len())
+}
+
+/// Whole numbers in a row a float cannot hold exactly: the field each sat
+/// in, as the data gave it, and the float it becomes.
+fn inexact(key: &str, v: &Value, out: &mut Vec<(String, String, f64)>) {
+    let whole = match v {
+        Value::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)),
+        Value::String(s) => s.trim().replace(',', "").parse::<i128>().ok(),
+        Value::Array(a) => return a.iter().for_each(|x| inexact(key, x, out)),
+        Value::Object(o) => return o.iter().for_each(|(k, x)| inexact(k, x, out)),
+        _ => None,
+    };
+    if let Some(i) = whole
+        && (i as f64) as i128 != i
+    {
+        out.push((key.to_string(), i.to_string(), i as f64));
+    }
 }
 
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
@@ -1624,6 +1670,23 @@ mod tests {
         assert_eq!(b.last_move(0), Some((2, 1, 1)));
         assert_eq!(b.standing(), [0, 1]);
         let Data::Bump(b) = c2("kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]\nsort = \"asc\"", data) else { panic!() };
+        assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn bump_stands_by_the_latest_period_and_ranks_only_what_it_can_tell_apart() {
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        // Review 10: A led W1 and is missing from W2, which B leads; A's old #1 stood first.
+        let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": 100, "b": 20}, {"t": "W2", "b": 30}]})) else { panic!() };
+        assert_eq!(b.ranks[1], [None, Some(1)]);
+        assert_eq!(b.standing(), [1, 0]);
+        // Review 10: 9007199254740993 reads as …992 in a float, tied with A, and A ranked first.
+        let e = eval(spec, json!({"m": [{"t": "W1", "a": 9007199254740992u64, "b": 9007199254740993u64}]})).unwrap_err();
+        assert!(e.contains("b at W1") && e.contains("9007199254740993") && e.contains("exactly"), "{e}");
+        let e = eval(spec, json!({"m": [{"t": "W1", "a": 1, "b": "9007199254740993"}]})).unwrap_err();
+        assert!(e.contains("b at W1"), "{e}");
+        // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
+        let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);
     }
 

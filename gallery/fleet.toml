@@ -35,7 +35,7 @@ key = "m"
 label = "Answer"
 panel = "needs"
 input = "Your answer (Enter submits it in that pane)"
-exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "--", "{input}"]
 confirm = "Send this answer to the pane?"
 
 [[action]]
@@ -50,5 +50,5 @@ key = "s"
 label = "Send"
 panel = "agents"
 input = "Message to the selected pane (Enter submits it there)"
-exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "--", "{input}"]
 confirm = "Send this message to the pane?"

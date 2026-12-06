@@ -348,7 +348,13 @@ MCP_VIEW_JOB=~/code/herdr-jobs/<job> mcp-view dash gallery/job.toml
 
 ### Actions that run a command
 
-An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The y/N confirm shows the exact command, quoted, before anything runs. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it.
+An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The text goes to the row selected when the prompt opened, which the prompt names. If a refresh removes that row before Enter, nothing is sent and a message says so. The y/N confirm shows the folder, the program's full path and every argument as a quoted literal, with tabs, newlines and invisible characters escaped. That is exactly what runs: a bare program name is found on PATH when the confirm opens, not again later. `y` works only once every line of the confirm has been on screen. Scroll with ↓ or PgDn; a window too small to show it says so. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it. Values from the row or the input never act as options or programs:
+
+- The program, the first word, cannot be a `{template}`.
+- A value that begins an argument before any `--` cannot start with `-`. Put `--` before free text, as in `["rex", "send", "--submit", "-b", "{block_id}", "--", "{input}"]`; anything after it is text.
+- A `{block_id}` must be a Rex block ID: `block:` then letters, digits and dashes.
+
+A value that breaks a rule stops the action before its confirm, with a message.
 
 ### Keys in these panels
 
@@ -384,7 +390,7 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
 
 `data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
 
-`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
+`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. Each panel carries `error`, what a person sees, and `source_error`, its source's latest failure, so a source that fails behind a panel already in error still makes a line. So does a source with no panel: that line lists every source and no panels. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
 
 What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
 

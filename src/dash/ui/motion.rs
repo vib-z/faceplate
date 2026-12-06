@@ -359,6 +359,7 @@ impl Dash {
                     | Steps
                     | Calls
                     | Quota
+                    | Notifications
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };

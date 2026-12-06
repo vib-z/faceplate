@@ -5136,7 +5136,7 @@ size = "large"
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ status · agent ▓ 2 blocked ╮
+╭ status · age…  ▓ 2 blocked ╮
 │▲ research           blocked│
 │◐ core               working│
 ╰ research · blocked ────────╯
@@ -6934,7 +6934,7 @@ alert = 10
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ trades · BTC-USD tape (s buy 55% · 1.6/s · vwap 62,875.1 ╮
+╭ trades · BTC-USD tape …  buy 55% · 1.6/s · vwap 62,875.1 ╮
 │19:46:40.343  ▼ SELL 0.050 @ 62,874.5   ▎                 │
 │19:46:40.264  ▲ BUY  0.002 @ 62,875.5                     │
 │19:46:39.799  ▲ BUY  0.159 @ 62,875.5   ▋                 │
@@ -7116,7 +7116,7 @@ items = "notifications"
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ notifications · ● 3 unread ╮
+╭ notifications…  ● 3 unread ╮
 │✕ Webhook failed  just now ●│
 │+9 older                    │
 ╰ Webhook failed · POST… ────╯
@@ -8792,7 +8792,7 @@ fields = { centre = 'lead ?? "lead"', message = "last_line", at = "since" }
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ orbit · the fl ▓ 2 blocked ╮
+╭ orbit · the …  ▓ 2 blocked ╮
 │◐ core · writing docs/GALLER│
 │+6 more                     │
 ╰ research · blocked… ───────╯

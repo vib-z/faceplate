@@ -384,6 +384,19 @@ fn a_gauge_says_its_share_past_the_bar_and_draws_none_without_one() {
     assert!(none.contains("inf of inf") && none.contains('—') && !none.contains('━') && !none.contains("%"), "no share: no bar, no percent\n{none}");
 }
 
+#[test]
+fn a_level_too_narrow_for_its_decoration_still_says_its_number() {
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let long = "USD ".repeat(15);
+    let mut d = board(&format!("kind = \"level\"\nvalue = \"s[]\"\nprefix = \"{long}\"\nsuffix = \" per second\""));
+    feed(&mut d, 0, json!({"s": [120, 131, 142]}));
+    let s = shot(&d, 400, 40, 8);
+    assert!(s.lines().any(|l| l.contains("██  142│")), "the number alone, at the right\n{s}");
+    let mut d = board("kind = \"level\"\nvalue = \"s[]\"\nsuffix = \" per second\"");
+    feed(&mut d, 0, json!({"s": [120, 131, 142]}));
+    assert!(shot(&d, 400, 40, 8).contains("142 per second"), "a label that fits keeps its suffix");
+}
+
 /// Known failures, by gallery title and hostile input: the sweep skips
 /// each, and each has an ignored test of its own that its owner turns on
 /// once it passes.
@@ -406,7 +419,6 @@ known! {
     depth_min: "depth · BTC-USD order book", Min;
     waterfall_zero: "waterfall · MRR movement this month", Zero;
     waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
-    level_long_decor: "level · requests per second", LongDecor;
     tree_long_decor: "tree · a project by lines", LongDecor;
     diverging_bar_long_decor: "diverging_bar · movers, change %", LongDecor;
     waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;

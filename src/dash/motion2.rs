@@ -699,21 +699,22 @@ pub fn tab(v: f64, dp: usize, fmt: &NumFmt) -> String {
     if !v.is_finite() || v.abs() >= 1e15 || fmt.format != super::mapping::Format::Number {
         return fmt_num(v, fmt);
     }
+    // A nonzero value never reads as zero: two significant digits, or past
+    // DP decimals, e notation.
+    let (pre, suf) = (fmt.prefix.as_deref().unwrap_or(""), fmt.suffix.as_deref().unwrap_or(""));
+    let dp = match v != 0.0 && (v * 10f64.powi(dp as i32)).round() == 0.0 {
+        true if -v.abs().log10() + 1.0 > DP as f64 => return format!("{pre}{v:.1e}{suf}"),
+        true => (-v.abs().log10()).ceil() as usize + 1,
+        false => dp,
+    };
     let sign = if v < 0.0 && (v * 10f64.powi(dp as i32)).round() != 0.0 {
         "-"
     } else {
         ""
     };
-    format!(
-        "{sign}{}{}{}",
-        fmt.prefix.as_deref().unwrap_or(""),
-        fixed(v, dp, false),
-        fmt.suffix.as_deref().unwrap_or("")
-    )
+    format!("{sign}{pre}{}{suf}", fixed(v, dp, false))
 }
 
-/// Decimals a number is written with in the data (at most `cap`): "0.500"
-/// has three, as an exchange writes it; the number 62874.5 has one.
 /// The bucket a price falls in when levels group by `g`: up for an ask,
 /// down for a bid, so grouping never crosses or locks the spread. It works
 /// in whole ticks of the written decimals, so 1.4999999999 stays under 1.5;
@@ -729,6 +730,11 @@ fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
     if up { (price / g).ceil() * g } else { (price / g).floor() * g }
 }
 
+/// The most decimals a market price or size keeps as written.
+const DP: usize = 12;
+
+/// Decimals a number is written with in the data (at most `cap`): "0.500"
+/// has three, as an exchange writes it; the number 62874.5 has one.
 fn decimals(v: &Value, cap: usize) -> usize {
     let frac = |s: &str| {
         s.split_once('.')
@@ -856,8 +862,8 @@ fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result
         if size < 0.0 {
             return Err(format!("row {}: size {} is below zero", k + 1, text(&s)));
         }
-        pdp = pdp.max(decimals(&p, 4));
-        sdp = sdp.max(decimals(&s, 4));
+        pdp = pdp.max(decimals(&p, DP));
+        sdp = sdp.max(decimals(&s, DP));
         let buy = match text(&side).to_lowercase().as_str() {
             "buy" | "b" | "bid" | "long" | "up" | "taker_buy" => Some(true),
             "sell" | "s" | "ask" | "short" | "down" | "taker_sell" => Some(false),
@@ -1073,8 +1079,8 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
             if size < 0.0 {
                 return Err(format!("{name} row {}: size {} is below zero", k + 1, text(&s)));
             }
-            pdp = pdp.max(decimals(&p, 4));
-            sdp = sdp.max(decimals(&s, 4));
+            pdp = pdp.max(decimals(&p, DP));
+            sdp = sdp.max(decimals(&s, DP));
             // A size of zero is a level the exchange removed.
             if size == 0.0 {
                 continue;
@@ -1112,7 +1118,7 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
     let asks = side("asks", true)?;
     let bids = side("bids", false)?;
     if let Some(g) = cfg.group {
-        pdp = decimals(&json!(g), 4);
+        pdp = decimals(&json!(g), DP);
     }
     Ok(Book {
         asks,

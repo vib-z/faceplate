@@ -256,6 +256,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::kit::*;
+    use crate::dash::mapping::NumFmt;
 
     const TRADES: &str = "kind = \"trades\"\nitems = \"trades\"\nlarge = 5\nalert = 10";
 
@@ -270,6 +271,22 @@ mod tests {
 
     fn ten(from: i64) -> Vec<Value> {
         (from..from + 10).map(|k| print(k, k % 3 != 0, 0.25 + (k % 4) as f64 / 4.0)).collect()
+    }
+
+    #[test]
+    fn tiny_prices_and_sizes_never_print_as_zero() {
+        let mut d = board(TRADES);
+        d.hold_still();
+        feed(&mut d, 0, tape(vec![json!({"ts": NOW, "side": "buy", "price": "0.00001234", "qty": "0.00000023"})]));
+        let s = shot(&d, 0, 80, 14);
+        assert!(s.contains("0.00000023 @ 0.00001234"), "{s}");
+        let Ok(crate::dash::model::PanelData::Motion2(t)) = &d.panels[0].data else { panic!() };
+        let cap = t.caption(0, &NumFmt::default()).unwrap_or_default();
+        assert!(cap.contains("BUY 0.00000023 @ 0.00001234"), "{cap}");
+        // Past what fits in decimals, a value still reads as itself.
+        feed(&mut d, 100, tape(vec![json!({"ts": NOW, "side": "sell", "price": 3e-15, "qty": 1})]));
+        let s = shot(&d, 140, 80, 14);
+        assert!(s.contains("3e-15") || s.contains("3.0e-15"), "{s}");
     }
 
     #[test]

@@ -551,6 +551,10 @@ mod tests {
         feed(&mut d, 0, json!({"book": {"asks": [["1.0000000005", "1"]], "bids": [["1.0000000001", "2"], ["1.0000000002", "3"]]}}));
         let b = book_of(&d);
         assert_eq!(b.bids.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>(), vec![(1.0000000002, 3.0), (1.0000000001, 2.0)]);
+        // And they read apart: no two levels, nor the spread, print the same.
+        d.hold_still();
+        let s = shot(&d, 0, 80, 14);
+        assert!(s.contains("1.0000000001") && s.contains("1.0000000002") && s.contains("spread 0.0000000003"), "{s}");
         let mut d = board(&format!("{BOOK}\ngroup = 0.5"));
         feed(&mut d, 0, json!({"book": {"asks": [["1.5000000001", "1"]], "bids": [["1.4999999999", "1"]]}}));
         let b = book_of(&d);

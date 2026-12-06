@@ -851,6 +851,8 @@ source = "logs"
 kind = "text"
 value = "text"
 size = "large"
+
+# Panels for people and agents working together (the agents lane).
 ```
 
 30x6:
@@ -907,6 +909,1248 @@ size = "large"
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### alert
+
+```toml
+[[source]]
+id = "checks"
+file = "data/checks.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "alert · the worst check"
+source = "checks"
+kind = "alert"
+fields = { severity = "status", message = "name", since = "checked" }
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ alert · the worst check ───╮
+│▲ DEGRADED  mail · for 0s   │
+╰ degraded · mail · for 0s ──╯
+
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ alert · the worst check ─────────────────────────────────╮
+│▲ DEGRADED  mail · for 0s                                 │
+╰ degraded · mail · for 0s ────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ alert · the worst check ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│▲ DEGRADED  mail · for 0s                                                                                                                                     │
+╰ degraded · mail · for 0s ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### agents
+
+```toml
+[[source]]
+id = "agents"
+file = "data/agents.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "agents · the board"
+source = "agents"
+kind = "agents"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ agents · the board ────────╮
+│▲ blocked research     32s  │
+│◐ working core         56s  │
+╰ research · blocked for 3 ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ agents · the board ─────── ▲ 2 blocked · ◐ 4 working ────╮
+│▲ blocked research     32s  needs a merge from main       │
+│◐ working core         56s  writing docs/GALLERY.md       │
+│▲ blocked motion       48s  QUESTION.md: which colour for…│
+│◐ working charts       22s  rendering at 60x20            │
+│◐ working agents        1m  reading the brief             │
+│◐ working recipes       1m  running cargo test            │
+│○ idle    review        1m  waiting for input             │
+╰ research · blocked for 32s · needs a merge from main ────╯
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ agents · the board ────────────────────────────────────────────────────────────────────────────────────── ▲ 2 blocked · ◐ 4 working · ○ 1 idle · 7 total ────╮
+│▲ blocked research     32s  needs a merge from main                                                                                                           │
+│◐ working core         56s  writing docs/GALLERY.md                                                                                                           │
+│▲ blocked motion       48s  QUESTION.md: which colour for warn?                                                                                               │
+│◐ working charts       22s  rendering at 60x20                                                                                                                │
+│◐ working agents        1m  reading the brief                                                                                                                 │
+│◐ working recipes       1m  running cargo test                                                                                                                │
+│○ idle    review        1m  waiting for input                                                                                                                 │
+╰ research · blocked for 32s · needs a merge from main ────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### approvals
+
+```toml
+[[source]]
+id = "approvals"
+file = "data/approvals.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "approvals · waiting on you"
+source = "approvals"
+kind = "approvals"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ approvals · waiting on you ╮
+│● low    Add label to 30 Li…│
+│▲ medium Delete 14 stale pr…│
+╰ Raise ad budget to $300/ ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ approvals · waiting on you ─ 3 waiting · 1 high risk ────╮
+│● low    Add label to 30 Linear issues agent:agents     3m│
+│▲ medium Delete 14 stale preview depl…   deploy-bot    55s│
+│✕ high   Raise ad budget to $300/day      agent:ads    10s│
+╰ Raise ad budget to $300/day · high risk · agent:ads ·  ──╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ approvals · waiting on you ───────────────────────────────────────────────────────────────────────────────────────────────────── 3 waiting · 1 high risk ────╮
+│● low    Add label to 30 Linear issues                                                                                                     agent:agents     3m│
+│▲ medium Delete 14 stale preview deploys                                                                                                     deploy-bot    55s│
+│✕ high   Raise ad budget to $300/day                                                                                                          agent:ads    10s│
+╰ Raise ad budget to $300/day · high risk · agent:ads · 10s ago ───────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### tasks
+
+```toml
+[[source]]
+id = "tasks"
+file = "data/tasks.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "tasks · the plan"
+source = "tasks"
+kind = "tasks"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ tasks · the plan ──────────╮
+│✓ Read the brief            │
+│✓ Port the generators       │
+╰ Read the brief · done ·  ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ tasks · the plan ────────────── 7/10 done ━━━━━━━─── ────╮
+│✓ Read the brief                                   recipes│
+│✓ Port the generators                                 core│
+│✓ Add the kinds to spec.rs                          agents│
+│✓ Draw at three sizes                               agents│
+│✓ Write the render tests                            agents│
+│✓ Gallery spec                                        core│
+│✓ Docs entry                                        charts│
+│◐ Merge main                                 doing  motion│
+│○ Review on another model                           charts│
+│○ Write REPORT.md                                   motion│
+╰ Read the brief · done · recipes ─────────────────────────╯
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ tasks · the plan ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/10 done ━━━━━━━─── ────╮
+│✓ Read the brief                                                                                                                                       recipes│
+│✓ Port the generators                                                                                                                                     core│
+│✓ Add the kinds to spec.rs                                                                                                                              agents│
+│✓ Draw at three sizes                                                                                                                                   agents│
+│✓ Write the render tests                                                                                                                                agents│
+│✓ Gallery spec                                                                                                                                            core│
+│✓ Docs entry                                                                                                                                            charts│
+│◐ Merge main                                                                                                                                     doing  motion│
+│○ Review on another model                                                                                                                               charts│
+│○ Write REPORT.md                                                                                                                                       motion│
+╰ Read the brief · done · recipes ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### jobprogress
+
+```toml
+[[source]]
+id = "jobs"
+file = "data/jobs.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "jobprogress · a build"
+source = "jobs"
+kind = "jobprogress"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ jobprogress · a build ─────╮
+│◐ parse (2/6) running       │
+│17% · ETA 2m                │
+╰ fetch sources · done · 2 ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ jobprogress · a build ────────────────── step 2 of 6 ────╮
+│✓ fetch sources        20s  done                          │
+│◐ parse                 0s  running                       │
+│○ evaluate panels           pending                       │
+│○ render                    pending                       │
+│○ snapshot tests            pending                       │
+│○ publish                   pending                       │
+│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 17%│
+│elapsed 20s · ETA ~2m 50s                                 │
+╰ fetch sources · done · 20s ──────────────────────────────╯
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ jobprogress · a build ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── step 2 of 6 ────╮
+│✓ fetch sources        20s  done                                                                                                                              │
+│◐ parse                 0s  running                                                                                                                           │
+│○ evaluate panels           pending                                                                                                                           │
+│○ render                    pending                                                                                                                           │
+│○ snapshot tests            pending                                                                                                                           │
+│○ publish                   pending                                                                                                                           │
+│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 17%│
+│elapsed 20s · ETA ~2m 50s                                                                                                                                     │
+╰ fetch sources · done · 20s ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### checks
+
+```toml
+[[source]]
+id = "checks"
+file = "data/checks.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "checks · services"
+source = "checks"
+kind = "checks"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ checks · services ─────────╮
+│● api    up       262ms     │
+│● web    up       128ms     │
+╰ api · up · 262ms · check ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ checks · services ─────────────────────────── 7/8 up ────╮
+│● api    up       262ms       ● web    up       128ms     │
+│● db     up        36ms       ● queue  up       233ms     │
+│● auth   up        20ms       ● search up       113ms     │
+│● cdn    up       324ms       ▲ mail   degraded  20ms     │
+╰ api · up · 262ms · checked 0s ago ───────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ checks · services ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/8 up ────╮
+│● api    up       262ms   ● web    up       128ms   ● db     up        36ms   ● queue  up       233ms   ● auth   up        20ms   ● search up       113ms     │
+│● cdn    up       324ms   ▲ mail   degraded  20ms                                                                                                             │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰ api · up · 262ms · checked 0s ago ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### log
+
+```toml
+[[source]]
+id = "logs"
+file = "data/logs.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "log · follows the newest line"
+source = "logs"
+kind = "log"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ log · follows the newest li╮
+│19:46:32 INFO  GET /api/ite…│
+│19:46:39 INFO  GET /api/ite…│
+╰ 19:46:39 · INFO · GET /a ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ log · follows the newest line ─ 57 lines · following ────╮
+│19:45:52 INFO  GET /api/items 200 in 420ms                │
+│19:45:53 INFO  user 5911 signed in                        │
+│19:45:56 WARN  rate limit at 80% for key 1908             │
+│19:45:58 INFO  user 3094 signed in                        │
+│19:46:00 ERROR job 1286 failed: connection reset          │
+│19:46:10 INFO  cache warmed: 52 keys                      │
+│19:46:11 ERROR timeout calling payments after 656ms       │
+│19:46:18 DEBUG retrying job 2486                          │
+│19:46:25 INFO  user 5359 signed in                        │
+│19:46:28 INFO  user 9018 signed in                        ┃
+│19:46:32 INFO  GET /api/items 200 in 705ms                ┃
+│19:46:39 INFO  GET /api/items 200 in 467ms                ┃
+╰ 19:46:39 · INFO · GET /api/items 200 in 467ms ─── 57/57 ─╯
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ log · follows the newest line ───────────────────────────────────────────────────────────────────────────────────────────────────── 57 lines · following ────╮
+│19:45:52 INFO  GET /api/items 200 in 420ms                                                                                                                    │
+│19:45:53 INFO  user 5911 signed in                                                                                                                            │
+│19:45:56 WARN  rate limit at 80% for key 1908                                                                                                                 │
+│19:45:58 INFO  user 3094 signed in                                                                                                                            │
+│19:46:00 ERROR job 1286 failed: connection reset                                                                                                              │
+│19:46:10 INFO  cache warmed: 52 keys                                                                                                                          │
+│19:46:11 ERROR timeout calling payments after 656ms                                                                                                           │
+│19:46:18 DEBUG retrying job 2486                                                                                                                              │
+│19:46:25 INFO  user 5359 signed in                                                                                                                            │
+│19:46:28 INFO  user 9018 signed in                                                                                                                            ┃
+│19:46:32 INFO  GET /api/items 200 in 705ms                                                                                                                    ┃
+│19:46:39 INFO  GET /api/items 200 in 467ms                                                                                                                    ┃
+╰ 19:46:39 · INFO · GET /api/items 200 in 467ms ─────────────────────────────────────────────────────────────────────────────────────────────────────── 57/57 ─╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### feed
+
+```toml
+[[source]]
+id = "events"
+file = "data/events.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "feed · team activity"
+source = "events"
+kind = "feed"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ feed · team activity ──────╮
+│Today                       │
+│  19:46 raj        opened i…│
+╰ 2026-12-05T19:46:38Z · r ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ feed · team activity ───────────────────── 25 events ────╮
+│Today                                                     ┃
+│  19:46 raj        opened incident INC-463                ┃
+│  19:46 mei        opened incident INC-432                ┃
+│  19:44 raj        new signup from the pricing page       ┃
+│  19:42 kai        merged #337 into main                  ┃
+│  19:41 raj        approved run #889                      ┃
+│  19:40 deploy-bot opened incident INC-688                ┃
+│  19:39 deploy-bot p95 over 250ms for 2m                  ┃
+│  19:39 sam        p95 over 250ms for 2m                  │
+│  19:38 ana        commented on #445                      │
+│  19:36 ana        deployed web to production             │
+│  19:34 ana        deployed web to production             │
+│  19:33 deploy-bot approved run #571                      │
+│  19:33 mei        p95 over 250ms for 2m                  │
+╰ 2026-12-05T19:46:38Z · raj · opened incident INC-463 ────╯
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ feed · team activity ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 25 events ────╮
+│Today                                                                                                                                                         ┃
+│  19:46 raj        opened incident INC-463                                                                                                                    ┃
+│  19:46 mei        opened incident INC-432                                                                                                                    ┃
+│  19:44 raj        new signup from the pricing page                                                                                                           ┃
+│  19:42 kai        merged #337 into main                                                                                                                      ┃
+│  19:41 raj        approved run #889                                                                                                                          ┃
+│  19:40 deploy-bot opened incident INC-688                                                                                                                    ┃
+│  19:39 deploy-bot p95 over 250ms for 2m                                                                                                                      ┃
+│  19:39 sam        p95 over 250ms for 2m                                                                                                                      │
+│  19:38 ana        commented on #445                                                                                                                          │
+│  19:36 ana        deployed web to production                                                                                                                 │
+│  19:34 ana        deployed web to production                                                                                                                 │
+│  19:33 deploy-bot approved run #571                                                                                                                          │
+│  19:33 mei        p95 over 250ms for 2m                                                                                                                      │
+╰ 2026-12-05T19:46:38Z · raj · opened incident INC-463 ───────────────────────────────────────────────────────────────────────────────────────────────── 1/25 ─╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### kanban
+
+```toml
+[[source]]
+id = "tasks"
+file = "data/tasks.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "kanban · tasks by status"
+source = "tasks"
+kind = "kanban"
+lanes = ["todo", "doing", "done"]
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ kanban · tasks by status ──╮
+│todo 2 · doing 1 · done 7   │
+│• Review on another … charts│
+╰ Review on another model  ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ kanban · tasks by status ────────────────────────────────╮
+│todo 2             doing 1            done 7              │
+│────────────────── ────────────────── ────────────────────│
+│Review on another… Merge main         Read the brief      │
+│  charts             motion             recipes           │
+│Write REPORT.md                       Port the generators │
+│  motion                                core              │
+│                                      Add the kinds to sp…│
+│                                        agents            │
+│                                      Draw at three sizes │
+│                                        agents            │
+│                                      Write the render te…│
+│                                        agents            │
+│                                      Gallery spec        │
+│                                        +1 more           │
+╰ Review on another model · todo · charts ─────────────────╯
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ kanban · tasks by status ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│todo 2                                               doing 1                                              done 7                                              │
+│──────────────────────────────────────────────────── ──────────────────────────────────────────────────── ────────────────────────────────────────────────────│
+│Review on another model                              Merge main                                           Read the brief                                      │
+│  charts                                               motion                                               recipes                                           │
+│Write REPORT.md                                                                                           Port the generators                                 │
+│  motion                                                                                                    core                                              │
+│                                                                                                          Add the kinds to spec.rs                            │
+│                                                                                                            agents                                            │
+│                                                                                                          Draw at three sizes                                 │
+│                                                                                                            agents                                            │
+│                                                                                                          Write the render tests                              │
+│                                                                                                            agents                                            │
+│                                                                                                          Gallery spec                                        │
+│                                                                                                            +1 more                                           │
+╰ Review on another model · todo · charts ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### clock
+
+```toml
+[[panel]]
+title = "clock · here and elsewhere"
+kind = "clock"
+zones = ["UTC", "America/New_York", "Asia/Kolkata"]
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ clock · here and elsewhere ╮
+│19:46:40 · Sat 5 Dec        │
+│UTC 19:46  ·  New York 14:46│
+╰────────────────────────────╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ clock · here and elsewhere ──────────────────────────────╮
+│                ▀█  █▀█   █ █ █▀▀   █ █ █▀█               │
+│                 █  ▀▀█ : ▀▀█ █▀█ : ▀▀█ █ █               │
+│                ▀▀▀ ▀▀▀     ▀ ▀▀▀     ▀ ▀▀▀               │
+│                   19:46:40 · Sat 5 Dec                   │
+│               UTC 19:46  ·  New York 14:46               │
+│                     Kolkata 01:16 +1d                    │
+╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ clock · here and elsewhere ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                  ▀█  █▀█   █ █ █▀▀   █ █ █▀█                                                                 │
+│                                                                   █  ▀▀█ : ▀▀█ █▀█ : ▀▀█ █ █                                                                 │
+│                                                                  ▀▀▀ ▀▀▀     ▀ ▀▀▀     ▀ ▀▀▀                                                                 │
+│                                                                     19:46:40 · Sat 5 Dec                                                                     │
+│                                                                 UTC 19:46  ·  New York 14:46                                                                 │
+│                                                                       Kolkata 01:16 +1d                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### diffstat
+
+```toml
+[[source]]
+id = "diff"
+file = "data/diff.json"
+refresh_every = "10s"
+
+[[panel]]
+title = "diffstat · this branch"
+source = "diff"
+kind = "diffstat"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ diffstat · this branch ────╮
+│src/dash/ui.rs     +263 −29 │
+│src/dash/model.rs   +14 −37 │
+╰ src/dash/ui.rs · +263 −2 ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ diffstat · this branch ──────────────────────────────────╮
+│src/dash/ui.rs          +263 −29  ++++++++++++++++++++++−−│
+│src/dash/model.rs        +14 −37  +−−−−                   │
+│src/dash/spec.rs          +2  −1  +                       │
+│docs/GALLERY.md          +90 −50  ++++++++−−−−            │
+│gallery/sim.py           +15  −4  ++                      │
+│recipes/ads.toml        +160 −77  ++++++++++++++−−−−−−    │
+│6 files changed, +544 −198                                │
+╰ src/dash/ui.rs · +263 −29 ───────────────────────────────╯
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ diffstat · this branch ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│src/dash/ui.rs                                                                                                              +263 −29  ++++++++++++++++++++++−−│
+│src/dash/model.rs                                                                                                            +14 −37  +−−−−                   │
+│src/dash/spec.rs                                                                                                              +2  −1  +                       │
+│docs/GALLERY.md                                                                                                              +90 −50  ++++++++−−−−            │
+│gallery/sim.py                                                                                                               +15  −4  ++                      │
+│recipes/ads.toml                                                                                                            +160 −77  ++++++++++++++−−−−−−    │
+│6 files changed, +544 −198                                                                                                                                    │
+╰ src/dash/ui.rs · +263 −29 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### thread
+
+```toml
+[[source]]
+id = "thread"
+file = "data/thread.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "thread · owner and agents"
+source = "thread"
+kind = "thread"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ thread · owner and agents ─╮
+││ movers. Checking shapes   │
+││ now.                      │
+╰ agent:recipes · 19:46 ·  ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ thread · owner and agents ─────────────── 2 messages ────╮
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│───────────────────────── Today ──────────────────────────│
+│owner · 19:46                                             │
+││ Can you add a markets dashboard?                        │
+│agent:recipes · 19:46                                     │
+││ Yes: watchlist, candles, movers. Checking shapes now.   │
+╰ agent:recipes · 19:46 · Yes: watchlist, candles, mover ──╯
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ thread · owner and agents ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 messages ────╮
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│─────────────────────────────────────────────────────────────────────────── Today ────────────────────────────────────────────────────────────────────────────│
+│owner · 19:46                                                                                                                                                 │
+││ Can you add a markets dashboard?                                                                                                                            │
+│agent:recipes · 19:46                                                                                                                                         │
+││ Yes: watchlist, candles, movers. Checking shapes now.                                                                                                       │
+╰ agent:recipes · 19:46 · Yes: watchlist, candles, movers. Checking shapes now. ───────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### inspect
+
+```toml
+[[source]]
+id = "fleet"
+file = "data/fleet.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "inspect · the fleet file"
+source = "fleet"
+kind = "inspect"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ inspect · the fleet file ──╮
+│▾ (root) {8 keys}           │
+│    updated: "2026-12-05T19…│
+╰ (root) · 8 keys ───── 1/9 ─╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ inspect · the fleet file ───────────────── 311 nodes ────╮
+│▾ (root) {8 keys}                                         │
+│    updated: "2026-12-05T19:46:40Z"                       │
+│    budget_usd: 25                                        │
+│    spent_usd: 4.07                                       │
+│  ▸ agents [7]                                            │
+│  ▸ counts {5 keys}                                       │
+│  ▸ approvals [3]                                         │
+│  ▸ tasks [10]                                            │
+│  ▸ log [29]                                              │
+│                                                          │
+│                                                          │
+│                                                          │
+╰ (root) · 8 keys ─────────────────────────────────────────╯
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ inspect · the fleet file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 311 nodes ────╮
+│▾ (root) {8 keys}                                                                                                                                             │
+│    updated: "2026-12-05T19:46:40Z"                                                                                                                           │
+│    budget_usd: 25                                                                                                                                            │
+│    spent_usd: 4.07                                                                                                                                           │
+│  ▸ agents [7]                                                                                                                                                │
+│  ▸ counts {5 keys}                                                                                                                                           │
+│  ▸ approvals [3]                                                                                                                                             │
+│  ▸ tasks [10]                                                                                                                                                │
+│  ▸ log [29]                                                                                                                                                  │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰ (root) · 8 keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

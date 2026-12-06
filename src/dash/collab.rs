@@ -63,7 +63,7 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("state", "state ?? status"),
             ("started", "started ?? started_at ?? start"),
             ("ended", "ended ?? finished ?? finished_at ?? end"),
-            ("secs", "secs ?? duration ?? elapsed"),
+            ("secs", "secs ?? seconds ?? duration ?? elapsed"),
             ("expected", "expected ?? estimate"),
         ],
         Kind::Log => &[
@@ -85,7 +85,7 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("what", "what ?? title ?? request ?? action ?? summary"),
             ("who", "who ?? by ?? requester ?? agent ?? from"),
             ("risk", "risk ?? severity ?? level"),
-            ("at", "at ?? time ?? created_at ?? since"),
+            ("at", "at ?? asked ?? time ?? created_at ?? since"),
             ("status", "status ?? state"),
         ],
         Kind::Alert => &[
@@ -98,7 +98,7 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("name", "name ?? check ?? service ?? id ?? title"),
             ("status", "status ?? state ?? up ?? ok"),
             ("latency", "latency_ms ?? latency ?? ms ?? duration"),
-            ("last", "last ?? checked_at ?? at ?? since"),
+            ("last", "last ?? checked ?? checked_at ?? at ?? since"),
         ],
         Kind::DiffStat => &[
             ("path", "path ?? file ?? filename ?? name"),

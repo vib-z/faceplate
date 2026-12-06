@@ -103,8 +103,9 @@ fn wrap(text: &str, w: usize) -> Vec<String> {
     out
 }
 
+/// The local zone; UTC in tests, so captures match on every machine.
 fn tz() -> TimeZone {
-    TimeZone::system()
+    if cfg!(test) { TimeZone::UTC } else { TimeZone::system() }
 }
 
 impl Dash {
@@ -264,6 +265,12 @@ impl Dash {
         }
         top = top.min(max_top);
         v.top.set(top);
+        // A short chat sits at the bottom, by the newest line, as chats do.
+        let r = if self.dash.panels[i].kind == Kind::Thread && n < h {
+            Rect::new(r.x, r.y + (h - n) as u16, r.width, n as u16)
+        } else {
+            r
+        };
         let item_ids: Vec<usize> = rows.iter().filter_map(|(_, it)| *it).collect();
         for (k, (line, item)) in rows.into_iter().skip(top).take(h).enumerate() {
             let row = Rect::new(r.x, r.y + k as u16, r.width, 1);
@@ -1684,9 +1691,10 @@ impl Dash {
             if let Some(t) = x.at.filter(|t| *t > 1_000_000_000) {
                 let d = collab::day_label(t, now, &tz);
                 if day.as_ref() != Some(&d) {
-                    let rule = "─".repeat(w.saturating_sub(width(&d) + 2) / 2);
+                    let side = w.saturating_sub(width(&d) + 2);
+                    let (l, r) = ("─".repeat(side / 2), "─".repeat(side - side / 2));
                     rows.push((
-                        Line::from(Span::styled(format!("{rule} {d} {rule}"), self.st(pal.line))),
+                        Line::from(Span::styled(format!("{l} {d} {r}"), self.st(pal.line))),
                         None,
                     ));
                     day = Some(d);

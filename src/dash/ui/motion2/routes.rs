@@ -200,7 +200,10 @@ impl Dash {
             };
             let arrived = since.filter(|&s| s + 1 >= PULSE && g.routes.iter().zip(&rose).any(|(r, &up)| up && r.to == k));
             let glyph = arrived.and_then(|s| m::ping_glyph(s + 1 - PULSE + 4)).unwrap_or(glyph);
-            let (x, y) = cell(to_dot(p.lon, p.lat));
+            // Wrapped as the arcs are, so a place on the seam sits where
+            // its routes end.
+            let (x, y) = to_dot(p.lon, p.lat);
+            let (x, y) = cell((x.rem_euclid(turn), y));
             put(buf, x, y, glyph, 1, self.st(color).add_modifier(Modifier::BOLD));
             taken.push(Rect::new(x, y, 1, 1));
             ends.push((k, x, y));
@@ -396,6 +399,18 @@ mod tests {
         feed(&mut d, 0, json!({"places": [p("East", 170.0), p("West", -170.0)], "routes": [{"from": "East", "to": "West", "rate": 7}]}));
         let cols = arc_columns(&d, 100, 14, 0);
         assert!(!cols.is_empty() && cols.iter().all(|&x| !(15..85).contains(&x)), "near the seam only: {cols:?}\n{}", shot(&d, 100, 100, 14));
+    }
+
+    #[test]
+    fn a_route_along_the_seam_draws_its_arc_by_its_ends() {
+        let mut d = board(ROUTES);
+        d.hold_still();
+        let p = |n: &str, lat: f64| json!({"name": n, "lat": lat, "lon": 180.0});
+        feed(&mut d, 0, json!({"places": [p("North", 45.0), p("South", -30.0)], "routes": [{"from": "North", "to": "South", "rate": 7}]}));
+        let cols = arc_columns(&d, 100, 14, 0);
+        let b = draw(&d, 100, 100, 14);
+        let marks: Vec<u16> = (0..100).filter(|&x| (0..14).any(|y| b[(x, y)].symbol() == "●")).collect();
+        assert!(marks.len() == 1 && cols.iter().all(|c| c.abs_diff(marks[0]) <= 5), "markers {marks:?}, arc {cols:?}\n{}", shot(&d, 100, 100, 14));
     }
 
     #[test]

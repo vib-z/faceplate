@@ -743,11 +743,9 @@ impl Dash {
         color: Color,
         hovered: Option<usize>,
     ) {
-        let pal = &self.palette;
         let kind = self.dash.panels[i].kind;
         if items.is_empty() {
-            f.render_widget(Paragraph::new("nothing to show").style(self.st(pal.muted)), r);
-            return;
+            return self.draw_empty(f, r);
         }
         let tick = self.tick();
         match kind {

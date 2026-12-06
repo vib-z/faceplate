@@ -390,10 +390,7 @@ impl Dash {
     }
 
     pub(super) fn nothing(&self, f: &mut Frame, r: Rect) {
-        f.render_widget(
-            Paragraph::new("nothing to show").style(self.st(self.palette.muted)),
-            r,
-        );
+        self.draw_empty(f, r);
     }
 
     /// Lines of text in the panel, wrapped: the compact form of most charts.

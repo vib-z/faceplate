@@ -37,6 +37,7 @@ mod motion;
 mod table;
 mod pages;
 mod plots;
+mod states;
 
 pub use inspect::copy;
 pub use motion::Frames;
@@ -1415,24 +1416,14 @@ impl Dash {
                 if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
                     return self.draw_loading(f, i, inner);
                 }
-                let (msg, color) = if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
-                    ("loading…".to_string(), pal.muted)
-                } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
-                    (
-                        format!("✕ {err}\n\nR retries this source, r every source."),
-                        pal.bad,
-                    )
+                // A crafted state: what happened, why, and the key that helps.
+                if let Some(err) = src.and_then(|s| s.error.as_ref()) {
+                    self.draw_state(f, inner, "✕ refresh failed", pal.bad, Some(err), &[("R", "retry"), ("r", "all")]);
                 } else if e == "no data yet" {
-                    ("no data yet: press r".to_string(), pal.muted)
+                    self.draw_state(f, inner, "○ no data yet", pal.muted, None, &[("r", "refresh")]);
                 } else {
-                    (format!("✕ {e}"), pal.bad)
-                };
-                f.render_widget(
-                    Paragraph::new(msg)
-                        .style(self.st(color))
-                        .wrap(Wrap { trim: true }),
-                    inner,
-                );
+                    self.draw_state(f, inner, "✕ can't draw this panel", pal.bad, Some(e), &[]);
+                }
                 return;
             }
         };
@@ -1714,11 +1705,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
         if pts.is_empty() {
-            f.render_widget(
-                Paragraph::new("nothing to show").style(self.st(pal.muted)),
-                r,
-            );
-            return;
+            return self.draw_empty(f, r);
         }
         let (offset, view) = self.cut_items(f, i, r, pts.len());
         let shown = &pts[offset..(offset + view).min(pts.len())];
@@ -1784,11 +1771,7 @@ impl Dash {
         let ps = &self.panels[i];
         let total: f64 = pts.iter().map(|x| x.value.max(0.0)).sum();
         if pts.is_empty() || total <= 0.0 {
-            f.render_widget(
-                Paragraph::new("nothing to show").style(self.st(pal.muted)),
-                r,
-            );
-            return;
+            return self.draw_empty(f, r);
         }
         let focused = i == self.focus;
         let picked = hovered.or(focused.then_some(ps.selected));
@@ -1933,11 +1916,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
         if pts.is_empty() {
-            f.render_widget(
-                Paragraph::new("nothing to show").style(self.st(pal.muted)),
-                r,
-            );
-            return;
+            return self.draw_empty(f, r);
         }
         let data: Vec<(f64, f64)> = pts
             .iter()

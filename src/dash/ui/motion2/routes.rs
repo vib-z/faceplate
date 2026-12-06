@@ -339,6 +339,21 @@ mod tests {
     }
 
     #[test]
+    fn places_that_share_a_name_stay_apart_and_a_bare_name_must_be_one() {
+        let mut d = board(ROUTES);
+        let spring = |lat: f64, lon: f64| json!({"name": "Springfield", "lat": lat, "lon": lon});
+        feed(&mut d, 0, json!({"routes": [{"from": spring(42.0, -72.0), "to": spring(44.0, -123.0), "rate": 39}]}));
+        let Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+        assert_eq!(g.places.len(), 2, "{:?}", g.places);
+        assert_ne!(g.routes[0].from, g.routes[0].to, "no self-route");
+        // A bare name that two places share is an error, not the first match.
+        feed(&mut d, 100, json!({"places": [spring(42.0, -72.0), spring(44.0, -123.0), {"name": "Boston", "lat": 42.4, "lon": -71.1}],
+            "routes": [{"from": "Boston", "to": "Springfield", "rate": 3}]}));
+        let err = d.panels[0].data.as_ref().err().cloned().unwrap_or_default();
+        assert!(err.contains("Springfield") && err.contains("2 places"), "{err}");
+    }
+
+    #[test]
     fn an_arc_rises_between_its_ends() {
         let pts = arc((0.0, 10.0), (20.0, 10.0), 4);
         assert_eq!(pts[0], (0.0, 10.0));

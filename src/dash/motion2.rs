@@ -934,9 +934,15 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
         let mut end = |role: &str| -> Result<usize, String> {
             match f(role, r) {
                 Value::Null => Err(format!("routes row {}: {role} is missing", k + 1)),
+                // A place written out is the same place only by its id, or
+                // its name and coordinates both.
                 v @ Value::Object(_) => {
                     let s = spot(&v).ok_or_else(|| format!("routes row {}: {role} has no lat and lon", k + 1))?;
-                    Ok(match places.iter().position(|p| p.label == s.label && !s.label.is_empty()) {
+                    let same = |p: &Spot| match (p.row.get("id"), s.row.get("id")) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => p.label == s.label && p.lat == s.lat && p.lon == s.lon,
+                    };
+                    Ok(match places.iter().position(same) {
                         Some(at) => at,
                         None => {
                             places.push(s);
@@ -944,12 +950,21 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
                         }
                     })
                 }
+                // A name must be one place's id or name: two of a name is
+                // an error, not the first.
                 v => {
                     let name = text(&v);
-                    places
-                        .iter()
-                        .position(|p| p.label.eq_ignore_ascii_case(&name))
-                        .ok_or_else(|| format!("routes row {}: no place called {name}", k + 1))
+                    let by_id: Vec<usize> = (0..places.len()).filter(|&j| places[j].row.get("id").is_some_and(|id| text(id) == name)).collect();
+                    let named: Vec<usize> = (0..places.len()).filter(|&j| places[j].label.eq_ignore_ascii_case(&name)).collect();
+                    match (by_id.as_slice(), named.as_slice()) {
+                        ([one], _) | ([], [one]) => Ok(*one),
+                        ([], []) => Err(format!("routes row {}: no place called {name}", k + 1)),
+                        (_, many) => Err(format!(
+                            "routes row {}: {} places are called {name}; give each an id, or the {role} its lat and lon",
+                            k + 1,
+                            many.len().max(by_id.len())
+                        )),
+                    }
                 }
             }
         };

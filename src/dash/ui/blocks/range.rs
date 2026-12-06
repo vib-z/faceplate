@@ -545,4 +545,22 @@ range = "30d"
             assert!(e.contains(why), "{why}: {e}");
         }
     }
+
+    #[test]
+    fn hidden_range_toggle_cannot_be_clicked() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        for chrome in [crate::dash::spec::Chrome::None, crate::dash::spec::Chrome::Minimal] {
+            let mut d = fed(RANGED, visitors(), 100);
+            d.hold_still();
+            let shown = screen(&d, 100, 20);
+            let x = shown.lines().nth(1).unwrap().chars().position(|c| c == '9').unwrap() as u16;
+            assert_eq!(d.hit_at(x, 1), Some(Hit::Choice(0, 2)));
+            d.dash.chrome = chrome;
+            // Under hover reveal a click acts at once, as with chrome on.
+            d.reveal = crate::dash::spec::Reveal::Hover;
+            assert!(!screen(&d, 100, 20).lines().nth(1).unwrap().contains("90d"), "{chrome:?}");
+            d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: 1, modifiers: crossterm::event::KeyModifiers::NONE });
+            assert_eq!(d.dash.panels[0].blocks.range.as_ref().unwrap().active, 1, "{chrome:?}");
+        }
+    }
 }

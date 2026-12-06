@@ -317,6 +317,14 @@ impl Dash {
                         self.clear(f, e);
                     }
                     f.render_widget(bare, r);
+                    // A control drawn into the border (a range, a tab) goes
+                    // with it; the dim title and the body keep their hits.
+                    let mut all = self.hits.borrow_mut();
+                    let kept: Vec<_> = all
+                        .drain(hits..)
+                        .filter(|(h, hit)| matches!(hit, Hit::Title(_)) || !edges.iter().any(|e| h.intersection(*e) == *h))
+                        .collect();
+                    all.extend(kept);
                 }
                 Show::Full if self.lead_panel(i) => {}
                 _ => edges.into_iter().for_each(|e| f.buffer_mut().set_style(e, dim)),

@@ -6,6 +6,7 @@ license = "MIT"
 rust-version = "1.90"
 description = "faceplate: live terminal dashboards that you and your agents both read. TOML boards over MCP tools, commands and files, with JSON output"
 repository = "https://github.com/vib-z/faceplate"
+homepage = "https://github.com/vib-z/faceplate"
 readme = "README.md"
 keywords = ["mcp", "tui", "dashboard", "ratatui", "agents"]
 categories = ["command-line-utilities", "visualization"]

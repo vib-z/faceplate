@@ -130,6 +130,8 @@ impl Dash {
     pub(super) fn full_form_fits(&self, i: usize, h: u16) -> bool {
         h >= match self.dash.panels[i].kind {
             Kind::Line => 6,
+            // An ask, the spread and a bid.
+            Kind::Orderbook => 5,
             Kind::Pie | Kind::Table | Kind::Bar | Kind::List => 4,
             _ => 3,
         }
@@ -279,6 +281,7 @@ impl Dash {
             }
             PanelData::Collab(c) => self.collab_line(c, w, crate::views::now()),
             PanelData::Motion(items) => self.motion_line(i, items, w),
+            PanelData::Motion2(d) => self.motion2_line(i, d, w),
             other => vec![Span::styled(
                 other
                     .caption(0, &p.fmt)
@@ -428,6 +431,9 @@ impl Dash {
     /// trend over `last now · low to high`; anything else its compact line
     /// on the middle row.
     pub(super) fn draw_compact_inner(&self, f: &mut Frame, i: usize, inner: Rect) {
+        if self.motion2_compact(f, i, inner) {
+            return;
+        }
         let p = &self.dash.panels[i];
         if let Ok(PanelData::Series(pts)) = &self.panels[i].data
             && matches!(p.kind, Kind::Line | Kind::Sparkline)

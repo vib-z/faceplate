@@ -29,6 +29,7 @@ use crate::motion as m;
 mod alarm;
 mod frames;
 mod line;
+pub(crate) mod moves;
 mod pace;
 mod switches;
 pub use frames::Frames;
@@ -266,7 +267,7 @@ impl Dash {
     }
 
     /// This frame animates: draw again on the next tick.
-    fn moving(&self) {
+    pub(super) fn moving(&self) {
         let mut c = self.clock.get();
         c.moving = true;
         self.clock.set(c);
@@ -461,7 +462,7 @@ impl Dash {
 
     /// A reading's tone and word from the panel's `warn` and `bad`. When
     /// `warn` is above `bad`, low readings are the bad ones.
-    fn tone(&self, i: usize, v: f64) -> Option<(Color, &'static str)> {
+    pub(super) fn tone(&self, i: usize, v: f64) -> Option<(Color, &'static str)> {
         let p = &self.dash.panels[i];
         let pal = &self.palette;
         let low = matches!((p.warn, p.bad), (Some(w), Some(b)) if w > b);

@@ -13,6 +13,7 @@ pub mod layout;
 pub mod library;
 pub mod mapping;
 pub mod model;
+pub mod motion2;
 pub mod plots;
 pub mod spec;
 pub mod ui;
@@ -1118,6 +1119,7 @@ fn check_to(name: &str, seeds: &[String], out: &mut dyn std::io::Write) -> Resul
             | model::PanelData::Agenda { .. }
             | model::PanelData::Plot(_)) => charts_model::summary(other, &p.fmt),
             model::PanelData::Collab(c) => c.summary(views::now()),
+            model::PanelData::Motion2(d) => d.summary(&p.fmt),
             model::PanelData::Motion(items) => format!(
                 "{} {}: {}",
                 items.len(),

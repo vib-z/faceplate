@@ -34,6 +34,7 @@ mod inspect;
 mod keys;
 mod markdown;
 mod motion;
+mod motion2;
 mod table;
 mod pages;
 mod plots;
@@ -1344,6 +1345,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
+            Kind::Orderbook => self.motion2_height(i),
         }
     }
 
@@ -1481,6 +1483,7 @@ impl Dash {
             | PanelData::Plot(_)) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
+            PanelData::Motion2(d) => self.draw_motion2(f, i, inner, d, color, hovered),
         }
     }
 

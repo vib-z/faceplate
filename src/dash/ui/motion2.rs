@@ -1,0 +1,208 @@
+//! Things that move, drawn: an order book, and the kinds that follow it in
+//! `motion2.rs`. Each kind is a file of its own under `motion2/`; this file
+//! routes a panel to it for its height, its full form and its one line.
+//!
+//! Motion follows the dashboard's rules (`ui/motion.rs`): it plays only for
+//! a reason (data arrived, a value changed, someone must act, a line was
+//! crossed), steps under 3 Hz, and rests on a still frame that reads on its
+//! own. `since` gives the frames since the panel's data changed; with no
+//! data before (`before` is None) that change is the entrance.
+
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::Color,
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+
+use super::Dash;
+use crate::dash::motion2::Data;
+use crate::dash::spec::Kind;
+
+mod book;
+
+impl Dash {
+    pub(super) fn motion2_height(&self, i: usize) -> u16 {
+        match self.panels[i].data.as_ref() {
+            Ok(crate::dash::model::PanelData::Motion2(d)) => match d {
+                // Ten levels a side, the header and the spread.
+                Data::Book(b) => (b.asks.len().min(10) + b.bids.len().min(10)) as u16 + 4,
+            },
+            _ => 8,
+        }
+        .clamp(7, 24)
+    }
+
+    pub(super) fn draw_motion2(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        d: &Data,
+        color: Color,
+        hovered: Option<usize>,
+    ) {
+        match d {
+            Data::Book(b) => self.draw_book(f, i, r, b, hovered),
+        }
+        let _ = color;
+    }
+
+    /// The panel's one line, for a short box or a tight board.
+    pub(super) fn motion2_line(&self, i: usize, d: &Data, w: usize) -> Vec<Span<'static>> {
+        match d {
+            Data::Book(b) => self.book_line(i, b, w),
+        }
+    }
+
+    /// A short box of two or more rows: a compact form that uses them all.
+    /// False leaves the panel to the one-line form.
+    pub(super) fn motion2_compact(&self, f: &mut Frame, i: usize, r: Rect) -> bool {
+        let Ok(crate::dash::model::PanelData::Motion2(d)) = &self.panels[i].data else {
+            return false;
+        };
+        if r.height < 2 {
+            return false;
+        }
+        let lines = match d {
+            Data::Book(b) => self.book_rows(i, b, r.width as usize),
+        };
+        let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
+        for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
+            f.render_widget(
+                Paragraph::new(Line::from(l)),
+                Rect::new(r.x, top + k as u16, r.width, 1),
+            );
+        }
+        true
+    }
+
+    /// Keys the focused panel answers, for help.
+    pub(super) fn motion2_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
+        match self.dash.panels.get(i).map(|p| p.kind) {
+            Some(Kind::Orderbook) => vec![
+                ("↑ ↓", "walk the levels; the window follows"),
+                ("Enter", "the level's row"),
+            ],
+            _ => vec![],
+        }
+    }
+
+    /// The data's state before its last change, when it was the same kind.
+    pub(super) fn before2(&self, i: usize) -> Option<&Data> {
+        match &self.panels[i].before {
+            Some(crate::dash::model::PanelData::Motion2(d)) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Frames since the panel's first data arrived, while its entrance
+    /// plays; None once it has (or when still).
+    pub(super) fn entrance(&self, i: usize) -> Option<u64> {
+        let s = self.since(i, self.tick())?;
+        self.panels[i].before.is_none().then_some(s)
+    }
+}
+
+/// The first of `forms` that fits `w` cells, else the last.
+pub(super) fn ladder(forms: Vec<Vec<Span<'static>>>, w: usize) -> Vec<Span<'static>> {
+    let n = forms.len();
+    for (k, f) in forms.into_iter().enumerate() {
+        if k + 1 == n || f.iter().map(Span::width).sum::<usize>() <= w {
+            return f;
+        }
+    }
+    vec![]
+}
+
+/// A board of one panel on an inline feed, a clock to step and a capture:
+/// what every motion2 kind's frame tests use.
+#[cfg(test)]
+pub(crate) mod kit {
+    use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+    use serde_json::{Value, json};
+
+    use crate::dash::spec::Dashboard;
+    use crate::dash::ui::motion::Clock;
+    use crate::dash::ui::{Dash, Fetched};
+    use crate::theme::{Palette, Preset};
+
+    /// The gallery's frozen moment.
+    pub const NOW: i64 = 1_796_500_000;
+
+    /// One panel (its TOML body) reading source `s`.
+    pub fn board(body: &str) -> Dash {
+        let spec = format!(
+            "title = \"T\"\n[[source]]\nid = \"s\"\nfile = \"x.json\"\n\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\n{body}"
+        );
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(NOW)));
+        let d = Dash::new(
+            Dashboard::parse(&spec).expect("spec"),
+            Palette::preset(Preset::Terminal),
+            vec![],
+        );
+        at(&d, 0);
+        d
+    }
+
+    pub fn at(d: &Dash, frame: u64) {
+        let still = d.clock.get().still;
+        d.clock.set(Clock {
+            pinned: Some(frame),
+            now: Some(NOW),
+            still,
+            ..Clock::default()
+        });
+    }
+
+    /// New data arrives at `frame`.
+    pub fn feed(d: &mut Dash, frame: u64, v: Value) {
+        at(d, frame);
+        d.set_fetched(
+            0,
+            Fetched {
+                at: NOW,
+                result: json!({"content": [], "structuredContent": v}),
+            },
+        );
+    }
+
+    pub fn draw(d: &Dash, frame: u64, w: u16, h: u16) -> Buffer {
+        at(d, frame);
+        let mut t = Terminal::new(TestBackend::new(w, h)).expect("backend");
+        t.draw(|f| d.draw(f)).expect("draw");
+        t.backend().buffer().clone()
+    }
+
+    pub fn text(b: &Buffer) -> String {
+        crate::dash::print_buffer(b)
+    }
+
+    pub fn shot(d: &Dash, frame: u64, w: u16, h: u16) -> String {
+        text(&draw(d, frame, w, h))
+    }
+
+    /// The cells of row `y` drawn bold, as a string (others as spaces).
+    pub fn bold(b: &Buffer, y: u16) -> String {
+        (0..b.area.width)
+            .map(|x| {
+                let c = &b[(x, y)];
+                if c.modifier.contains(ratatui::style::Modifier::BOLD) {
+                    c.symbol().to_string()
+                } else {
+                    " ".into()
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .to_string()
+    }
+
+    /// The row holding `needle`.
+    pub fn row_of(s: &str, needle: &str) -> u16 {
+        s.lines()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle:?} not in\n{s}")) as u16
+    }
+}

@@ -704,3 +704,17 @@ source = "motion"
 kind = "listening"
 value = "voice.level"
 elapsed = "voice.seconds"
+
+# Things that move (motion2): markets, notifications, places, flows.
+
+[[source]]
+id = "markets"
+file = "data/markets.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "orderbook · BTC-USD (sim)"
+source = "markets"
+kind = "orderbook"
+items = "book"
+warn = 2

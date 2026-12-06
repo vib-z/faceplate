@@ -531,9 +531,30 @@ def motion():
     return {"queues": queues, "sync": sync, "timers": timers, "flags": flags, "voice": voice}
 
 
+def markets():
+    """For the market kinds: an order book around the made-up BTC price, in
+    steps of 0.5, whose sizes shift a few levels at a time."""
+    tick = 0.5
+    t = int(NOW)
+    mid = price("BTC", int(NOW // TICK))
+    best_bid = math.floor(mid / tick) * tick
+    best_ask = best_bid + tick * (1 + int(noise("gap", t // 6) * 2))
+
+    def level(side, k, p):
+        base = 0.04 + 2.4 * noise(side, round(p, 1)) ** 2 + 0.25 * k
+        # A few levels move each second; the rest hold.
+        moved = noise(side, k, t) > 0.75
+        size = base * (1 + (0.35 * math.sin(t / 3 + k) if moved else 0))
+        return [f"{p:.1f}", f"{size:.3f}"]
+
+    asks = [level("ask", k, best_ask + k * tick * (1 + k // 6)) for k in range(14)]
+    bids = [level("bid", k, best_bid - k * tick * (1 + k // 6)) for k in range(14)]
+    return {"updated": iso(NOW), "symbol": "BTC-USD (sim)", "book": {"asks": asks, "bids": bids}}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion]}
+                                  fleet, motion, markets]}
 
 
 def write_all(folder):

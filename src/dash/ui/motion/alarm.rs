@@ -28,7 +28,7 @@ impl Dash {
     /// pulses after it crossed (`was` is its value before the change), then
     /// bold while it stays past the line. Reduced motion goes straight to
     /// bold.
-    pub(super) fn alarm(&self, i: usize, now: Option<f64>, was: Option<f64>, tick: Tick) -> Modifier {
+    pub(in crate::dash::ui) fn alarm(&self, i: usize, now: Option<f64>, was: Option<f64>, tick: Tick) -> Modifier {
         let r = self.rank(i, now);
         if r == 0 {
             return Modifier::empty();

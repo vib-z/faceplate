@@ -731,6 +731,35 @@ items = "jobs"
 fields = { secs = "duration" }  # the default names already cover these rows
 ```
 
+## Things that move
+
+Twelve more kinds show markets, messages, places and flows that change while you watch. They follow "How the dashboard moves": motion plays only for a reason (data arrived, a value changed, someone must act, a line was crossed), steps under 3 Hz, and every kind rests on a still frame that reads on its own. Each section ends with a Motion line: what draws on the first data (in), on new data (update), when something needs you (attention), and the still frame (rest). `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` show the rest frame at once, and `--print` always does. The gallery has each on made-up data; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move.
+
+Like the plots, the kinds that read whole rows need no paths: `items` names the rows (or, for an order book, the object that holds both sides) and `fields` points a role elsewhere when the names differ.
+
+### orderbook
+
+Asks over bids with the spread between them. Each level shows its price, its size and the running total out from the spread, and a depth bar that grows from the right edge toward the numbers: asks in the bad role with `▓`, bids in the good role with `█`, so the sides read apart without colour. The best level on each side is bold. Prices and sizes keep the decimals the data writes them with (`0.500`), so the columns line up. The spread row says `spread 0.5 · 0.8 bp`, or `crossed by 0.5` when the best bid is over the best ask. A level of size 0 is one the exchange removed. Up to ten levels a side show; arrows walk every level and the window follows. Hovering a level gives `ask 62,874.5 · 0.812 · cum 4.100 · 0.6 bp from mid`. One row high, it is `bid 62,874.0 × 1.200 │ ask 62,874.5 × 0.812 · spread 0.5 · 0.1 bp`, dropping the sizes, then the words, then all but the spread as it narrows.
+
+| Role | Names it looks for |
+|---|---|
+| `bids`, `asks` | `bids`, `bid`, `buy`, `buys`, `b`; `asks`, `ask`, `sell`, `sells`, `a`: lists of levels |
+| `price`, `size` | `price`, `px`, `p`, `rate`; `size`, `qty`, `quantity`, `amount`, `volume`, `sz`, `q` |
+
+A level is an object or an exchange's `[price, size]` pair; numbers may be strings. `group = 0.5` buckets prices to that step (bids round down, asks up) and adds the sizes. `warn` and `bad` are spreads in basis points. A price or size that is not a number, or a negative size, is a panel error naming the row (`asks row 3: size lots is not a number`).
+
+```toml
+[[panel]]
+title = "BTC-USD book"
+source = "markets"
+kind = "orderbook"
+items = "book"                  # the object with bids and asks
+group = 0.5
+warn = 2                        # bp
+```
+
+Motion: in: the spread row first, then levels cascade out from it, asks up and bids down, each bar growing from the right edge, within 600 ms · update: a changed size goes bold from its first changed digit for 300 ms (none flash when over a quarter change); bars settle on their new totals; a new level grows its bar in; a level that left keeps its row for three frames, dimming through `▓ ▒ ░`, then the rows close · attention: a spread that crosses `warn` or `bad` pulses reversed twice, then holds bold beside its word · rest: the ladder with every number.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

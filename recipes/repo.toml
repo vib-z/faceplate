@@ -1,0 +1,65 @@
+# Repo activity: commits, authors and churn in a local git repository over
+# the last 30 days, from recipes/feeds/gitlog.py (reads git log only).
+# Replace <path-to-repo> with an absolute path or ~/path.
+title = "Repo activity · 30 days"
+stale_after = "10m"
+
+[[source]]
+id = "git"
+exec = ["python3", "feeds/gitlog.py", "<path-to-repo>", "30"]
+refresh_every = "5m"
+
+[[panel]]
+title = "Commits"
+source = "git"
+kind = "kpi"
+value = "commits[]"
+
+[[panel]]
+title = "Lines added"
+source = "git"
+kind = "kpi"
+value = "added"
+format = "int"
+
+[[panel]]
+title = "Lines removed"
+source = "git"
+kind = "kpi"
+value = "removed"
+format = "int"
+
+[[panel]]
+title = "Files touched"
+source = "git"
+kind = "kpi"
+value = "commits[].files"
+format = "int"
+
+[[panel]]
+title = "Commits per day"
+source = "git"
+kind = "bar"
+value = "per_day[].commits"
+label = "per_day[].day | day"
+
+[[panel]]
+title = "By author"
+source = "git"
+kind = "pie"
+group_by = "commits[].author"
+size = "large"
+
+[[panel]]
+title = "Latest commits"
+source = "git"
+kind = "table"
+size = "full"
+columns = [
+  { path = "commits[].sha", title = "Commit" },
+  { path = "commits[].day | day", title = "Day" },
+  { path = "commits[].author", title = "Author" },
+  { path = "commits[].subject", title = "Subject" },
+  { path = "commits[].added", title = "+", format = "int" },
+  { path = "commits[].removed", title = "-", format = "int" },
+]

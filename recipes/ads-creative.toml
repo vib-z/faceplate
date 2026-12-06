@@ -1,0 +1,78 @@
+# Ad creative: which ads earn their spend this week. Spend, CTR, CPM and
+# frequency per ad (frequency over 3 hints at fatigue). Read-only.
+# Replace <ad-account-id> with the numeric id ads_get_ad_accounts gives.
+title = "Ad creative · last 7 days"
+stale_after = "1h"
+
+[[source]]
+id = "ads"
+connector = "Meta Ads"
+tool = "ads_get_ad_entities"
+args = { ad_account_id = "<ad-account-id>", level = "ad", date_preset = "last_7d", fields = ["id", "name", "campaign_name", "effective_status", "amount_spent", "ctr", "cpc", "cpm", "frequency", "purchase_roas"], sort = "amount_spent_descending", limit = 25, include_additional_context = false, client_conversation_id = "mcpviewdashboard0001", advertiser_job = "creative_insights_and_ideas" }
+
+[[panel]]
+title = "Spend · 7d"
+source = "ads"
+kind = "kpi"
+value = "ad_entities[].amount_spent.value"
+format = "money"
+
+[[panel]]
+title = "Ads with spend"
+source = "ads"
+kind = "kpi"
+value = "ad_entities[]"
+
+[[panel]]
+title = "Average CPM"
+source = "ads"
+kind = "kpi"
+value = "ad_entities[].cpm.value"
+agg = "avg"
+format = "money"
+
+[[panel]]
+title = "Highest frequency"
+source = "ads"
+kind = "gauge"
+value = "ad_entities[].frequency"
+agg = "max"
+max = 4
+format = "number"
+
+[[panel]]
+title = "Spend by ad"
+source = "ads"
+kind = "bar"
+value = "ad_entities[].amount_spent.value"
+label = "ad_entities[].name"
+format = "money"
+limit = 10
+
+[[panel]]
+title = "CTR by ad"
+source = "ads"
+kind = "bar"
+value = "ad_entities[].ctr"
+label = "ad_entities[].name"
+sort = "desc"
+format = "number"
+suffix = "%"
+limit = 10
+
+[[panel]]
+title = "Ads · 7d"
+source = "ads"
+kind = "table"
+size = "full"
+columns = [
+  { path = "ad_entities[].name", title = "Ad" },
+  { path = "ad_entities[].effective_status", title = "Status" },
+  { path = "ad_entities[].amount_spent.value", title = "Spend", format = "money" },
+  { path = "ad_entities[].ctr ?? \"-\"", title = "CTR %" },
+  { path = "ad_entities[].cpc.value ?? \"-\"", title = "CPC", format = "money" },
+  { path = "ad_entities[].cpm.value ?? \"-\"", title = "CPM", format = "money" },
+  { path = "ad_entities[].frequency", title = "Freq.", format = "number" },
+  { path = "ad_entities[].purchase_roas ?? \"-\"", title = "ROAS" },
+  { path = "ad_entities[].campaign_name", title = "Campaign" },
+]

@@ -1,0 +1,36 @@
+{
+ "files": [
+  {
+   "path": "src/dash/ui.rs",
+   "added": 263,
+   "removed": 29
+  },
+  {
+   "path": "src/dash/model.rs",
+   "added": 14,
+   "removed": 37
+  },
+  {
+   "path": "src/dash/spec.rs",
+   "added": 2,
+   "removed": 1
+  },
+  {
+   "path": "docs/GALLERY.md",
+   "added": 90,
+   "removed": 50
+  },
+  {
+   "path": "gallery/sim.py",
+   "added": 15,
+   "removed": 4
+  },
+  {
+   "path": "recipes/ads.toml",
+   "added": 160,
+   "removed": 77
+  }
+ ],
+ "added": 544,
+ "removed": 198
+}

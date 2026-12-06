@@ -1,0 +1,62 @@
+{
+ "checks": [
+  {
+   "name": "api",
+   "status": "up",
+   "latency_ms": 262,
+   "uptime": 99.06,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "web",
+   "status": "up",
+   "latency_ms": 128,
+   "uptime": 99.65,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "db",
+   "status": "up",
+   "latency_ms": 36,
+   "uptime": 99.75,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "queue",
+   "status": "up",
+   "latency_ms": 233,
+   "uptime": 99.72,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "auth",
+   "status": "up",
+   "latency_ms": 20,
+   "uptime": 99.51,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "search",
+   "status": "up",
+   "latency_ms": 113,
+   "uptime": 99.3,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "cdn",
+   "status": "up",
+   "latency_ms": 324,
+   "uptime": 99.74,
+   "checked": "2026-12-05T19:46:40Z"
+  },
+  {
+   "name": "mail",
+   "status": "degraded",
+   "latency_ms": 20,
+   "uptime": 99.92,
+   "checked": "2026-12-05T19:46:40Z"
+  }
+ ],
+ "up": 7,
+ "total": 8
+}

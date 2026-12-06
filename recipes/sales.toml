@@ -1,0 +1,99 @@
+# Sales: Apollo pipeline, sequences and the tasks due. Read-only.
+#
+# Apollo asks every call for _model, _effort, _conversation_ref and
+# _rationale (analytics). They are in args so the call Claude makes matches
+# the spec exactly; without them the dashboard would not trust the result.
+# Checked on 2026-12-06 against an account with no deals, sequences or tasks:
+# the counts read; row fields follow Apollo's API (opportunities, emailer
+# campaigns, tasks) and show "-" until there are rows.
+title = "Sales · Apollo"
+stale_after = "1h"
+
+[[source]]
+id = "deals"
+connector = "Apollo.io"
+tool = "apollo_deals_search"
+args = { per_page = 100, sort_by_field = "amount", _model = "unknown", _effort = "unknown", _conversation_ref = "mcpviewdash", _rationale = "read-only terminal dashboard refresh" }
+
+[[source]]
+id = "sequences"
+connector = "Apollo.io"
+tool = "apollo_emailer_campaigns_search"
+args = { per_page = "25", _model = "unknown", _effort = "unknown", _conversation_ref = "mcpviewdash", _rationale = "read-only terminal dashboard refresh" }
+
+[[source]]
+id = "tasks"
+connector = "Apollo.io"
+tool = "apollo_tasks_search"
+args = { per_page = 50, sort_by_field = "task_due_at", sort_ascending = true, _model = "unknown", _effort = "unknown", _conversation_ref = "mcpviewdash", _rationale = "read-only terminal dashboard refresh" }
+
+[[panel]]
+title = "Open deals"
+source = "deals"
+kind = "kpi"
+value = "pagination.total_entries"
+format = "int"
+
+[[panel]]
+title = "Pipeline value"
+source = "deals"
+kind = "kpi"
+value = "opportunities[].amount"
+format = "money"
+
+[[panel]]
+title = "Active sequences"
+source = "sequences"
+kind = "kpi"
+value = "pagination.total_entries"
+format = "int"
+
+[[panel]]
+title = "Tasks due"
+source = "tasks"
+kind = "kpi"
+value = "pagination.total_entries"
+format = "int"
+
+[[panel]]
+title = "Pipeline by stage"
+source = "deals"
+kind = "bar"
+group_by = "opportunities[].stage_name ?? opportunities[].opportunity_stage_id"
+value = "opportunities[].amount"
+format = "money"
+sort = "desc"
+
+[[panel]]
+title = "Tasks by state"
+source = "tasks"
+kind = "pie"
+group_by = "tasks[].adherence_status"
+size = "large"
+
+[[panel]]
+title = "Sequences"
+source = "sequences"
+kind = "table"
+size = "full"
+columns = [
+  { path = "emailer_campaigns[].name", title = "Sequence" },
+  { path = "emailer_campaigns[].active", title = "Active" },
+  { path = "emailer_campaigns[].num_steps", title = "Steps", format = "int" },
+  { path = "emailer_campaigns[].unique_delivered ?? 0", title = "Delivered", format = "int" },
+  { path = "emailer_campaigns[].unique_replied ?? 0", title = "Replied", format = "int" },
+  { path = "emailer_campaigns[].reply_rate ?? \"-\"", title = "Reply rate", format = "percent" },
+]
+
+[[panel]]
+title = "Tasks due, soonest first"
+source = "tasks"
+kind = "table"
+size = "full"
+columns = [
+  { path = "tasks[].due_at | day", title = "Due" },
+  { path = "tasks[].type", title = "Type" },
+  { path = "tasks[].priority", title = "Priority" },
+  { path = "tasks[].adherence_status", title = "State" },
+  { path = "tasks[].note ?? \"-\"", title = "Note" },
+]

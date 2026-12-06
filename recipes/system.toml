@@ -1,0 +1,100 @@
+# System monitor: a btop-lite for this machine. CPU, memory, disks, network
+# and the busiest processes, every 2 s, from recipes/feeds/sysmon.py
+# (Python 3 standard library, macOS and Linux). Read-only.
+title = "System"
+stale_after = "10s"
+
+[[source]]
+id = "sys"
+exec = ["python3", "feeds/sysmon.py"]
+refresh_every = "2s"
+
+[[panel]]
+title = "CPU"
+source = "sys"
+kind = "gauge"
+value = "cpu.percent"
+max = 100
+suffix = "%"
+
+[[panel]]
+title = "Memory"
+source = "sys"
+kind = "gauge"
+value = "memory.used_gb"
+max = "memory.total_gb"
+format = "number"
+suffix = " GB"
+
+[[panel]]
+title = "Disk"
+source = "sys"
+kind = "gauge"
+value = "disks[0].used_gb"
+max = "disks[0].total_gb"
+format = "number"
+suffix = " GB"
+
+[[panel]]
+title = "Load · 1 min"
+source = "sys"
+kind = "kpi"
+value = "cpu.load1"
+format = "number"
+
+[[panel]]
+title = "CPU % · last 2 minutes"
+source = "sys"
+kind = "line"
+value = "history[].cpu"
+label = "history[].t"
+size = "large"
+
+[[panel]]
+title = "Network KiB/s in · last 2 minutes"
+source = "sys"
+kind = "line"
+value = "history[].rx_kbps"
+label = "history[].t"
+size = "large"
+
+[[panel]]
+title = "Memory % · last 2 minutes"
+source = "sys"
+kind = "sparkline"
+value = "history[].mem"
+size = "large"
+
+[[panel]]
+title = "Network KiB/s out"
+source = "sys"
+kind = "sparkline"
+value = "history[].tx_kbps"
+size = "large"
+
+[[panel]]
+id = "procs"
+title = "Busiest processes"
+source = "sys"
+kind = "table"
+size = "large"
+columns = [
+  { path = "procs[].name", title = "Process" },
+  { path = "procs[].pid", title = "PID" },
+  { path = "procs[].cpu", title = "CPU %", format = "number" },
+  { path = "procs[].mem", title = "Mem %", format = "number" },
+  { path = "procs[].rss_mb", title = "RSS MB", format = "number" },
+]
+
+[[panel]]
+title = "Interfaces"
+source = "sys"
+kind = "table"
+size = "large"
+columns = [
+  { path = "net[].iface", title = "Interface" },
+  { path = "net[].rx_kbps", title = "In KiB/s", format = "number" },
+  { path = "net[].tx_kbps", title = "Out KiB/s", format = "number" },
+  { path = "net[].rx_total_gb", title = "In GB", format = "number" },
+  { path = "net[].tx_total_gb", title = "Out GB", format = "number" },
+]

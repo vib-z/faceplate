@@ -361,7 +361,12 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 other => serde_json::to_string_pretty(&other).unwrap_or_default(),
             },
             (None, Some(t)) => t.clone(),
-            (None, None) => String::new(),
+            // No value: the source's whole text (Markdown reports, prose).
+            (None, None) => match rows[0] {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                other => serde_json::to_string_pretty(other).unwrap_or_default(),
+            },
         }),
     };
     let pie = panel.kind == Kind::Pie;
@@ -511,5 +516,15 @@ mod tests {
             detail_lines(&json!({"a": {"b": 1}, "c": "x\ny"})),
             ["a.b: 1", "c: x ⏎ y"]
         );
+    }
+
+    #[test]
+    fn a_text_panel_with_only_a_source_shows_its_whole_text() {
+        let p = panel("kind = \"text\"");
+        let md = json!({"content": [{"type": "text", "text": "## Runtime Errors\n\nNone found."}]});
+        match evaluate(&p, Some(&md)).unwrap() {
+            PanelData::Text(t) => assert!(t.starts_with("## Runtime Errors")),
+            other => panic!("{other:?}"),
+        }
     }
 }

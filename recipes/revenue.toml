@@ -1,0 +1,77 @@
+# Revenue pipeline: deals by stage, value at each stage and who owns them.
+# Made-up deals from gallery/sim.py pipeline. With Apollo deals, see
+# recipes/sales.toml; this one shows the board once there are rows.
+title = "Revenue pipeline"
+stale_after = "1m"
+
+[[source]]
+id = "pipe"
+exec = ["python3", "../gallery/sim.py", "pipeline"]
+refresh_every = "30s"
+
+[[panel]]
+title = "Pipeline value"
+source = "pipe"
+kind = "kpi"
+value = "total"
+format = "money"
+
+[[panel]]
+title = "Open deals"
+source = "pipe"
+kind = "kpi"
+value = "deals[]"
+
+[[panel]]
+title = "Biggest deal"
+source = "pipe"
+kind = "kpi"
+value = "deals[].amount"
+agg = "max"
+format = "money"
+
+[[panel]]
+title = "Average deal"
+source = "pipe"
+kind = "kpi"
+value = "deals[].amount"
+agg = "avg"
+format = "money"
+
+[[panel]]
+title = "Value by stage"
+source = "pipe"
+kind = "bar"
+value = "stages[].amount"
+label = "stages[].stage"
+format = "money"
+
+[[panel]]
+title = "Deals by stage"
+source = "pipe"
+kind = "bar"
+value = "stages[].deals"
+label = "stages[].stage"
+size = "medium"
+
+[[panel]]
+title = "Value by owner"
+source = "pipe"
+kind = "pie"
+group_by = "deals[].owner"
+value = "deals[].amount"
+format = "money"
+size = "medium"
+
+[[panel]]
+title = "Deals closing soonest"
+source = "pipe"
+kind = "table"
+size = "full"
+columns = [
+  { path = "deals[].name", title = "Deal" },
+  { path = "deals[].stage", title = "Stage" },
+  { path = "deals[].amount", title = "Amount", format = "money" },
+  { path = "deals[].owner", title = "Owner" },
+  { path = "deals[].close_date | day", title = "Closes" },
+]

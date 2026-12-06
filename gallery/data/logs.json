@@ -1,0 +1,353 @@
+{
+ "lines": [
+  {
+   "time": "2026-12-05T19:43:43Z",
+   "level": "info",
+   "source": "db",
+   "message": "cache warmed: 281 keys"
+  },
+  {
+   "time": "2026-12-05T19:43:45Z",
+   "level": "debug",
+   "source": "cache",
+   "message": "pool size 470"
+  },
+  {
+   "time": "2026-12-05T19:43:46Z",
+   "level": "info",
+   "source": "worker",
+   "message": "job 5918 finished"
+  },
+  {
+   "time": "2026-12-05T19:43:47Z",
+   "level": "debug",
+   "source": "worker",
+   "message": "retrying job 7259"
+  },
+  {
+   "time": "2026-12-05T19:43:50Z",
+   "level": "info",
+   "source": "cache",
+   "message": "job 9023 finished"
+  },
+  {
+   "time": "2026-12-05T19:43:58Z",
+   "level": "info",
+   "source": "auth",
+   "message": "job 8088 finished"
+  },
+  {
+   "time": "2026-12-05T19:43:59Z",
+   "level": "info",
+   "source": "worker",
+   "message": "cache warmed: 77 keys"
+  },
+  {
+   "time": "2026-12-05T19:44:00Z",
+   "level": "info",
+   "source": "auth",
+   "message": "user 4128 signed in"
+  },
+  {
+   "time": "2026-12-05T19:44:05Z",
+   "level": "debug",
+   "source": "cache",
+   "message": "pool size 101"
+  },
+  {
+   "time": "2026-12-05T19:44:07Z",
+   "level": "info",
+   "source": "worker",
+   "message": "job 5668 finished"
+  },
+  {
+   "time": "2026-12-05T19:44:13Z",
+   "level": "debug",
+   "source": "worker",
+   "message": "retrying job 1522"
+  },
+  {
+   "time": "2026-12-05T19:44:14Z",
+   "level": "info",
+   "source": "worker",
+   "message": "GET /api/items 200 in 393ms"
+  },
+  {
+   "time": "2026-12-05T19:44:16Z",
+   "level": "info",
+   "source": "cache",
+   "message": "GET /api/items 200 in 5ms"
+  },
+  {
+   "time": "2026-12-05T19:44:17Z",
+   "level": "info",
+   "source": "cache",
+   "message": "user 6552 signed in"
+  },
+  {
+   "time": "2026-12-05T19:44:21Z",
+   "level": "info",
+   "source": "cache",
+   "message": "user 9043 signed in"
+  },
+  {
+   "time": "2026-12-05T19:44:25Z",
+   "level": "debug",
+   "source": "api",
+   "message": "pool size 5"
+  },
+  {
+   "time": "2026-12-05T19:44:26Z",
+   "level": "warn",
+   "source": "cache",
+   "message": "slow query took 176ms"
+  },
+  {
+   "time": "2026-12-05T19:44:27Z",
+   "level": "debug",
+   "source": "worker",
+   "message": "retrying job 7014"
+  },
+  {
+   "time": "2026-12-05T19:44:29Z",
+   "level": "error",
+   "source": "auth",
+   "message": "timeout calling payments after 145ms"
+  },
+  {
+   "time": "2026-12-05T19:44:31Z",
+   "level": "debug",
+   "source": "worker",
+   "message": "pool size 37"
+  },
+  {
+   "time": "2026-12-05T19:44:41Z",
+   "level": "info",
+   "source": "db",
+   "message": "GET /api/items 200 in 154ms"
+  },
+  {
+   "time": "2026-12-05T19:44:48Z",
+   "level": "info",
+   "source": "cache",
+   "message": "GET /api/items 200 in 62ms"
+  },
+  {
+   "time": "2026-12-05T19:44:49Z",
+   "level": "error",
+   "source": "worker",
+   "message": "timeout calling payments after 5ms"
+  },
+  {
+   "time": "2026-12-05T19:44:52Z",
+   "level": "info",
+   "source": "db",
+   "message": "GET /api/items 200 in 111ms"
+  },
+  {
+   "time": "2026-12-05T19:44:53Z",
+   "level": "info",
+   "source": "db",
+   "message": "user 4237 signed in"
+  },
+  {
+   "time": "2026-12-05T19:44:55Z",
+   "level": "error",
+   "source": "db",
+   "message": "job 9729 failed: connection reset"
+  },
+  {
+   "time": "2026-12-05T19:45:06Z",
+   "level": "debug",
+   "source": "worker",
+   "message": "pool size 228"
+  },
+  {
+   "time": "2026-12-05T19:45:07Z",
+   "level": "info",
+   "source": "worker",
+   "message": "job 8984 finished"
+  },
+  {
+   "time": "2026-12-05T19:45:10Z",
+   "level": "info",
+   "source": "db",
+   "message": "GET /api/items 200 in 209ms"
+  },
+  {
+   "time": "2026-12-05T19:45:23Z",
+   "level": "warn",
+   "source": "worker",
+   "message": "slow query took 20ms"
+  },
+  {
+   "time": "2026-12-05T19:45:27Z",
+   "level": "warn",
+   "source": "api",
+   "message": "slow query took 62ms"
+  },
+  {
+   "time": "2026-12-05T19:45:29Z",
+   "level": "warn",
+   "source": "auth",
+   "message": "slow query took 506ms"
+  },
+  {
+   "time": "2026-12-05T19:45:31Z",
+   "level": "info",
+   "source": "db",
+   "message": "cache warmed: 66 keys"
+  },
+  {
+   "time": "2026-12-05T19:45:33Z",
+   "level": "info",
+   "source": "worker",
+   "message": "GET /api/items 200 in 272ms"
+  },
+  {
+   "time": "2026-12-05T19:45:34Z",
+   "level": "info",
+   "source": "worker",
+   "message": "cache warmed: 8 keys"
+  },
+  {
+   "time": "2026-12-05T19:45:35Z",
+   "level": "info",
+   "source": "worker",
+   "message": "cache warmed: 716 keys"
+  },
+  {
+   "time": "2026-12-05T19:45:36Z",
+   "level": "info",
+   "source": "api",
+   "message": "job 5549 finished"
+  },
+  {
+   "time": "2026-12-05T19:45:37Z",
+   "level": "info",
+   "source": "worker",
+   "message": "user 8270 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:38Z",
+   "level": "info",
+   "source": "worker",
+   "message": "user 5515 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:39Z",
+   "level": "info",
+   "source": "worker",
+   "message": "GET /api/items 200 in 167ms"
+  },
+  {
+   "time": "2026-12-05T19:45:40Z",
+   "level": "info",
+   "source": "cache",
+   "message": "GET /api/items 200 in 6ms"
+  },
+  {
+   "time": "2026-12-05T19:45:44Z",
+   "level": "debug",
+   "source": "api",
+   "message": "retrying job 6280"
+  },
+  {
+   "time": "2026-12-05T19:45:46Z",
+   "level": "debug",
+   "source": "api",
+   "message": "pool size 404"
+  },
+  {
+   "time": "2026-12-05T19:45:48Z",
+   "level": "info",
+   "source": "api",
+   "message": "user 9197 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:51Z",
+   "level": "debug",
+   "source": "db",
+   "message": "retrying job 6726"
+  },
+  {
+   "time": "2026-12-05T19:45:52Z",
+   "level": "info",
+   "source": "cache",
+   "message": "GET /api/items 200 in 420ms"
+  },
+  {
+   "time": "2026-12-05T19:45:53Z",
+   "level": "info",
+   "source": "api",
+   "message": "user 5911 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:56Z",
+   "level": "warn",
+   "source": "db",
+   "message": "rate limit at 80% for key 1908"
+  },
+  {
+   "time": "2026-12-05T19:45:58Z",
+   "level": "info",
+   "source": "worker",
+   "message": "user 3094 signed in"
+  },
+  {
+   "time": "2026-12-05T19:46:00Z",
+   "level": "error",
+   "source": "worker",
+   "message": "job 1286 failed: connection reset"
+  },
+  {
+   "time": "2026-12-05T19:46:10Z",
+   "level": "info",
+   "source": "cache",
+   "message": "cache warmed: 52 keys"
+  },
+  {
+   "time": "2026-12-05T19:46:11Z",
+   "level": "error",
+   "source": "worker",
+   "message": "timeout calling payments after 656ms"
+  },
+  {
+   "time": "2026-12-05T19:46:18Z",
+   "level": "debug",
+   "source": "auth",
+   "message": "retrying job 2486"
+  },
+  {
+   "time": "2026-12-05T19:46:25Z",
+   "level": "info",
+   "source": "auth",
+   "message": "user 5359 signed in"
+  },
+  {
+   "time": "2026-12-05T19:46:28Z",
+   "level": "info",
+   "source": "worker",
+   "message": "user 9018 signed in"
+  },
+  {
+   "time": "2026-12-05T19:46:32Z",
+   "level": "info",
+   "source": "worker",
+   "message": "GET /api/items 200 in 705ms"
+  },
+  {
+   "time": "2026-12-05T19:46:39Z",
+   "level": "info",
+   "source": "auth",
+   "message": "GET /api/items 200 in 467ms"
+  }
+ ],
+ "text": "19:43:43 INFO  db     cache warmed: 281 keys\n19:43:45 DEBUG cache  pool size 470\n19:43:46 INFO  worker job 5918 finished\n19:43:47 DEBUG worker retrying job 7259\n19:43:50 INFO  cache  job 9023 finished\n19:43:58 INFO  auth   job 8088 finished\n19:43:59 INFO  worker cache warmed: 77 keys\n19:44:00 INFO  auth   user 4128 signed in\n19:44:05 DEBUG cache  pool size 101\n19:44:07 INFO  worker job 5668 finished\n19:44:13 DEBUG worker retrying job 1522\n19:44:14 INFO  worker GET /api/items 200 in 393ms\n19:44:16 INFO  cache  GET /api/items 200 in 5ms\n19:44:17 INFO  cache  user 6552 signed in\n19:44:21 INFO  cache  user 9043 signed in\n19:44:25 DEBUG api    pool size 5\n19:44:26 WARN  cache  slow query took 176ms\n19:44:27 DEBUG worker retrying job 7014\n19:44:29 ERROR auth   timeout calling payments after 145ms\n19:44:31 DEBUG worker pool size 37\n19:44:41 INFO  db     GET /api/items 200 in 154ms\n19:44:48 INFO  cache  GET /api/items 200 in 62ms\n19:44:49 ERROR worker timeout calling payments after 5ms\n19:44:52 INFO  db     GET /api/items 200 in 111ms\n19:44:53 INFO  db     user 4237 signed in\n19:44:55 ERROR db     job 9729 failed: connection reset\n19:45:06 DEBUG worker pool size 228\n19:45:07 INFO  worker job 8984 finished\n19:45:10 INFO  db     GET /api/items 200 in 209ms\n19:45:23 WARN  worker slow query took 20ms\n19:45:27 WARN  api    slow query took 62ms\n19:45:29 WARN  auth   slow query took 506ms\n19:45:31 INFO  db     cache warmed: 66 keys\n19:45:33 INFO  worker GET /api/items 200 in 272ms\n19:45:34 INFO  worker cache warmed: 8 keys\n19:45:35 INFO  worker cache warmed: 716 keys\n19:45:36 INFO  api    job 5549 finished\n19:45:37 INFO  worker user 8270 signed in\n19:45:38 INFO  worker user 5515 signed in\n19:45:39 INFO  worker GET /api/items 200 in 167ms\n19:45:40 INFO  cache  GET /api/items 200 in 6ms\n19:45:44 DEBUG api    retrying job 6280\n19:45:46 DEBUG api    pool size 404\n19:45:48 INFO  api    user 9197 signed in\n19:45:51 DEBUG db     retrying job 6726\n19:45:52 INFO  cache  GET /api/items 200 in 420ms\n19:45:53 INFO  api    user 5911 signed in\n19:45:56 WARN  db     rate limit at 80% for key 1908\n19:45:58 INFO  worker user 3094 signed in\n19:46:00 ERROR worker job 1286 failed: connection reset\n19:46:10 INFO  cache  cache warmed: 52 keys\n19:46:11 ERROR worker timeout calling payments after 656ms\n19:46:18 DEBUG auth   retrying job 2486\n19:46:25 INFO  auth   user 5359 signed in\n19:46:28 INFO  worker user 9018 signed in\n19:46:32 INFO  worker GET /api/items 200 in 705ms\n19:46:39 INFO  auth   GET /api/items 200 in 467ms",
+ "counts": {
+  "error": 5,
+  "warn": 5,
+  "info": 35,
+  "debug": 12
+ }
+}

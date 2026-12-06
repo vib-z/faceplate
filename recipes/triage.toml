@@ -1,0 +1,91 @@
+# My issues: everything assigned to you in Linear, by status and priority,
+# with what is in flight first. Read-only. No IDs: "me" is you.
+title = "My issues · Linear"
+stale_after = "15m"
+
+[[source]]
+id = "mine"
+connector = "Linear"
+tool = "list_issues"
+args = { assignee = "me", limit = 100, fields = ["title", "status", "statusType", "priority", "dueDate", "project", "updatedAt", "url"] }
+
+[[source]]
+id = "started"
+connector = "Linear"
+tool = "list_issues"
+args = { assignee = "me", state = "started", limit = 50, fields = ["title", "status", "priority", "project", "updatedAt", "url"] }
+
+[[source]]
+id = "urgent"
+connector = "Linear"
+tool = "list_issues"
+args = { assignee = "me", priority = 1, limit = 50, fields = ["title", "status", "statusType", "project", "url"] }
+
+[[panel]]
+title = "Assigned to me"
+source = "mine"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "In progress"
+source = "started"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "Urgent"
+source = "urgent"
+kind = "kpi"
+value = "issues[]"
+color = "red"
+
+[[panel]]
+title = "By state"
+source = "mine"
+kind = "pie"
+group_by = "issues[].statusType"
+size = "small"
+
+[[panel]]
+title = "By status"
+source = "mine"
+kind = "bar"
+group_by = "issues[].status"
+sort = "desc"
+
+[[panel]]
+title = "By priority"
+source = "mine"
+kind = "bar"
+group_by = "issues[].priority.name"
+sort = "desc"
+
+[[panel]]
+id = "doing"
+title = "In progress, latest first"
+source = "started"
+kind = "table"
+size = "full"
+columns = [
+  { path = "issues[].id", title = "Issue" },
+  { path = "issues[].title", title = "Title" },
+  { path = "issues[].status", title = "Status" },
+  { path = "issues[].priority.name", title = "Priority" },
+  { path = "issues[].updatedAt | day", title = "Updated" },
+]
+
+[[panel]]
+title = "By project"
+source = "mine"
+kind = "pie"
+group_by = "issues[].project ?? \"no project\""
+size = "large"
+
+[[panel]]
+title = "Urgent issues"
+source = "urgent"
+kind = "list"
+label = "issues[].title"
+value = "issues[].status"
+size = "large"

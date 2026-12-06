@@ -1,0 +1,85 @@
+# Market board on simulated ticks: six made-up symbols random-walk every
+# 2 s (gallery/sim.py prices). The same board as markets.toml, so you can
+# demo it with no market data. Swap the exec source for your own feed.
+title = "Market board · simulated"
+stale_after = "10s"
+
+[[source]]
+id = "prices"
+exec = ["python3", "../gallery/sim.py", "prices"]
+refresh_every = "2s"
+
+[[panel]]
+title = "ACME"
+source = "prices"
+kind = "kpi"
+value = "symbols[0].last"
+format = "money"
+
+[[panel]]
+title = "GLOBX"
+source = "prices"
+kind = "kpi"
+value = "symbols[1].last"
+format = "money"
+
+[[panel]]
+title = "UMBR"
+source = "prices"
+kind = "kpi"
+value = "symbols[3].last"
+format = "money"
+
+[[panel]]
+title = "BTC (sim)"
+source = "prices"
+kind = "kpi"
+value = "symbols[5].last"
+format = "money"
+
+[[panel]]
+id = "watch"
+title = "Watchlist"
+source = "prices"
+kind = "table"
+size = "large"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last", format = "number" },
+  { path = "symbols[].change", title = "Change", format = "number" },
+  { path = "symbols[].change_percent", title = "Chg %", format = "number", suffix = "%" },
+  { path = "symbols[].volume", title = "Volume", format = "compact" },
+]
+
+[[panel]]
+title = "Movers today · change %"
+source = "prices"
+kind = "bar"
+value = "symbols[].change_percent"
+label = "symbols[].symbol"
+sort = "desc"
+format = "number"
+suffix = "%"
+
+[[panel]]
+title = "ACME · 1-minute closes"
+source = "prices"
+kind = "line"
+value = "bars.ACME[].close"
+label = "bars.ACME[].time | time"
+size = "large"
+
+[[panel]]
+title = "BTC (sim) · 1-minute closes"
+source = "prices"
+kind = "line"
+value = "bars.BTC[].close"
+label = "bars.BTC[].time | time"
+size = "large"
+
+[[panel]]
+title = "ACME · volume per minute"
+source = "prices"
+kind = "sparkline"
+value = "bars.ACME[].volume"
+size = "full"

@@ -1,0 +1,183 @@
+# The gallery: every panel kind on made-up data, each at a third and at half
+# of the screen. Under 70 columns every panel is full width, the third size.
+#   mcp-view dash gallery        (any folder: the data ships in the binary)
+#   mcp-view dash gallery/gallery.toml   (from the repo)
+# Make it move: python3 gallery/sim.py --watch gallery/data
+# Captures of each kind at 30x6, 60x20 and 160x40 are in docs/GALLERY.md.
+title = "Gallery · every panel kind"
+stale_after = "3650d"
+
+[[source]]
+id = "prices"
+file = "data/prices.json"
+refresh_every = "2s"
+
+[[source]]
+id = "metrics"
+file = "data/metrics.json"
+refresh_every = "2s"
+
+[[source]]
+id = "fleet"
+file = "data/fleet.json"
+refresh_every = "2s"
+
+[[source]]
+id = "checks"
+file = "data/checks.json"
+refresh_every = "5s"
+
+[[source]]
+id = "logs"
+file = "data/logs.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "kpi · ACME last price"
+source = "prices"
+kind = "kpi"
+value = "symbols[0].last"
+format = "money"
+size = "medium"
+
+[[panel]]
+title = "kpi · requests per second"
+source = "metrics"
+kind = "kpi"
+value = "now.rps"
+format = "number"
+size = "large"
+
+[[panel]]
+title = "gauge · spend against budget"
+source = "fleet"
+kind = "gauge"
+value = "spent_usd"
+max = "budget_usd"
+format = "money"
+size = "medium"
+
+[[panel]]
+title = "gauge · p95 ms against target"
+source = "metrics"
+kind = "gauge"
+value = "now.p95_ms"
+max = "targets.p95_ms"
+format = "int"
+suffix = " ms"
+size = "large"
+
+[[panel]]
+title = "bar · movers, change %"
+source = "prices"
+kind = "bar"
+value = "symbols[].change_percent"
+label = "symbols[].symbol"
+sort = "desc"
+format = "number"
+suffix = "%"
+size = "medium"
+
+[[panel]]
+title = "bar · log lines by source"
+source = "logs"
+kind = "bar"
+group_by = "lines[].source"
+sort = "desc"
+size = "large"
+
+[[panel]]
+title = "line · ACME 1-minute closes"
+source = "prices"
+kind = "line"
+value = "bars.ACME[].close"
+label = "bars.ACME[].time | time"
+size = "medium"
+
+[[panel]]
+title = "line · requests per second"
+source = "metrics"
+kind = "line"
+value = "series[].rps"
+label = "series[].t | time"
+size = "large"
+
+[[panel]]
+title = "sparkline · ACME volume"
+source = "prices"
+kind = "sparkline"
+value = "bars.ACME[].volume"
+size = "medium"
+
+[[panel]]
+title = "sparkline · errors per second"
+source = "metrics"
+kind = "sparkline"
+value = "series[].errors"
+size = "large"
+
+[[panel]]
+title = "pie · agents by state"
+source = "fleet"
+kind = "pie"
+group_by = "agents[].shown"
+size = "medium"
+
+[[panel]]
+title = "pie · log levels"
+source = "logs"
+kind = "pie"
+group_by = "lines[].level"
+size = "large"
+
+[[panel]]
+title = "list · health checks"
+source = "checks"
+kind = "list"
+label = "checks[].name"
+value = "checks[].status"
+size = "medium"
+
+[[panel]]
+title = "list · checklist"
+source = "fleet"
+kind = "list"
+label = "tasks[].title"
+value = "tasks[].status"
+size = "large"
+
+[[panel]]
+title = "table · watchlist"
+source = "prices"
+kind = "table"
+size = "medium"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last", format = "number" },
+  { path = "symbols[].change_percent", title = "Chg %", format = "number", suffix = "%" },
+]
+
+[[panel]]
+title = "table · agents"
+source = "fleet"
+kind = "table"
+size = "large"
+columns = [
+  { path = "agents[].label", title = "Agent" },
+  { path = "agents[].shown", title = "State" },
+  { path = "agents[].last_line", title = "Last line" },
+  { path = "agents[].cost_usd", title = "Cost", format = "money" },
+]
+
+[[panel]]
+title = "text · a note"
+kind = "text"
+text = "Static text: a note, a legend or a how-to. It wraps to the panel and keeps your line breaks.\n\nEvery panel here reads gallery/data, written by gallery/sim.py."
+size = "medium"
+
+[[panel]]
+title = "text · log tail"
+source = "logs"
+kind = "text"
+value = "text"
+size = "large"

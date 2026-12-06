@@ -88,18 +88,14 @@ impl Dash {
         // The word column holds a working call's dots too, so names align.
         let dots = |c: &Call| if c.state == State::Working && !tick.still { 4 } else { 0 };
         let word_w = vis.iter().map(|&j| width(&word(&x[j])) + dots(&x[j])).max().unwrap_or(0);
-        let arrived = super::super::motion::enter::arrived(vis.len(), self.entrance(i));
         let actions: Vec<String> =
             self.dash.actions.iter().filter(|a| a.panel == Some(i)).map(|a| format!("{} {}", a.key, a.label)).collect();
         let mut rows: Vec<(Line<'static>, Option<usize>)> = vec![];
-        for (k, &j) in vis.iter().enumerate() {
+        // Entrance: collab_rows cascades the calls in view, in their places,
+        // so a view that opens on the newest calls does not scroll.
+        for &j in vis {
             let c = &x[j];
             let lines = 2 + usize::from(matches!(c.state, State::Done | State::Error) && !c.output.is_empty());
-            // Entrance: the cards arrive top down.
-            if k >= arrived {
-                rows.extend((0..lines).map(|_| (Line::default(), None)));
-                continue;
-            }
             let (g, col) = self.collab_glyph(c.state);
             let g = match c.state {
                 State::Done if fresh(c, j) => m::check(since.unwrap_or(9)).to_string(),
@@ -215,6 +211,44 @@ mod tests {
     use crate::dash::collab::{Collab, State};
     use crate::dash::model::PanelData;
     use serde_json::{Value, json};
+
+    /// The call named on each row of a screen: `search_web`, `send_email`.
+    fn names(screen: &str) -> Vec<Option<String>> {
+        screen
+            .lines()
+            .map(|l| l.split(|c: char| !(c.is_ascii_lowercase() || c == '_')).find(|w| w.contains('_') && w.len() > 3).map(str::to_string))
+            .collect()
+    }
+
+    /// At 40x12 the view opens on the newest calls: they arrive where they
+    /// rest, and the list never scrolls on the way.
+    #[test]
+    fn tool_calls_arrive_in_place_when_the_view_opens_on_the_tail() {
+        use crate::dash::ui::motion::Clock;
+        use crate::dash::ui::motion::tests::{load, screen};
+        let title = "tool_calls · an assistant's tools";
+        let rest = {
+            let d = load("gallery/gallery.toml", 100, &[title]);
+            d.hold_still();
+            names(&screen(&d, 40, 12))
+        };
+        assert!(rest.iter().flatten().count() >= 2, "{rest:?}");
+        let frames: Vec<Vec<Option<String>>> = (100..112)
+            .map(|f| {
+                let mut d = load("gallery/gallery.toml", 100, &[title]);
+                d.enter();
+                d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                names(&screen(&d, 40, 12))
+            })
+            .collect();
+        for (k, fr) in frames.iter().enumerate() {
+            for (y, n) in fr.iter().enumerate() {
+                assert!(n.is_none() || *n == rest[y], "frame {k}, row {y}: {n:?} rests at {:?}", rest[y]);
+            }
+        }
+        assert!(frames[0].iter().flatten().count() < rest.iter().flatten().count(), "the first frame draws in");
+        assert_eq!(frames[11], rest);
+    }
 
     const SPEC: &str = r#"[[panel]]
 title = "Tools"

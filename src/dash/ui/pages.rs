@@ -51,9 +51,20 @@ impl Dash {
         plan
     }
 
-    /// How many panels a plan leaves out of sight at `width`.
-    fn out_of_sight(&self, plan: &Plan, width: u16) -> usize {
-        plan.folded.len() + plan.strip.len() - self.strip_cut(&plan.strip, width)
+    /// How many panels a plan leaves out of sight in a body of `width` by
+    /// `h`: folded, cut from the strip, or in rows the body cannot draw
+    /// (priority-one panels never fold, so their rows run off the bottom).
+    fn out_of_sight(&self, plan: &Plan, width: u16, h: u16) -> usize {
+        let room = h.saturating_sub(u16::from(!plan.strip.is_empty()) + u16::from(!plan.folded.is_empty()));
+        let mut y = 0;
+        let mut below = 0;
+        for row in &plan.rows {
+            y += row.height;
+            if y > room {
+                below += row.panels.len();
+            }
+        }
+        plan.folded.len() + plan.strip.len() - self.strip_cut(&plan.strip, width) + below
     }
 
     /// The pages for a body of `w` by `h`: none when every panel fits.
@@ -112,10 +123,10 @@ impl Dash {
         let all = self.places(0..self.dash.panels.len());
         let fits = |ids: &[usize], h: u16| {
             let plan = self.plan_of(ids, h, mode);
-            plan.height() <= h && self.out_of_sight(&plan, w) == 0
+            plan.height() <= h && self.out_of_sight(&plan, w, h) == 0
         };
         let plan = self.plan_of(&all, h, mode);
-        if self.out_of_sight(&plan, w) * 3 <= all.len() {
+        if self.out_of_sight(&plan, w, h) * 3 <= all.len() {
             return vec![];
         }
         // In order, as many panels to a page as fit below the tab row: the
@@ -328,6 +339,37 @@ panels = ["Meetings by team", "Meeting kinds", "Meeting minutes by team", "Deplo
         let mut d = board();
         d.dash = dash;
         d
+    }
+
+    #[test]
+    fn panels_that_never_fold_but_run_off_the_bottom_get_pages() {
+        // The review's board: 24 full-width priority-one column charts.
+        let panels: String = (1..=24)
+            .map(|k| {
+                format!(
+                    "[[panel]]\ntitle = \"Panel {k:02}\"\nsource = \"s\"\nkind = \"column_chart\"\nlabel = \"rows[].k\"\nvalue = \"rows[].v\"\nsize = \"full\"\npriority = 1\n"
+                )
+            })
+            .collect();
+        let data = serde_json::json!({"rows": [{"k": "a", "v": 3}, {"k": "b", "v": 5}, {"k": "c", "v": 2}]});
+        let d = super::super::blocks::tests::fed(&panels, data, 100);
+        d.hold_still();
+        let s = screen(&d, 80, 12);
+        assert!(s.lines().nth(1).unwrap().starts_with(" 1 Panel 01 "), "a tab row:\n{s}");
+        assert!(!s.contains("wheel for more"), "{s}");
+        // Every panel is on a page, in order, and each page shows all of its own.
+        let tabs = d.tabs().clone();
+        let all: Vec<usize> = tabs.iter().flat_map(|t| t.panels.clone()).collect();
+        assert_eq!(all, (0..24).collect::<Vec<_>>());
+        let mut d = d;
+        for t in 0..tabs.len() {
+            d.go_tab(t);
+            let s = screen(&d, 80, 12);
+            for &i in &tabs[t].panels {
+                assert!(s.contains(&format!("Panel {:02}", i + 1)), "page {}:\n{s}", t + 1);
+            }
+            assert!(!s.contains("wheel for more"), "page {}:\n{s}", t + 1);
+        }
     }
 
     #[test]

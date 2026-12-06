@@ -364,7 +364,11 @@ impl Dash {
                 Some(PanelData::Card(_)) => self.card_height(i).clamp(6, 20),
                 _ => 8,
             },
-            Kind::Calendar => 12,
+            Kind::Calendar => match data {
+                // A month grid.
+                Some(PanelData::Card(_)) => self.card_height(i),
+                _ => 12,
+            },
             Kind::Scatter | Kind::Candles => 14,
             Kind::Bullet => (n * 3 + 2).clamp(5, 20),
             Kind::Waffle => 12,

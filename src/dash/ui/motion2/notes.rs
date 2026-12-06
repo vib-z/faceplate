@@ -87,14 +87,13 @@ impl Dash {
         let more = |k: usize| k.min(n);
         let (newer, older) = (first, n - more(first + fit));
         let skip = self.pushed(i, notes);
-        let entrance = self.entry(i);
+        // The entrance: the cards in view cascade top down, as a log's rows.
+        let arriving = self.arriving_in_view(i, &(first..more(first + fit)).collect::<Vec<_>>());
 
         let mut rows: Vec<(Line<'static>, usize)> = vec![];
         for k in first..more(first + fit + skip.div_ceil(2)) {
             let x = &notes[k];
-            // The entrance: one card a frame, top down, within four frames.
-            let delay = ((k - first) * 4 / n.max(1)).min(k - first) as u64;
-            if entrance.is_some_and(|e| e < delay) {
+            if arriving.get(k) == Some(&true) {
                 rows.push((Line::from(""), k));
                 rows.push((Line::from(""), k));
                 continue;
@@ -247,6 +246,24 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_badge_and_the_unread_count_share_the_top_edge_with_the_title() {
+        let mut d = board(NOTES);
+        d.dash.panels[0].title = "notifications (sim)".into();
+        at(&d, 0);
+        let v = list((0..3).map(|k| note(k, &format!("Card {k}"), true)).collect());
+        d.set_fetched(0, crate::dash::ui::Fetched { at: NOW - 50_000, result: json!({"content": [], "structuredContent": v}) });
+        let s = shot(&d, 40, 40, 12);
+        let top = s.lines().nth(1).unwrap();
+        assert!(top.contains("stale") && top.contains("● 3 unread"), "{top}");
+        // Between the title and the marks nothing but the gaps: no stray letter.
+        let (title, marks) = top.split_once('…').expect("the title is cut, and says so");
+        assert!(title.starts_with("╭ notific"), "{top}");
+        let between = marks.split("stale").next().unwrap();
+        assert!(between.chars().all(|c| !c.is_alphanumeric()), "{top}");
+        assert!(marks.contains(" ─ ● 3 unread ╮"), "the marks a border cell apart: {top}");
+    }
+
+    #[test]
     fn the_entrance_cascades_top_down_and_reduced_motion_draws_all() {
         let mut d = board(NOTES);
         let ns: Vec<Value> = (0..4).map(|k| note(k, &format!("Card {k}"), false)).collect();
@@ -254,6 +271,12 @@ mod tests {
         let f0 = shot(&d, 0, 60, 14);
         assert!(f0.contains("Card 0") && !f0.contains("Card 3"), "{f0}");
         assert!(shot(&d, 3, 60, 14).contains("Card 3"));
+        // Many more than fit: the cards in view still cascade in.
+        let mut d = board(NOTES);
+        feed(&mut d, 0, list((0..20).map(|k| note(k, &format!("Card {k}"), false)).collect()));
+        let cards = |s: &str| (0..20).filter(|k| s.contains(&format!("Card {k} "))).count();
+        let (f0, rest) = (shot(&d, 0, 40, 12), shot(&d, 40, 40, 12));
+        assert!(cards(&f0) >= 1 && cards(&f0) < cards(&rest), "a cascade at 40x12:\n{f0}");
         let mut still = board(NOTES);
         still.hold_still();
         feed(&mut still, 0, list(ns));

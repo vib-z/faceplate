@@ -5136,7 +5136,7 @@ size = "large"
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ status · agent ▓ 2 blocked ╮
+╭ status · age…  ▓ 2 blocked ╮
 │▲ research           blocked│
 │◐ core               working│
 ╰ research · blocked ────────╯
@@ -6706,6 +6706,107 @@ format = "int"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### month_grid
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "month_grid · net sales by day"
+source = "cards"
+kind = "calendar"
+month = true
+label = "net[].date"
+value = "net[].net"
+format = "money"
+warn = -50
+bad = -100
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ month_grid · net sales by d╮
+│Mon Tue Wed Thu Fri Sat Sun │
+│     1▲  2▼  3▼  4▲  5▲  6  │
+╰ Tue 1 Dec · +$621.00… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ month_grid · net sales by day ───────────────── just now ╮
+│   Mon    Tue    Wed    Thu    Fri    Sat    Sun  week    │
+│            1      2      3      4      5      6          │
+│        +$621  −$177   −$80  +$433  +$176        +$973    │
+│     7      8      9     10     11     12     13          │
+│                                                          │
+│    14     15     16     17     18     19     20          │
+│                                                          │
+│    21     22     23     24     25     26     27          │
+│                                                          │
+│    28     29     30     31                               │
+│                                                          │
+│Dec +$973 · 3 up · 2 down · best 1 Dec +$621              │
+╰ Tue 1 Dec · +$621.00 · 3 events ─────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ month_grid · net sales by day ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│     Mon      Tue      Wed      Thu      Fri      Sat      Sun  week                                                                                          │
+│                1        2        3        4        5        6                                                                                                │
+│            +$621    −$177     −$80    +$433    +$176          +$973                                                                                          │
+│       7        8        9       10       11       12       13                                                                                                │
+│                                                                                                                                                              │
+│      14       15       16       17       18       19       20                                                                                                │
+│                                                                                                                                                              │
+│      21       22       23       24       25       26       27                                                                                                │
+│                                                                                                                                                              │
+│      28       29       30       31                                                                                                                           │
+│                                                                                                                                                              │
+│Dec +$973 · 3 up · 2 down · best 1 Dec +$621                                                                                                                  │
+╰ Tue 1 Dec · +$621.00 · 3 events ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### tool_calls
 
 ```toml
@@ -6934,7 +7035,7 @@ alert = 10
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ trades · BTC-USD tape (s buy 55% · 1.6/s · vwap 62,875.1 ╮
+╭ trades · BTC-USD tape …  buy 55% · 1.6/s · vwap 62,875.1 ╮
 │19:46:40.343  ▼ SELL 0.050 @ 62,874.5   ▎                 │
 │19:46:40.264  ▲ BUY  0.002 @ 62,875.5                     │
 │19:46:39.799  ▲ BUY  0.159 @ 62,875.5   ▋                 │
@@ -7116,7 +7217,7 @@ items = "notifications"
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ notifications · ● 3 unread ╮
+╭ notifications…  ● 3 unread ╮
 │✕ Webhook failed  just now ●│
 │+9 older                    │
 ╰ Webhook failed · POST… ────╯
@@ -8792,7 +8893,7 @@ fields = { centre = 'lead ?? "lead"', message = "last_line", at = "since" }
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ orbit · the fl ▓ 2 blocked ╮
+╭ orbit · the …  ▓ 2 blocked ╮
 │◐ core · writing docs/GALLER│
 │+6 more                     │
 ╰ research · blocked… ───────╯

@@ -876,6 +876,17 @@ fields = { state = "files[].status" }
 format = "int"
 
 [[panel]]
+title = "month_grid · net sales by day"
+source = "cards"
+kind = "calendar"
+month = true
+label = "net[].date"
+value = "net[].net"
+format = "money"
+warn = -50
+bad = -100
+
+[[panel]]
 title = "tool_calls · an assistant's tools"
 source = "cards"
 kind = "calls"

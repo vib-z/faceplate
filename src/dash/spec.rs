@@ -388,6 +388,10 @@ pub struct PanelSpec {
     /// Tab group: the panels it holds, by id or title, one tab each.
     #[serde(default)]
     pub panels: Vec<String>,
+    /// Detail drawer: each row's history, a list of numbers (`rows[].trend`).
+    pub history: Option<String>,
+    /// Detail drawer: a panel whose rows share a value with the row open.
+    pub related: Option<String>,
     /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
     pub period: Option<String>,
     /// Stat card: a muted line under the trend ("Visitors for the last 6 months").
@@ -413,6 +417,8 @@ pub struct PanelSpec {
     /// Heatmap: read rows as cohorts and columns as periods, each cell a
     /// share of the cohort's first period.
     pub cohort: Option<bool>,
+    /// Calendar: draw the latest month as a grid of days with week totals.
+    pub month: Option<bool>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,

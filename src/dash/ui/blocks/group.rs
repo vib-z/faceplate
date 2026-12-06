@@ -236,6 +236,7 @@ impl Dash {
             return;
         }
         let mut x = x0;
+        let mut ends = vec![];
         for (k, t) in tabs.into_iter().enumerate() {
             if k > 0 {
                 buf.set_string(x, r.y, "·", edge);
@@ -254,11 +255,15 @@ impl Dash {
             buf.set_string(x + 1 + w, r.y, close, es);
             self.hit(Rect::new(x, r.y, w + 2, 1), Hit::Choice(g, k));
             x += w + 2;
+            ends.push(x);
         }
-        // Entrance: the row draws in from the corner over the first frames.
-        let shown = wipe::trace(full as usize, wipe::RETRACE, 0, self.entry(g)) as u16;
-        for x in x0 + shown..x0 + full {
-            buf[(x, r.y)].set_symbol("─").set_style(edge);
+        // Entrance: whole tabs, one a frame from the corner, each bringing
+        // the separator before it; never a name cut mid-word.
+        if let Some(s) = self.entry(g) {
+            let shown = ends[(s as usize).min(ends.len() - 1)];
+            for x in shown..x0 + full {
+                buf[(x, r.y)].set_symbol("─").set_style(edge);
+            }
         }
     }
 
@@ -390,6 +395,22 @@ value = "sections"
         d.hover = Some(Hit::Choice(0, 2));
         let s = screen(&d, 80, 20);
         assert!(s.contains("Key personnel · 2 rows"), "a hovered tab gives its panel's line:\n{s}");
+    }
+
+    #[test]
+    fn the_tabs_enter_whole_one_a_frame() {
+        let mut d = fed(GROUP, proposal(), 100);
+        d.enter();
+        let row = |frame| {
+            d.clock.set(crate::dash::ui::motion::Clock { pinned: Some(frame), ..Default::default() });
+            let s = screen(&d, 80, 20);
+            s.lines().find(|l| l.starts_with('╭')).unwrap().to_string()
+        };
+        let rows: Vec<String> = (100..104).map(row).collect();
+        assert!(rows[0].starts_with("╭[Outline 16]────"), "{rows:#?}");
+        assert!(rows[1].starts_with("╭[Outline 16]· Past performance 3 ────"), "{rows:#?}");
+        assert!(rows[2].starts_with("╭[Outline 16]· Past performance 3 · Key personnel 2 ─"), "{rows:#?}");
+        assert_eq!(rows[3], rows[2], "at rest");
     }
 
     #[test]

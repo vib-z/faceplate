@@ -119,11 +119,12 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
             let p = dir.join(p);
             json!({ "file": path(&std::fs::canonicalize(&p).unwrap_or(p)) })
         }
-        Fetch::Exec(argv) => json!({ "exec": {
-            "program": path(&program(&argv[0], dir)),
-            "cwd": path(dir),
-            "args": &argv[1..],
-        }}),
+        Fetch::Exec(argv) => match command::Command::resolve(argv, dir) {
+            Ok(c) => {
+                json!({ "exec": { "program": c.program, "cwd": path(&c.cwd), "args": c.args } })
+            }
+            Err(_) => json!({ "exec": { "unresolved": argv, "cwd": path(dir) } }),
+        },
         Fetch::Tool { via, tool, args } => {
             let via = match via {
                 Via::Connector(server) => json!({ "connector": server }),
@@ -135,26 +136,6 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
         }
     };
     v.to_string()
-}
-
-/// An exec program as it runs: a path with a slash starts at the spec's
-/// folder; a bare name is the first executable of that name on PATH.
-fn program(name: &str, dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    if name.contains('/') {
-        let p = dir.join(name);
-        return std::path::absolute(&p).unwrap_or(p);
-    }
-    std::env::var_os("PATH")
-        .and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|d| d.join(name))
-                .find(|p| {
-                    p.metadata()
-                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                })
-        })
-        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 fn read_cache(name: &str, dash: &Dashboard) -> CacheFile {
@@ -256,15 +237,15 @@ fn command_line(s: &spec::Source, dir: &Path) -> Option<String> {
     let Fetch::Exec(argv) = &s.fetch else {
         return None;
     };
-    let program = program(&argv[0], dir).to_string_lossy().into_owned();
-    let words: Vec<String> = std::iter::once(&program)
-        .chain(&argv[1..])
-        .map(|a| format!("{a:?}"))
-        .collect();
+    let (argv, cwd) = match command::Command::resolve(argv, dir) {
+        Ok(c) => (c.argv(), c.cwd),
+        Err(_) => (argv.clone(), dir.to_path_buf()),
+    };
+    let words: Vec<String> = argv.iter().map(|a| format!("{a:?}")).collect();
     Some(format!(
         "{} in {:?}",
         words.join(" "),
-        dir.to_string_lossy()
+        cwd.to_string_lossy()
     ))
 }
 
@@ -330,9 +311,11 @@ async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
         }
         Fetch::Exec(argv) => {
             // The program the cache and the owner's trust name is the one run.
-            let mut cmd = tokio::process::Command::new(program(&argv[0], dir));
-            cmd.args(&argv[1..])
-                .current_dir(dir)
+            let c = command::Command::resolve(argv, dir)
+                .with_context(|| format!("running {}", argv[0]))?;
+            let mut cmd = tokio::process::Command::new(&c.program);
+            cmd.args(&c.args)
+                .current_dir(&c.cwd)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1379,10 +1362,11 @@ mod tests {
         let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
             panic!("no question")
         };
+        let real = std::fs::canonicalize(&dir).unwrap();
         let want = format!(
             "{:?} \"--help\" \"a\\tb\" in {:?}",
-            probe.to_string_lossy(),
-            dash.dir.to_string_lossy()
+            real.join("./probe.sh").to_string_lossy(),
+            real.to_string_lossy()
         );
         assert_eq!(commands, &[want]);
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());

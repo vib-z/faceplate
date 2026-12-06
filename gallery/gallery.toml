@@ -705,6 +705,76 @@ kind = "listening"
 value = "voice.level"
 elapsed = "voice.seconds"
 
+# Things that move (motion2): markets, notifications, places, flows.
+
+[[source]]
+id = "markets"
+file = "data/markets.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "orderbook · BTC-USD (sim)"
+source = "markets"
+kind = "orderbook"
+items = "book"
+warn = 2
+
+[[panel]]
+title = "trades · BTC-USD tape (sim)"
+source = "markets"
+kind = "trades"
+items = "trades"
+large = 4
+alert = 10
+
+[[panel]]
+title = "odometer · requests per second"
+source = "metrics"
+kind = "odometer"
+value = "now.rps"
+format = "number"
+
+[[source]]
+id = "inbox"
+file = "data/inbox.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "notifications · inbox (sim)"
+source = "inbox"
+kind = "notifications"
+items = "notifications"
+
+[[source]]
+id = "thinking"
+file = "data/thinking.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "reasoning · debugging a merge (sim)"
+source = "thinking"
+kind = "reasoning"
+items = "thought"
+
+[[source]]
+id = "edges"
+file = "data/edges.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "globe · requests by edge region (sim)"
+source = "edges"
+kind = "globe"
+items = "places"
+suffix = "/min"
+
+[[panel]]
+title = "routes · requests between regions (sim)"
+source = "edges"
+kind = "routes"
+items = "routes"
+suffix = "/s"
+
 [[source]]
 id = "charts2"
 file = "data/charts2.json"

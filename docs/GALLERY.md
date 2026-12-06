@@ -5724,6 +5724,8 @@ source = "motion"
 kind = "listening"
 value = "voice.level"
 elapsed = "voice.seconds"
+
+# Things that move (motion2): markets, notifications, places, flows.
 ```
 
 30x6:
@@ -5790,6 +5792,684 @@ elapsed = "voice.seconds"
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### orderbook
+
+```toml
+[[source]]
+id = "markets"
+file = "data/markets.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "orderbook · BTC-USD (sim)"
+source = "markets"
+kind = "orderbook"
+items = "book"
+warn = 2
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ orderbook · BTC-USD (sim) ─╮
+│bid 62,874.5 │ ask 62,875.5 │
+│spread 1.0 · 0.2 bp         │
+╰ ask 62,895.0 · 4.137… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ orderbook · BTC-USD (sim) ───────────────────── just now ╮
+│   price   size   total                              depth│
+│62,895.0  4.137  36.929  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,893.5  3.943  32.792     ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,886.5  3.608  28.849         ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,885.5  3.805  25.241            ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,884.5  2.999  21.436                ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,883.5  2.321  18.437                  ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,882.5  3.715  16.116                    ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│────────────────── spread 1.0 · 0.2 bp ───────────────────│
+│62,874.5  1.832   1.832                                 ▐█│
+│62,874.0  0.641   2.473                                 ██│
+│62,873.5  2.005   4.478                               ████│
+│62,873.0  0.923   5.401                              █████│
+│62,872.5  1.206   6.607                             ██████│
+│62,872.0  1.304   7.911                            ███████│
+│62,868.5  2.970  10.881                         ▐█████████│
+╰ ask 62,895.0 · 4.137 · cum 36.929 · 3.2 bp from mid ─────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ orderbook · BTC-USD (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│   price   size   total                                                                                                                                  depth│
+│62,895.0  4.137  36.929  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,893.5  3.943  32.792                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,886.5  3.608  28.849                               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,885.5  3.805  25.241                                            ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,884.5  2.999  21.436                                                          ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,883.5  2.321  18.437                                                                    ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,882.5  3.715  16.116                                                                             ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,881.5  2.490  12.401                                                                                          ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,878.0  2.831   9.911                                                                                                   ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│62,877.5  1.149   7.080                                                                                                             ▐▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│──────────────────────────────────────────────────────────────────── spread 1.0 · 0.2 bp ─────────────────────────────────────────────────────────────────────│
+│62,874.5  1.832   1.832                                                                                                                                ▐██████│
+│62,874.0  0.641   2.473                                                                                                                              █████████│
+│62,873.5  2.005   4.478                                                                                                                       ████████████████│
+│62,873.0  0.923   5.401                                                                                                                   ▐███████████████████│
+│62,872.5  1.206   6.607                                                                                                               ████████████████████████│
+│62,872.0  1.304   7.911                                                                                                          ▐████████████████████████████│
+│62,868.5  2.970  10.881                                                                                                ███████████████████████████████████████│
+│62,867.5  1.803  12.684                                                                                         ▐█████████████████████████████████████████████│
+│62,866.5  2.984  15.668                                                                              ▐████████████████████████████████████████████████████████│
+│62,865.5  4.530  20.198                                                              ▐████████████████████████████████████████████████████████████████████████│
+╰ ask 62,895.0 · 4.137 · cum 36.929 · 3.2 bp from mid ─────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### trades
+
+```toml
+[[source]]
+id = "markets"
+file = "data/markets.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "trades · BTC-USD tape (sim)"
+source = "markets"
+kind = "trades"
+items = "trades"
+large = 4
+alert = 10
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ trades · BTC-USD tape (sim)╮
+│▼ SELL 0.050 @ 62,874.5     │
+│▲ BUY  0.002 @ 62,875.5     │
+╰ SELL 0.050 @ 62,874.5… ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ trades · BTC-USD tape (s buy 55% · 1.6/s · vwap 62,875.1 ╮
+│19:46:40.343  ▼ SELL 0.050 @ 62,874.5   ▎                 │
+│19:46:40.264  ▲ BUY  0.002 @ 62,875.5                     │
+│19:46:39.799  ▲ BUY  0.159 @ 62,875.5   ▋                 │
+│19:46:39.496  ▼ SELL 4.204 @ 62,874.5 ★ ████████████████  │
+│19:46:38.731  ▲ BUY  0.577 @ 62,875.5   ██▎               │
+│19:46:36.988  ▼ SELL 0.151 @ 62,874.5   ▋                 │
+│19:46:36.227  ▼ SELL 0.803 @ 62,874.5   ███               │
+│19:46:35.140  ▲ BUY  0.021 @ 62,875.5   ▏                 │
+│19:46:32.406  ▲ BUY  0.381 @ 62,875.5   █▌                │
+│19:46:31.407  ▼ SELL 0.376 @ 62,874.5   █▍                │
+│19:46:31.159  ▲ BUY  0.012 @ 62,875.5                     │
+│19:46:30.955  ▲ BUY  0.010 @ 62,875.5                     │
+│19:46:30.047  ▲ BUY  0.006 @ 62,875.5                     │
+│19:46:28.314  ▲ BUY  0.285 @ 62,875.5   █▏                │
+╰ SELL 0.050 @ 62,874.5 · 3,143.73 notional… ──────────────╯
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ trades · BTC-USD tape (sim) ───────────────────────────────────────────────────────────────────────────────────── buy 55% · 1.6/s · vwap 62,875.1 ─ just now ╮
+│19:46:40.343  ▼ SELL 0.050 @ 62,874.5   ▎                                                                                                                     │
+│19:46:40.264  ▲ BUY  0.002 @ 62,875.5                                                                                                                         │
+│19:46:39.799  ▲ BUY  0.159 @ 62,875.5   ▋                                                                                                                     │
+│19:46:39.496  ▼ SELL 4.204 @ 62,874.5 ★ ████████████████                                                                                                      │
+│19:46:38.731  ▲ BUY  0.577 @ 62,875.5   ██▎                                                                                                                   │
+│19:46:36.988  ▼ SELL 0.151 @ 62,874.5   ▋                                                                                                                     │
+│19:46:36.227  ▼ SELL 0.803 @ 62,874.5   ███                                                                                                                   │
+│19:46:35.140  ▲ BUY  0.021 @ 62,875.5   ▏                                                                                                                     │
+│19:46:32.406  ▲ BUY  0.381 @ 62,875.5   █▌                                                                                                                    │
+│19:46:31.407  ▼ SELL 0.376 @ 62,874.5   █▍                                                                                                                    │
+│19:46:31.159  ▲ BUY  0.012 @ 62,875.5                                                                                                                         │
+│19:46:30.955  ▲ BUY  0.010 @ 62,875.5                                                                                                                         │
+│19:46:30.047  ▲ BUY  0.006 @ 62,875.5                                                                                                                         │
+│19:46:28.314  ▲ BUY  0.285 @ 62,875.5   █▏                                                                                                                    │
+╰ SELL 0.050 @ 62,874.5 · 3,143.73 notional · 2026-12-05 19:46:40.343 ─────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### odometer
+
+```toml
+[[source]]
+id = "metrics"
+file = "data/metrics.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "odometer · requests per second"
+source = "metrics"
+kind = "odometer"
+value = "now.rps"
+format = "number"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ odometer · requests per sec╮
+│            150.1           │
+│                            │
+╰────────────────────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ odometer · requests per second ──────────────── just now ╮
+│                     ▀█  █▀▀ █▀█   ▀█                     │
+│                      █  ▀▀█ █ █    █                     │
+│                     ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                    │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ odometer · requests per second ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                                       ▀█  █▀▀ █▀█   ▀█                                                                       │
+│                                                                        █  ▀▀█ █ █    █                                                                       │
+│                                                                       ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                                                                      │
+│                                                                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### notifications
+
+```toml
+[[source]]
+id = "inbox"
+file = "data/inbox.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "notifications · inbox (sim)"
+source = "inbox"
+kind = "notifications"
+items = "notifications"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ notifications · ● 3 unread ╮
+│✕ Webhook failed  just now ●│
+│+9 older                    │
+╰ Webhook failed · POST… ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ notifications · inbox (sim) ────── ● 3 unread ─ just now ╮
+│✕ Webhook failed                                just now ●│
+│  POST /hooks/orders returned 502 three times             │
+│◆ Deploy finished                                10s ago ●│
+│  web 1110 is live in 2 regions                           │
+│@ New comment on the launch doc                  19s ago ●│
+│  "Can we move the date to Friday?"                       │
+│$ Payment received                               28s ago  │
+│  Invoice 1108 from Acme Corp · $54                       │
+│✓ Export ready                                   37s ago  │
+│  orders-1107.csv · 1.2 MB                                │
+│◆ Refund needs approval                          46s ago  │
+│  Order 1106 · $137 · asked by support                    │
+│✕ Webhook failed                                 55s ago  │
+│  POST /hooks/orders returned 502 three times             │
+│+3 older                                                  │
+│                                                          │
+╰ Webhook failed · POST /hooks/orders returned 502… ───────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ notifications · inbox (sim) ────────────────────────────────────────────────────────────────────────────────────────────────────────── ● 3 unread ─ just now ╮
+│✕ Webhook failed                                                                                                                                    just now ●│
+│  POST /hooks/orders returned 502 three times                                                                                                                 │
+│◆ Deploy finished                                                                                                                                    10s ago ●│
+│  web 1110 is live in 2 regions                                                                                                                               │
+│@ New comment on the launch doc                                                                                                                      19s ago ●│
+│  "Can we move the date to Friday?"                                                                                                                           │
+│$ Payment received                                                                                                                                   28s ago  │
+│  Invoice 1108 from Acme Corp · $54                                                                                                                           │
+│✓ Export ready                                                                                                                                       37s ago  │
+│  orders-1107.csv · 1.2 MB                                                                                                                                    │
+│◆ Refund needs approval                                                                                                                              46s ago  │
+│  Order 1106 · $137 · asked by support                                                                                                                        │
+│✕ Webhook failed                                                                                                                                     55s ago  │
+│  POST /hooks/orders returned 502 three times                                                                                                                 │
+│◆ Deploy finished                                                                                                                                     1m ago  │
+│  web 1104 is live in 2 regions                                                                                                                               │
+│+2 older                                                                                                                                                      │
+╰ Webhook failed · POST /hooks/orders returned 502 three times ────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### reasoning
+
+```toml
+[[source]]
+id = "thinking"
+file = "data/thinking.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "reasoning · debugging a merge (sim)"
+source = "thinking"
+kind = "reasoning"
+items = "thought"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ reasoning · debugging a mer╮
+│◐ Thinking… 10s             │
+│✓ Find where it breaks      │
+╰ thinking for 10s · 4… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ reasoning · debugging a merge (sim) ─────────── just now ╮
+│◐ Thinking… 10s                                           │
+│✓ Find where it breaks [ci log]                           │
+│◐ Read the merge [git diff] [config.rs]                   │
+│○ Write the fix                                           │
+││ Checking the merge: the config loader was edited on both│
+││ sides.                                                  │
+││ One side renamed refresh to refresh_every; the other    │
+││ added a default.                                        │
+╰ thinking for 10s · 4 lines so far ───────────────────────╯
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ reasoning · debugging a merge (sim) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│◐ Thinking… 10s                                                                                                                                               │
+│✓ Find where it breaks [ci log]                                                                                                                               │
+│◐ Read the merge [git diff] [config.rs]                                                                                                                       │
+│○ Write the fix                                                                                                                                               │
+││ The test fails only on the merge commit, so start from the merge base.                                                                                      │
+││ The base passes, so the conflict resolution changed something.                                                                                              │
+││ Checking the merge: the config loader was edited on both sides.                                                                                             │
+││ One side renamed refresh to refresh_every; the other added a default.                                                                                       │
+╰ thinking for 10s · 4 lines so far ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### globe
+
+```toml
+[[source]]
+id = "edges"
+file = "data/edges.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "globe · requests by edge region (sim)"
+source = "edges"
+kind = "globe"
+items = "places"
+suffix = "/min"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ globe · requests by edge re╮
+│● Sydney 1,350/min          │
+│● São Paulo 1,314/min       │
+╰ Sydney · 1,350/min… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ globe · requests by edge region (sim) ───────── just now ╮
+│        ⢀⣠⣤⠶⠶⠒⠒⠒⠒⠒⠲⠤⣄⡀          ○ Sydney 1,350/min        │
+│     ⢀⣴⣺●⢯Virginia 418/min      ● São Paulo 1,314/min     │
+│   ⢀⣴⣿⠽⠿⢷⡚⣧⡀         ⣻  ⠙⢦⡀     ○ Mumbai 947/min          │
+│  ⡰⠯⠿⠿⣷⡞⠙⠉⠉⢿⠒⢲⣀      ⠈⢳⡀  ⠉⢆    ○ Singapore 792/min       │
+│ ⢰⠁   ⢸⠁   ⠈⢧ ⠁⠉⠑⣤     ⠈⠑⠒⣄⠈⡆   ○ Tokyo 690/min           │
+│⢠⠇   São Paulo 1,314/min  ⠸⡀⠸⡄  ○ Oregon 536/min          │
+│⢸      ⠈⠑⠆   ⠈●⠴⠃          ⡇ ⡇  ● Virginia 418/min        │
+│⢨        ⡇   ⡰⠃           ⢸  ⡧  ○ London 387/min          │
+│⢸        ⢘ ⢠⠝⠁            ⡏ ⣀⡇  ○ Frankfurt 382/min       │
+│⠘⡆       ⢸⡆⣏             ⢰⣃⡰⣿⠃                            │
+│ ⠸⡀       ⠣⢷⠞⠁            ⠉⢀⠇                             │
+│  ⠱⣀        ⢠⡤            ⣀⠎                              │
+│   ⠈⠢⡀     ⣠⡼⣿⢀⣀⡠⠴⢤⣄    ⢀⠔⠁                               │
+│     ⠈⠣⢄⡀ ⠘⣏⣀⣉⠙⠉   ⣘⡷⢀⡠⠞⠁                                 │
+│        ⠈⠉⠒⠦⠶⠾⠥⡤⠤⠤⠶⠛⠉⠁                                    │
+│9 places · newest São Paulo just now                      │
+╰ Sydney · 1,350/min · 34s ago · 33.9°S 151.2°E ───────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ globe · requests by edge region (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│            ⣀⣤⣴⠶⠶⠖⠒⠒⠒⠒⠒⠦⠤⣀⡀             ○ Sydney 1,350/min  34s ago                                                                                           │
+│        ⣠⠴⣞●⠋Virginia 418/min⣀          ● São Paulo 1,314/min  just now                                                                                       │
+│      ⣤⡮⢷⣾⣂⣈⣣              ⡖⠋⠉⠳⢦        ○ Mumbai 947/min  52s ago                                                                                             │
+│    ⡠⡻⣫⣖⠉⢛⣉⣍⣀⢧⡄            ⢷⡀   ⠙⣄      ○ Singapore 792/min  46s ago                                                                                          │
+│  ⢀⠼⠧⠟⠚⢿⡶⡞⠈⠁  ⢻⡉⠙⣆⡀         ⠳⣄   ⠈⠣⡀    ○ Tokyo 690/min  40s ago                                                                                              │
+│  ⡎     ⡴⠁     ⢣⡀⠈ ⠋⠒⠦⡄      ⠈⠑⠲⠦⡀ ⢱    ○ Oregon 536/min  10s ago                                                                                             │
+│ ⡜      ⢧       ⢳⡀  ⢀⡴⠁          ⢙⡆ ⢣   ● Virginia 418/min  16s ago                                                                                           │
+│⢰⠁       São Paulo 1,314/min      ⣇ ⠈⡆  ○ London 387/min  22s ago                                                                                             │
+│⢸          ⢘     ⢀●⠒⠁             ⡾  ⡇  ○ Frankfurt 382/min  28s ago                                                                                          │
+│⢨          ⢨     ⡜⠁              ⢸⠁  ⡧                                                                                                                        │
+│⢸          ⠈⡆  ⢳⠊                ⡸  ⢀⡇                                                                                                                        │
+│⠸⡀          ⣇ ⡾⠁                 ⡇ ⢠⢾⠇                                                                                                                        │
+│ ⢣          ⢹ ⡷ ⡀               ⠘⠦⠔⢫⡟                                                                                                                         │
+│  ⢇          ⠳⠿⠎⠁                  ⡸                                                                                                                          │
+│  ⠈⢢⡀           ⣠⡄               ⢀⡔⠁                                                                                                                          │
+│    ⠑⣄          ⣿⣆   ⢀⣀⡀        ⣠⠊                                                                                                                            │
+│      ⠓⢄⡀    ⢀⣿⠍⠱⢯⣴⡶⠛⠉ ⠉⠻⣤⡀  ⢀⡤⠚                                                                                                                              │
+│        ⠉⠢⢄⣀ ⠈⠳⢤⠤⣤      ⣤⠴⣋⡠⠔⠉                                                                                                                                │
+│            ⠉⠒⠢⠴⠾⠭⠤⡤⠤⠤⠶⠞⠛⠉                                                                                                                                    │
+│9 places · newest São Paulo just now                                                                                                                          │
+╰ Sydney · 1,350/min · 34s ago · 33.9°S 151.2°E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### routes
+
+```toml
+[[source]]
+id = "edges"
+file = "data/edges.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "routes · requests between regions (sim)"
+source = "edges"
+kind = "routes"
+items = "routes"
+suffix = "/s"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ routes · requests between r╮
+│● Singapore → Tokyo 2k/s    │
+│● London → Virginia 1.6k/s  │
+╰ Singapore → Tokyo 2k/s… ───╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ routes · requests between regions (sim) ─────── just now ╮
+│        ⢀⣤⣴⣶⣶⣶⣿⣿⣿⠿⠿⣍⡉⠉⠉⠉⢉⣷⠋   ⠲⠶⠶⠂ ⠐⠒⣠⡠⢤⣀⣀⣀⠶⠷⠶⣤⣀⣀⡀⢠⣤⣄     │
+│⠷⢦⣾⠍⢉⡉⠙⠉⠉⠉⠛⠛⠛⢛⡿⣿⣿⣿⡶⠈⢟⣀⡤⠒⠺⠷⠦  ⢀⠤⢪⣭⡉⠷⠶⠊⠛⠋⠙⠟⠈       ⠉⠉⠁⠈⢉⣉⢙⣋⡇│
+│  ⠛⠛⠋⠉⠉⠵⣄⡀ ⣀⣀⠈⠓⠲⠗⢈⣙1.6k/s⠒⠒⢾●⣬●⣟Frankfurt         ⠲⣯⠉⢹⠟⠉  │
+│  Oregon⠸●⠉1k/s⠲●⠟Virginia ⣖⣻⣖⣾⡷1k/s⢿⣧⡀        ⢤⣤⡖⣊● Tokyo│
+│         ⠉⢷⣄ ⡴⠖⢲⡍⢳⡀       ⡠⠏⠁ ⠉⠒⠛⠺⣇ ⢶⣭⣪⣑⠦⡀    2k/s⠉⣇      │
+│   ⠙⠂      ⠙⠢⠷⣻⡍521/s    ⢨⡇       ⠹⣧⣠⠴⠃⠈●⣬Mumbai⣇  ⢸      │
+│               ⢛⡏⠉⠉⢳⢦     ⠙⠦⠴⠲⡄    Singapore⣿●⣣⣾⣛952/s    │
+│               ⠸⡅   ⢯⠉⢑⡆      ⢱   ⠐⡇⢀       ⠈⠻⠯⢿⣿⢝⣿⣽⣿⠷⣤   │
+│⠂               ⠈⢲  ⠘●⡞São Paulo  ⡴⢳⡿         ⢀⠤⠞⠉⠙⠛⢾ ⠠⡗ ⠂│
+│                 ⡇ ⣄⡜⠁         ⢳⡤⠼ ⠈⠁        Sydney⡀●⠇  ⣀ │
+│                ⢸⠇⡞⠉                   ⢀           ⠙⠏  ⣴⠞⠁│
+│                ⠘⠺⠎⠋                   ⠈                  │
+│● Singapore → Tokyo 2k/s                                  │
+│● London → Virginia 1.6k/s                                │
+│● Virginia → Oregon 1k/s                                  │
+│8 routes · top Singapore → Tokyo 2k/s · ✕ 1 failed        │
+╰ Singapore → Tokyo 2k/s · 10,955 so far ──────────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ routes · requests between regions (sim) ─────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                         ⣀⡠⣤⣀⢤⣤⣀⡰⠤⣤⣤⣶⣶⣞⣿⣾⣿⣛⣁⢡⠯⠺⢸⣮⢺⠚⣙⠁⣈ ⠉⠈⠈⠁⠊ ⠉ ⠁⠈⠁⠈⠉⠘⣙⣔⠚ ⠂         ⠢⠰⢖⡲⠶⠶⠰⠒       ⠒⠒⠒⠂ ⡀⡀⢀⢀⣀⢀       ⢀⡀⡐⣒⢔⣰⢔⠖⢤⣄⡀⡀⣀         ⢀⡀⣀⢀⣀⣀⢀             │
+│⣖⣆⣄⣀⡀⣠⣤⣰⡂⠒⠂⠂⠒⠂⠂⠂⠒⠂⠤⠤⠤⠒⠒⠺⠟⠞⠟⠿⠿⠜⠭⠿⠽⠷⠽⠿⠿⠿⠛⠿⢷⣟⣫⡏⢻⣭⡦⠒⢰⣢⣄⣀  ⠻⣦⠖ 1.6k/s⣤⡄⣠⣺⣓⣋⣁⢀⣀           ⡀⠤ ⠂⡒⣐⠂⠒⠖⣠⢠⡀⣤⣠⣤⢤ ⠊⠯⠻⠥⠆⠄⠴⠲⢅⣿⡟⠊⠈⠊⠈⠉         ⠈⠈⠉⠁⠈ ⠈⠈⠙⠑⠒⠒⠐⠛⠉⠁  ⠃⠐ ⠂⠒⠤⠄⠄⠤⠆⠐⠂⠰⡆│
+│  ⠈⠉⠉⠱⠞⢭⣥⣤⡤⣤⡖⠶⠔⠠⠠⠤⠄⠤⣄⣀               ⠴⡌⣁⣉⣁⡛⠙⠺⡐⠛⠛⠾⠽⠵⢠⣀⡠⠤⠚⠓⠚⠙⠭⠋       ⠈⠉⠉⠑⠓⠢⠤⢀⣤⣤  ⠐⢦⣌⣥⣀⣤⠾⢥⣧⣤⡦⣦⣀⣈⣈⢁⣁⢀⣀⡀                                       ⡀⠠ ⠄⠠⠤⠠⢄⡦⠲⣰⠶⠄⠐⠖⠐ ⠛⠃│
+│      ⠈⠉           Oregon⡄●⡠⠤⠒⠒⠋⠉1k/s⠓⠒⠢⠤⣀⠈⠚⠛  ⢀⡠⠴⣮⣭⣠⢿⣷⣤               London⢿●⠞⠋⠛●⠛⢋⠉⠉⠁   ⢀1k/s⠑⠒⠢⢤⣉863/s⢀⡀                             ⠈⠈⡩⢾⡧    ⠈⠚⠈⠈        │
+│                        ⠮⡀                ⠉⠓●⣴Virginia                    ⢴⣉⣉⣉⣡⡒⣊⣈⣿⣗⣛⣿⠷⠦⣠⡖⣶⣟⣚⢋⣛⠛⠓⠂ ⠋⣮⢹⡖⠢⢄  ⠈⠈⠒⠠⢄⡀                 ⣤⣰⡄⣤⡤⡖⠘⢊⣈⣰⡻⠛⠁               │
+│                         ⠈⠉⠳⢴⣦⣀     ⣀⠤⠤⠤⠤⠤⢤⢖⣊⡉⠈⠙⠢⣄                      ⢀⣀⠖⠉⠉⠉⠉    ⠑⠒⠒⠢⠶⠚⠛⠓⠔⠺⣽⣋    ⢠⣤⣀⣀⣀ ⠉⠒⠤⡀    ⠑⠂⢄              2k/s⠋⠻⠛⠋⠊●⢧Tokyo            │
+│        ⠐⠲⢤⠄                 ⠈⠛⠉⠶⣀⣀⣘⢥⣀⣀⠤⣤⠐⠚⠛⢾⡤⣤⣤⣄521/s                 ⣶⠁                    ⠈⠺⣷⢤⡀  ⠈⠋⣉⣙⡿⠈⠉⠈⠛⠷● Mumbai⢶⢤ ⡀   ⣤⣦⢤⡲⠖⠋⣚⡁        ⢣                │
+│                                   ⠈⠉⠉⠙⠚⠛⢭⣧⣀⣄⣠⠤⣶⠦⠤⠤⠤⣕⣄                ⠈⠫⢤⡀                     ⠈⠉⠿⠶⠶⢮⠍        ⠈⠣⣄⣼⣉    ⠈⠙⢹⣖⠢⢤⣤⠵⠋  ⡤⠟⣷⣶      952/s             │
+│                                           ⣠⠞        ⠉⠻⡉⢳⣀⡀⣀             ⠈⠉⠊⠉⠉⠁⠉⠉⠓⢳⠂            ⢀⡠⠔⠒⠁            ⠈⠉     ⠙⠳⢟⢿●⠁Singapore⢄⣀⡀⣀⣀  ⠸⡄⢀             │
+│                                           ⠛⢄⡀         ⠈⢆  ⠁⠈⠁⣑⠖                   ⠙⢦          ⠸⡁   ⡀                      ⠁⠒⠓⠾⠿⠭⠥⠼⣯⢧⡬⠍⠉⣉⣛⣡⠦⢥⡭⠽⣷⣟⠋⠒⠲⠤⣄        │
+│⠂                                            ⠑⠐⠠⡄       ⠈⢳⡀ ⢀⡼⠁                    ⠰⣇        ⢀⡤⠔⠚⢠⡖⢚⠝                           ⢀⣀⣀⣠⠶⠊⠙⠋ ⠐⠓⠦⠞⠙⠲⣜⡆     ⣀⡒⠂   ⠴⠂│
+│                                               ⣰⠁       ⢀⠴●⠉São Paulo               ⠈⠦⣀    ⢀⡠⠞⠁  ⠘⠒⠋                            ⢻⡀      ⡀       ⢹⢱     ⠉      │
+│                                              ⣠⠋  ⡀⣀⢀⠷⠒⠋⠁                             ⠘⠒⠊⠉⠉⠁                                    ⠘⠓⠒⠉⠉⠉⠉⠁⠈⠙⠛⠳⠤⡤⣤⣤●⠉Sydney ⢀⣲⣦⣤ │
+│                                             ⢠⡟ ⣀⡶⠋⠁ ⡀                                                      ⢠⡀                                ⠙⠉       ⠖⠾⠟⠋⠉  │
+│                                             ⠈⠑⠚⠛⠒⠂⠈⠉⠁                                                                                                        │
+│● Singapore → Tokyo 2k/s                                                                                                                                      │
+│● London → Virginia 1.6k/s                                                                                                                                    │
+│● Virginia → Oregon 1k/s                                                                                                                                      │
+│● London → Mumbai 1k/s                                                                                                                                        │
+│● Tokyo → Sydney 952/s                                                                                                                                        │
+│● Frankfurt → Singapore 863/s                                                                                                                                 │
+│8 routes · top Singapore → Tokyo 2k/s · ✕ 1 failed                                                                                                            │
+╰ Singapore → Tokyo 2k/s · 10,955 so far ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

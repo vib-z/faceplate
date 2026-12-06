@@ -170,6 +170,21 @@ pub enum Kind {
     Typewriter,
     Toggle,
     Listening,
+    // Things that move (motion2), drawn in ui/motion2.rs.
+    /// An order book: asks over bids, a spread row between, depth bars.
+    Orderbook,
+    /// A KPI whose changed digits roll to the new value.
+    Odometer,
+    /// Notification cards, newest on top, with unread marks.
+    Notifications,
+    /// A model's reasoning: thinking while it streams, folded when done.
+    Reasoning,
+    /// Places on a turning globe, with arcs between them.
+    Globe,
+    /// Routes between places on a map, each with its rate.
+    Routes,
+    /// A time-and-sales tape: prints newest on top, side, size and price.
+    Trades,
 }
 
 impl Kind {
@@ -313,6 +328,14 @@ pub struct PanelSpec {
     pub down: Option<String>,
     /// Progress and steps: seconds taken; a finished line shows it.
     pub elapsed: Option<String>,
+    /// Order book: bucket prices to this step (0.5 groups 62,874.3 into 62,874.0).
+    pub group: Option<f64>,
+    /// Routes: draw the land as a lattice of dots.
+    pub dots: Option<bool>,
+    /// Trades: a print at least this size is large (bold, with ★).
+    pub large: Option<f64>,
+    /// Trades: a print at least this size posts a toast.
+    pub alert: Option<f64>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,
@@ -450,6 +473,8 @@ pub struct Panel {
     pub chart: super::charts_model::Chart,
     /// Collaboration panels (agents, tasks, log...): rows, roles and options.
     pub collab: Option<super::collab::Config>,
+    /// Things that move (orderbook, ...): rows, roles and options.
+    pub motion2: Option<super::motion2::Config>,
     pub warn: Option<f64>,
     pub bad: Option<f64>,
     pub stale_secs: Option<u64>,
@@ -1093,6 +1118,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     };
     match p.kind {
         Kind::Kpi => need(value.is_some(), "a kpi needs value")?,
+        Kind::Odometer => need(value.is_some(), "an odometer needs value")?,
         Kind::Gauge => need(
             value.is_some() && max.is_some(),
             "a gauge needs value and max",
@@ -1181,6 +1207,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
+        // Checked by motion2::compile.
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => {}
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
@@ -1191,6 +1219,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         && !matches!(
             p.kind,
             Kind::Kpi
+                | Kind::Odometer
                 | Kind::Gauge
                 | Kind::Bar
                 | Kind::Line
@@ -1246,10 +1275,12 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         bail!("{what}: priority is 1 (always shown), 2 (the default) or 3 (first to fold)");
     }
     let size = p.size.unwrap_or(match p.kind {
-        Kind::Kpi | Kind::Gauge => Size::Small,
+        Kind::Kpi | Kind::Odometer | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades => Size::Medium,
+        Kind::Globe | Kind::Routes => Size::Large,
         k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
@@ -1293,6 +1324,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         rows,
         chart,
         collab,
+        motion2: super::motion2::compile(p).map_err(|e| e.context(what.clone()))?,
         warn: p.warn,
         bad: p.bad,
         stale_secs,

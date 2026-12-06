@@ -412,6 +412,9 @@ impl Dash {
     /// The data's caption for item `item`. With series hidden, a label's
     /// caption names the total of the ones shown after the full total.
     pub(super) fn data_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
+        if let Some(c) = self.motion2_caption(i, d, item) {
+            return Some(c);
+        }
         let fmt = &self.dash.panels[i].fmt;
         // A drawn column that holds several bins: its whole range and count.
         if let PanelData::Histogram { edges, bins, .. } = d

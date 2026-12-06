@@ -109,6 +109,7 @@ impl Dash {
     pub(super) fn local_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         let mut keys = self.core_keys(i);
         keys.extend(self.chart_keys(i));
+        keys.extend(self.motion2_keys(i));
         keys
     }
 

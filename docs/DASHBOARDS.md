@@ -127,13 +127,233 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
 
 What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
 
+## Chart kinds
+
+Fifteen more kinds draw charts. `gallery/charts.toml` shows every one on made-up data: run `mcp-view dash gallery/charts.toml`. Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary.
+
+Chart fields, on top of the panel fields above:
+
+| Field | For | Meaning |
+|---|---|---|
+| `series` | line, area, stacked, grouped, heatmap, multiples | several numbers per row: paths, or `{ path, title }` |
+| `split_by` | the same | long data: one series per distinct value of this path; needs `group_by` or `label` for the other axis |
+| `bins` | histogram | how many bins; without it the bins are picked on round edges |
+| `x`, `y` | scatter | the two numbers per point (`value` sizes the dot, `label` names it) |
+| `open`, `high`, `low`, `close` | candles | the four prices per row |
+| `target` | line, bullet, scorecard | a number or a path: a threshold line, the bullet's marker, the scorecard's goal |
+| `compare` | scorecard | what the change is measured against: a number or a path (default: the previous point) |
+| `bands` | bullet | the edges of the poor, fair and good ranges, rising: `bands = [70, 90]` |
+| `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
+
+Series show their own glyph as well as their colour: stacked bars fill with `█ ▓ ▒ ░`, the others mark with `■ ● ▲ ◆ ▼ ★`. Click a legend entry, or press its number 1 to 9, to hide or show that series. A spec action on the same key wins.
+
+### histogram
+
+How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it.
+
+```toml
+[[panel]]
+title = "Request latency (ms)"
+source = "latency"
+kind = "histogram"
+value = "requests[].ms"
+```
+
+### stacked and grouped
+
+Several numbers per label, as one bar of parts (`stacked`, total on the right) or side by side (`grouped`, a value per bar). Wide data uses `series`; long data uses `group_by` and `split_by`.
+
+```toml
+[[panel]]
+title = "Signups by plan"
+source = "signups"
+kind = "stacked"               # or grouped
+group_by = "days[].date | day"
+split_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+```
+
+### line with several series, and area
+
+`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value. `area` stacks the series as filled bands, each with its own texture.
+
+```toml
+[[panel]]
+title = "Requests per hour"
+source = "traffic"
+kind = "line"                  # or area
+label = "hours[].t | hour"
+series = ["hours[].web", "hours[].api", { path = "hours[].jobs", title = "background jobs" }]
+target = 900
+```
+
+### heatmap
+
+A grid of shades in one colour: `·` for nothing, then `░ ▒ ▓ █`. The legend says what each shade covers. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
+
+```toml
+[[panel]]
+title = "Tickets opened"
+source = "tickets"
+kind = "heatmap"
+group_by = "tickets[].opened | hour"      # columns
+split_by = "tickets[].opened | weekday"   # rows
+```
+
+### calendar
+
+A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. Left and right move a week.
+
+```toml
+[[panel]]
+title = "Commits this year"
+source = "commits"
+kind = "calendar"
+label = "days[].date"
+value = "days[].n"             # or group_by = "events[].at | date" to count rows per day
+size = "full"
+```
+
+### scatter
+
+Points on two axes, with the correlation written out. `value` sizes each dot.
+
+```toml
+[[panel]]
+title = "Deals"
+source = "deals"
+kind = "scatter"
+x = "deals[].days"
+y = "deals[].value"
+value = "deals[].seats"
+label = "deals[].name"
+```
+
+### candles
+
+Open, high, low and close per row. Rising candles are hollow (`║`), falling ones solid (`┃`), so direction reads without colour. The header gives the last close and its change, and a tag marks it on the price axis.
+
+```toml
+[[panel]]
+title = "Daily prices"
+source = "prices"
+kind = "candles"
+label = "bars[].date"
+open = "bars[].open"
+high = "bars[].high"
+low = "bars[].low"
+close = "bars[].close"
+format = "money"
+```
+
+### bullet
+
+Actual against target on bands of shade (`▓` poor, `▒` fair, `░` good). The value is a bar, the target a `┃`, and the text says `87 / 100`, with `✓` once the target is met.
+
+```toml
+[[panel]]
+title = "Quarter goals"
+source = "goals"
+kind = "bullet"
+label = "goals[].name"
+value = "goals[].pct"
+target = "goals[].target"
+max = 120
+bands = [70, 90]
+```
+
+### waffle
+
+A 10 by 10 grid of a hundred cells. With `max` it shows one share (`■` filled, `□` empty, and the percent beside it). With `group_by` or `label` it splits the cells between categories, each with its own glyph and a legend.
+
+```toml
+[[panel]]
+title = "Signup share by plan"
+source = "signups"
+kind = "waffle"
+group_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+```
+
+### funnel
+
+Steps in the data's order, each bar sized against the first, with the share of the first on the right and the step-to-step conversion between rows.
+
+```toml
+[[panel]]
+title = "Signup funnel"
+source = "funnel"
+kind = "funnel"
+label = "steps[].step"
+value = "steps[].n"
+```
+
+### treemap
+
+Parts of a whole as tiles, largest first (squarified). Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
+
+```toml
+[[panel]]
+title = "Disk use (GB)"
+source = "disk"
+kind = "treemap"
+label = "folders[].name"
+value = "folders[].gb"
+```
+
+### scorecard
+
+One number in big digits (and as text), its change against `compare` or the previous point, a sparkline of its history and, with `target`, a dotted target line and how far along it is.
+
+```toml
+[[panel]]
+title = "MRR"
+source = "mrr"
+kind = "scorecard"
+value = "months[].mrr"
+label = "months[].month"
+target = 60000
+format = "money"
+```
+
+### multiples
+
+One small sparkline per series on a shared scale, each with its name and last value.
+
+```toml
+[[panel]]
+title = "CPU % by host"
+source = "hosts"
+kind = "multiples"
+label = "samples[].t"
+split_by = "samples[].host"
+value = "samples[].cpu"
+```
+
+### image
+
+A picture from a file, a URL or a `data:` URI (`src`), or from a path in the result (`value`). `label` gives its alt text. The line under it always gives the alt text, the size and how it was drawn, because a screen capture holds no pictures.
+
+The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
+
+```toml
+[[panel]]
+title = "Photo"
+source = "photos"
+kind = "image"
+value = "photos[].file"         # or src = "data/sunset.png"
+label = "photos[].caption"
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.
 
 - `a.b` reads a key, `a[0]` an index, `a[]` every item. The part up to the first `[]` is the panel's rows: one table row, list item or bar input each.
 - `x ?? y` takes the first that is not missing. Every path in it walks the same rows. A literal can come last: `resultCountEstimate ?? 0`.
-- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12) and `| len` transform the value. The date ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204") count as numbers.
+- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| hour` (09) and `| len` transform the value. The date ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204") count as numbers.
 - In action `args`, `{path}` reads the selected row. A string that is only `{path}` keeps the value's type; inside other text it is written out.
 
 `dash check` names the first step of a path that finds nothing and the keys that are there instead.
@@ -268,4 +488,4 @@ size = "large"
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one. On a heatmap or calendar, left and right move across the grid.

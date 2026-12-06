@@ -43,56 +43,43 @@ kind = "kpi"
 value = "approvals[]"
 
 [[panel]]
-title = "Spend vs budget"
+title = "Budget"
 source = "fleet"
-kind = "meter"
-value = "spent_usd"
-max = "budget_usd"
-warn = 18
-bad = 23
-format = "money"
+kind = "quota"
+items = "quota"
 size = "small"
 
 [[panel]]
 id = "board"
 title = "Agents"
 source = "fleet"
-kind = "table"
+kind = "agents"
+items = "agents"
+fields = { last = "last_line" }
 size = "full"
-columns = [
-  { path = "agents[].label", title = "Agent" },
-  { path = "agents[].shown", title = "State" },
-  { path = "agents[].task", title = "Task" },
-  { path = "agents[].last_line", title = "Last line" },
-]
 
 [[panel]]
 id = "asks"
 title = "Approvals waiting"
 source = "fleet"
-kind = "table"
-size = "large"
-columns = [
-  { path = "approvals[].what", title = "Asks" },
-  { path = "approvals[].who", title = "Who" },
-  { path = "approvals[].risk", title = "Risk" },
-  { path = "approvals[].asked | time", title = "At" },
-]
-
-[[panel]]
-title = "Agent states"
-source = "fleet"
-kind = "status"
-label = "agents[].label"
-value = "agents[].state"
+kind = "approvals"
+items = "approvals"
 size = "large"
 
 [[panel]]
-title = "Checklist"
+id = "needs"
+title = "Waiting on you"
 source = "fleet"
-kind = "steps"
-label = "tasks[].title"
-value = "tasks[].status"
+kind = "needs"
+items = "agents"
+fields = { question = "last_line" }
+size = "large"
+
+[[panel]]
+title = "Plan"
+source = "fleet"
+kind = "tasks"
+items = "tasks"
 size = "large"
 
 [[panel]]
@@ -107,12 +94,32 @@ format = "money"
 [[panel]]
 title = "Shared log"
 source = "fleet"
-kind = "table"
+kind = "log"
+items = "log"
 size = "full"
 height = 12
-columns = [
-  { path = "log[].time | time", title = "At" },
-  { path = "log[].who", title = "Who" },
-  { path = "log[].level", title = "Level" },
-  { path = "log[].message", title = "Message" },
-]
+
+# Actions only echo here, so the y/N flow shows and nothing changes. For a
+# real fleet, point exec at the command that answers or approves: the
+# gallery's fleet.toml answers a Rex pane with `rex send --submit`.
+[[action]]
+key = "m"
+label = "Answer"
+panel = "needs"
+input = "Your answer"
+exec = ["echo", "would answer {label}:", "{input}"]
+confirm = "Send this answer?"
+
+[[action]]
+key = "a"
+label = "Approve"
+panel = "asks"
+exec = ["echo", "would approve", "{id}"]
+confirm = "Approve the selected request?"
+
+[[action]]
+key = "d"
+label = "Deny"
+panel = "asks"
+exec = ["echo", "would deny", "{id}"]
+confirm = "Deny the selected request?"

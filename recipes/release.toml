@@ -53,19 +53,16 @@ color = "red"
 [[panel]]
 title = "Steps"
 source = "job"
-kind = "steps"
-label = "steps[].name"
-value = "steps[].state"
-elapsed = "steps[].seconds"
+kind = "jobprogress"
+items = "steps"
 size = "large"
 
 [[panel]]
-title = "Files changed · lines added"
+title = "Files changed"
 source = "diff"
-kind = "bar"
-value = "files[].added"
-label = "files[].path"
-sort = "desc"
+kind = "diffstat"
+items = "files"
+size = "large"
 
 [[panel]]
 title = "Deploy outcome"
@@ -84,3 +81,11 @@ title = "Builds · seconds per deploy"
 source = "deploys"
 kind = "sparkline"
 value = "deployments[].duration_s"
+
+[[panel]]
+title = "The change"
+source = "diff"
+kind = "diff"
+items = "patch"
+size = "full"
+height = 20

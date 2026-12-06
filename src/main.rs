@@ -51,6 +51,10 @@ struct Cli {
     /// each source's fetch time) instead of the drawn text. Implies --print.
     #[arg(long, global = true)]
     json: bool,
+    /// With --json and `dash NAME`: keep running and print one JSON line each
+    /// time panels change (after one line with every panel), until killed.
+    #[arg(long, global = true, requires = "json")]
+    follow: bool,
     /// Width for --print.
     #[arg(long, global = true, default_value_t = 100)]
     width: u16,
@@ -252,6 +256,7 @@ fn run(cli: Cli) -> Result<()> {
                 float: cli.float,
                 print: false,
                 json: false,
+                follow: false,
                 width: cli.width,
             }),
             (Some("save"), Some(t)) => {
@@ -270,6 +275,7 @@ fn run(cli: Cli) -> Result<()> {
                 float: cli.float,
                 print: mode == Mode::Print,
                 json: cli.json,
+                follow: false,
                 width: cli.width,
             }),
             (Some(n), None) => dash::open(
@@ -279,6 +285,7 @@ fn run(cli: Cli) -> Result<()> {
                     float: cli.float,
                     print: mode == Mode::Print,
                     json: cli.json,
+                    follow: cli.follow,
                     width: cli.width,
                 },
             ),

@@ -49,10 +49,11 @@ format = "money"
 [[panel]]
 title = "Deals by stage"
 source = "pipe"
-kind = "bar"
-value = "stages[].deals"
-label = "stages[].stage"
-size = "medium"
+kind = "kanban"
+items = "deals"
+fields = { status = "stage", title = "name" }
+lanes = ["Lead", "Qualified", "Demo", "Proposal", "Negotiation", "Won"]
+size = "full"
 
 [[panel]]
 title = "Value by owner"

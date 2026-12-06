@@ -62,18 +62,12 @@ group_by = "issues[].priority.name"
 sort = "desc"
 
 [[panel]]
-id = "doing"
-title = "In progress, latest first"
+title = "In progress"
 source = "started"
-kind = "table"
+kind = "kanban"
+items = "issues"
+fields = { owner = "project" }
 size = "full"
-columns = [
-  { path = "issues[].id", title = "Issue" },
-  { path = "issues[].title", title = "Title" },
-  { path = "issues[].status", title = "Status" },
-  { path = "issues[].priority.name", title = "Priority" },
-  { path = "issues[].updatedAt | day", title = "Updated" },
-]
 
 [[panel]]
 title = "By project"

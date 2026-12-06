@@ -71,11 +71,7 @@ value = "series[].rps"
 [[panel]]
 title = "What just happened"
 source = "events"
-kind = "table"
+kind = "feed"
+items = "events"
 size = "full"
-columns = [
-  { path = "events[].time | time", title = "At" },
-  { path = "events[].kind", title = "Kind" },
-  { path = "events[].who", title = "Who" },
-  { path = "events[].what", title = "What" },
-]
+

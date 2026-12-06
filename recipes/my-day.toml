@@ -42,10 +42,10 @@ value = "resultCountEstimate ?? 0"
 format = "int"
 
 [[panel]]
-title = "In progress"
-source = "doing"
-kind = "kpi"
-value = "issues[]"
+title = "Clock"
+kind = "clock"
+zones = ["UTC"]
+size = "small"
 
 [[panel]]
 title = "Latest deploy"
@@ -66,13 +66,9 @@ size = "large"
 [[panel]]
 title = "In progress"
 source = "doing"
-kind = "table"
+kind = "tasks"
+items = "issues"
 size = "large"
-columns = [
-  { path = "issues[].id", title = "Issue" },
-  { path = "issues[].title", title = "Title" },
-  { path = "issues[].status", title = "Status" },
-]
 
 [[panel]]
 title = "Unread, Primary"

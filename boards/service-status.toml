@@ -1,0 +1,54 @@
+# Service status: a one-screen status page. What is wrong now, uptime per
+# service over 90 days, latency percentiles and each region.
+#
+# Data: the gallery's made-up checks (gallery/data/status_page.json). Swap
+# `file` for your monitor's export with the same fields.
+# Made from: recipes/status-page.toml
+title = "Service status"
+stale_after = "2m"
+
+[[source]]
+id = "status"
+file = "../gallery/data/status_page.json"
+refresh_every = "10s"
+
+[[panel]]
+title = "Right now"
+source = "status"
+kind = "alert"
+items = "alerts"
+size = "full"
+priority = 1
+
+[[panel]]
+title = "Checks up"
+source = "status"
+kind = "gauge"
+value = "up"
+max = "total"
+size = "small"
+
+[[panel]]
+title = "Uptime · last 90 days"
+source = "status"
+kind = "uptime"
+items = "services"
+size = "large"
+
+[[panel]]
+title = "Latency · last hour"
+source = "status"
+kind = "line"
+label = "latency[].time | time"
+series = ["latency[].p50", "latency[].p95", "latency[].p99"]
+format = "int"
+suffix = " ms"
+size = "large"
+
+[[panel]]
+title = "Regions · p95"
+source = "status"
+kind = "checks"
+items = "regions"
+fields = { latency = "p95_ms" }
+size = "medium"

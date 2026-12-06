@@ -1,6 +1,6 @@
 faceplate includes code and data from these projects.
 
-cell-motion (https://github.com/vib-z/cell-motion), MIT License,
+cell-motion, MIT License,
 Copyright (c) 2026 vib-z.
   src/motion/ is a Rust port of its pure generators (src/core) and terminal
   frames (src/terminal): rotor, comet, scan, bar, level, thinking, breathe,
@@ -12,7 +12,7 @@ Copyright (c) 2026 Liangdi.
   Vendored in vendor/a2ui-tui with its LICENSE. One change, in its
   Cargo.toml; see vendor/a2ui-tui/VENDORED.md.
 
-rex-tui-kit (https://github.com/vib-z/rex-tui-kit), MIT License,
+rex-tui-kit, MIT License,
 Copyright (c) 2026 rex-tui-kit contributors.
   tokens/tokens.json is a copy of its colour tokens, used by --theme tokens
   and --theme tokens-light.

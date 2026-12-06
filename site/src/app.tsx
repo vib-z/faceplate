@@ -6,7 +6,7 @@ import { cellFit, Cmd, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = `cargo install --git ${REPO} --locked`;
-const NAV = ["kinds", "recipes", "watch", "agents", "safety", "install"] as const;
+const NAV = ["why", "kinds", "recipes", "watch", "agents", "safety", "install"] as const;
 const DOCS = [
   ["Repository and README", REPO],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
@@ -14,6 +14,16 @@ const DOCS = [
   ["The gallery", `${REPO}/blob/main/docs/GALLERY.md`],
   ["Recipes", `${REPO}/blob/main/docs/RECIPES.md`],
   ["Security", `${REPO}/blob/main/SECURITY.md`],
+] as const;
+const MAKER = [
+  ["GitHub", "https://github.com/vib-z"],
+  ["@vib_z on X", "https://x.com/vib_z"],
+  ["LinkedIn", "https://www.linkedin.com/in/vaibhav-rana1"],
+] as const;
+const MORE = [
+  ["stampede", "https://github.com/vib-z/stampede", "Send a task from your phone, and a Claude Code lead does it in Herdr on your Mac with other agents. Nothing is merged, sent or spent until you say yes."],
+  ["tremor", "https://github.com/vib-z/tremor", "A calmer layout for the Herdr desktop app, with a live map of every agent, readable Claude Code and Codex chat, and usage per machine."],
+  ["herdr-layouts", "https://github.com/vib-z/herdr-layouts", "Seven layouts for the Herdr app, each with its own mod, a recipe and a recorded demo."],
 ] as const;
 
 const same = (h: string) => h;
@@ -40,7 +50,7 @@ function useOn() {
     const io = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) setOn(e.target.id);
     }, { rootMargin: "-45% 0px -50% 0px" });
-    for (const id of ["top", ...NAV]) { const el = document.getElementById(id); if (el) io.observe(el); }
+    for (const id of ["top", ...NAV, "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
     return () => io.disconnect();
   }, []);
   return on;
@@ -95,7 +105,8 @@ export function App() {
           <div class="hero__say">
             <div class="hero__name">
               <Name />
-              <p class="lede">Live terminal dashboards <span>that you and your agents both read, fed by MCP tools, files and commands.</span></p>
+              <p class="lede">The live board <span>you and your agents both work from.</span></p>
+              <p class="sub">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
             </div>
             <div class="hero__do">
               <Cmd lines={[INSTALL]} />
@@ -113,6 +124,12 @@ export function App() {
           </div>
         </header>
 
+        <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
+          <h2>One board, for you and your agents. <span>The same data, two readers.</span></h2>
+          <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
+          <p class="lead2">faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+        </Pane>
+
         <Pane id="kinds" title="kinds" meta="92 · simulated data" lit={on === "kinds"}>
           <h2>92 panel kinds. <span>Every capture below is real output.</span></h2>
           <p class="lead2">One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
@@ -127,7 +144,7 @@ export function App() {
           <Recipes recipes={recipes} />
         </Pane>
 
-        <Pane id="watch" title="watch" meta="recorded · 12 s" lit={on === "watch"} cls="duo">
+        <Pane id="watch" title="watch" meta="recorded" lit={on === "watch"} cls="duo">
           <div class="duo__say">
             <h2>Watch it run. <span>The gallery board, recorded in a terminal.</span></h2>
             <p>Type one command. The panels draw in cell by cell, then the numbers and charts update as their sources refresh.</p>
@@ -139,23 +156,25 @@ export function App() {
         </Pane>
 
         <Pane id="agents" title="agents" meta="--json" lit={on === "agents"} cls="duo duo--flip">
-          <Term title="faceplate --json --follow dash market">
-            <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left; on the right, one JSON line per changed panel, each with its title and a one-line summary" />
+          <Term title="a market recipe · --json --follow | jq">
+            <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left. On the right, its --json --follow stream through jq: each change event carries a panels array of the panels that changed, printed one title and summary per line" />
           </Term>
           <div class="duo__say">
             <h2>Agents read the same board. <span>As JSON, once or as a stream of changes.</span></h2>
             <p>Each panel comes with a one-line summary, the same line it draws when it folds. An agent sees what you see without scraping the screen.</p>
-            <Cmd lines={["faceplate --json dash fleet", "faceplate --json --follow dash fleet | jq -c \\", "  'select(.event == \"change\") | .panels[] | {title, summary}'"]} />
-            <p class="small">In the picture: a board on the left, and <code>--json --follow</code> on the same board on the right.</p>
+            <Cmd lines={["faceplate --json dash gallery", "faceplate --json --follow dash board.toml | jq -c \\", "  'select(.event == \"change\") | .panels[] | {title, summary}'"]} />
+            <p class="small">The first line works straight after install: the gallery ships in the binary and is read once. <code>--follow</code> streams a board file you write, one event per change, each with a <code>panels</code> array. In the picture: a market recipe on the left, and its stream on the right.</p>
           </div>
         </Pane>
 
         <Pane id="safety" title="safety" meta="y/N" lit={on === "safety"}>
-          <h2>It asks before it runs anything.</h2>
+          <h2>Each kind of source has its own gate.</h2>
           <dl class="rules">
-            <div><dt>Commands wait for your yes.</dt><dd>A command a source runs, or an MCP tool not marked read-only, shows the exact program, arguments and folder first. The yes is remembered for that exact command.</dd></div>
-            <div><dt>Actions run only from their key.</dt><dd>After a y/N that shows what will run. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
-            <div><dt>Server content is untrusted.</dt><dd>App HTML is never run, control characters are stripped, and secret files are never read.</dd></div>
+            <div><dt>Commands ask once.</dt><dd>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</dd></div>
+            <div><dt>Connectors ask once per tool.</dt><dd>You confirm each connector and tool the first time.</dd></div>
+            <div><dt>MCP tools must be read-only.</dt><dd>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</dd></div>
+            <div><dt>Secret files are refused by name.</dt><dd>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</dd></div>
+            <div><dt>Actions need you.</dt><dd>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
           </dl>
         </Pane>
 
@@ -178,17 +197,33 @@ export function App() {
             </ul>
           </Pane>
         </div>
+
+        <Pane id="creator" title="creator" meta="github.com/vib-z" lit={on === "creator"} cls="duo duo--top">
+          <div class="duo__say">
+            <h2>Made by Vaibhav Rana.</h2>
+            <p>I'm working toward agents that run an always-on company by themselves, on any machine, acting on live feedback from the real world. Each project below is one piece of that.</p>
+            <ul class="links mono">
+              {MAKER.map(([label, href]) => <li><a href={href}>{label} <span aria-hidden="true">↗</span></a></li>)}
+            </ul>
+          </div>
+          <div>
+            <h3 class="mono more-h">More from the creator</h3>
+            <ul class="docs docs--more">
+              {MORE.map(([name, href, say]) => <li><a href={href}><span><b class="mono">{name}</b> {say}</span><span class="mono" aria-hidden="true">↗</span></a></li>)}
+            </ul>
+          </div>
+        </Pane>
       </main>
 
       <footer class="foot">
         <div class="foot__row">
           <div>
             <p class="foot__name mono"><b aria-hidden="true">◆</b> faceplate</p>
-            <p>Live terminal dashboards that you and your agents both read.</p>
+            <p>The live board you and your agents both work from.</p>
           </div>
           <div class="foot__small">
             <p>MIT License. Copyright (c) 2026 vib-z.</p>
-            <p>Motion generators ported from <a href="https://github.com/vib-z/cell-motion">cell-motion</a> (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Recordings and captures on simulated data only.</p>
+            <p>Motion generators ported from cell-motion (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Recordings and captures on simulated data only.</p>
           </div>
         </div>
         <Wordmark />

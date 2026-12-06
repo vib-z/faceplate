@@ -1,0 +1,57 @@
+# Watchlist: a lighter market board than recipes/trading-desk.toml. The
+# tape, a watchlist, one symbol's candles and the day's movers.
+#
+# Data: the gallery's made-up prices (gallery/data/desk.json). Make them
+# move with `python3 gallery/sim.py --watch gallery/data`, or swap `file`
+# for your own feed with the same fields. Not market data, not advice.
+# Made from: recipes/trading-desk.toml
+title = "Watchlist"
+stale_after = "10s"
+
+[[source]]
+id = "desk"
+file = "../gallery/data/desk.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "Tape"
+source = "desk"
+kind = "tape"
+label = "symbols[].symbol"
+value = "symbols[].last"
+delta = "symbols[].change"
+size = "full"
+priority = 1
+
+[[panel]]
+title = "Symbols"
+source = "desk"
+kind = "table"
+size = "medium"
+priority = 1
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last", format = "number" },
+  { path = "symbols[].change_percent", title = "Chg %", format = "number", suffix = "%" },
+]
+
+[[panel]]
+title = "ACME · 1-minute candles"
+source = "desk"
+kind = "candles"
+label = "bars.ACME[].time | time"
+open = "bars.ACME[].open"
+high = "bars.ACME[].high"
+low = "bars.ACME[].low"
+close = "bars.ACME[].close"
+size = "large"
+
+[[panel]]
+title = "Movers today · change %"
+source = "desk"
+kind = "diverging_bar"
+value = "symbols[].change_percent"
+label = "symbols[].symbol"
+format = "number"
+suffix = "%"
+size = "medium"

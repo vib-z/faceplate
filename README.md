@@ -6,7 +6,13 @@ faceplate: live terminal dashboards that you and your agents both read. Each boa
 
 `faceplate` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 92 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
 
-It runs in any terminal. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
+It runs on macOS and Linux. In an interactive terminal it draws live; outside Rex, with its output piped, it prints the board once as text. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
+
+## Why it exists
+
+The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture of what is happening, one they can both check and rely on before they act.
+
+faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.
 
 ## Install
 
@@ -34,7 +40,7 @@ Recipes on simulated data need Python 3 (standard library only).
    faceplate dash gallery
    ```
 
-2. A recipe, from the clone. It runs a small simulator, so it first asks you to confirm the exact command is read-only; press `y`:
+2. A recipe, from the clone. It runs a small simulator, so faceplate first shows you the exact command and asks y/N; press `y`:
 
    ```sh
    faceplate dash recipes/trading-desk.toml
@@ -117,7 +123,7 @@ faceplate --json --follow dash NAME    # then one line per change, until killed
 faceplate --print --width 100 dash NAME   # the board drawn once as plain text
 ```
 
-Each panel carries a `summary`: the panel in one line, with numbers printed and states written as a glyph plus a word (`▲ blocked`, `✓ done`), so it never depends on colour. On the right below, an agent follows the board on the left:
+Each panel carries a `summary`: the panel in one line, with numbers printed. Panels that show work states (`agents`, `status`, `steps`, `flow`, `calls`, `tasks`) write each state as a word, most beside a glyph (`▲ 2 blocked · 4 working · 1 idle`), so the summary never depends on colour. On the right below, an agent follows the board on the left:
 
 ![A market board beside the JSON change stream an agent reads from it](docs/media/json.png)
 
@@ -125,9 +131,15 @@ Each panel carries a `summary`: the panel in one line, with numbers printed and 
 
 ## Safety
 
-- A command a source runs, or an MCP tool not marked read-only, waits for your `y` on a prompt that shows the exact program, arguments and folder. The answer is remembered for that exact command.
-- Actions run only from their key, after a y/N that shows what will run. Never during a refresh, never in `--print` or `--json`.
-- Server content is untrusted: App HTML is never run, control characters are stripped, and secret files are never read.
+Each kind of source has its own gate:
+
+- `exec` sources ask you y/N once, on a prompt that shows the exact program, arguments and folder, and ask again if the command changes. A program or argument named like a writer (`rm`, `delete`, `send_*`) is refused when the board loads. That is a check on names, not a sandbox: a program you confirm runs with your permissions.
+- Connector sources ask once per connector and tool.
+- Direct MCP sources (`command` or `url`) start or connect to the server and call a tool only if the server marks it `readOnlyHint: true`. Any other tool is declined without asking.
+- File sources refuse a file whose name looks like it holds a secret (`token`, `password`, `.env`). That is a filename check, not a scan of the contents.
+- `--json`, `--print`, `--follow` and `dash check` never ask. They skip `exec` sources and connector tools you have not confirmed, and they do start direct MCP servers.
+- Actions run only when you pick one on purpose, with its key, a click or the command palette, and then answer y/N. Never during a refresh, never in `--print` or `--json`.
+- Server content is untrusted: App HTML is never run and control characters are stripped.
 
 ![The read-only check before a board runs its commands](docs/media/confirm.png)
 
@@ -163,7 +175,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
 - The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.
 - Boards are minimal by default: only the content shows until the pane has focus or you click (`--reveal hover` or `both` for the mouse), and the header, footer, panel boxes and controls hide without moving anything. `chrome = "always"` in a dashboard, or `[chrome] mode` and `reveal` in `~/.config/faceplate/settings.toml`, change it (see [docs/DASHBOARDS.md](docs/DASHBOARDS.md#settings)).
-- Inside Rex (`$REX_BLOCK` set), `faceplate` opens in a new pane to the right of yours; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
+- Inside Rex (`$REX_BLOCK` set), `faceplate` opens in a new pane to the right of yours unless you pass `--print` or `--json`; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
 
 ## Docs
 
@@ -179,7 +191,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - [rmcp](https://github.com/modelcontextprotocol/rust-sdk), the official Rust MCP SDK (Apache-2.0).
 - [Ratatui](https://github.com/ratatui/ratatui) and [crossterm](https://github.com/crossterm-rs/crossterm) (MIT).
 - [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer for tool results. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with one Cargo.toml change; see `vendor/a2ui-tui/VENDORED.md`.
-- [cell-motion](https://github.com/vib-z/cell-motion) (MIT): `src/motion/` is a Rust port of its generators. See [NOTICE](NOTICE).
+- cell-motion (MIT): `src/motion/` is a Rust port of its generators. See [NOTICE](NOTICE).
 - The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps).
 - The recordings in `docs/media/` are made with [VHS](https://github.com/charmbracelet/vhs); the tapes are in `docs/media/tapes/`.
 

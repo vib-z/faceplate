@@ -142,7 +142,7 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
     only(chart.x.is_some() || chart.y.is_some(), "x and y", &[Scatter], "scatter")?;
     only(given > 0, "open, high, low and close", &[Candles], "candles")?;
     only(chart.target.is_some(), "target", &[Bullet, Scorecard, Line, Gauge], "line, gauge, bullet and scorecard")?;
-    only(chart.compare.is_some(), "compare", &[Scorecard], "scorecard")?;
+    only(chart.compare.is_some(), "compare", &[Scorecard, StatCard], "scorecard and stat_card")?;
     only(!chart.bands.is_empty(), "bands", &[Bullet, Gauge], "bullet and gauge")?;
     only(chart.dial, "dial", &[Gauge], "gauge")?;
     only(chart.src.is_some(), "src", &[Image], "image")?;

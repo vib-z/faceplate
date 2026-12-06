@@ -59,7 +59,7 @@ fn fit(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
 impl Dash {
     /// A number panel: in a tight pane it moves into the one-line strip.
     pub(super) fn is_number(&self, i: usize) -> bool {
-        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Odometer | Kind::Gauge)
+        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Odometer | Kind::Gauge | Kind::StatCard)
     }
 
     /// The fewest rows the panel's full form is comfortable in (the layout
@@ -72,6 +72,7 @@ impl Dash {
             Kind::Line => 8,
             Kind::Pie => 7,
             Kind::Table => 6,
+            k if k.is_card() => self.card_min(i),
             _ => 5,
         };
         // A spec's height is where the box starts, not a floor: it shrinks
@@ -104,6 +105,7 @@ impl Dash {
                     .max(self.natural_height(i)),
                 _ => self.natural_height(i),
             },
+            k if k.is_card() => self.card_max(i),
             _ => self.natural_height(i),
         }
     }
@@ -137,6 +139,7 @@ impl Dash {
             Kind::Orderbook => 5,
             Kind::Notifications => 4,
             Kind::Pie | Kind::Table | Kind::Bar | Kind::List => 4,
+            k if k.is_card() => self.card_fits(i),
             _ => 3,
         }
     }
@@ -169,6 +172,9 @@ impl Dash {
         }
         if let Some(spans) = self.chart_line(i, data, w) {
             return fit(spans, w);
+        }
+        if let PanelData::Card(c) = data {
+            return fit(self.card_line(i, c, w), w);
         }
         #[allow(unreachable_patterns)] // new kinds land in the last arm
         let spans: Vec<Span<'static>> = match data {
@@ -250,7 +256,7 @@ impl Dash {
                 }
                 s
             }
-            PanelData::Table { cells, .. } => {
+            PanelData::Table { cells, rows, .. } => {
                 let row = if i == self.focus { ps.selected } else { 0 };
                 let mut s = vec![Span::styled(
                     format!("{} rows", cells.len()),
@@ -260,6 +266,8 @@ impl Dash {
                     s.push(Span::styled(" · ", self.st(pal.line)));
                     s.push(Span::styled(c.join(" · "), self.st(pal.text)));
                 }
+                s.extend(self.row_sparks(i, rows.get(row)));
+                s.extend(self.data_line(i));
                 s
             }
             PanelData::List(items) => {
@@ -355,6 +363,7 @@ impl Dash {
                 format!("{}/{}", fmt_num(*value, &p.fmt), fmt_num(*max, &p.fmt)),
                 strong,
             )],
+            Ok(PanelData::Card(c)) => self.card_strip(i, c),
             Ok(d @ PanelData::Bullets(_)) => self
                 .chart_line(i, d, 12)
                 .unwrap_or_default()

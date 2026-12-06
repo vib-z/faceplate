@@ -42,7 +42,7 @@ impl Dash {
         let pal = &self.palette;
         let style = match () {
             _ if self.blocks.menu.is_some() => self.st(pal.accent),
-            _ if self.hover == Some(Hit::Chip(0)) => self.st(pal.accent).add_modifier(Modifier::UNDERLINED),
+            _ if self.hover == Some(Hit::Filter(0)) => self.st(pal.accent).add_modifier(Modifier::UNDERLINED),
             _ => self.st(pal.muted),
         };
         let changed = (0..list.len()).any(|f| self.chip_changed(f));
@@ -70,7 +70,7 @@ impl Dash {
         let mut x = body.x + 1;
         let right = body.right().saturating_sub(1);
         for (k, filt) in list.iter().enumerate() {
-            let hovered = self.hover == Some(Hit::Chip(k));
+            let hovered = self.hover == Some(Hit::Filter(k));
             let open = self.blocks.menu.is_some_and(|m| m.0 == k);
             let title = match () {
                 _ if hovered => self.st(pal.accent).add_modifier(Modifier::UNDERLINED),
@@ -96,7 +96,7 @@ impl Dash {
                     spans.push(sep.clone());
                     x += 3;
                 }
-                self.hit(Rect::new(x, row.y, cells(&label), 1), Hit::Chip(k));
+                self.hit(Rect::new(x, row.y, cells(&label), 1), Hit::Filter(k));
                 let style = if hovered { self.st(pal.accent).add_modifier(Modifier::UNDERLINED) } else { self.st(pal.muted) };
                 spans.push(Span::styled(label, style));
                 break;
@@ -105,13 +105,13 @@ impl Dash {
                 spans.push(sep.clone());
                 x += 3;
             }
-            self.hit(Rect::new(x, row.y, cw, 1), Hit::Chip(k));
+            self.hit(Rect::new(x, row.y, cw, 1), Hit::Filter(k));
             spans.extend(chip);
             x += cw;
         }
         f.render_widget(Paragraph::new(Line::from(spans)), row);
         // Hovering a chip lists its options at the row's right end.
-        if let Some(Hit::Chip(k)) = self.hover
+        if let Some(Hit::Filter(k)) = self.hover
             && let Some(filt) = list.get(k)
         {
             let hint = format!("{} · click to choose ", filt.options.join(" · "));
@@ -128,7 +128,7 @@ impl Dash {
     /// stands for it (`+2`, the header word).
     fn menu_anchor(&self, fi: usize, area: Rect) -> Rect {
         let hits = self.hits.borrow();
-        let chip = |want: &dyn Fn(usize) -> bool| hits.iter().rev().find(|(_, h)| matches!(h, Hit::Chip(k) if want(*k))).map(|(r, _)| *r);
+        let chip = |want: &dyn Fn(usize) -> bool| hits.iter().rev().find(|(_, h)| matches!(h, Hit::Filter(k) if want(*k))).map(|(r, _)| *r);
         chip(&|k| k == fi).or_else(|| chip(&|k| k < fi)).unwrap_or(Rect::new(area.x, area.y, 1, 1))
     }
 
@@ -139,7 +139,7 @@ impl Dash {
         let Some(filt) = self.dash.filters.list.get(fi) else { return };
         let pal = &self.palette;
         let on = match self.hover {
-            Some(Hit::ChipOption(h, k)) if h == fi => k,
+            Some(Hit::FilterOption(h, k)) if h == fi => k,
             _ => at,
         };
         let anchor = self.menu_anchor(fi, area);
@@ -172,7 +172,7 @@ impl Dash {
             let pad = " ".repeat((w - 2).saturating_sub(3 + cells(o)) as usize);
             let text = Span::styled(format!("{o}{pad}"), base.fg(pal.text));
             f.render_widget(Paragraph::new(Line::from(vec![mark, text])), line_r);
-            self.hit(line_r, Hit::ChipOption(fi, k));
+            self.hit(line_r, Hit::FilterOption(fi, k));
         }
     }
 
@@ -185,7 +185,7 @@ impl Dash {
     /// options are open (which closes them).
     pub(in crate::dash::ui) fn chips_click(&mut self, hit: Option<Hit>) -> Option<Option<Effect>> {
         match hit {
-            Some(Hit::Chip(k)) => {
+            Some(Hit::Filter(k)) => {
                 if self.blocks.menu.is_some_and(|m| m.0 == k) {
                     self.blocks.menu = None;
                 } else {
@@ -193,7 +193,7 @@ impl Dash {
                 }
                 Some(None)
             }
-            Some(Hit::ChipOption(fi, k)) => Some(self.choose_filter(fi, k)),
+            Some(Hit::FilterOption(fi, k)) => Some(self.choose_filter(fi, k)),
             Some(Hit::Popup) if self.blocks.menu.is_some() => Some(None),
             _ if self.blocks.menu.is_some() => {
                 self.blocks.menu = None;
@@ -350,10 +350,10 @@ value = "n"
         assert!(narrow.lines().nth(1).unwrap().starts_with('╭'), "no chip row: {narrow}");
         // The word is what a click opens.
         let x = narrow.lines().next().unwrap().chars().position(|c| c == 'f').unwrap() as u16;
-        assert_eq!(d.hit_at(x, 0), Some(Hit::Chip(0)));
+        assert_eq!(d.hit_at(x, 0), Some(Hit::Filter(0)));
         // Hovering a chip lists its options at the row's end.
         screen(&d, 160, 40);
-        d.hover = Some(Hit::Chip(0));
+        d.hover = Some(Hit::Filter(0));
         assert!(line(&d, 160, 40, 1).ends_with("all · north · south · click to choose"));
         // --print names the active filters above the panels, at any width.
         d.hover = None;
@@ -412,18 +412,18 @@ value = "n"
     fn clicks_open_choose_and_close_and_a_command_is_resolved_again() {
         let mut d = board(BOARD);
         screen(&d, 160, 40);
-        d.click(Some(Hit::Chip(1)));
+        d.click(Some(Hit::Filter(1)));
         assert_eq!(d.blocks.menu, Some((1, 1)));
         screen(&d, 160, 40);
-        d.hover = Some(Hit::ChipOption(1, 2));
+        d.hover = Some(Hit::FilterOption(1, 2));
         assert!(screen(&d, 160, 40).contains("│ ● Pro"));
-        assert_eq!(d.click(Some(Hit::ChipOption(1, 2))), Some(Effect::Refresh(vec![1])));
+        assert_eq!(d.click(Some(Hit::FilterOption(1, 2))), Some(Effect::Refresh(vec![1])));
         assert!(matches!(&d.dash.sources[1].run, Some(Ok(c)) if c.args == ["--plan=Team"]), "{:?}", d.dash.sources[1].run);
         // Choosing what is already chosen closes and fetches nothing.
-        d.click(Some(Hit::Chip(1)));
-        assert_eq!(d.click(Some(Hit::ChipOption(1, 2))), None);
+        d.click(Some(Hit::Filter(1)));
+        assert_eq!(d.click(Some(Hit::FilterOption(1, 2))), None);
         // A click anywhere else closes the options and does nothing more.
-        d.click(Some(Hit::Chip(0)));
+        d.click(Some(Hit::Filter(0)));
         let focus = d.focus;
         assert_eq!(d.click(Some(Hit::Panel(2))), None);
         assert_eq!((d.blocks.menu, d.focus), (None, focus));
@@ -473,8 +473,8 @@ value = "n"
         let path = dir.join("board.toml");
         let (name, dash) = crate::dash::load(path.to_str().unwrap()).unwrap();
         let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
-        d.click(Some(Hit::Chip(0)));
-        d.click(Some(Hit::ChipOption(0, 2)));
+        d.click(Some(Hit::Filter(0)));
+        d.click(Some(Hit::FilterOption(0, 2)));
         crate::dash::write_cache(&name, &d.dash, &d.sources).unwrap();
         let (_, again) = crate::dash::load(path.to_str().unwrap()).unwrap();
         assert_eq!(again.filters.list[0].value(), "south");

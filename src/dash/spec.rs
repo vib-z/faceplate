@@ -175,6 +175,14 @@ pub enum Kind {
     // Blocks, drawn in ui/blocks.rs.
     #[serde(rename = "metric_tabs")]
     MetricTabs,
+    // Cards: data display, evaluated in cards.rs and drawn in ui/cards.rs.
+    /// A KPI as a card: the value, its change as a badge, a trend and a note.
+    #[serde(rename = "stat_card", alias = "statcard")]
+    StatCard,
+    /// A context window as one bar of input, output, reasoning and cache
+    /// tokens, with the cost under it; a row per agent with `label`.
+    #[serde(rename = "token_meter", alias = "tokenmeter")]
+    TokenMeter,
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
@@ -242,6 +250,14 @@ pub enum ColumnSpec {
         priority: Option<usize>,
         /// Draw a bar beside the number, scaled to the column's largest.
         meter: Option<bool>,
+        /// A series per row (`rows[].history`), drawn after the number as a
+        /// sparkline on the row's own low to high.
+        spark: Option<String>,
+        /// The number is a change: `▲ +2.4%` in the good or bad role.
+        delta: Option<bool>,
+        /// Where the number sits in its row's series (or else the column):
+        /// a small `├─●─┤`.
+        range: Option<bool>,
     },
 }
 
@@ -346,6 +362,18 @@ pub struct PanelSpec {
     /// Metric tabs: the cards, when not one per series summed.
     #[serde(default)]
     pub cards: Vec<super::blocks::CardSpec>,
+    /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
+    pub period: Option<String>,
+    /// Stat card: a muted line under the trend ("Visitors for the last 6 months").
+    pub note: Option<String>,
+    /// Which way is good: "up" (the default) or "down", for costs and errors.
+    pub good: Option<String>,
+    /// A data table: columns (by title or path) whose values show as
+    /// chips with counts in a toolbar; `f` or a click filters by one.
+    #[serde(default)]
+    pub facets: Vec<String>,
+    /// A data table: space ticks rows, the footer counts them.
+    pub select: Option<bool>,
     /// Order book: bucket prices to this step (0.5 groups 62,874.3 into 62,874.0).
     pub group: Option<f64>,
     /// Routes: draw the land as a lattice of dots.
@@ -457,6 +485,9 @@ pub struct Column {
     pub fmt: NumFmt,
     pub priority: Option<usize>,
     pub meter: bool,
+    pub spark: Option<Expr>,
+    pub delta: bool,
+    pub range: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -503,6 +534,11 @@ pub struct Panel {
     pub elapsed: Option<Expr>,
     /// Range toggles, linked panels and the drawer's history.
     pub blocks: super::blocks::PanelCfg,
+    /// Card kinds (stat_card, tree, cohort...): roles and options.
+    pub cards: Option<super::cards::Config>,
+    /// A data table's facet columns and whether rows tick.
+    pub facets: Vec<usize>,
+    pub select: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1085,8 +1121,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .columns
         .iter()
         .map(|c| {
-            let (path, title, format, prefix, suffix, priority, meter) = match c {
-                ColumnSpec::Path(path) => (path, None, None, None, None, None, false),
+            let (path, title, format, prefix, suffix, priority, meter, extras) = match c {
+                ColumnSpec::Path(path) => (path, None, None, None, None, None, false, (None, false, false)),
                 ColumnSpec::Full {
                     path,
                     title,
@@ -1095,6 +1131,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     suffix,
                     priority,
                     meter,
+                    spark,
+                    delta,
+                    range,
                 } => (
                     path,
                     title.clone(),
@@ -1103,8 +1142,11 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     suffix.clone(),
                     *priority,
                     meter.unwrap_or(false),
+                    (spark.clone(), delta.unwrap_or(false), range.unwrap_or(false)),
                 ),
             };
+            let (spark, delta, range) = extras;
+            let spark = spark.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?;
             let e = Expr::parse(path).map_err(|e| e.context(what.clone()))?;
             let title = title.unwrap_or_else(|| match e.alts[0].steps.last() {
                 Some(Step::Key(k)) => k.clone(),
@@ -1120,6 +1162,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 },
                 priority,
                 meter,
+                spark,
+                delta,
+                range,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -1239,9 +1284,13 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Listening => need(value.is_some(), "needs value")?,
         // Checked by blocks::compile and blocks::link.
         Kind::MetricTabs => {}
+        Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
+        Kind::TokenMeter => {}
         // Checked by motion2::compile.
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => {}
     }
+    let cards = super::cards::compile(p).map_err(|e| e.context(what.clone()))?;
+    let facets = super::cards::facets(p, &columns).map_err(|e| e.context(what.clone()))?;
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
     } else {
@@ -1251,6 +1300,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         && !matches!(
             p.kind,
             Kind::Kpi
+                | Kind::StatCard
                 | Kind::Odometer
                 | Kind::Gauge
                 | Kind::Bar
@@ -1265,7 +1315,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         && !super::charts_model::takes_agg(p.kind)
     {
         bail!(
-            "{what}: agg works on kpi, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
+            "{what}: agg works on kpi, stat_card, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
         );
     }
 
@@ -1309,6 +1359,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     }
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Odometer | Kind::Gauge => Size::Small,
+        k if k.is_card() => super::cards::default_size(k),
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
@@ -1367,6 +1418,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         down,
         elapsed,
         blocks,
+        cards,
+        facets,
+        select: p.select.unwrap_or(false),
     })
 }
 

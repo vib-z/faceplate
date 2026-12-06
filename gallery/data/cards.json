@@ -1,0 +1,684 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "stats": {
+  "revenue": {
+   "now": 1254.42,
+   "before": 1111.11
+  },
+  "customers": {
+   "now": 1229,
+   "before": 1408
+  },
+  "accounts": {
+   "now": 45678,
+   "before": 45678
+  },
+  "growth": {
+   "now": 4.8,
+   "before": 0
+  },
+  "spend": {
+   "now": 341.84,
+   "before": 298
+  }
+ },
+ "context": {
+  "input": 87303,
+  "output": 47620,
+  "reasoning": 7936,
+  "cache_read": 15873,
+  "context_window": 200000,
+  "costs": {
+   "input": 0.2619,
+   "output": 0.7143,
+   "reasoning": 0.119,
+   "cache_read": 0.0048
+  },
+  "cost": 1.1
+ },
+ "agents": [
+  {
+   "input": 97973,
+   "output": 53440,
+   "reasoning": 8906,
+   "cache_read": 17813,
+   "context_window": 200000,
+   "costs": {
+    "input": 0.2939,
+    "output": 0.8016,
+    "reasoning": 0.1336,
+    "cache_read": 0.0053
+   },
+   "cost": 1.2344,
+   "label": "research"
+  },
+  {
+   "input": 73400,
+   "output": 40036,
+   "reasoning": 6672,
+   "cache_read": 13345,
+   "context_window": 200000,
+   "costs": {
+    "input": 0.2202,
+    "output": 0.6005,
+    "reasoning": 0.1001,
+    "cache_read": 0.004
+   },
+   "cost": 0.9248,
+   "label": "charts"
+  },
+  {
+   "input": 67057,
+   "output": 36576,
+   "reasoning": 6096,
+   "cache_read": 12192,
+   "context_window": 200000,
+   "costs": {
+    "input": 0.2012,
+    "output": 0.5486,
+    "reasoning": 0.0914,
+    "cache_read": 0.0037
+   },
+   "cost": 0.8449,
+   "label": "review"
+  }
+ ],
+ "tasks": [
+  {
+   "id": "TASK-8700",
+   "title": "Ship the cache layer",
+   "status": "working",
+   "priority": "low",
+   "label": "docs",
+   "points": 6
+  },
+  {
+   "id": "TASK-8713",
+   "title": "Document the billing page",
+   "status": "todo",
+   "priority": "medium",
+   "label": "docs",
+   "points": 7
+  },
+  {
+   "id": "TASK-8726",
+   "title": "Review the login form",
+   "status": "done",
+   "priority": "low",
+   "label": "docs",
+   "points": 3
+  },
+  {
+   "id": "TASK-8739",
+   "title": "Write the login form",
+   "status": "todo",
+   "priority": "high",
+   "label": "docs",
+   "points": 4
+  },
+  {
+   "id": "TASK-8752",
+   "title": "Ship dark mode",
+   "status": "done",
+   "priority": "medium",
+   "label": "feature",
+   "points": 3
+  },
+  {
+   "id": "TASK-8765",
+   "title": "Ship the sync retry",
+   "status": "working",
+   "priority": "low",
+   "label": "bug",
+   "points": 8
+  },
+  {
+   "id": "TASK-8778",
+   "title": "Ship the login form",
+   "status": "working",
+   "priority": "high",
+   "label": "bug",
+   "points": 8
+  },
+  {
+   "id": "TASK-8791",
+   "title": "Refactor dark mode",
+   "status": "working",
+   "priority": "low",
+   "label": "feature",
+   "points": 5
+  },
+  {
+   "id": "TASK-8804",
+   "title": "Fix the export job",
+   "status": "blocked",
+   "priority": "low",
+   "label": "feature",
+   "points": 5
+  },
+  {
+   "id": "TASK-8817",
+   "title": "Document the onboarding email",
+   "status": "done",
+   "priority": "low",
+   "label": "docs",
+   "points": 5
+  },
+  {
+   "id": "TASK-8830",
+   "title": "Test the onboarding email",
+   "status": "blocked",
+   "priority": "high",
+   "label": "bug",
+   "points": 7
+  },
+  {
+   "id": "TASK-8843",
+   "title": "Review the release notes",
+   "status": "done",
+   "priority": "medium",
+   "label": "feature",
+   "points": 1
+  },
+  {
+   "id": "TASK-8856",
+   "title": "Measure the release notes",
+   "status": "done",
+   "priority": "medium",
+   "label": "bug",
+   "points": 8
+  },
+  {
+   "id": "TASK-8869",
+   "title": "Test the sync retry",
+   "status": "todo",
+   "priority": "medium",
+   "label": "feature",
+   "points": 5
+  },
+  {
+   "id": "TASK-8882",
+   "title": "Refactor the cache layer",
+   "status": "blocked",
+   "priority": "high",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-8895",
+   "title": "Write dark mode",
+   "status": "done",
+   "priority": "high",
+   "label": "docs",
+   "points": 4
+  },
+  {
+   "id": "TASK-8908",
+   "title": "Test the billing page",
+   "status": "done",
+   "priority": "medium",
+   "label": "docs",
+   "points": 4
+  },
+  {
+   "id": "TASK-8921",
+   "title": "Refactor the search index",
+   "status": "working",
+   "priority": "high",
+   "label": "docs",
+   "points": 2
+  },
+  {
+   "id": "TASK-8934",
+   "title": "Measure the onboarding email",
+   "status": "working",
+   "priority": "low",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-8947",
+   "title": "Review dark mode",
+   "status": "todo",
+   "priority": "medium",
+   "label": "bug",
+   "points": 2
+  },
+  {
+   "id": "TASK-8960",
+   "title": "Document dark mode",
+   "status": "working",
+   "priority": "low",
+   "label": "feature",
+   "points": 2
+  },
+  {
+   "id": "TASK-8973",
+   "title": "Measure the release notes",
+   "status": "working",
+   "priority": "medium",
+   "label": "docs",
+   "points": 4
+  },
+  {
+   "id": "TASK-8986",
+   "title": "Test the sync retry",
+   "status": "done",
+   "priority": "high",
+   "label": "bug",
+   "points": 7
+  },
+  {
+   "id": "TASK-8999",
+   "title": "Review the sync retry",
+   "status": "todo",
+   "priority": "low",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-9012",
+   "title": "Ship the login form",
+   "status": "done",
+   "priority": "high",
+   "label": "bug",
+   "points": 1
+  },
+  {
+   "id": "TASK-9025",
+   "title": "Refactor the release notes",
+   "status": "working",
+   "priority": "medium",
+   "label": "feature",
+   "points": 7
+  },
+  {
+   "id": "TASK-9038",
+   "title": "Ship the billing page",
+   "status": "todo",
+   "priority": "medium",
+   "label": "docs",
+   "points": 4
+  },
+  {
+   "id": "TASK-9051",
+   "title": "Document the login form",
+   "status": "done",
+   "priority": "medium",
+   "label": "feature",
+   "points": 2
+  },
+  {
+   "id": "TASK-9064",
+   "title": "Test the onboarding email",
+   "status": "done",
+   "priority": "low",
+   "label": "feature",
+   "points": 5
+  },
+  {
+   "id": "TASK-9077",
+   "title": "Measure the onboarding email",
+   "status": "done",
+   "priority": "low",
+   "label": "bug",
+   "points": 2
+  },
+  {
+   "id": "TASK-9090",
+   "title": "Fix the export job",
+   "status": "done",
+   "priority": "medium",
+   "label": "docs",
+   "points": 2
+  },
+  {
+   "id": "TASK-9103",
+   "title": "Document the sync retry",
+   "status": "todo",
+   "priority": "low",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-9116",
+   "title": "Ship dark mode",
+   "status": "done",
+   "priority": "low",
+   "label": "feature",
+   "points": 2
+  },
+  {
+   "id": "TASK-9129",
+   "title": "Write the login form",
+   "status": "done",
+   "priority": "low",
+   "label": "docs",
+   "points": 3
+  },
+  {
+   "id": "TASK-9142",
+   "title": "Test the sync retry",
+   "status": "todo",
+   "priority": "high",
+   "label": "docs",
+   "points": 7
+  },
+  {
+   "id": "TASK-9155",
+   "title": "Write the billing page",
+   "status": "todo",
+   "priority": "medium",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-9168",
+   "title": "Measure the cache layer",
+   "status": "todo",
+   "priority": "high",
+   "label": "bug",
+   "points": 5
+  },
+  {
+   "id": "TASK-9181",
+   "title": "Measure the cache layer",
+   "status": "working",
+   "priority": "low",
+   "label": "bug",
+   "points": 4
+  },
+  {
+   "id": "TASK-9194",
+   "title": "Test the export job",
+   "status": "done",
+   "priority": "high",
+   "label": "bug",
+   "points": 6
+  },
+  {
+   "id": "TASK-9207",
+   "title": "Fix the sync retry",
+   "status": "done",
+   "priority": "high",
+   "label": "feature",
+   "points": 7
+  },
+  {
+   "id": "TASK-9220",
+   "title": "Review the cache layer",
+   "status": "blocked",
+   "priority": "low",
+   "label": "bug",
+   "points": 3
+  },
+  {
+   "id": "TASK-9233",
+   "title": "Write dark mode",
+   "status": "todo",
+   "priority": "medium",
+   "label": "docs",
+   "points": 7
+  },
+  {
+   "id": "TASK-9246",
+   "title": "Document the release notes",
+   "status": "done",
+   "priority": "medium",
+   "label": "docs",
+   "points": 1
+  },
+  {
+   "id": "TASK-9259",
+   "title": "Refactor the billing page",
+   "status": "blocked",
+   "priority": "medium",
+   "label": "feature",
+   "points": 2
+  },
+  {
+   "id": "TASK-9272",
+   "title": "Ship the login form",
+   "status": "blocked",
+   "priority": "high",
+   "label": "feature",
+   "points": 8
+  },
+  {
+   "id": "TASK-9285",
+   "title": "Write the onboarding email",
+   "status": "todo",
+   "priority": "high",
+   "label": "feature",
+   "points": 8
+  },
+  {
+   "id": "TASK-9298",
+   "title": "Document the login form",
+   "status": "done",
+   "priority": "medium",
+   "label": "bug",
+   "points": 5
+  },
+  {
+   "id": "TASK-9311",
+   "title": "Document the login form",
+   "status": "working",
+   "priority": "medium",
+   "label": "bug",
+   "points": 3
+  },
+  {
+   "id": "TASK-9324",
+   "title": "Review the search index",
+   "status": "done",
+   "priority": "medium",
+   "label": "feature",
+   "points": 7
+  },
+  {
+   "id": "TASK-9337",
+   "title": "Fix the billing page",
+   "status": "working",
+   "priority": "low",
+   "label": "feature",
+   "points": 3
+  },
+  {
+   "id": "TASK-9350",
+   "title": "Measure the sync retry",
+   "status": "todo",
+   "priority": "medium",
+   "label": "feature",
+   "points": 8
+  },
+  {
+   "id": "TASK-9363",
+   "title": "Write the cache layer",
+   "status": "todo",
+   "priority": "medium",
+   "label": "bug",
+   "points": 4
+  },
+  {
+   "id": "TASK-9376",
+   "title": "Refactor the export job",
+   "status": "working",
+   "priority": "low",
+   "label": "docs",
+   "points": 5
+  },
+  {
+   "id": "TASK-9389",
+   "title": "Document the cache layer",
+   "status": "todo",
+   "priority": "low",
+   "label": "feature",
+   "points": 6
+  },
+  {
+   "id": "TASK-9402",
+   "title": "Refactor the login form",
+   "status": "blocked",
+   "priority": "low",
+   "label": "feature",
+   "points": 1
+  },
+  {
+   "id": "TASK-9415",
+   "title": "Write the release notes",
+   "status": "done",
+   "priority": "medium",
+   "label": "bug",
+   "points": 7
+  },
+  {
+   "id": "TASK-9428",
+   "title": "Ship the sync retry",
+   "status": "working",
+   "priority": "medium",
+   "label": "bug",
+   "points": 6
+  },
+  {
+   "id": "TASK-9441",
+   "title": "Test the sync retry",
+   "status": "done",
+   "priority": "medium",
+   "label": "docs",
+   "points": 1
+  },
+  {
+   "id": "TASK-9454",
+   "title": "Test dark mode",
+   "status": "todo",
+   "priority": "low",
+   "label": "feature",
+   "points": 1
+  },
+  {
+   "id": "TASK-9467",
+   "title": "Review the release notes",
+   "status": "done",
+   "priority": "high",
+   "label": "bug",
+   "points": 1
+  },
+  {
+   "id": "TASK-9480",
+   "title": "Measure the export job",
+   "status": "blocked",
+   "priority": "low",
+   "label": "feature",
+   "points": 8
+  },
+  {
+   "id": "TASK-9493",
+   "title": "Review the onboarding email",
+   "status": "todo",
+   "priority": "low",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-9506",
+   "title": "Ship the release notes",
+   "status": "done",
+   "priority": "medium",
+   "label": "bug",
+   "points": 2
+  },
+  {
+   "id": "TASK-9519",
+   "title": "Measure the login form",
+   "status": "todo",
+   "priority": "medium",
+   "label": "docs",
+   "points": 5
+  },
+  {
+   "id": "TASK-9532",
+   "title": "Test the search index",
+   "status": "working",
+   "priority": "medium",
+   "label": "bug",
+   "points": 3
+  },
+  {
+   "id": "TASK-9545",
+   "title": "Refactor the onboarding email",
+   "status": "working",
+   "priority": "high",
+   "label": "feature",
+   "points": 4
+  },
+  {
+   "id": "TASK-9558",
+   "title": "Test the billing page",
+   "status": "todo",
+   "priority": "low",
+   "label": "bug",
+   "points": 7
+  },
+  {
+   "id": "TASK-9571",
+   "title": "Test the login form",
+   "status": "done",
+   "priority": "low",
+   "label": "docs",
+   "points": 3
+  }
+ ],
+ "tool_calls": [
+  {
+   "toolCallId": "call_1",
+   "toolName": "search_web",
+   "state": "output-available",
+   "input": {
+    "query": "shadcn charts",
+    "limit": 5
+   },
+   "output": "5 results \u00b7 ui.shadcn.com/charts first",
+   "duration": 1.4
+  },
+  {
+   "toolCallId": "call_2",
+   "toolName": "fetch_page",
+   "state": "output-available",
+   "input": {
+    "url": "https://example.com/pricing"
+   },
+   "output": "200 OK \u00b7 14 kB of HTML",
+   "duration": 2.4
+  },
+  {
+   "toolCallId": "call_3",
+   "toolName": "run_sql",
+   "state": "output-error",
+   "input": {
+    "query": "select plan, count(*) from usage group by 1"
+   },
+   "errorText": "relation \"usage\" does not exist",
+   "duration": 0.3
+  },
+  {
+   "toolCallId": "call_4",
+   "toolName": "summarize",
+   "state": "input-available",
+   "input": {
+    "pages": 3,
+    "style": "bullets"
+   },
+   "started": "2026-12-05T19:46:36Z"
+  },
+  {
+   "toolCallId": "call_5",
+   "toolName": "send_email",
+   "state": "approval-requested",
+   "input": {
+    "to": "team@example.com",
+    "subject": "Weekly digest"
+   }
+  }
+ ]
+}

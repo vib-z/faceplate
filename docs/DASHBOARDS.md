@@ -57,7 +57,7 @@ Panel fields:
 | `label` | bar, line, sparkline, pie, list | each item's name |
 | `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
-| `columns` | table | paths, or `{ path, title, format, priority, meter }`: see [Tables](#tables) |
+| `columns` | table | paths, or `{ path, title, format, priority, meter, spark, delta, range }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
 | `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
@@ -83,6 +83,21 @@ columns = [
 ```
 
 - `meter = true` draws a bar in eighths beside the number, scaled to the column's largest value. The number is always printed too.
+- A spark table, after Tremor's spark charts in tables: `spark = "rows[].history"` draws each row's series after the number as a sparkline of its last eight points, on the row's own low to high, with the last point marked. `delta = true` reads the number as a change and writes it `▲ +2.4%`, `▼ −1.2%` or `■ 0%`, in the good, bad or muted role. `range = true` draws a small `├──●┤` for where the number sits in the row's series, or in the column's low to high without one. A narrow table drops the range, then the spark, before it drops a column. Sorting by a delta column sorts by the number. Hover a row for each series' first, low, high and last; `--json` adds the series as `series` by column title. The one-line form ends in the selected row's spark: `6 rows · BTC · 62,874.87 · ▲ +6.6% ▁▂▅▅█`. **Motion**: in, the header draws, then the rows arrive top down over half a second, each spark tracing left to right as its row lands. Update: a changed cell goes bold from its first changed digit for 300 ms, the `▲`/`▼` stays, a spark shifts by its new point, and rows keep their place unless you sorted. Attention: none of its own. Rest: rows, sparks with the last point marked, and changes with their glyphs.
+- A data table, after shadcn's data table and its tasks example: `facets = ["Status", "Priority"]` (column titles or paths) puts a toolbar over the table with a chip per value and its count, `Status ✓ done 25  ○ todo 19  ◐ working 16 · Priority medium 27`, most first, with a state glyph when the value is a state word. `f` steps through the chips and filters by one, a click on a chip does too, and Esc clears it. The counts follow the `/` text filter. `select = true` adds a tick box per row: space ticks the selected row, `a` ticks every row shown (or none), `Y` copies the ticked rows as tab-separated text with a header, and Esc clears them. The footer reads `3 of 68 selected` (of the rows the filters keep), the keys of any action on the panel, and the page, `1–13 of 68 · page 1/6`; PgUp and PgDn move a page. `c` opens a column checklist, where space hides or shows a column. The one-line form adds ` · 3 selected · Status: done`. `--print` draws the first page with the toolbar and footer; `--json` gives every row the filters keep. **Motion**: in, the toolbar and header draw, then the rows arrive top down. Update: a changed cell goes bold from its first changed digit and a chip whose count moved goes bold, both for 300 ms; ticking is immediate. Attention: an action's confirm is the board's usual y/N. Rest: rows, chip counts, and `3 of 68 selected`.
+
+```toml
+[[panel]]
+title = "Watchlist"
+source = "prices"
+kind = "table"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last", format = "number", spark = "symbols[].trend", range = true },
+  { path = "symbols[].change_percent", title = "Change", format = "percent", delta = true },
+]
+```
+
 - `priority` decides which columns stay when the panel is narrow. Higher numbers go first; without it a column's number is its position, so columns go from the right. The header shows how many are hidden (`+2`), and the details (Enter) still show them all.
 - `s` sorts by the first column, then turns it around, then moves to the next column. After the last, the source's order comes back. A click on a header sorts by that column, and a second click turns it around. Numbers sort high to low first, text A to Z, names with numbers in number order (`web-2` before `web-10`), and empty cells always last. The header marks the column with `▲` or `▼`.
 - `/` filters the focused table or list: type, and only rows containing the text (in any column, any case) stay. Enter keeps the filter, Esc clears it. The bottom line shows the filter and how many rows match (`/ web  3 of 12`).
@@ -736,6 +751,116 @@ kind = "flow"
 items = "jobs"
 fields = { secs = "duration" }  # the default names already cover these rows
 ```
+
+## Card kinds
+
+Card kinds display data the way a web dashboard's cards, tables and lists do, after the shadcn/ui blocks, and keep the house rules: theme colours by role, every number printed, a glyph and a word for each state, and a one-line form that drops whole words as the box narrows. Each moves in four ways, named in its **Motion** line: how it enters on its first data, how it shows an update, how it asks for attention, and how it reads at rest. Under reduced motion (`motion = false` or `MCP_VIEW_REDUCED_MOTION=1`) and in `--print`, each draws its rest frame at once.
+
+| Kind | Shows | Fields |
+|---|---|---|
+| `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
+| `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
+| `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
+| `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
+
+### stat_card
+
+The section card of shadcn's dashboard: the value in big digits (bold text when the box is narrow), then a badge `▲ +12.5%` in the good or bad role with the amount and the period (`+$138.89 vs last month`), a bold trend line (`Trending up ↗`) and a muted note. `compare` is a number or a path. Without it the card measures against its previous different result and says `since last change`. `good = "down"` makes a fall the good kind, for costs, errors and latency: the trend line then says `· better` or `· worse`. No change reads `■ 0.0% flat`; a change from zero reads `▲ new`, since it has no percent; a value that is not a number reads `—`, and so does a badge without both numbers. `warn` and `bad` work as on a KPI. Four stat cards in a row make the section-cards strip, and on a tight board each joins the number strip.
+
+- One line: `$1,250.00 ▲ +12.5% vs last month`, then `$1,250.00 ▲ +12.5%`, then `$1.2k ▲ +12.5%`, then `$1.2k ▲12.5%`.
+- Hover: `$1,250.00 vs $1,111.11 last month` on the bottom edge. Enter opens the inspector.
+- `--json`: `{value, text, compare, delta, delta_pct, badge, better, period, note}`.
+- **Motion**: in, a scan skeleton in the card's shape while it loads, then the number counts up from zero in eased eighths over half a second while the trend and note arrive top down, and the badge draws last in a row kept for it. Update: the number settles to its new value in three steps and goes bold from its first changed digit for 300 ms; the badge's arrow changes only when the sign does; the title pings. Attention: crossing `warn` or `bad` pulses the value reversed twice, then it stays bold with its word beside the badge, and a toast says why. Rest: value, badge with sign, percent and period, trend and note.
+
+```toml
+[[panel]]
+title = "Total Revenue"
+source = "sales"
+kind = "stat_card"
+value = "revenue.this_month"
+compare = "revenue.last_month"
+period = "last month"
+format = "money"
+note = "Visitors for the last 6 months"
+
+[[panel]]
+title = "Cloud spend"
+source = "billing"
+kind = "stat_card"
+value = "spend.month"
+compare = "spend.last_month"
+period = "last month"
+format = "money"
+good = "down"                   # a rise is the bad kind
+```
+
+### tool_calls
+
+After AI Elements' Tool and the AI SDK's tool parts. A `calls` panel whose calls carry an input (`input`, `args`, `arguments` or `parameters`, or `fields.input`) draws each call as a small card instead of a command log:
+
+```text
+✓ done               search_web                         1.4s
+  query: "shadcn charts" · limit: 5
+  └ 5 results · ui.shadcn.com/charts first
+✕ error              run_sql                            0.3s
+  query: "select plan, count(*) from usage group by 1"
+  └ relation "usage" does not exist
+▲ awaiting approval  send_email                    y approve
+  to: "team@example.com" · subject: "Weekly digest"
+```
+
+The state reads the AI SDK's words: `input-streaming` and `input-available` are `◐ working`, `approval-requested` is `▲ awaiting approval`, `output-available` is `✓ done`, `output-error` is `✕ error` with its `errorText`, `output-denied` is `○ denied`. Common words (`running`, `ok`, `failed`) work too. The name comes from `toolName` or the other call roles, the time from `duration`, or live from `at` while the call works. A call awaiting approval shows the panel's action keys at its right, so `y approve` runs the action on that call after the usual y/N. Naming `fields.input` marks the panel as this variant in the gallery and in `--json`.
+
+- One line: `✓ 12 · ◐ 1 search_web · ▲ 1 awaiting · ✕ 1 error`; narrow, the done and denied counts go first.
+- Hover a call: its name, state, time and whole input. Enter opens the whole call, input and output.
+- `--print` draws every call as at rest; `--json` adds each call's `input`.
+- **Motion**: in, the cards arrive top down. Update: a working call's dots roll (`●•·`) beside its word and its time counts up; a call that finishes draws its check a stroke a frame (`⠄ ⢄ ⢤ ⢼ ✓`) while the first line of its output types in; an error shows `✕` and toasts. Attention: a call awaiting approval puts `▓ 1 awaiting` in the title, breathing, and toasts once (`Tools: send_email awaiting approval`). Rest: the glyph and word per call.
+
+```toml
+[[panel]]
+title = "Tool calls"
+id = "tools"
+source = "chat"
+kind = "calls"
+items = "messages[-1].parts"
+fields = { input = "input", at = "started" }
+
+[[action]]
+key = "y"
+label = "approve"
+panel = "tools"
+tool = "approve_tool_call"
+args = { id = "{toolCallId}" }
+```
+
+### token_meter
+
+After AI Elements' Context and assistant-ui's context breakdown and cost meter. One bar holds the four kinds of token against the context window, each in its own fill as well as its colour: `█` input, `▓` output, `▒` reasoning, `░` cache read, then `·` for the room left. Beside it: `62% used`, with `high` from 80% and `full` from 100% in the warn and bad roles, and the amounts (`124k/200k`). Under it the cost line, `$0.42 · in $0.12 · out $0.27 · reasoning $0.03`, and a legend that names the fills with their counts. Less than a cent reads `<$0.01`, never `$0.00`. With several rows (one per agent, named by `label`) each gets a bar and a cost line, the fullest first, and the bars, shares and amounts line up. Without a window, bars share the largest context's scale. A negative count is the panel's error.
+
+It is its own kind rather than a `quota` option: quota draws one plain bar per row, and this one splits a bar into parts and carries a cost. It shares quota's words for 80% and 100%.
+
+`items` names the rows (default: the first list in the result, else the result as one row), and `fields` maps a role to a path when the default names do not match: `input` (`input_tokens`, `prompt_tokens`), `output` (`output_tokens`, `completion_tokens`), `reasoning`, `cache` (`cache_read_input_tokens`, `cached_tokens`), `max` (`context_window`), `cost` (`cost_usd`; without it the parts' costs are added), and `input_cost` and the rest (`costs.input`). A panel `max = 200000` sets the window for every row.
+
+- One line: `136k/200k 68% used · $0.42 · in $0.12 · out $0.27`, then `136k/200k 68% used · $0.42`, then `68% · $0.42`. With agents: `opus 85% high · mid 50% · small 10%`.
+- Hover a row: `opus · 170k of 200k tokens (85%) · in 150k · out 20k · $0.50 in all`. ↑↓ pick a row and Enter opens it.
+- `--json`: `{used, max, share, word, parts, costs, cost}`, or `{rows: [...]}` for several.
+- **Motion**: in, the bar fills left to right in its order, input first, over half a second. Update: each part settles on its new size in eighths, and the cost goes bold from its first changed digit for 300 ms. Attention: crossing 80% or 100% pulses the share reversed twice, then it stays bold beside its word, and a toast says so (`Context: 88% used high`). Rest: the bar, the share with its word, and the cost line.
+
+```toml
+[[panel]]
+title = "Context"
+source = "session"
+kind = "token_meter"
+items = "usage"                 # input_tokens, output_tokens, context_window, costs.input ...
+
+[[panel]]
+title = "Agents' context"
+source = "fleet"
+kind = "token_meter"
+items = "agents"
+max = 200000
+fields = { label = "name", cost = "spend.usd" }
 
 ## Things that move
 

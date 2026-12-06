@@ -122,11 +122,13 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("where", "where ?? window ?? place ?? host"),
         ],
         Kind::Calls => &[
-            ("call", "command ?? cmd ?? call ?? tool ?? name"),
+            ("call", "command ?? cmd ?? call ?? tool ?? name ?? toolName"),
             ("verb", "verb ?? action"),
             ("status", "exit ?? exit_code ?? code ?? status ?? state"),
             ("secs", "duration ?? secs ?? seconds ?? took ?? elapsed"),
-            ("output", "output ?? stdout ?? result ?? tail ?? text"),
+            ("output", "output ?? stdout ?? result ?? tail ?? text ?? errorText ?? error"),
+            // A tool call's arguments: with one, a call draws as a tool call.
+            ("input", "input ?? args ?? arguments ?? parameters"),
             ("at", "at ?? time ?? started ?? ts"),
         ],
         Kind::Quota => &[
@@ -153,6 +155,8 @@ pub struct Config {
     pub until: Option<i64>,
     pub since: Option<i64>,
     pub wrap: bool,
+    /// A calls panel that names `fields.input`: the tool_calls variant.
+    pub tool_calls: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -222,6 +226,7 @@ pub fn compile(p: &PanelSpec) -> Result<Config> {
         until: time("until", &p.until)?,
         since: time("since", &p.since)?,
         wrap: p.wrap.unwrap_or(false),
+        tool_calls: p.kind == Kind::Calls && p.fields.contains_key("input"),
     })
 }
 
@@ -271,7 +276,13 @@ pub fn state(word: &str) -> State {
         "idle" | "waiting" | "ready" | "paused" | "sleeping" | "standby" | "cancelled" | "canceled"
         | "skipped" | "neutral" | "stale" => State::Idle,
         "blocked" | "needs_input" | "attention" | "waiting_for_input" | "stuck" | "degraded"
-        | "warn" | "warning" | "slow" | "review" | "question" | "action_required" => State::Blocked,
+        | "warn" | "warning" | "slow" | "review" | "question" | "action_required"
+        | "approval_requested" => State::Blocked,
+        // The AI SDK's tool call states.
+        "input_streaming" | "input_available" | "approval_responded" => State::Working,
+        "output_available" => State::Done,
+        "output_error" => State::Error,
+        "output_denied" | "denied" => State::Idle,
         "error" | "failed" | "fail" | "failure" | "crashed" | "down" | "critical" | "dead"
         | "timeout" | "timed_out" | "startup_failure" | "unhealthy" | "false" => State::Error,
         "done" | "complete" | "completed" | "success" | "succeeded" | "finished" | "passed"
@@ -465,6 +476,9 @@ pub struct Call {
     pub secs: Option<f64>,
     pub output: Vec<String>,
     pub at: Option<i64>,
+    /// A tool call's arguments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
     #[serde(skip)]
     pub row: Value,
 }
@@ -770,6 +784,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                         secs: secs(&f("secs", &r)),
                         output,
                         at: epoch(&f("at", &r)),
+                        input: Some(f("input", &r)).filter(|v| !v.is_null()),
                         row: r,
                     }
                 })
@@ -1391,7 +1406,11 @@ impl Collab {
             Collab::Calls(x) => {
                 let c = x.get(i)?;
                 let took = c.secs.map(|s| dur_precise(s.round() as i64)).unwrap_or_default();
-                join(&[&format!("{} {}", c.verb, c.call), &c.word, &took])
+                match &c.input {
+                    // A tool call: its name, state word, time and whole input.
+                    Some(v) => join(&[&c.call, &super::cards::tool_word(c), &took, &super::cards::fold(v)]),
+                    None => join(&[&format!("{} {}", c.verb, c.call), &c.word, &took]),
+                }
             }
             Collab::Quota(x) => meter_text(x.get(i)?, now),
             Collab::Patch(x) => {

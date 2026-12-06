@@ -29,6 +29,7 @@ mod charts2;
 mod agents;
 mod blocks;
 mod body;
+mod cards;
 mod commands;
 mod compact;
 mod fresh;
@@ -160,6 +161,8 @@ pub enum Hit {
     Series(usize, usize),
     /// A table's column header (panel, column): a click sorts by it.
     Column(usize, usize),
+    /// A data table's facet chip (panel, chip): a click filters by it.
+    Chip(usize, usize),
     Refresh,
     Action(usize),
     Help,
@@ -179,9 +182,9 @@ pub enum Hit {
     /// a tab of a group.
     Choice(usize, usize),
     /// A board filter's chip (or what stands for it): a click opens it.
-    Chip(usize),
+    Filter(usize),
     /// An option in an open filter (filter, option).
-    ChipOption(usize, usize),
+    FilterOption(usize, usize),
     Yes,
     No,
     Close,
@@ -326,7 +329,12 @@ impl Dash {
             let now = st.and_then(|s| s.now.as_ref()).map(|f| &f.result);
             let prev = st.and_then(|s| s.prev.as_ref()).map(|f| &f.result);
             let ps = &mut self.panels[i];
-            let data = evaluate(p, now).map(|d| table::arrange(&mut self.charts.arrange, i, p, d));
+            // The last different result: a KPI's change line and a card's
+            // baseline (a stat card without compare, a leaderboard's moves).
+            let earlier = prev.and_then(|r| evaluate(p, Some(r)).ok());
+            let data = evaluate(p, now)
+                .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
+                .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref()));
             let old = std::mem::replace(&mut ps.data, data);
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
@@ -339,9 +347,7 @@ impl Dash {
                 ps.before = old.ok();
                 news.push(i);
             }
-            ps.prev_number = prev
-                .and_then(|r| evaluate(p, Some(r)).ok())
-                .and_then(|d| d.kpi_number());
+            ps.prev_number = earlier.and_then(|d| d.kpi_number());
             let len = ps.data.as_ref().map_or(0, PanelData::len);
             ps.selected = ps.selected.min(len.saturating_sub(1));
             ps.offset = ps.offset.min(len.saturating_sub(1));
@@ -535,6 +541,7 @@ impl Dash {
             }
             k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             k if motion::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
+            k if cards::scrolls(k) => return self.card_scroll(panel, d),
             _ => 0,
         };
         let ps = &mut self.panels[panel];
@@ -820,6 +827,9 @@ impl Dash {
         if let Some(effect) = self.motion_key(k) {
             return effect;
         }
+        if let Some(effect) = self.card_key(k) {
+            return effect;
+        }
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
@@ -927,6 +937,7 @@ impl Dash {
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
                 ) || motion::scrolls(self.dash.panels[i].kind)
+                    || cards::scrolls(self.dash.panels[i].kind)
                     || self.dash.panels[i].kind.is_collab() =>
             {
                 self.scroll(i, d.signum() * 3)
@@ -1010,6 +1021,7 @@ impl Dash {
                 self.sort_column(i, j);
             }
             Hit::Press(k) => return self.key(KeyEvent::from(k)),
+            Hit::Chip(i, k) => self.chip_click(i, k),
             _ => {}
         }
         None
@@ -1175,7 +1187,7 @@ impl Dash {
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
         f.render_widget(Paragraph::new(line).right_aligned(), right);
         if let Some(ww) = word_w {
-            self.hit(Rect::new(right.x, r.y, ww, 1), Hit::Chip(0));
+            self.hit(Rect::new(right.x, r.y, ww, 1), Hit::Filter(0));
         }
         // The title takes what is left, shortened with … when it runs out.
         let room = r.width.saturating_sub(w + 1 + glyph.width() as u16) as usize;
@@ -1333,7 +1345,7 @@ impl Dash {
             Kind::Bar if super::charts_model::is_multi(p) => self.chart_height(i),
             Kind::Bar => (n + 2).clamp(5, 14),
             Kind::Pie => (n + 2).clamp(9, 12),
-            Kind::Table => (n + 3).clamp(6, 16),
+            Kind::Table => (n + 3).clamp(6, 16) + self.data_rows(i),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
             Kind::Histogram
@@ -1400,6 +1412,7 @@ impl Dash {
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
+            Kind::StatCard | Kind::TokenMeter => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => self.motion2_height(i),
         }
     }
@@ -1534,6 +1547,7 @@ impl Dash {
             | PanelData::Plot(_)) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
+            PanelData::Card(c) => self.draw_card(f, i, inner, c, color, hovered),
             PanelData::Motion2(d) => self.draw_motion2(f, i, inner, d, color, hovered),
             PanelData::Charts2(_) => {}
         }

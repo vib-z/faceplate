@@ -217,6 +217,21 @@ pub enum State {
     Unknown,
 }
 
+impl State {
+    /// Rex's program status words (OSC 7501), plus `todo` for plans.
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Error => "error",
+            State::Blocked => "blocked",
+            State::Working => "working",
+            State::Todo => "todo",
+            State::Idle => "idle",
+            State::Done => "done",
+            State::Unknown => "unknown",
+        }
+    }
+}
+
 pub fn state(word: &str) -> State {
     match word
         .trim()
@@ -359,11 +374,29 @@ pub fn dur_precise(secs: i64) -> String {
     }
 }
 
+/// A value as one line of text an agent wrote: control characters and
+/// bidi overrides go, so it cannot move the cursor or reorder the line.
 fn text(v: &Value) -> String {
+    clean(&raw(v)).replace(['\n', '\t'], " ")
+}
+
+fn raw(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         other => display(other, &NumFmt::default()),
     }
+}
+
+/// Keeps line breaks and tabs (numstat columns); drops other controls.
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|&c| {
+            c == '\n'
+                || c == '\t'
+                || !(c.is_control()
+                    || matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -548,7 +581,7 @@ fn rows(v: Value) -> Vec<Value> {
         Value::String(s) => s
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| Value::String(l.to_string()))
+            .map(|l| Value::String(clean(l)))
             .collect(),
         other => vec![other],
     }
@@ -564,11 +597,18 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
             rows(items(cfg, root))
                 .into_iter()
                 .map(|r| {
-                    let word = s("state", &r);
+                    // An agent is in one of Rex's states; "pending" and the like are idle.
+                    let st = match s("state", &r) {
+                        w if w.trim().is_empty() => State::Unknown,
+                        w => match state(&w) {
+                            State::Todo => State::Idle,
+                            st => st,
+                        },
+                    };
                     Agent {
                         label: s("label", &r),
-                        state: state(&word),
-                        word: if word.is_empty() { "unknown".into() } else { word.to_lowercase() },
+                        state: st,
+                        word: st.word().into(),
                         since: epoch(&f("since", &r)),
                         last: s("last", &r),
                         row: r,
@@ -801,7 +841,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                         me: ["me", "you", "owner", "user", "human"]
                             .contains(&who.to_lowercase().as_str()),
                         who,
-                        text: s("text", &r),
+                        text: clean(&raw(&f("text", &r))).replace('\t', " "),
                         at: epoch(&f("at", &r)),
                         row: r,
                     }
@@ -929,7 +969,7 @@ fn log_line(line: &str, row: Value) -> LogLine {
         time,
         level: if word.is_empty() { Level::None } else { level(&word) },
         word,
-        text: msg.to_string(),
+        text: msg.replace('\t', " "),
         row,
     }
 }
@@ -1153,13 +1193,21 @@ impl Collab {
                     }
                 }
                 by.sort_by_key(|b| b.0);
+                // The one who has waited longest for you, by name.
+                let oldest = x
+                    .iter()
+                    .filter(|a| a.state == State::Blocked)
+                    .min_by_key(|a| a.since.unwrap_or(i64::MAX));
                 if by.is_empty() {
                     "no agents".into()
                 } else {
-                    by.iter()
-                        .map(|(_, w, n)| format!("{n} {w}"))
-                        .collect::<Vec<_>>()
-                        .join(" · ")
+                    let mut parts: Vec<String> =
+                        by.iter().map(|(_, w, n)| format!("{n} {w}")).collect();
+                    if let Some(a) = oldest {
+                        let wait = a.since.map(|t| format!(" for {}", dur(now - t))).unwrap_or_default();
+                        parts.push(format!("waiting longest: {}{wait}", a.label));
+                    }
+                    parts.join(" · ")
                 }
             }
             Collab::Tasks(x) => {
@@ -1429,7 +1477,7 @@ mod tests {
         assert_eq!((a[0].state, a[0].last.as_str()), (State::Working, "editing"));
         assert_eq!(a[1].last, "Question", "msg falls back to the title");
         assert_eq!(c.row(0).unwrap()["block_id"], "block:a");
-        assert_eq!(c.summary(0), "1 blocked · 1 working · 1 idle");
+        assert_eq!(c.summary(0), "1 blocked · 1 working · 1 idle · waiting longest: lane-b");
         assert!(c.caption(0, 1_796_522_400 + 720).unwrap().contains("working for 12m"));
     }
 

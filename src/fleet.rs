@@ -75,12 +75,12 @@ pub fn assemble(
                 .to_string();
             let shell = SHELLS.contains(&program.as_str());
             // Programs that report status say what they are doing; a plain
-            // shell is idle, and anything else in the foreground is running.
+            // shell is idle, and anything else in the foreground is working.
             let state = match rec["state"].as_str() {
                 Some(s) => s.to_string(),
                 None if fg.is_null() => "unknown".into(),
                 None if shell => "idle".into(),
-                None => "running".into(),
+                None => "working".into(),
             };
             json!({
                 "block_id": b["block_id"],
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(rows[0]["window"], "Main");
         assert_eq!(rows[0]["title"], "Lane A");
         assert_eq!(rows[1]["state"], "idle", "a plain shell is idle");
-        assert_eq!(rows[2]["state"], "running", "a foreground program runs");
+        assert_eq!(rows[2]["state"], "working", "a foreground program works");
         assert_eq!(rows[2]["app"], "cargo");
         assert_eq!(rows[3]["state"], "unknown");
         assert_eq!(rows[3]["self"], true);

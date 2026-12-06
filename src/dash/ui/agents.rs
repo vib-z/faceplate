@@ -31,6 +31,8 @@ pub struct View {
     toggled: HashSet<String>,
     /// Log: wrap long lines (`w`), starting from the spec's `wrap`.
     wrap_flipped: bool,
+    /// The panel's inner area, as last drawn, for markers on its border.
+    inner: Cell<Rect>,
 }
 
 type Rows = Vec<(Line<'static>, Option<usize>)>;
@@ -113,7 +115,7 @@ impl Dash {
     fn state_glyph(&self, s: State) -> (String, Color) {
         let p = &self.palette;
         match s {
-            State::Working => (self.spin(), p.accent),
+            State::Working => ("◐".into(), p.accent),
             State::Idle => ("○".into(), p.idle),
             State::Blocked => ("▲".into(), p.warn),
             State::Error => ("✕".into(), p.bad),
@@ -121,13 +123,6 @@ impl Dash {
             State::Todo => ("○".into(), p.muted),
             State::Unknown => ("·".into(), p.muted),
         }
-    }
-
-    /// A one-cell spinner, stepped every 200 ms, so state columns line up.
-    fn spin(&self) -> String {
-        const FRAMES: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
-        let k = (self.started.elapsed().as_millis() / 200) as usize % FRAMES.len();
-        FRAMES[k].to_string()
     }
 
     fn level_glyph(&self, l: Level) -> (&'static str, Color) {
@@ -153,7 +148,20 @@ impl Dash {
     /// A short note on the panel's top edge, right of the title and left of
     /// the refresh spinner: counts, follow state, the filter.
     fn note(&self, f: &mut Frame, i: usize, inner: Rect, spans: Vec<Span<'static>>) {
-        if inner.y == 0 || spans.is_empty() {
+        self.note_first(f, i, inner, vec![spans]);
+    }
+
+    /// The first of `forms`, richest first, that fits beside the title.
+    fn note_first(&self, f: &mut Frame, i: usize, inner: Rect, forms: Vec<Vec<Span<'static>>>) {
+        let outer_w = inner.width + 2;
+        let title_w = width(&self.dash.panels[i].title) as u16 + 4;
+        let Some(spans) = forms
+            .into_iter()
+            .find(|s| !s.is_empty() && title_w + Line::from(s.clone()).width() as u16 + 7 <= outer_w)
+        else {
+            return;
+        };
+        if inner.y == 0 {
             return;
         }
         let mut all = vec![Span::raw(" ")];
@@ -161,11 +169,6 @@ impl Dash {
         all.push(Span::raw(" "));
         let line = Line::from(all);
         let w = line.width() as u16;
-        let outer_w = inner.width + 2;
-        let title_w = width(&self.dash.panels[i].title) as u16 + 4;
-        if title_w + w + 5 > outer_w {
-            return;
-        }
         let x = inner.x - 1 + outer_w - 5 - w;
         f.render_widget(Paragraph::new(line), Rect::new(x, inner.y - 1, w, 1));
     }
@@ -217,14 +220,10 @@ impl Dash {
                         .contains(&q)
             })
             .collect();
-        // Attention first, in the order drawn and walked by the arrows.
-        match c {
-            Collab::Agents(a) => vis.sort_by_key(|&j| a[j].state),
-            Collab::Checks(x) => vis.sort_by_key(|&j| x[j].state),
-            Collab::Approvals(a) => vis.sort_by_key(|&j| {
-                (!collab::pending(&a[j].status), a[j].at.unwrap_or(i64::MAX))
-            }),
-            _ => {}
+        // Rows keep the data's order, so an agent finds a row where it was;
+        // only approvals are an inbox, waiting oldest first.
+        if let Collab::Approvals(a) = c {
+            vis.sort_by_key(|&j| (!collab::pending(&a[j].status), a[j].at.unwrap_or(i64::MAX)));
         }
         vis
     }
@@ -265,6 +264,7 @@ impl Dash {
         }
         top = top.min(max_top);
         v.top.set(top);
+        let item_ids: Vec<usize> = rows.iter().filter_map(|(_, it)| *it).collect();
         for (k, (line, item)) in rows.into_iter().skip(top).take(h).enumerate() {
             let row = Rect::new(r.x, r.y + k as u16, r.width, 1);
             let line = match item {
@@ -280,10 +280,42 @@ impl Dash {
             }
         }
         self.scrollbar(f, r, n, h, top);
+        if n > h {
+            let mut items: Vec<usize> = vec![];
+            for j in item_ids {
+                if items.last() != Some(&j) {
+                    items.push(j);
+                }
+            }
+            let pos = items.iter().position(|&j| j == sel).map_or(0, |p| p + 1);
+            self.position(f, i, pos, items.len());
+        }
+    }
+
+    /// `x/y` at the bottom right of the border while the rows overflow,
+    /// unless the caption reaches that far.
+    fn position(&self, f: &mut Frame, i: usize, pos: usize, total: usize) {
+        let v = self.view_of(i);
+        let inner = v.inner.get();
+        if v.editing || inner.y + inner.height >= f.area().bottom() {
+            return;
+        }
+        let t = format!(" {pos}/{total} ");
+        let w = width(&t) as u16;
+        let caption = self
+            .caption(i, inner.width + 2)
+            .map_or(0, |(c, _)| (width(&c) as u16).min(inner.width.saturating_sub(4)) + 2);
+        if inner.width < w + 2 || caption + 1 + w + 1 > inner.width {
+            return;
+        }
+        f.render_widget(
+            Paragraph::new(Span::styled(t, self.st(self.palette.muted))),
+            Rect::new(inner.right() - w - 1, inner.bottom(), w, 1),
+        );
     }
 
     fn scrollbar(&self, f: &mut Frame, r: Rect, n: usize, h: usize, top: usize) {
-        if n <= h || r.height < 2 {
+        if n <= h || r.height < 3 {
             return;
         }
         let mut state = ScrollbarState::new(n - h)
@@ -372,6 +404,10 @@ impl Dash {
         hovered: Option<usize>,
     ) {
         let now = crate::views::now();
+        self.view_of(i).inner.set(r);
+        if r.width < 12 && !matches!(c, Collab::Clock { .. }) {
+            return self.draw_tiny(f, r, c, now);
+        }
         if r.height == 1 && !matches!(c, Collab::Alert(_) | Collab::Clock { .. }) {
             self.draw_compact(f, i, r, c, now);
             self.filter_prompt(f, i, r);
@@ -396,6 +432,52 @@ impl Dash {
             Collab::Thread(m) => self.draw_thread(f, i, r, m, &vis, hovered),
         }
         self.filter_prompt(f, i, r);
+    }
+
+    /// Under 12 columns: the most urgent glyph and one number.
+    fn draw_tiny(&self, f: &mut Frame, r: Rect, c: &Collab, now: i64) {
+        let pal = &self.palette;
+        let worst = |s: Option<State>| s.map(|s| self.state_glyph(s));
+        let count = |n: usize| n.to_string();
+        let (glyph, text) = match c {
+            Collab::Agents(a) => {
+                let w = a.iter().map(|x| x.state).min();
+                let n = a.iter().filter(|x| Some(x.state) == w).count();
+                (worst(w), format!("{n} {}", w.map_or("", State::word)))
+            }
+            Collab::Tasks(t) => (None, format!("{}/{}", t.iter().filter(|x| x.state == State::Done).count(), t.len())),
+            Collab::Job(s) => (
+                worst(s.iter().map(|x| x.state).min()),
+                format!("{:.0}%", collab::job_timing(s, now).ratio * 100.0),
+            ),
+            Collab::Checks(x) => {
+                let up = x.iter().filter(|c| c.state == State::Done).count();
+                (worst(x.iter().map(|c| c.state).min()), format!("{up}/{}", x.len()))
+            }
+            Collab::Approvals(a) => {
+                let n = a.iter().filter(|x| collab::pending(&x.status)).count();
+                (Some(("?".into(), if n > 0 { pal.warn } else { pal.muted })), format!("{n} wait"))
+            }
+            Collab::Alert(a) => match a.first() {
+                Some(x) => {
+                    let (g, col) = self.level_glyph(x.level);
+                    (Some((g.into(), col)), x.word.to_uppercase())
+                }
+                None => (Some(("✓".into(), pal.good)), "clear".into()),
+            },
+            Collab::Diff(d) => {
+                let (a, r) = collab::diff_totals(d);
+                (None, format!("+{a} −{r}"))
+            }
+            other => (None, count(other.len())),
+        };
+        let mut spans = vec![];
+        if let Some((g, col)) = glyph {
+            spans.push(Span::styled(format!("{g} "), self.st(col)));
+        }
+        let room = (r.width as usize).saturating_sub(spans.iter().map(Span::width).sum());
+        spans.push(Span::styled(fit(&text, room), self.st(pal.text)));
+        f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, r.y, r.width, 1));
     }
 
     /// One line at height 1: the panel's summary, led by its most urgent glyph.
@@ -433,24 +515,55 @@ impl Dash {
         now: i64,
     ) {
         let pal = &self.palette;
-        let mut note = vec![];
-        for s in [State::Error, State::Blocked, State::Working] {
+        // The counts are the legend: glyph, number, word, attention first.
+        let parts: Vec<(State, Span<'static>)> = [
+            State::Error,
+            State::Blocked,
+            State::Working,
+            State::Idle,
+            State::Done,
+            State::Unknown,
+        ]
+        .into_iter()
+        .filter_map(|s| {
             let n = a.iter().filter(|x| x.state == s).count();
-            if n > 0 {
-                let (g, col) = self.state_glyph(s);
-                let word = a.iter().find(|x| x.state == s).map_or("", |x| x.word.as_str());
-                note.push(Span::styled(format!("{g} {n} {word}  "), self.st(col)));
+            let (g, col) = self.state_glyph(s);
+            (n > 0).then(|| (s, Span::styled(format!("{g} {n} {}", s.word()), self.st(col))))
+        })
+        .collect();
+        let sep = || Span::styled(" · ", self.st(pal.muted));
+        let total = Span::styled(format!("{} total", a.len()), self.st(pal.muted));
+        let worded = |keep: &[&(State, Span<'static>)], with_total: bool| {
+            let mut out = vec![];
+            for (_, sp) in keep {
+                if !out.is_empty() {
+                    out.push(sep());
+                }
+                out.push(sp.clone());
             }
-        }
-        let rest = a
+            if with_total {
+                if !out.is_empty() {
+                    out.push(sep());
+                }
+                out.push(total.clone());
+            }
+            out
+        };
+        let all: Vec<&(State, Span)> = parts.iter().collect();
+        let urgent: Vec<&(State, Span)> = parts.iter().filter(|(s, _)| *s <= State::Working).collect();
+        let bare: Vec<Span> = urgent
             .iter()
-            .filter(|x| !matches!(x.state, State::Error | State::Blocked | State::Working))
-            .count();
-        if rest > 0 {
-            note.push(Span::styled(format!("{rest} other"), self.st(pal.muted)));
-        }
+            .enumerate()
+            .map(|(k, (s, _))| {
+                let (g, col) = self.state_glyph(*s);
+                let n = a.iter().filter(|x| x.state == *s).count();
+                Span::styled(format!("{}{g}{n}", if k > 0 { " " } else { "" }), self.st(col))
+            })
+            .collect();
+        // Every state, then those that need someone, then glyph and number.
+        let forms = vec![worded(&all, true), worded(&urgent, true), worded(&urgent, false), bare];
         if self.view_of(i).filter.is_empty() {
-            self.note(f, i, r, note);
+            self.note_first(f, i, r, forms);
         } else {
             self.note(f, i, r, self.filter_note(i, vis.len(), a.len()));
         }
@@ -752,17 +865,18 @@ impl Dash {
                 self.st(pal.muted),
             ));
         }
-        note.push(Span::raw(" · "));
-        if following {
-            note.push(Span::styled("following", self.st(pal.good)));
+        let mode = if following {
+            Span::styled("following", self.st(pal.good))
         } else {
             let new = l.len().saturating_sub(v.paused_at.get());
-            note.push(Span::styled(
+            Span::styled(
                 if new > 0 { format!("paused · {new} new · End") } else { "paused · End".into() },
                 self.st(pal.warn),
-            ));
-        }
-        self.note(f, i, r, note);
+            )
+        };
+        note.push(Span::raw(" · "));
+        note.push(mode.clone());
+        self.note_first(f, i, r, vec![note, vec![mode]]);
         if vis.is_empty() {
             return self.quiet(f, r, if l.is_empty() { "no lines yet" } else { "nothing matches" });
         }
@@ -1048,17 +1162,21 @@ impl Dash {
             .iter()
             .filter(|x| collab::pending(&x.status) && x.risk <= Level::Error)
             .count();
-        let mut note = vec![Span::styled(
+        let waits = Span::styled(
             format!("{waiting} waiting"),
             Style::default().fg(if waiting > 0 { pal.warn } else { pal.muted }).add_modifier(Modifier::BOLD),
-        )];
-        if high > 0 {
-            note.push(Span::styled(format!(" · {high} high risk"), self.st(pal.bad)));
-        }
-        if !self.view_of(i).filter.is_empty() {
-            note = self.filter_note(i, vis.len(), a.len());
-        }
-        self.note(f, i, r, note);
+        );
+        let forms = if !self.view_of(i).filter.is_empty() {
+            vec![self.filter_note(i, vis.len(), a.len())]
+        } else if high > 0 {
+            vec![
+                vec![waits.clone(), Span::styled(format!(" · {high} high risk"), self.st(pal.bad))],
+                vec![waits],
+            ]
+        } else {
+            vec![vec![waits]]
+        };
+        self.note_first(f, i, r, forms);
         if vis.is_empty() {
             return self.quiet(f, r, if a.is_empty() { "nothing waiting" } else { "nothing matches" });
         }
@@ -1319,14 +1437,14 @@ impl Dash {
         let pal = &self.palette;
         let up = x.iter().filter(|c| c.state == State::Done).count();
         let down = x.iter().filter(|c| c.state == State::Error).count();
-        let mut note = vec![Span::styled(format!("{up}/{} up", x.len()), self.st(pal.good))];
-        if down > 0 {
-            note.push(Span::styled(format!(" · {down} down"), self.st(pal.bad)));
-        }
-        if !self.view_of(i).filter.is_empty() {
-            note = self.filter_note(i, vis.len(), x.len());
-        }
-        self.note(f, i, r, note);
+        let ups = Span::styled(format!("{up}/{} up", x.len()), self.st(pal.good));
+        let downs = Span::styled(format!("✕ {down} down"), self.st(pal.bad));
+        let forms = match (down, self.view_of(i).filter.is_empty()) {
+            (_, false) => vec![self.filter_note(i, vis.len(), x.len())],
+            (0, _) => vec![vec![ups]],
+            _ => vec![vec![ups.clone(), Span::styled(" · ", self.st(pal.muted)), downs.clone()], vec![downs]],
+        };
+        self.note_first(f, i, r, forms);
         if vis.is_empty() {
             return self.quiet(f, r, if x.is_empty() { "no checks" } else { "nothing matches" });
         }
@@ -1994,11 +2112,11 @@ mod tests {
         // (panel, text at 30x6, at 60x20, at 160x40)
         let want = [
             ("Alert", "CRITICAL", "disk 97% full", "queue depth 812"),
-            ("Agents", "error", "blocked motion", "Which easing should the comet use"),
+            ("Agents", "✕1 ▲1 ◐3", "▲ blocked motion", "✕ 1 error · ▲ 1 blocked · ◐ 3 working · ○ 1 idle · ✓ 1 done · 7 total"),
             ("Approvals", "high", "Deploy web to production", "3 waiting · 1 high risk"),
             ("Plan", "Read the", "2/7 done", "Reduced motion switch"),
             ("Deploy web", "migrate database (4/6)", "ETA", "elapsed"),
-            ("Health", "search", "6/8 up", "cache  degraded"),
+            ("Health", "✕ 1 down", "6/8 up · ✕ 1 down", "cache  degraded"),
             ("App log", "fetched 14", "rolled back", "12 lines · following"),
             ("Activity", "Today", "merged core part 1", "Yesterday"),
             ("Board", "todo 3", "Agent board", "review 1"),
@@ -2127,8 +2245,9 @@ mod tests {
     fn checks_put_failures_first_and_move_by_rows() {
         let mut d = dash(&[title_index("Health")]);
         let (_, s) = render(&d, 80, 10);
-        let first = s.lines().nth(2).unwrap();
-        assert!(first.contains("search") && first.contains("down"), "{s}");
+        let lines: Vec<&str> = s.lines().collect();
+        assert!(lines[2].starts_with("│● api"), "the data's order:\n{s}");
+        assert!(s.contains("6/8 up · ✕ 1 down") && s.contains("search down"), "{s}");
         let start = d.panels[0].selected;
         key(&mut d, KeyCode::Home);
         let home = d.panels[0].selected;
@@ -2149,7 +2268,8 @@ mod tests {
         let mut d = dash(&[title_index("Agents")]);
         let (t, s) = render(&d, 120, 14);
         let lines: Vec<&str> = s.lines().collect();
-        assert!(lines[2].contains("error") && lines[3].contains("blocked"), "attention first:\n{s}");
+        assert!(lines[2].contains("◐ working lead"), "the data's order:\n{s}");
+        assert!(lines[1].contains("✕ 1 error · ▲ 1 blocked · ◐ 3 working"), "the counts lead:\n{s}");
         let at = find(&t, "motion");
         mouse(&mut d, MouseEventKind::Moved, at);
         let (_, s) = render(&d, 120, 14);

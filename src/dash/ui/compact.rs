@@ -254,6 +254,7 @@ impl Dash {
                 vec![Span::styled(first, self.st(pal.text))]
             }
             PanelData::Collab(c) => self.collab_line(c, w, crate::views::now()),
+            PanelData::Motion(items) => self.motion_line(i, items, w),
             other => vec![Span::styled(
                 other
                     .caption(0, &p.fmt)

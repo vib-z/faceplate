@@ -29,7 +29,7 @@ file = "data/deals.json"
 
 [[source]]
 id = "prices"
-file = "data/prices.json"
+file = "data/ohlc.json"
 
 [[source]]
 id = "goals"
@@ -162,7 +162,7 @@ title = "Signup funnel"
 source = "funnel"
 kind = "funnel"
 label = "steps[].step"
-value = "steps[].n"
+value = "steps[].people"
 
 [[panel]]
 title = "Disk use (GB)"

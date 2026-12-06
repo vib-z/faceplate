@@ -1,104 +1,130 @@
-# Every motion kind, from made-up data in gallery/data/. Open it with
+# Every motion kind on the simulated feeds in gallery/data (written by
+# gallery/sim.py, frozen at 2026-12-05 19:46:40 UTC). Open it with
 #   mcp-view dash gallery/motion.toml
-# Its times are fixed around 2026-12-06 10:04 UTC, so ages and countdowns
-# read against that hour; gallery/motion-live.toml moves with the real clock.
+# Make it move: python3 gallery/sim.py --watch gallery/data
 title = "Motion gallery"
 refresh_every = "1s"
+stale_after = "3650d"
 
 [[source]]
-id = "work"
-file = "data/work.json"
+id = "prices"
+file = "data/prices.json"
 
 [[source]]
-id = "system"
-file = "data/system.json"
+id = "jobs"
+file = "data/jobs.json"
 
 [[source]]
-id = "markets"
-file = "data/markets.json"
+id = "checks"
+file = "data/checks.json"
 
 [[source]]
-id = "schedule"
-file = "data/schedule.json"
+id = "metrics"
+file = "data/metrics.json"
+
+[[source]]
+id = "agents"
+file = "data/agents.json"
+
+[[source]]
+id = "deploys"
+file = "data/deploys.json"
+
+[[source]]
+id = "motion"
+file = "data/motion.json"
+
+[[source]]
+id = "logs"
+file = "data/logs.json"
 
 [[panel]]
 title = "Markets"
-source = "markets"
+source = "prices"
 kind = "tape"
-label = "quotes[].symbol"
-value = "quotes[].price"
-delta = "quotes[].change"
+label = "symbols[].symbol"
+value = "symbols[].last"
+delta = "symbols[].change"
 
 [[panel]]
-id = "jobs"
-title = "Build jobs"
-source = "work"
+title = "Build steps"
+source = "jobs"
 kind = "progress"
-label = "jobs[].name"
-value = "jobs[].done"
-max = "jobs[].total"
-elapsed = "jobs[].took"
+label = "steps[].name"
+value = "steps[].seconds"
+max = "steps[].expected"
+elapsed = "steps[].seconds"
+format = "int"
+suffix = "s"
 
 [[panel]]
-title = "Release"
-source = "work"
+title = "Build"
+source = "jobs"
 kind = "progress"
-value = "release.done"
-max = "release.total"
+value = "done"
+max = "total"
 
 [[panel]]
-title = "Pipeline"
-source = "work"
+title = "Steps"
+source = "jobs"
 kind = "steps"
 label = "steps[].name"
-value = "steps[].progress"
-elapsed = "steps[].took"
+value = "steps[].state"
+elapsed = "steps[].seconds"
 
 [[panel]]
-title = "Cores"
-source = "system"
+title = "Latency"
+source = "checks"
 kind = "meter"
-label = "cores[].name"
-value = "cores[].usage"
+label = "checks[].name"
+value = "checks[].latency_ms"
+max = 1000
+warn = 300
+bad = 600
+format = "int"
+suffix = " ms"
+
+[[panel]]
+title = "CPU"
+source = "metrics"
+kind = "meter"
+value = "now.cpu"
 max = 100
 warn = 70
 bad = 90
+suffix = "%"
 
 [[panel]]
-title = "Disk"
-source = "system"
-kind = "meter"
-value = "disk.used"
-max = "disk.size"
-suffix = " GB"
-warn = 400
-bad = 475
-
-[[panel]]
-title = "Services"
-source = "system"
+title = "Last activity"
+source = "agents"
 kind = "heartbeat"
-label = "services[].name"
-value = "services[].seen ?? services[].age"
-stale = "1h"
+label = "agents[].label"
+value = "agents[].for_secs"
+stale = "1m"
 
 [[panel]]
-id = "agents"
+title = "research"
+source = "agents"
+kind = "heartbeat"
+value = "agents[0].for_secs"
+stale = "1m"
+
+[[panel]]
 title = "Agents"
-source = "work"
+source = "agents"
 kind = "status"
-label = "agents[].name"
+label = "agents[].label"
 value = "agents[].state"
 
 [[panel]]
-title = "Deploy"
-source = "work"
+title = "Last deploy"
+source = "deploys"
 kind = "status"
-value = "deploy.state"
+value = "deployments[0].state"
 
 [[panel]]
 title = "Queues"
-source = "system"
+source = "motion"
 kind = "queue"
 label = "queues[].name"
 value = "queues[].backlog"
@@ -106,45 +132,45 @@ rate = "queues[].per_sec"
 
 [[panel]]
 title = "Email queue"
-source = "system"
+source = "motion"
 kind = "queue"
 value = "queues[0].backlog"
 rate = "queues[0].per_sec"
 
 [[panel]]
 title = "Sync"
-source = "system"
+source = "motion"
 kind = "transfer"
-up = "sync.sent"
-down = "sync.received"
-max = "sync.size"
+up = "sync.sent_gb"
+down = "sync.received_gb"
+max = "sync.size_gb"
 suffix = " GB"
 
 [[panel]]
 title = "Requests a second"
-source = "system"
+source = "metrics"
 kind = "level"
-value = "requests[]"
-warn = 240
-bad = 270
+value = "series[].rps"
+warn = 130
+bad = 145
 
 [[panel]]
-title = "Deadlines"
-source = "schedule"
+title = "Timers"
+source = "motion"
 kind = "countdown"
-label = "deadlines[].name"
-value = "deadlines[].due"
-max = "4h"
+label = "timers[].name"
+value = "timers[].left_s"
+max = "timers[].span_s"
 
 [[panel]]
-title = "Focus timer"
-source = "schedule"
+title = "Focus"
+source = "motion"
 kind = "countdown"
-value = "focus.ends"
-max = "25m"
+value = "timers[0].left_s"
+max = "timers[0].span_s"
 
 [[panel]]
-title = "Notes"
-source = "work"
+title = "Log tail"
+source = "logs"
 kind = "typewriter"
-value = "notes"
+value = "text"

@@ -154,11 +154,20 @@ fn item(panel: &Panel, label: String, from: Src, skip: usize) -> Item {
     if matches!(panel.kind, Kind::Progress | Kind::Steps) {
         it.other = seconds(&from.other(panel, &panel.elapsed, skip));
     }
-    let took = it
-        .other
-        .map(|t| format!(" · took {}", fmt_num(t, &NumFmt::default())))
-        .unwrap_or_default()
-        + if it.other.is_some() { "s" } else { "" };
+    // "took" belongs to a finished item only.
+    let done = match (panel.kind, it.value, it.max) {
+        (Kind::Progress, Some(v), Some(m)) => m > 0.0 && v >= m,
+        (Kind::Steps, Some(v), _) if !it.state.chars().any(char::is_alphabetic) => v >= 1.0,
+        (Kind::Steps, _, _) => matches!(
+            it.state.trim().to_ascii_lowercase().as_str(),
+            "done" | "ok" | "success" | "succeeded" | "complete" | "completed" | "passed" | "finished"
+        ),
+        _ => false,
+    };
+    let took = match it.other {
+        Some(t) if done => format!(" · took {}s", fmt_num(t, &NumFmt::default())),
+        _ => String::new(),
+    };
     it.caption = match panel.kind {
         Kind::Progress | Kind::Meter => match it.value {
             Some(v) => {

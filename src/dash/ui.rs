@@ -213,7 +213,8 @@ impl Dash {
             let old = std::mem::replace(&mut ps.data, evaluate(p, now));
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
-                if ps.changed.is_none_or(|c| frame.saturating_sub(c) >= 100) {
+                // The first data is not news; a change after a quiet spell is.
+                if old.is_ok() && ps.changed.is_none_or(|c| frame.saturating_sub(c) >= 100) {
                     ps.pinged = Some(frame);
                 }
                 ps.changed = Some(frame);

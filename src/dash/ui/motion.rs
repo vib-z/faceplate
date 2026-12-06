@@ -171,6 +171,14 @@ pub fn short(secs: f64) -> String {
     }
 }
 
+/// An age to the second under a minute: "just now", "32s ago", "3m ago".
+pub fn ago(secs: f64) -> String {
+    match secs {
+        s if s < 5.0 => "just now".into(),
+        s => format!("{} ago", short(s)),
+    }
+}
+
 /// How long something took: "3.1s" under a minute, else as `short`.
 pub fn took(secs: f64) -> String {
     if secs < 60.0 {
@@ -754,7 +762,7 @@ impl Dash {
                     Some(a) if a >= stale => {
                         Span::styled(format!("○ stale {}", short(a)), self.st(pal.warn))
                     }
-                    Some(a) => Span::styled(crate::views::ago(a as i64), self.st(pal.text)),
+                    Some(a) => Span::styled(ago(a), self.st(pal.text)),
                     None => Span::styled("no time", self.st(pal.bad)),
                 }];
             }
@@ -996,14 +1004,15 @@ impl Dash {
             if hovered == Some(*k) {
                 ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
             }
-            spans.push(Span::styled(pad(&it.label, lw), ls));
-            if gr > 0 {
+            if gr > 0 && part.graphic {
+                spans.push(Span::styled(pad(&it.label, lw), ls));
                 spans.push(Span::raw(" "));
-                if part.graphic {
-                    spans.extend(self.graphic(i, it, tick, gr, color));
-                } else {
-                    spans.push(Span::raw(" ".repeat(gr)));
-                }
+                spans.extend(self.graphic(i, it, tick, gr, color));
+            } else {
+                // No graphic on this row (a finished line): the label has
+                // the graphic's room too.
+                let room = if gr > 0 { lw + 1 + gr } else { lw };
+                spans.push(Span::styled(pad(&it.label, room), ls));
             }
             if tw > 0 {
                 spans.push(Span::raw(" ".repeat(1 + tw - width(&part.text))));
@@ -1189,12 +1198,12 @@ impl Dash {
                         format!(
                             "{} stale · last ping {}",
                             if a >= stale * 2.5 { "✕" } else { "○" },
-                            crate::views::ago(a as i64)
+                            ago(a)
                         ),
                         self.st(if a >= stale * 2.5 { pal.bad } else { pal.warn }),
                     ),
                     Some(a) => Span::styled(
-                        format!("last ping {}", crate::views::ago(a as i64)),
+                        format!("last ping {}", ago(a)),
                         self.st(pal.text),
                     ),
                     None => Span::styled("no time to read", self.st(pal.bad)),
@@ -1284,8 +1293,13 @@ impl Dash {
                             _ => n,
                         }
                     };
-                    let left = format!("↑ {:.0}% {}", u * 100.0, of(it.value));
-                    let right = format!("{} {:.0}% ↓", of(it.other), d * 100.0);
+                    let mut left = format!("↑ {:.0}% {}", u * 100.0, of(it.value));
+                    let mut right = format!("{} {:.0}% ↓", of(it.other), d * 100.0);
+                    if left.chars().count() + right.chars().count() + 3 > w {
+                        // Narrow: the percents only; the amounts are in the caption.
+                        left = format!("↑ {:.0}%", u * 100.0);
+                        right = format!("{:.0}% ↓", d * 100.0);
+                    }
                     let gap = w.saturating_sub(left.chars().count() + right.chars().count() + 2).max(1);
                     lines.push(Line::from(vec![
                         Span::styled(left, self.st(pal.text)),
@@ -1501,7 +1515,8 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
 
-    pub const NOW: i64 = 1_796_551_445; // 2026-12-06 10:04:05 UTC
+    /// The time gallery/data was frozen at: 2026-12-05 19:46:40 UTC.
+    pub const NOW: i64 = 1_796_500_000;
 
     fn gallery() -> Dashboard {
         let text = std::fs::read_to_string(concat!(
@@ -1518,9 +1533,17 @@ mod tests {
         json!({"content": [], "structuredContent": serde_json::from_str::<Value>(&text).unwrap()})
     }
 
-    /// The motion gallery with its made-up data, at a pinned frame and time.
+    /// The motion gallery on the frozen sim feeds, at a pinned frame and time.
     pub fn sample(frame: u64) -> Dash {
-        let dash = gallery();
+        sample_of(frame, &[])
+    }
+
+    /// The same, with only the panels titled `keep` (all when empty).
+    fn sample_of(frame: u64, keep: &[&str]) -> Dash {
+        let mut dash = gallery();
+        if !keep.is_empty() {
+            dash.panels.retain(|p| keep.contains(&p.title.as_str()));
+        }
         let files: Vec<String> = dash
             .sources
             .iter()
@@ -1539,7 +1562,7 @@ mod tests {
                 .iter()
                 .map(|f| SourceState {
                     now: Some(Fetched {
-                        at: NOW - 30,
+                        at: NOW,
                         result: data(f),
                     }),
                     ..Default::default()
@@ -1574,6 +1597,7 @@ mod tests {
         assert_eq!(fmt_left(-180.0), "overdue 3m");
         assert_eq!(took(3.14), "3.1s");
         assert_eq!(took(125.0), "2m");
+        assert_eq!((ago(2.0), ago(32.0), ago(200.0)), ("just now".into(), "32s ago".into(), "3m ago".into()));
     }
 
     #[test]
@@ -1585,8 +1609,10 @@ mod tests {
         }
         let big = screen(&d, 160, 120);
         for want in [
-            "build", "66%", "✓ test", "Typecheck", "cpu0", "warn", "api", "stale", "agent-1",
-            "working", "failed", "queued", "↑", "↓", "ACME", "left", "Release notes",
+            "✓ fetch sources", "20.0s", "◐ parse", "running", "pending", "1 of 6", "cdn", "warn",
+            "32s ago", "○ stale 1m", "▲ research", "✕ ERROR", "28 · 3.5/s", "✓ empty", "stalled",
+            "↑ 71%", "50% ↓", "ACME 176.83 ▼2.53", "8:20 left", "overdue 7m", "150.1 bad",
+            "19:43:43 INFO",
         ] {
             assert!(big.contains(want), "{want:?} missing:\n{big}");
         }
@@ -1594,28 +1620,24 @@ mod tests {
 
     #[test]
     fn states_are_rex_words_with_static_glyphs_and_one_loop_in_the_title() {
-        let a = screen(&sample(3), 160, 120);
-        let b = screen(&sample(4), 160, 120);
+        let keep = ["Agents", "Last activity", "Queues"];
+        let (a, b) = (sample_of(3, &keep), sample_of(13, &keep));
+        let (a, b) = (screen(&a, 160, 60), screen(&b, 160, 60));
         for want in [
-            "◐ agent-1", "▲ agent-2", "✓ agent-3", "✕ agent-4", "○ agent-5", "1 blocked", "█ api",
-            "░ cache", "✕ stale 3h",
+            "▲ research", "◐ core", "○ review", " 2 blocked ╮", "▒ research", "▓ charts", "░ agents",
         ] {
             assert!(a.contains(want), "{want:?} missing:\n{a}");
         }
         // Rows hold still between frames; only the title's mark may move.
-        let rows = |s: &str| -> Vec<String> {
-            s.lines()
-                .filter(|l| ["agent-", "api", "cache", "worker"].iter().any(|w| l.contains(w)))
-                .map(String::from)
-                .collect()
-        };
+        let rows = |s: &str| -> Vec<String> { s.lines().filter(|l| !l.contains("blocked ╮")).map(String::from).collect() };
         assert_eq!(rows(&a), rows(&b));
+        assert_ne!(a, b, "the title breathes");
     }
 
     #[test]
     fn hover_click_and_keys_reach_motion_rows() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-        let mut d = sample(3);
+        let mut d = sample_of(3, &["Agents"]);
         let at = |d: &Dash, needle: &str| -> (u16, u16) {
             let text = screen(d, 160, 120);
             let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap();
@@ -1628,17 +1650,17 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         };
-        let i = d.dash.panels.iter().position(|p| p.title == "Agents").unwrap();
-        let p = at(&d, "agent-2");
+        let i = 0;
+        let p = at(&d, "core");
         d.mouse(ev(MouseEventKind::Moved, p));
         assert_eq!(d.hover, Some(Hit::Item(i, 1)));
-        assert!(screen(&d, 160, 120).contains("agent-2 · waiting"), "the caption names it");
+        assert!(screen(&d, 160, 120).contains("core · working"), "the caption names it");
         d.mouse(ev(MouseEventKind::Down(MouseButton::Left), p));
         assert_eq!((d.focus, d.panels[i].selected), (i, 1));
         d.key(KeyEvent::from(KeyCode::Down));
         assert_eq!(d.panels[i].selected, 2);
         d.key(KeyEvent::from(KeyCode::Enter));
-        assert!(matches!(&d.popup, Some(crate::dash::ui::Popup::Detail { title, lines, .. }) if title == "agent-3 · done" && lines.contains(&"state: done".to_string())), "{:?}", d.popup);
+        assert!(matches!(&d.popup, Some(crate::dash::ui::Popup::Detail { title, lines, .. }) if title == "motion · blocked" && lines.contains(&"state: blocked".to_string())), "{:?}", d.popup);
     }
 
     #[test]
@@ -1649,7 +1671,7 @@ mod tests {
         b.hold_still();
         let (sa, sb) = (screen(&a, 160, 120), screen(&b, 160, 120));
         assert_eq!(sa, sb, "nothing moves with reduced motion");
-        for want in ["▓ 1 blocked", "66%", "4:12 left"] {
+        for want in ["▓ 2 blocked", "1 of 6", "8:20 left"] {
             assert!(sa.contains(want), "{want:?} missing:\n{sa}");
         }
         assert_eq!(a.needle(), "⠒⠤");
@@ -1692,7 +1714,7 @@ mod tests {
         d.sources = s.sources.clone();
         d.recompute(None);
         let text = screen(&d, 100, 80);
-        for want in ["of 4 done", "step 2 of 4", "1 error", " …", "fresh", "next:", "queued in"] {
+        for want in ["1 of 6 done", "step 2 of 6 · parse", "2 blocked", "4 fresh · 3 stale", "next: Focus", "35 queued in"] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
         }
     }
@@ -1704,34 +1726,34 @@ mod tests {
         let s = d.dash.panels[i].source.unwrap();
         let mut next = d.sources[s].now.clone().unwrap();
         let root = &mut next.result["structuredContent"];
-        root["jobs"][0]["done"] = json!(200);
+        root["steps"][1]["seconds"] = json!(15);
         next.at = NOW;
         d.set_fetched(s, next);
         assert_eq!(d.panels[i].changed, Some(100));
         assert_eq!(d.ping(i), Some("·"));
         d.clock.set(Clock { pinned: Some(102), ..d.clock.get() });
         let mid = screen(&d, 160, 120);
-        assert!(mid.contains("⢤ build"), "the check draws itself:\n{mid}");
+        assert!(mid.contains("⢤ parse"), "the check draws itself:\n{mid}");
         assert!(
-            d.toasts.iter().any(|t| t.text == "Build jobs: build done" && t.state == State::Done),
+            d.toasts.iter().any(|t| t.text == "Build steps: parse done" && t.state == State::Done),
             "{:?}",
             d.toasts
         );
         let live = screen(&d, 160, 120);
-        assert!(live.contains("✓ Build jobs: build done"), "a toast shows:\n{live}");
+        assert!(live.contains("✓ Build steps: parse done"), "a toast shows:\n{live}");
         d.clock.set(Clock { pinned: Some(120), ..d.clock.get() });
         assert_eq!(d.ping(i), None, "one-shot");
         let after = screen(&d, 160, 120);
-        assert!(after.contains("✓ build"), "{after}");
+        assert!(after.contains("✓ parse") && after.contains("15.0s"), "{after}");
         d.clock.set(Clock { pinned: Some(141), ..d.clock.get() });
         let gone = screen(&d, 160, 120);
-        assert!(!gone.contains("Build jobs: build done"), "gone after 4 s:\n{gone}");
+        assert!(!gone.contains("Build steps: parse done"), "gone after 4 s:\n{gone}");
         d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('@')));
         let log = screen(&d, 160, 120);
-        assert!(log.contains("10:04:05  ✓ Build jobs: build done"), "kept in the log:\n{log}");
+        assert!(log.contains("19:46:40  ✓ Build steps: parse done"), "kept in the log:\n{log}");
         // The same panel changing again soon after is a feed, not news.
         let mut again = d.sources[s].now.clone().unwrap();
-        again.result["structuredContent"]["jobs"][3]["done"] = json!(1);
+        again.result["structuredContent"]["steps"][2]["seconds"] = json!(1);
         d.clock.set(Clock { pinned: Some(150), ..d.clock.get() });
         d.set_fetched(s, again);
         assert_eq!((d.panels[i].changed, d.panels[i].pinged), (Some(150), Some(100)));

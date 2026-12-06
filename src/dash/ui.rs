@@ -1442,7 +1442,7 @@ impl Dash {
             Kind::MetricTabs => 5,
             Kind::TabGroup => 1,
             Kind::StatCard | Kind::TokenMeter | Kind::Tree => self.card_height(i),
-            Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => self.motion2_height(i),
+            Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => self.motion2_height(i),
         }
     }
 

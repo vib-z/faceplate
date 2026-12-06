@@ -64,9 +64,10 @@ pub fn clock24(frac: f64) -> f64 {
 }
 
 /// Changed values flash only while few change at once: over a quarter
-/// changing together is a new picture, not news about one number.
+/// changing together is a new picture, not news about one number. One
+/// change is always news, even among three rings or one.
 pub fn few_changed(changed: usize, total: usize) -> bool {
-    changed > 0 && changed * 4 <= total
+    changed == 1 || (changed > 0 && changed * 4 <= total)
 }
 
 /// Where a chart is in its motion.
@@ -197,6 +198,7 @@ mod tests {
         assert_eq!(clock24(0.999), 23.0 / 24.0);
         assert_eq!(clock24(1.0), 1.0);
         assert!(few_changed(1, 4) && !few_changed(2, 4) && !few_changed(0, 4));
+        assert!(few_changed(1, 3) && few_changed(1, 1) && !few_changed(2, 3));
         // A value settles in steps, there within SETTLE frames.
         let before = PanelData::Text(String::new());
         let steps: Vec<f64> = (0..=m::SETTLE).map(|s| Motion::Settle(&before, s).settle(Some(0.0), 8.0)).collect();

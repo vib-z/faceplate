@@ -10,6 +10,7 @@ mod cohort;
 mod month;
 mod compare;
 mod changelog;
+mod badges;
 mod groups;
 mod data_table;
 mod tool_calls;
@@ -82,6 +83,7 @@ impl Dash {
             Some(Card::Month(mo)) => 2 * mo.weeks().max(5) as u16 + 4,
             Some(Card::Compare(c)) => Self::compare_height(c),
             Some(Card::Changelog(e)) => self.changelog_height(e),
+            Some(Card::Badges(b)) => Self::badges_height(b),
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -94,6 +96,7 @@ impl Dash {
             Kind::StatCard => 4,
             Kind::TokenMeter => 3,
             Kind::Tree => 4,
+            Kind::Badges => 3,
             _ => 5,
         }
     }
@@ -124,6 +127,7 @@ impl Dash {
             Card::Month(mo) => self.draw_month(f, i, r, mo, color, hovered),
             Card::Compare(c) => self.draw_compare(f, i, r, c, color, hovered),
             Card::Changelog(e) => self.draw_changelog(f, i, r, e, color, hovered),
+            Card::Badges(b) => self.draw_badges(f, i, r, b, color, hovered),
         }
     }
 
@@ -313,6 +317,7 @@ impl Dash {
             Card::Month(mo) => self.month_line(i, mo, w),
             Card::Compare(c) => self.compare_line(c, w),
             Card::Changelog(e) => self.changelog_line(e, w),
+            Card::Badges(b) => self.badges_line(i, b, w),
         }
     }
 
@@ -371,6 +376,7 @@ impl Dash {
             Card::Month(mo) => self.month_line(i, mo, 24),
             Card::Compare(c) => self.compare_line(c, 24),
             Card::Changelog(e) => self.changelog_line(e, 24),
+            Card::Badges(b) => self.badges_line(i, b, 24),
         }
     }
 
@@ -408,6 +414,7 @@ impl Dash {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
             Some(Kind::Changelog) => vec![("↑↓", "an entry"), ("Enter", "the whole entry, its notes as written")],
+            Some(Kind::Badges) => vec![("←→", "a badge"), ("Enter", "the panel's action on it, behind y/N; without one, the badge as text")],
             Some(Kind::Tree) => vec![
                 ("↑↓", "a node"),
                 ("←", "fold the node, or go to its parent"),
@@ -461,13 +468,14 @@ impl Dash {
         match c {
             Card::Tree(t) => self.tree_mark(i, t),
             Card::Month(mo) => self.month_mark(i, mo),
+            Card::Badges(b) => self.badges_mark(b),
             _ => None,
         }
     }
 
     /// Enter on a card that opens its own view. False hands it on.
     pub(super) fn card_enter(&mut self, i: usize) -> bool {
-        self.changelog_enter(i)
+        self.changelog_enter(i) || self.badges_enter(i)
     }
 
     /// Hover text a card words itself, with the pinned clock.
@@ -653,6 +661,7 @@ mod tests {
             "table · spark table: watchlist with trends",
             "compare_table · plans",
             "changelog · releases and incidents",
+            "badges · pull requests",
         ];
         for title in titles {
             let mut d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title]);

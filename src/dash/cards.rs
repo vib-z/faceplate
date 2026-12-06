@@ -12,6 +12,7 @@ pub mod cohort;
 pub mod month;
 pub mod compare;
 pub mod changelog;
+pub mod badges;
 pub mod groups;
 pub use board::Entry;
 
@@ -24,7 +25,7 @@ use super::spec::{Kind, Max, Panel, PanelSpec, Size};
 impl Kind {
     /// The kinds this module evaluates and `ui::cards` draws.
     pub fn is_card(self) -> bool {
-        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog)
+        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges)
     }
 }
 
@@ -32,6 +33,7 @@ pub fn default_size(kind: Kind) -> Size {
     match kind {
         Kind::StatCard => Size::Small,
         Kind::TokenMeter | Kind::Tree | Kind::Changelog => Size::Medium,
+        Kind::Badges => Size::Small,
         _ => Size::Large,
     }
 }
@@ -59,6 +61,12 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("title", "title ?? name ?? summary"),
             ("body", "body ?? notes ?? text ?? description"),
             ("status", "status ?? state"),
+        ],
+        Kind::Badges => &[
+            ("label", "label ?? name ?? word ?? title"),
+            ("value", "count ?? value ?? n ?? total"),
+            ("state", "state ?? status ?? tone"),
+            ("waiting", "waiting ?? needs_owner ?? attention"),
         ],
         _ => &[],
     }
@@ -242,6 +250,7 @@ pub enum Card {
     /// A compare table: a table with `versus = true`.
     Compare(compare::Compare),
     Changelog(Vec<changelog::Entry>),
+    Badges(Vec<badges::Badge>),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -487,6 +496,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
         Kind::Tree => Ok(Card::Tree(tree::evaluate(panel, rows, skip, &cfg.fields))),
         Kind::Changelog => Ok(Card::Changelog(changelog::evaluate(items(cfg.items.as_ref(), root), &cfg.fields))),
+        Kind::Badges => Ok(Card::Badges(badges::evaluate(items(cfg.items.as_ref(), root), &cfg.fields, &panel.fmt))),
         Kind::Calendar if cfg.month => Ok(Card::Month(month::evaluate(panel, rows, skip))),
         Kind::Table if cfg.versus => Ok(Card::Compare(compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()))),
         k => Err(format!("{} is not a card", k.name())),
@@ -555,6 +565,7 @@ impl Card {
             Card::Month(m) => m.len(),
             Card::Compare(c) => c.len(),
             Card::Changelog(e) => e.len(),
+            Card::Badges(b) => b.len(),
         }
     }
 
@@ -569,6 +580,7 @@ impl Card {
             Card::Month(m) => Some(m.total()).filter(|_| m.len() > 0),
             Card::Compare(_) => None,
             Card::Changelog(_) => None,
+            Card::Badges(_) => None,
         }
     }
 
@@ -599,6 +611,7 @@ impl Card {
                 Some(json!({"option": c.options.get(o)?, "feature": ft.name, "value": ft.cells.get(o)?.text(), "best": ft.best.contains(&o), "note": ft.notes.get(o)?}))
             }
             Card::Changelog(e) => e.get(i).map(|x| x.row.clone()),
+            Card::Badges(b) => b.get(i).map(|x| x.row.clone()),
         }
     }
 
@@ -619,6 +632,7 @@ impl Card {
                 Some(format!("{} {}", c.features.get(f)?.name, c.options.get(o)?))
             }
             Card::Changelog(e) => e.get(k).map(changelog::Entry::key),
+            Card::Badges(b) => b.get(k).map(badges::Badge::key),
         }
     }
 
@@ -660,6 +674,7 @@ impl Card {
             Card::Month(m) => m.caption(i, fmt),
             Card::Compare(c) => c.caption(i),
             Card::Changelog(e) => changelog::caption(e, i),
+            Card::Badges(b) => badges::caption(b, i),
         }
     }
 
@@ -683,6 +698,7 @@ impl Card {
             Card::Month(m) => m.summary(fmt),
             Card::Compare(c) => c.parts().join(" · "),
             Card::Changelog(e) => changelog::summary(e),
+            Card::Badges(b) => badges::summary(b),
         }
     }
 
@@ -718,6 +734,7 @@ impl Card {
             Card::Month(m) => m.json(),
             Card::Compare(c) => c.json(),
             Card::Changelog(e) => changelog::json(e),
+            Card::Badges(b) => badges::json(b),
         }
     }
 }

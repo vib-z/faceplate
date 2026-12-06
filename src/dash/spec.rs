@@ -199,6 +199,8 @@ pub enum Kind {
     /// Releases and incidents newest first along a rail: a header, notes in
     /// Markdown, an incident's stage.
     Changelog,
+    /// Pills of a glyph, a word and a count, on lines that wrap.
+    Badges,
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
@@ -1381,7 +1383,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         // Checked by blocks::compile and blocks::link.
         Kind::MetricTabs | Kind::TabGroup => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
-        Kind::TokenMeter | Kind::Changelog => {}
+        Kind::TokenMeter | Kind::Changelog | Kind::Badges => {}
         Kind::Tree => need(label.is_some(), "a tree needs label: a path such as files[].path, or a name with fields.parent")?,
         // Checked by motion2::compile.
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => {}

@@ -773,6 +773,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `tree` | rows as a tree, from paths or id and parent: guides, folds, a state glyph per node, a size bar in eighths and the value, folders adding up (see [tree](#tree)) | `label`, `value`, `fields` (`id`, `parent`, `state`), `format` |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
+| `badges` | pills of a glyph, a word and a count on lines that wrap: `● open 12   ▲ blocked 2   ✓ merged 31`, a zero dim, a signed count a move (see [badges](#badges)) | `items`, `fields` (`label`, `value`, `state`, `waiting`), `format`, `good` |
 | `changelog` | releases and incidents newest first along a rail: a header with the version, day, tag and age, the title, notes in Markdown, an incident's stage (see [changelog](#changelog)) | `items`, `fields` (`version`, `date`, `tag`, `title`, `body`, `status`) |
 
 ### stat_card
@@ -1076,6 +1077,38 @@ kind = "token_meter"
 items = "agents"
 max = 200000
 fields = { label = "name", cost = "spend.usd" }
+
+### badges
+
+After shadcn's badge. A `badges` panel draws a pill per row of `items`, left to right, onto as many lines as it needs:
+
+```text
+● open 12   ▲ blocked 2   ✕ failing 1   ✓ merged 31
+○ drafts 0   ▲ vs last week +12%
+```
+
+A pill is a glyph, a word and its count in bold. The glyph comes from the `state`, else from the word: `merged`, `done` and the like read `✓` in the good role, `failed` and `error` `✕` in the bad, `blocked` and `waiting` `▲` in the warn role, and the rest `●` in the panel's colour. A count written with a sign (`+12%`, `-3`) is a move: `▲` or `▼`, good or bad by `good` as on a stat card. A count of zero dims to `○`. A word over 16 cells is cut in its pill; hover shows it whole. An object of counts, `{"open": 12, "merged": 31}`, makes a pill a key, in its order. When the box has fewer lines than the pills need, the last line ends in `+3` for the rest. The roles default to `label` (or `name`, `word`, `title`), `value` (or `count`, `n`, `total`), `state` (or `status`, `tone`) and `waiting` (or `needs_owner`, `attention`); `fields` sets any of them.
+
+- Keys: `←→` a badge; a click selects one. `Enter` runs the panel's action (an `[[action]]` with this `panel`) on the selected badge, behind its y/N, so `{label}` fills from the pill; without one, it shows the badge as text.
+- One line: the same pills, the smallest counts dropped into `+3` as it narrows, what waits on the owner last, then the words: `▲ 2  +4`.
+- Hover a pill: `blocked 2 · waiting on you`.
+- `--print` wraps every pill that fits the panel's lines. `--json`: per badge its `label`, `value`, `text`, `state` and `waiting`.
+- **Motion**: in, the pills arrive left to right. Update: a changed count steps from its old value and its changed digits flash in the panel's colour, through the shared gate; a new pill pings where its glyph goes; a pill at zero dims. Attention: a pill waiting on the owner (`waiting = true`, or a blocked state) is named in the title, where it breathes in steps: `▓ blocked 2`. Rest: the pills.
+
+```toml
+[[panel]]
+id = "prs"
+title = "Pull requests"
+source = "github"
+kind = "badges"
+items = "counts"
+
+[[action]]
+key = "o"
+label = "List them"
+panel = "prs"
+exec = ["gh", "pr", "list", "--search", "--", "{label}"]
+```
 
 ### changelog
 

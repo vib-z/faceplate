@@ -6814,6 +6814,102 @@ columns = [
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### badges
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "badges · pull requests"
+source = "cards"
+kind = "badges"
+items = "prs"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ badges · pul…  ▓ blocked 2 ╮
+│● open 13   ▲ blocked 2     │
+│✕ failing 1   +3            │
+╰ open 13 ───────────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ badges · pull requests ────────── ▓ blocked 2 ─ just now ╮
+│● open 13   ▲ blocked 2   ✕ failing 1   ✓ merged 31       │
+│○ drafts 0   ▲ vs last week +12%                          │
+╰ open 13 ─────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ badges · pull requests ────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▓ blocked 2 ─ just now ╮
+│● open 13   ▲ blocked 2   ✕ failing 1   ✓ merged 31   ○ drafts 0   ▲ vs last week +12%                                                                        │
+│                                                                                                                                                              │
+╰ open 13 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### changelog
 
 ```toml

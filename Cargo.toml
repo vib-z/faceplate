@@ -24,7 +24,7 @@ crossterm = "0.29"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 rmcp = { version = "=3.12.1", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-native-tls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-std", "time", "sync"] }
 # Image panels. All three are already built for a2ui-tui and rmcp, with these features.
 image = { version = "0.25", default-features = false }

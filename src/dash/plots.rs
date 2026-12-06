@@ -187,22 +187,32 @@ impl Service {
         self.buckets.iter().filter(|b| !matches!(b.health, Health::NoData | Health::Maintenance))
     }
 
-    /// The share of time up, only when every counted bucket gives a ratio: a
-    /// day known only as `partial_outage` leaves the share unknown.
+    /// The share of measured time up, only when every counted bucket gives a
+    /// ratio: a day known only as `partial_outage` leaves the share unknown.
+    /// 1.0 means every bucket was measured and fully up; with a gap in the
+    /// record that is unknown too.
     pub fn uptime(&self) -> Option<f64> {
         let ratios: Option<Vec<f64>> = self.counted().map(|b| b.ratio).collect();
-        ratios.filter(|r| !r.is_empty()).map(|r| r.iter().sum::<f64>() / r.len() as f64)
+        let r = ratios.filter(|r| !r.is_empty())?;
+        let all_up = r.iter().all(|x| *x >= 1.0);
+        if all_up {
+            return (!self.buckets.iter().any(|b| b.health == Health::NoData)).then_some(1.0);
+        }
+        // A sum of floats can round a sliver of downtime away.
+        Some((r.iter().sum::<f64>() / r.len() as f64).min(1.0 - f64::EPSILON))
     }
 
-    /// The share as text, or else how many buckets were fully up:
-    /// "99.95%", "88/90 up", "no data". Every view says it this way.
+    /// The share as text, or else how many buckets, out of all but
+    /// maintenance, were fully up: "99.95%", "88/90 up", "no data". Every
+    /// view says it this way.
     pub fn share_text(&self) -> String {
         match self.uptime() {
             Some(r) => pct_text(r),
-            None => match self.counted().count() {
-                0 => "no data".into(),
-                n => format!("{}/{n} up", self.counted().filter(|b| b.health == Health::Up).count()),
-            },
+            None if self.counted().next().is_none() => "no data".into(),
+            None => {
+                let n = self.buckets.iter().filter(|b| b.health != Health::Maintenance).count();
+                format!("{}/{n} up", self.counted().filter(|b| b.health == Health::Up).count())
+            }
         }
     }
 }
@@ -331,7 +341,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Plot, String> 
     let f = |role: &str, row: &Value| cfg.fields.get(role).map_or(Value::Null, |e| e.at(row, 0));
     Ok(match kind {
         Kind::Timeline => Plot::Spans(spans(&rows, &f)?),
-        Kind::Uptime => Plot::Uptime(uptime(&rows, &f, cfg)),
+        Kind::Uptime => Plot::Uptime(uptime(&rows, &f, cfg)?),
         Kind::Map => Plot::Map({
             let mut ps: Vec<Place> = rows
                 .iter()
@@ -499,7 +509,7 @@ fn health(v: &Value, warn: f64, bad: f64) -> (Option<f64>, Health) {
     }
 }
 
-fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Uptime {
+fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Result<Uptime, String> {
     // Each service: its name, its row, and its buckets with their times.
     let mut services: Vec<(String, Value, Vec<(Value, Option<i64>)>)> = vec![];
     for r in rows {
@@ -520,23 +530,18 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
             }
         }
     }
-    // When every bucket has a time, the columns are the times themselves,
-    // oldest first, shared by all services: a service missing one gets an
-    // empty bucket there, whatever order its rows came in.
-    let timed = services.iter().any(|s| !s.2.is_empty()) && services.iter().all(|s| s.2.iter().all(|b| b.1.is_some()));
+    // When buckets have times, the columns are the times themselves, oldest
+    // first, shared by all services: a service missing one gets an empty
+    // bucket there, whatever order its rows came in. Times for some buckets
+    // and not others leave no one window to line them up on.
+    let timed = services.iter().any(|s| s.2.iter().any(|b| b.1.is_some()));
+    if let Some(s) = services.iter().find(|s| timed && s.2.iter().any(|b| b.1.is_none())) {
+        return Err(format!("{} has a bucket without a time, beside buckets with one: give every bucket a time, or none", s.0));
+    }
     let mut times: Vec<i64> = services.iter().flat_map(|s| s.2.iter().filter_map(|b| b.1)).collect();
     times.sort_unstable();
     times.dedup();
-    // Mixed dated and undated services line up by position; a fully dated
-    // one still gives the window.
     let span_of = |ts: &[i64]| (ts.len() >= 2).then(|| (ts[ts.len() - 1] - ts[0]) as f64 / (ts.len() - 1) as f64);
-    if !timed {
-        times = services
-            .iter()
-            .find(|s| s.2.len() >= 2 && s.2.iter().all(|b| b.1.is_some()))
-            .map(|s| s.2.iter().filter_map(|b| b.1).collect())
-            .unwrap_or_default();
-    }
     let step = span_of(&times).filter(|st| *st > 0.0);
     let daily = step.is_some_and(|st| st >= 86_400.0 * 0.9);
     // Daily buckets meet on their date, others on the exact time.
@@ -591,9 +596,11 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
             Service { name, buckets, row }
         })
         .collect::<Vec<Service>>();
-    // "now" only while the newest bucket covers the present.
+    // "now" only while the newest bucket covers the present: it has begun
+    // and not long ended.
+    let now = crate::views::now();
     let current = match (step, times.last()) {
-        (Some(st), Some(&last)) => (crate::views::now() as f64) < last as f64 + st * 1.5,
+        (Some(st), Some(&last)) => last <= now && (now as f64) < last as f64 + st * 1.5,
         _ => false,
     };
     let names = services.first().map(|s| (s.buckets.first(), s.buckets.last()));
@@ -602,7 +609,7 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
         (_, Some((Some(a), Some(b)))) => (a.label.clone(), b.label.clone()),
         _ => (String::new(), String::new()),
     };
-    Uptime { services, width, window, ends }
+    Ok(Uptime { services, width, window, ends })
 }
 
 /// Days since 1970-01-01 for a civil date: a key that orders and compares.
@@ -991,6 +998,42 @@ mod tests {
     }
 
     #[test]
+    fn uptime_claims_only_what_its_buckets_show() {
+        let cfg_of = || {
+            let src = "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"x\"]\ntool = \"list\"\n[[panel]]\ntitle = \"p\"\nsource = \"s\"\nkind = \"uptime\"\n";
+            Dashboard::parse(src).unwrap().panels[0].chart.plot.clone().unwrap()
+        };
+        let run = |text: &str| evaluate(Kind::Uptime, &cfg_of(), &serde_json::from_str(text).unwrap());
+        // 100% needs every bucket measured and every one fully up.
+        let Ok(Plot::Uptime(u)) = run(r#"{"services": [
+            {"name": "gap", "buckets": ["operational", "no_data", "operational"]},
+            {"name": "sliver", "buckets": [1.0, 1.0, 0.9999999999999999]},
+            {"name": "full", "buckets": ["operational", 1.0, "maintenance"]}]}"#) else { panic!() };
+        let texts: Vec<String> = u.services.iter().map(Service::share_text).collect();
+        assert_eq!(texts, ["2/3 up", "99.99%", "100%"]);
+        assert_eq!(u.services[0].uptime(), None);
+        assert!(u.services[1].uptime().unwrap() < 1.0);
+        // Undated services line up by position, the shorter padded on the
+        // old side.
+        let Ok(Plot::Uptime(u)) = run(r#"{"services": [{"name": "a", "buckets": [1, 1, 1]}, {"name": "b", "buckets": [1]}]}"#) else { panic!() };
+        assert_eq!(u.services[1].buckets.iter().map(|b| b.health).collect::<Vec<_>>(), [Health::NoData, Health::NoData, Health::Up]);
+        assert_eq!(u.services[1].share_text(), "1/3 up");
+        // Dated services share one window; an undated one beside them has
+        // no place on it.
+        let e = run(r#"{"services": [
+            {"name": "api", "days": [{"date": "2026-12-05", "uptime": 0}, {"date": "2026-12-04", "uptime": 100}]},
+            {"name": "web", "days": [{"date": "2026-12-03", "uptime": 100}, {"date": "2026-12-04", "uptime": 100}]},
+            {"name": "batch", "days": [100, 100]}]}"#).unwrap_err();
+        assert!(e.contains("batch") && e.contains("time"), "{e}");
+        // "now" only once the newest bucket has begun.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000))); // Sat 5 Dec 2026 19:46 UTC
+        let Ok(Plot::Uptime(u)) = run(r#"{"services": [{"name": "api", "days": [
+            {"date": "2026-12-06", "uptime": 100}, {"date": "2026-12-05", "uptime": 100}, {"date": "2026-12-04", "uptime": 100}]}]}"#) else { panic!() };
+        crate::views::FROZEN_NOW.with(|c| c.set(None));
+        assert_ne!(u.ends.1, "now");
+    }
+
+    #[test]
     fn spans_with_parents_draw_as_a_tree_and_lanes_group_the_rest() {
         let data = json!({"spans": [
             {"span_id": "c", "parentSpanId": "b", "name": "db.query", "start": 30, "end": 70, "status": "error"},
@@ -1021,7 +1064,9 @@ mod tests {
             {"name": "api", "days": [
                 {"date": "2026-12-01", "uptime": 100}, {"date": "2026-12-02", "uptime": 99.2},
                 {"date": "2026-12-03", "uptime": 0.5}, {"date": "2026-12-04", "uptime": 1.0}]},
-            {"name": "web", "days": ["operational", "partial_outage", "major_outage"]},
+            {"name": "web", "days": [
+                {"date": "2026-12-02", "status": "operational"}, {"date": "2026-12-03", "status": "partial_outage"},
+                {"date": "2026-12-04", "status": "major_outage"}]},
         ]});
         let Plot::Uptime(u) = plot("kind = \"uptime\"", data) else { panic!() };
         assert_eq!(u.width, 4);
@@ -1030,9 +1075,9 @@ mod tests {
         assert_eq!(api, [Health::Up, Health::Degraded, Health::Down, Health::Up]);
         assert_eq!(pct_text(u.services[0].uptime().unwrap()), "87.3%");
         let web: Vec<Health> = u.services[1].buckets.iter().map(|b| b.health).collect();
-        assert_eq!(web, [Health::NoData, Health::Up, Health::Degraded, Health::Down], "padded on the old side");
+        assert_eq!(web, [Health::NoData, Health::Up, Health::Degraded, Health::Down], "no record on the 1st");
         assert_eq!(u.services[1].uptime(), None, "partial_outage has no ratio");
-        assert_eq!(u.services[1].share_text(), "1/3 up");
+        assert_eq!(u.services[1].share_text(), "1/4 up");
         assert_eq!(caption(&Plot::Uptime(u), 2 * 2, &NumFmt::default()).unwrap(), "api · Thu 3 Dec · 50.0% down");
         assert_eq!(
             [0.9995, 0.99996, 1.0, 0.4, 0.999999999999, 0.0004, 0.98996, 0.0].map(pct_text),

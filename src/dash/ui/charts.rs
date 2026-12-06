@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::motion::grow::{self, Motion};
 use super::{Dash, Hit, nice_bounds};
 use crate::dash::charts_model::{
     self as cm, BulletRow, Candle, DAY_NAMES, Dot, MONTH_NAMES, Matrix, Scorecard,
@@ -411,6 +412,9 @@ impl Dash {
     /// The data's caption for item `item`. With series hidden, a label's
     /// caption names the total of the ones shown after the full total.
     pub(super) fn data_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
+        if let Some(c) = self.motion2_caption(i, d, item) {
+            return Some(c);
+        }
         let fmt = &self.dash.panels[i].fmt;
         // A drawn column that holds several bins: its whole range and count.
         if let PanelData::Histogram { edges, bins, .. } = d
@@ -1321,7 +1325,12 @@ impl Dash {
             put(buf, body.x + yw, y, "┤", 1, self.st(pal.line));
         }
         let (w, h) = (usize::from(g.width) * 2, usize::from(g.height) * 4);
-        let cols: Vec<Vec<f64>> = shown.iter().map(|s| m.column(*s)).collect();
+        // A change: each band settles from its values before; the axis is
+        // the new one at once.
+        let cols: Vec<Vec<f64>> = shown
+            .iter()
+            .map(|&s| (0..n).map(|l| self.settle_cell(i, &m.labels[l], &m.series[s], m.get(l, s))).collect())
+            .collect();
         let mut pts: Vec<Vec<(f64, f64)>> = vec![vec![]; shown.len()];
         for px in 0..w {
             let t = if w > 1 { px as f64 / (w - 1) as f64 } else { 0.0 };
@@ -1358,6 +1367,8 @@ impl Dash {
                 }
             });
         f.render_widget(canvas, g);
+        // First data: the bands trace in left to right on standing axes.
+        self.unveil(f, i, g);
         // X labels under the plot; the picked label sits at its place, marked.
         let (sel, hov) = self.picks(i, hovered);
         let ly = g.bottom();
@@ -1370,7 +1381,8 @@ impl Dash {
             let x = g.x + ((l as f64 / (n.max(2) - 1) as f64) * f64::from(g.width - 1)).round() as u16;
             mark(buf, x, ly, "▲", self.st(pal.accent));
         }
-        if m.series.len() > 1 {
+        // The end marks, once the trace has reached the right edge.
+        if m.series.len() > 1 && self.entrance(i).is_none() {
             let mut top = 0.0;
             for (k, col) in cols.iter().enumerate() {
                 top += col.last().copied().unwrap_or(0.0).max(0.0);
@@ -1962,8 +1974,20 @@ impl Dash {
         self.visible.borrow_mut()[i] = view.max(1);
         let offset = self.panels[i].offset.min(bs.len().saturating_sub(view));
         let (sel, hov) = self.picks(i, hovered);
+        // First data: the bars grow on their standing bands one after
+        // another, and a target lands once its bar is whole. A change:
+        // each bar settles from its value before. The numbers are new at once.
+        let motion = self.chart_motion(i);
+        let before = match motion {
+            Motion::Settle(PanelData::Bullets(b), _) => Some(b),
+            _ => None,
+        };
+        let shown = bs.len().saturating_sub(offset).min(view);
         for (row, k) in (offset..bs.len()).take(view).enumerate() {
             let b = &bs[k];
+            let grown = grow::wave(motion.entering(), row, shown);
+            let was = before.and_then(|w| w.iter().find(|x| x.label == b.label)).map(|x| x.value);
+            let drawn = motion.settle(was, b.value) * grown;
             let y0 = r.y + row as u16 * bh;
             let ymid = y0 + bh / 2;
             let x0 = r.x + label_w + u16::from(label_w > 0);
@@ -1986,9 +2010,9 @@ impl Dash {
                     put(buf, x0 + cell, y, band(cell), 1, self.st(pal.line));
                 }
             }
-            let bar = hbar(at(b.value));
+            let bar = hbar(at(drawn));
             put(buf, x0, ymid, &bar, bar_w, self.st(if hov == Some(k) || sel == Some(k) { pal.accent } else { color }));
-            if let Some(t) = b.target {
+            if let Some(t) = b.target.filter(|_| grown >= 1.0) {
                 let tx = x0 + (at(t).round() as u16).min(bar_w.saturating_sub(1));
                 for y in y0..y0 + bh {
                     put(buf, tx, y, "┃", 1, self.st(pal.text));
@@ -3960,6 +3984,7 @@ mod tests {
         let data = serde_json::json!({"r": [{"day": "Mon", "a": 7, "b": 3}, {"day": "Tue", "a": 3, "b": 5}]});
         let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
         d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         // 3 of 7 across 32 cells is 13.71: thirteen full cells and a six-eighths end.
         let s = text(&panel(&d, 0, 40, 6));
         assert!(s.contains("Tue █████████████▊ "), "{s}");

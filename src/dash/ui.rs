@@ -35,6 +35,7 @@ mod inspect;
 mod keys;
 mod markdown;
 mod motion;
+mod motion2;
 mod table;
 mod pages;
 mod plots;
@@ -246,6 +247,8 @@ pub struct Dash {
     line_title_w: Cell<u16>,
     /// The width tier of the last frame, so a dragged pane does not flap.
     last_mode: Cell<Option<super::layout::Mode>>,
+    /// What the motion2 kinds remember between frames, by panel.
+    m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
 }
 
 impl Dash {
@@ -290,6 +293,7 @@ impl Dash {
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
             last_mode: Cell::new(None),
+            m2: RefCell::new(Default::default()),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -1292,7 +1296,7 @@ impl Dash {
         }
         let n = self.len(i) as u16;
         match p.kind {
-            Kind::Kpi => 6,
+            Kind::Kpi | Kind::Odometer => 6,
             Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
@@ -1366,6 +1370,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
+            Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => self.motion2_height(i),
         }
     }
 
@@ -1457,6 +1462,8 @@ impl Dash {
             return self.draw_charts2(f, i, inner, data, hovered);
         }
         match data {
+            // Its digits roll instead of the number settling.
+            PanelData::Kpi(v) if p.kind == Kind::Odometer => self.draw_odometer(f, i, inner, v, color),
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
                 self.draw_waffle_ratio(f, i, inner, *value, *max, color)
@@ -1496,6 +1503,7 @@ impl Dash {
             | PanelData::Plot(_)) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
+            PanelData::Motion2(d) => self.draw_motion2(f, i, inner, d, color, hovered),
             PanelData::Charts2(_) => {}
         }
     }
@@ -1559,24 +1567,22 @@ impl Dash {
         }
         let fits = |t: &str| big_text(t)[0].chars().count() as u16 <= width;
         if fits(&exact) {
-            return (big_text(&exact).to_vec(), None);
+            return (self.big_rows(i, &exact, &|n| fmt_num(n, &p.fmt)), None);
         }
         if let Some(n) = to_number(v) {
             let money = p.fmt.format == super::mapping::Format::Money;
-            let whole = fmt_num(
-                n.round(),
-                &NumFmt {
-                    format: super::mapping::Format::Int,
-                    prefix: p
-                        .fmt
-                        .prefix
-                        .clone()
-                        .or_else(|| money.then(|| "$".to_string())),
-                    suffix: p.fmt.suffix.clone(),
-                },
-            );
+            let whole_fmt = NumFmt {
+                format: super::mapping::Format::Int,
+                prefix: p
+                    .fmt
+                    .prefix
+                    .clone()
+                    .or_else(|| money.then(|| "$".to_string())),
+                suffix: p.fmt.suffix.clone(),
+            };
+            let whole = fmt_num(n.round(), &whole_fmt);
             if whole != exact && fits(&whole) {
-                return (big_text(&whole).to_vec(), Some(exact));
+                return (self.big_rows(i, &whole, &|n| fmt_num(n.round(), &whole_fmt)), Some(exact));
             }
             let compact = NumFmt {
                 format: super::mapping::Format::Compact,
@@ -1589,7 +1595,7 @@ impl Dash {
             };
             let short = fmt_num(n, &compact);
             if fits(&short) {
-                return (big_text(&short).to_vec(), Some(exact));
+                return (self.big_rows(i, &short, &|n| fmt_num(n, &compact)), Some(exact));
             }
         }
         (vec![exact], None)
@@ -1660,7 +1666,8 @@ impl Dash {
         };
         // Big digits that fill the box go without the change line.
         if !big || usize::from(r.height) > rows.len() {
-            let mut change = self.change_line(i, to_number(v), r.width);
+            // An odometer's change line updates once its digits have rolled.
+            let mut change = if self.rolling(i) { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
             if let Some((c, word, m)) = alarm {
                 change.spans.push(Span::styled(
                     format!("  {word}"),
@@ -1743,6 +1750,14 @@ impl Dash {
         let chart_w = r.width.saturating_sub(vw + 1);
         // Bars in eighths of a cell; a value above zero always shows a sliver.
         let bar_w = chart_w.saturating_sub(label_w as u16 + 1);
+        // First data: the bars grow from the baseline one after another.
+        // A change: each settles from its value before, a new one grows in.
+        // The printed values are the new ones throughout.
+        let motion = self.chart_motion(i);
+        let before = match motion {
+            motion::grow::Motion::Settle(PanelData::Series(b), _) => Some(b),
+            _ => None,
+        };
         for (j, x) in shown.iter().enumerate() {
             let idx = offset + j;
             let y = r.y + j as u16;
@@ -1755,9 +1770,11 @@ impl Dash {
             }
             let label = charts::trunc(&x.label, label_w);
             let picked = hovered == Some(idx) || (focused && idx == ps.selected);
-            let cells = if max > 0.0 { x.value.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
+            let was = before.and_then(|b| b.iter().find(|q| q.label == x.label)).map(|q| q.value);
+            let v = motion.settle(was, x.value) * motion::grow::wave(motion.entering(), j, shown.len());
+            let cells = if max > 0.0 { v.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
             let mut bar = charts::hbar(cells);
-            if bar.is_empty() && x.value > 0.0 && bar_w > 0 {
+            if bar.is_empty() && v > 0.0 && bar_w > 0 {
                 bar.push('▏');
             }
             let buf = f.buffer_mut();

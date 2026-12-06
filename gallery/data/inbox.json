@@ -1,0 +1,85 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "notifications": [
+  {
+   "title": "Webhook failed",
+   "detail": "POST /hooks/orders returned 502 three times",
+   "at": "2026-12-05T19:46:39Z",
+   "type": "error",
+   "unread": true,
+   "needs": false
+  },
+  {
+   "title": "Deploy finished",
+   "detail": "web 1110 is live in 2 regions",
+   "at": "2026-12-05T19:46:30Z",
+   "type": "deploy",
+   "unread": true,
+   "needs": false
+  },
+  {
+   "title": "New comment on the launch doc",
+   "detail": "\"Can we move the date to Friday?\"",
+   "at": "2026-12-05T19:46:21Z",
+   "type": "mention",
+   "unread": true,
+   "needs": false
+  },
+  {
+   "title": "Payment received",
+   "detail": "Invoice 1108 from Acme Corp \u00b7 $54",
+   "at": "2026-12-05T19:46:12Z",
+   "type": "payment",
+   "unread": false,
+   "needs": false
+  },
+  {
+   "title": "Export ready",
+   "detail": "orders-1107.csv \u00b7 1.2 MB",
+   "at": "2026-12-05T19:46:03Z",
+   "type": "success",
+   "unread": false,
+   "needs": false
+  },
+  {
+   "title": "Refund needs approval",
+   "detail": "Order 1106 \u00b7 $137 \u00b7 asked by support",
+   "at": "2026-12-05T19:45:54Z",
+   "type": "approval",
+   "unread": false,
+   "needs": false
+  },
+  {
+   "title": "Webhook failed",
+   "detail": "POST /hooks/orders returned 502 three times",
+   "at": "2026-12-05T19:45:45Z",
+   "type": "error",
+   "unread": false,
+   "needs": false
+  },
+  {
+   "title": "Deploy finished",
+   "detail": "web 1104 is live in 2 regions",
+   "at": "2026-12-05T19:45:36Z",
+   "type": "deploy",
+   "unread": false,
+   "needs": false
+  },
+  {
+   "title": "New comment on the launch doc",
+   "detail": "\"Can we move the date to Friday?\"",
+   "at": "2026-12-05T19:45:27Z",
+   "type": "mention",
+   "unread": false,
+   "needs": false
+  },
+  {
+   "title": "Payment received",
+   "detail": "Invoice 1102 from Acme Corp \u00b7 $305",
+   "at": "2026-12-05T19:45:18Z",
+   "type": "payment",
+   "unread": false,
+   "needs": false
+  }
+ ]
+}

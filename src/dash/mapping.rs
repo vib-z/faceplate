@@ -445,7 +445,7 @@ fn group(s: &str) -> String {
     out
 }
 
-fn fixed(n: f64, decimals: usize, trim: bool) -> String {
+pub fn fixed(n: f64, decimals: usize, trim: bool) -> String {
     let s = format!("{:.*}", decimals, n.abs());
     let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
     let mut out = group(int);

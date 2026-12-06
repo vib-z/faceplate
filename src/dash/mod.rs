@@ -529,7 +529,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     let mut d = Dash::new(dash, palette, cached);
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    images::prefetch(&d);
+    images::prefetch(&d, false);
     if o.follow {
         return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), |_| true);
     }
@@ -547,7 +547,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             }
         }
         write_cache(&name, &d.dash, &d.sources)?;
-        images::prefetch(&d);
+        images::prefetch(&d, false);
         images::settle(Duration::from_secs(20));
         if o.json {
             println!("{}", serde_json::to_string_pretty(&json_view(&d))?);
@@ -577,7 +577,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             }
             if fetched {
                 write_cache(&name, &d.dash, &d.sources)?;
-                images::prefetch(&d);
+                images::prefetch(&d, false);
             }
             start_live(&mut d, &rt, &tx);
             let state = if d.busy() {
@@ -618,7 +618,11 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             }
             match effect {
                 Some(Effect::Quit) => return Ok(()),
-                Some(Effect::Refresh(ids)) => start_refresh(&mut d, &rt, &tx, ids, &mut pending),
+                Some(Effect::Refresh(ids)) => {
+                    // Pictures are read again too, those of source-less panels included.
+                    images::prefetch(&d, true);
+                    start_refresh(&mut d, &rt, &tx, ids, &mut pending)
+                }
                 Some(Effect::ReadOnly(yes)) => {
                     let ids = std::mem::take(&mut pending);
                     if yes {

@@ -628,7 +628,7 @@ value = "meetings[].start"     # a time (ISO or epoch) or a date (2026-12-09)
 
 A picture from a file, a URL or a `data:` URI (`src`), or from a path in the result (`value`). With `src` the panel needs no source. `label` gives its alt text; a literal works too: `label = 'alt ?? "A sunset"'`. The line under it always gives the alt text, the size and how it was drawn, because a screen capture holds no pictures.
 
-The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
+The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches. A file is read again when its size or time changes, so a picture that appears or changes in place shows up. A refresh (`r`) reads every picture's file or URL again, panels without a source included, and a URL that failed is tried again after 10 seconds. The old picture stays on screen until the new one has loaded. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
 
 ```toml
 [[panel]]

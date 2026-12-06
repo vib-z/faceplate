@@ -48,7 +48,7 @@ pub struct ChartsState {
     /// image; None draws images as text.
     pub picker: Option<ratatui_image::picker::Picker>,
     /// Encoded images by panel: the source and cell size they were made for.
-    protocols: RefCell<HashMap<usize, (String, u16, u16, ratatui_image::protocol::Protocol)>>,
+    protocols: RefCell<HashMap<usize, (String, u64, u16, u16, ratatui_image::protocol::Protocol)>>,
     /// Tables and lists the user sorted or filtered, by panel.
     pub arrange: HashMap<usize, super::table::Arrange>,
     /// The panel whose filter is being typed.
@@ -2518,9 +2518,13 @@ impl Dash {
         use crate::dash::images::{self, Loaded};
         let pal = &self.palette;
         let key = images::resolve(&self.dash.dir, src);
-        let state = match images::get(&key) {
-            None if key.starts_with("data:") => Some(images::load_now(&key)),
-            s => s,
+        let (state, generation) = match images::get(&key) {
+            None if key.starts_with("data:") => {
+                let (l, g) = images::load_now(&key);
+                (Some(l), g)
+            }
+            Some((l, g)) => (Some(l), g),
+            None => (None, 0),
         };
         let name = if alt.is_empty() { cm::short_src(src) } else { alt.to_string() };
         let info = match &state {
@@ -2547,7 +2551,8 @@ impl Dash {
         }
         let area = Rect::new(r.x, r.y, r.width, r.height - 1);
         let mut cache = self.charts.protocols.borrow_mut();
-        let fresh = !matches!(cache.get(&i), Some((k, w, h, _)) if *k == key && *w == area.width && *h == area.height);
+        // Drawn again for a new picture, a reloaded one or a new size.
+        let fresh = !matches!(cache.get(&i), Some((k, g, w, h, _)) if *k == key && *g == generation && *w == area.width && *h == area.height);
         if fresh {
             match picker.new_protocol(
                 (**img).clone(),
@@ -2556,7 +2561,7 @@ impl Dash {
                 ratatui_image::Resize::Scale(Some(image::imageops::FilterType::Triangle)),
             ) {
                 Ok(p) => {
-                    cache.insert(i, (key.clone(), area.width, area.height, p));
+                    cache.insert(i, (key.clone(), generation, area.width, area.height, p));
                 }
                 Err(e) => {
                     put(f.buffer_mut(), r.x, info_y, &format!("{name} · ✕ {e}"), r.width, self.st(pal.bad));
@@ -2564,7 +2569,7 @@ impl Dash {
                 }
             }
         }
-        if let Some((_, _, _, p)) = cache.get(&i) {
+        if let Some((_, _, _, _, p)) = cache.get(&i) {
             let size = p.size();
             let x = area.x + area.width.saturating_sub(size.width) / 2;
             let y = area.y + area.height.saturating_sub(size.height) / 2;
@@ -2864,6 +2869,36 @@ mod tests {
         for line in ["pct ", "0.7%", "words ", "1/2 up", "nines ", "99.99%", "full ", "100%"] {
             assert!(s.contains(line), "{line}: {s}");
         }
+    }
+
+    #[test]
+    fn a_picture_changed_on_disk_is_drawn_again() {
+        use crate::dash::images;
+        use base64::Engine;
+        let png = |b64: &str| base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        // 2x2 red, green, blue, white; then 1x1 black.
+        let four = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
+        let black = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+        let dir = std::env::temp_dir().join(format!("mcpv-img-draw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pic.png"), png(four)).unwrap();
+        let mut d = adhoc("[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"pic.png\"\n", serde_json::json!({}));
+        d.dash.dir = dir.clone();
+        d.charts.picker = Some(ratatui_image::picker::Picker::halfblocks());
+        let colours = |d: &Dash| -> std::collections::BTreeSet<String> {
+            let t = panel(d, 0, 20, 8);
+            t.backend().buffer().content.iter().flat_map(|c| [c.fg, c.bg]).filter(|c| matches!(c, Color::Rgb(..))).map(|c| format!("{c:?}")).collect()
+        };
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        let before = colours(&d);
+        assert!(before.len() >= 3, "{before:?}");
+        std::fs::write(dir.join("pic.png"), png(black)).unwrap();
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        let after = colours(&d);
+        assert_eq!(after.into_iter().collect::<Vec<_>>(), ["Rgb(0, 0, 0)"]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

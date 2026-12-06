@@ -445,6 +445,16 @@ mod tests {
         assert_eq!(e.iter().map(|x| x.head(now)).collect::<Vec<_>>(), ["v2 · 4 Dec", "v0.9 · 4 Dec 2025", "v1"]);
     }
 
+    /// Review finding 4: two entries in one second, sent oldest first.
+    #[test]
+    fn entries_in_one_second_go_by_their_milliseconds() {
+        let d = fed(SPEC, json!({"changes": [
+            {"title": "Search slow", "date": "2026-12-05T05:00:00.100Z", "status": "investigating"},
+            {"title": "Search slow", "date": "2026-12-05T05:00:00.900Z", "status": "identified"},
+        ]}), 100);
+        assert_eq!(entries(&d).iter().map(|e| e.status.clone().unwrap()).collect::<Vec<_>>(), ["identified", "investigating"]);
+    }
+
     #[test]
     fn a_changelog_draws_a_rail_of_entries_and_fits_any_size() {
         let d = fed(SPEC, log(Some("identified")), 100);

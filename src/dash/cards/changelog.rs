@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::dash::charts_model::{DAY_NAMES, MONTH_NAMES, civil_from_days, days_from_civil, weekday};
-use crate::dash::collab::epoch;
+use crate::dash::collab::{epoch, epoch_ms};
 use crate::dash::mapping::{Expr, NumFmt, display};
 
 /// An incident's stages, in order.
@@ -31,9 +31,10 @@ pub fn evaluate(items: Vec<Value>, fields: &BTreeMap<&'static str, Expr>) -> Vec
         let v = fields.get(role).map_or(Value::Null, |e| e.at(r, 0));
         Some(crate::translate::clean(&display(&v, &NumFmt::default())).trim().to_string()).filter(|s| !s.is_empty() && s != "—")
     };
-    let mut out: Vec<Entry> = items
+    let mut out: Vec<(Option<i64>, Entry)> = items
         .into_iter()
-        .map(|r| Entry {
+        .map(|r| (fields.get("date").and_then(|e| epoch_ms(&e.at(&r, 0))), r))
+        .map(|(ms, r)| (ms, Entry {
             version: text("version", &r).map(|s| s.replace('\n', " ")),
             at: fields.get("date").and_then(|e| epoch(&e.at(&r, 0))),
             tag: text("tag", &r).map(|s| s.replace('\n', " ")),
@@ -41,11 +42,12 @@ pub fn evaluate(items: Vec<Value>, fields: &BTreeMap<&'static str, Expr>) -> Vec
             body: fields.get("body").map(|e| e.at(&r, 0)).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
             status: text("status", &r).map(|s| s.to_lowercase()),
             row: r,
-        })
+        }))
         .collect();
-    // Newest first; undated entries keep their order after the dated.
-    out.sort_by_key(|e| std::cmp::Reverse(e.at.unwrap_or(i64::MIN)));
-    out
+    // Newest first, to the millisecond; undated entries keep their order
+    // after the dated.
+    out.sort_by_key(|(ms, _)| std::cmp::Reverse(ms.unwrap_or(i64::MIN)));
+    out.into_iter().map(|(_, e)| e).collect()
 }
 
 /// Unix seconds' day on the local calendar, in days since 1970.

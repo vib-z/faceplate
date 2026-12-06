@@ -247,6 +247,15 @@ impl Dash {
             return None;
         }
         let vis = self.tree_visible(i, t);
+        // A filter that matches nothing: moving goes nowhere, and every
+        // other key (Esc clears the filter) is handed on.
+        if vis.is_empty() {
+            return match k.code {
+                KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => Some(None),
+                KeyCode::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G') => Some(None),
+                _ => None,
+            };
+        }
         let sel = self.panels[i].selected;
         let p = vis.iter().position(|&k| k == sel).unwrap_or(0);
         let open = vis.get(p + 1).is_some_and(|&j| t[j].parent == Some(vis[p]));
@@ -476,6 +485,26 @@ fields = { id = "n[].id", parent = "n[].up" }
         // Wide enough: the value, then the bar too.
         assert!(rows(&d, 160, 12)[0].ends_with(&format!("{long}2,750{long}")));
         assert!(rows(&d, 200, 12)[0].contains("██████████"));
+    }
+
+    /// Review finding 1: an empty search, kept with Enter, then `j`.
+    #[test]
+    fn moving_in_a_search_that_matches_nothing_goes_nowhere_and_esc_clears_it() {
+        let mut d = fed(SPEC, json!({"files": [{"path": "root/leaf", "lines": 1}]}), 100);
+        d.hold_still();
+        key(&mut d, KeyCode::Char('/'));
+        for c in "no-such-node".chars() {
+            key(&mut d, KeyCode::Char(c));
+        }
+        key(&mut d, KeyCode::Enter);
+        assert!(panel(&d, 40, 6).contains("nothing matches"));
+        for code in [KeyCode::Char('j'), KeyCode::Char('k'), KeyCode::Down, KeyCode::Up, KeyCode::Left, KeyCode::Right, KeyCode::End, KeyCode::PageDown] {
+            key(&mut d, code);
+        }
+        assert!(panel(&d, 40, 6).contains("nothing matches"));
+        key(&mut d, KeyCode::Esc);
+        let r = rows(&d, 40, 6);
+        assert!(r[0].starts_with("▾ root") && r[1].starts_with("└─ · leaf"), "{r:#?}");
     }
 
     #[test]

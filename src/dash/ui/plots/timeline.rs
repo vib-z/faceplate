@@ -173,6 +173,8 @@ impl Dash {
             if !bars {
                 continue;
             }
+            // How far the lane is already drawn, so a name never covers one.
+            let mut used = 0u16;
             for (n, &k) in members.iter().enumerate() {
                 let x = &s.spans[k];
                 let failed = x.state == Some(State::Error);
@@ -190,11 +192,22 @@ impl Dash {
                     let x0 = cells[0].0.min(cw - 1);
                     let x1 = (cells[cells.len() - 1].0 + 1).min(cw);
                     self.hit(Rect::new(cx + x0, y, (x1 - x0).max(1), 1), Hit::Item(i, k));
-                    // The span's name after its bar, where the lane is clear.
-                    let name = format!(" {}{}", if failed { "✕ " } else { "" }, x.label);
+                    // The span's name after its bar where the lane is clear, else
+                    // before it; either way the name is part of the span.
+                    let name = format!("{}{}", if failed { "✕ " } else { "" }, x.label);
+                    let nw = width(&name) + 1;
                     let room = members.get(n + 1).map_or(cw, |&m| x_of(s.spans[m].start).floor() as u16);
-                    if x1 + width(&name) <= room {
-                        put(buf, cx + x1, y, &name, width(&name), self.st(if failed { pal.bad } else { pal.muted }));
+                    let ns = self.st(if failed { pal.bad } else { pal.muted });
+                    if x1 + nw <= room {
+                        put(buf, cx + x1 + 1, y, &name, nw - 1, ns);
+                        self.hit(Rect::new(cx + x1, y, nw, 1), Hit::Item(i, k));
+                        used = x1 + nw;
+                    } else if x0 >= used + nw {
+                        put(buf, cx + x0 - nw, y, &name, nw - 1, ns);
+                        self.hit(Rect::new(cx + x0 - nw, y, nw, 1), Hit::Item(i, k));
+                        used = x1;
+                    } else {
+                        used = x1;
                     }
                 }
             }

@@ -53,6 +53,9 @@ pub struct ChartsState {
     pub arrange: HashMap<usize, super::table::Arrange>,
     /// The panel whose filter is being typed.
     pub typing: Option<usize>,
+    /// Histogram bins per drawn column at the last draw, by panel, so the
+    /// caption of a merged column names all of its bins.
+    merged: RefCell<HashMap<usize, usize>>,
 }
 
 /// Kinds whose items scroll with the wheel.
@@ -323,7 +326,24 @@ impl Dash {
     /// The data's caption for item `item`. With series hidden, a label's
     /// caption names the total of the ones shown after the full total.
     pub(super) fn data_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
-        let c = d.caption(item, &self.dash.panels[i].fmt)?;
+        let fmt = &self.dash.panels[i].fmt;
+        // A drawn column that holds several bins: its whole range and count.
+        if let PanelData::Histogram { edges, bins, .. } = d
+            && let Some(&per) = self.charts.merged.borrow().get(&i).filter(|p| **p > 1)
+        {
+            let a = (item / per) * per;
+            let b = (a + per).min(bins.len());
+            let count: f64 = bins[a..b].iter().map(|x| x.value).sum();
+            let total: f64 = bins.iter().map(|x| x.value).sum();
+            return Some(format!(
+                "{}–{} · {count} of {total} ({}) · {} bins",
+                fmt_num(edges[a], fmt),
+                fmt_num(edges[b], fmt),
+                cm::share_text(count, total),
+                b - a
+            ));
+        }
+        let c = d.caption(item, fmt)?;
         let PanelData::Matrix(m) = d else { return Some(c) };
         let shown = self.shown(i, m);
         if m.pick != cm::Pick::Label || m.series.len() < 2 || shown.len() == m.series.len() {
@@ -819,6 +839,7 @@ impl Dash {
             .chain(edges.last().copied())
             .collect();
         let max = counts.iter().copied().fold(0.0, f64::max).max(1.0);
+        self.charts.merged.borrow_mut().insert(i, per);
         let picked = picked.map(|p| p / per);
         if r.height <= 3 {
             let w = (r.width as usize).min(counts.len());
@@ -1563,10 +1584,20 @@ impl Dash {
                 ctx.draw(&Points { coords: &chosen, color: pal.accent });
             });
         f.render_widget(canvas, g);
-        for (k, d) in dots.iter().enumerate() {
-            let cx = g.x + (sx(d.x) / 2.0) as u16;
-            let cy = g.bottom() - 1 - (sy(d.y) / 4.0) as u16;
-            self.hit(Rect::new(cx.min(g.right() - 1), cy.max(g.y), 1, 1), Hit::Item(i, k));
+        // Every cell a disc covers is its hit; larger discs go first, so a
+        // small dot drawn on a big one stays its own.
+        let mut by_size: Vec<usize> = (0..dots.len()).collect();
+        by_size.sort_by(|&a, &b| dots[b].size.unwrap_or(0.0).total_cmp(&dots[a].size.unwrap_or(0.0)));
+        for k in by_size {
+            let mut cells: Vec<(u16, u16)> = disc(&dots[k])
+                .into_iter()
+                .map(|(x, y)| ((g.x + (x / 2.0) as u16).min(g.right() - 1), (g.bottom() - 1 - (y / 4.0) as u16).max(g.y)))
+                .collect();
+            cells.sort_unstable();
+            cells.dedup();
+            for (x, y) in cells {
+                self.hit(Rect::new(x, y, 1, 1), Hit::Item(i, k));
+            }
         }
     }
 
@@ -3039,6 +3070,57 @@ mod tests {
         let s = text(&panel(&d, 0, 40, 6));
         let axis = s.lines().nth(2).unwrap();
         assert!(axis.contains("Sun 1 Nov") && !axis.contains("now"), "{s}");
+    }
+
+    /// Every cell whose topmost hit is `want`, after drawing panel 0 at w x h.
+    fn hit_cells(d: &Dash, want: Hit, w: u16, h: u16) -> Vec<(u16, u16)> {
+        let _ = panel(d, 0, w, h);
+        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| d.hit_at(x, y) == Some(want)).collect()
+    }
+
+    #[test]
+    fn what_the_pointer_is_on_is_what_the_caption_names() {
+        let one = |panels: &str, data: serde_json::Value| adhoc(panels, data);
+        // Histogram: a column holding several bins names them all.
+        let mut vals = vec![0.0];
+        vals.extend([3.5; 10]);
+        vals.push(199.0);
+        let mut d = one("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\nbins = 200\n", serde_json::json!({ "v": vals }));
+        let at = hit_cells(&d, Hit::Item(0, 0), 40, 10)[0];
+        mouse(&mut d, MouseEventKind::Moved, at);
+        let c = d.caption_text(0).unwrap();
+        assert!(c.contains("11 of 12") && c.contains("bins"), "{c}");
+        // Scatter: a big disc is hit all over, a small dot on it stays its own.
+        let d = one(
+            "[[panel]]\ntitle = \"sc\"\nsource = \"s\"\nkind = \"scatter\"\nx = \"p[].x\"\ny = \"p[].y\"\nvalue = \"p[].z\"\n",
+            serde_json::json!({"p": [{"x": 0, "y": 0, "z": 1}, {"x": 50, "y": 50, "z": 100}, {"x": 100, "y": 100, "z": 1}]}),
+        );
+        assert!(hit_cells(&d, Hit::Item(0, 1), 60, 20).len() > 4);
+        // Map: two places on one cell; the marker is the labelled one's.
+        let mut d = one(
+            "[[panel]]\ntitle = \"m\"\nsource = \"s\"\nkind = \"map\"\n",
+            serde_json::json!({"r": [{"name": "Small", "lat": 10, "lon": 10, "value": 5}, {"name": "Big", "lat": 10, "lon": 10, "value": 50}]}),
+        );
+        let t = panel(&d, 0, 60, 20);
+        assert!(text(&t).contains("Big 50") && !text(&t).contains("Small 5"), "{}", text(&t));
+        let marker = find(&t, "●");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), marker);
+        assert!(d.caption_text(0).unwrap().starts_with("Big"), "{:?}", d.caption_text(0));
+        // Swimlanes: a span's name is part of it, and a bar at the edge
+        // keeps its name before it.
+        let mut d = one("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"timeline\"\n", serde_json::json!({"spans": [
+            {"name": "Build", "lane": "CI", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:10:00Z"},
+            {"name": "Deploy", "lane": "CI", "start": "2026-12-05T10:40:00Z", "end": "2026-12-05T11:00:00Z"},
+        ]}));
+        let t = panel(&d, 0, 60, 8);
+        let s = text(&t);
+        assert!(s.contains("Build") && s.contains("Deploy ▐") || s.contains("Deploy █"), "{s}");
+        let name = find(&t, "Build");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (name.0 + 2, name.1));
+        assert!(d.caption_text(0).unwrap().contains("Build"), "{:?}", d.caption_text(0));
+        let name = find(&t, "Deploy");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (name.0 + 2, name.1));
+        assert!(d.caption_text(0).unwrap().contains("Deploy"), "{:?}", d.caption_text(0));
     }
 
     #[test]

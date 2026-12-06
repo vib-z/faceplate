@@ -1,6 +1,7 @@
-# Incident room: what is down, the errors as they come, who did what, and
-# latency against its target. Made-up data from gallery/sim.py; swap the
-# exec sources for your checks, log tail and event feed.
+# Incident room: what is down, the errors as they come, who did what,
+# latency against its target and the slowest request's trace. Made-up data
+# from gallery/sim.py; swap the exec sources for your checks, log tail, event
+# feed and tracing tool.
 title = "Incident room"
 stale_after = "10s"
 
@@ -23,6 +24,11 @@ refresh_every = "5s"
 id = "metrics"
 exec = ["python3", "../gallery/sim.py", "metrics"]
 refresh_every = "1s"
+
+[[source]]
+id = "trace"
+exec = ["python3", "../gallery/sim.py", "request"]
+refresh_every = "30s"
 
 [[panel]]
 title = "Open alerts"
@@ -85,6 +91,14 @@ kind = "line"
 value = "series[].p95_ms"
 label = "series[].t | time"
 target = 250                   # the sim's targets.p95_ms; a target path must walk the same rows
+
+[[panel]]
+title = "Slowest request · last 30 s"
+source = "trace"
+kind = "timeline"
+items = "spans"   # span_id, parent_id, name, start and end in ms, status
+suffix = " ms"
+size = "large"
 
 [[panel]]
 title = "Log tail"

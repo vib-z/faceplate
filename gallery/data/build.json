@@ -1,0 +1,90 @@
+{
+ "run": "CI run #358",
+ "started": "2026-12-05T19:45:44Z",
+ "jobs": [
+  {
+   "name": "checkout",
+   "needs": [],
+   "status": "success",
+   "start": 0,
+   "end": 8,
+   "duration": 8
+  },
+  {
+   "name": "lint",
+   "needs": [
+    "checkout"
+   ],
+   "status": "success",
+   "start": 8,
+   "end": 28,
+   "duration": 20
+  },
+  {
+   "name": "build",
+   "needs": [
+    "checkout"
+   ],
+   "status": "in_progress",
+   "start": 8,
+   "end": 56,
+   "duration": 48
+  },
+  {
+   "name": "unit",
+   "needs": [
+    "build"
+   ],
+   "status": "queued",
+   "start": null,
+   "end": null,
+   "duration": null
+  },
+  {
+   "name": "snapshot",
+   "needs": [
+    "build"
+   ],
+   "status": "queued",
+   "start": null,
+   "end": null,
+   "duration": null
+  },
+  {
+   "name": "e2e",
+   "needs": [
+    "build"
+   ],
+   "status": "queued",
+   "start": null,
+   "end": null,
+   "duration": null
+  },
+  {
+   "name": "package",
+   "needs": [
+    "unit",
+    "snapshot",
+    "lint"
+   ],
+   "status": "queued",
+   "start": null,
+   "end": null,
+   "duration": null
+  },
+  {
+   "name": "deploy",
+   "needs": [
+    "package",
+    "e2e"
+   ],
+   "status": "queued",
+   "start": null,
+   "end": null,
+   "duration": null
+  }
+ ],
+ "done": 2,
+ "total": 8,
+ "elapsed": 56
+}

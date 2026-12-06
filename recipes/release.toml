@@ -1,12 +1,12 @@
-# Release train: the build running now step by step, what the change
-# touches, and recent deploys. Made-up data from gallery/sim.py (a build
-# runs every few minutes and sometimes fails at its tests).
+# Release train: the CI run going now as a graph and a timeline, what the
+# change touches, and recent deploys. Made-up data from gallery/sim.py (a run
+# takes about four minutes and sometimes fails in e2e).
 title = "Release train"
 stale_after = "10s"
 
 [[source]]
 id = "job"
-exec = ["python3", "../gallery/sim.py", "jobs"]
+exec = ["python3", "../gallery/sim.py", "build"]
 refresh_every = "1s"
 
 [[source]]
@@ -23,7 +23,7 @@ refresh_every = "30s"
 title = "Now running"
 source = "job"
 kind = "kpi"
-value = "job"
+value = "run"
 
 [[panel]]
 title = "Build progress"
@@ -51,10 +51,18 @@ format = "int"
 color = "red"
 
 [[panel]]
-title = "Steps"
+title = "CI pipeline"
 source = "job"
-kind = "jobprogress"
-items = "steps"
+kind = "flow"
+items = "jobs"   # name, needs, status, duration
+size = "large"
+
+[[panel]]
+title = "Where the time went"
+source = "job"
+kind = "timeline"
+items = "jobs"   # start and end in seconds from the run's start
+suffix = " s"
 size = "large"
 
 [[panel]]

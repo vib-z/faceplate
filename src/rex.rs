@@ -82,6 +82,14 @@ fn resolve_focus(focus: Focus, block: &str, block_id: &str) -> Result<bool> {
     })
 }
 
+/// The variables a pane we open must share with the command that opened it:
+/// PATH to find tools, HOME for the config and library it reads, and every
+/// MCP_VIEW_ setting (reduced motion among them), in env order.
+fn forwarded(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
+    vars.filter(|(k, _)| k == "PATH" || k == "HOME" || k.starts_with("MCP_VIEW_"))
+        .collect()
+}
+
 fn rex_block() -> Result<String> {
     std::env::var("REX_BLOCK").context("REX_BLOCK is not set")
 }
@@ -103,10 +111,11 @@ pub fn split(command: Vec<String>, focus: Focus) -> Result<Value> {
         format!("--focus={focus}"),
         "--label".into(),
         "mcp-view".into(),
-        "--env".into(),
-        "PATH".into(),
         "--json".into(),
     ];
+    for (name, _) in forwarded(std::env::vars()) {
+        args.extend(["--env".into(), name]);
+    }
     if !cwd.is_empty() {
         args.extend(["-c".into(), cwd]);
     }
@@ -134,8 +143,12 @@ pub fn float(command: Vec<String>, focus: Focus) -> Result<Value> {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let mut options = json!({"command": command, "cwd": cwd});
-    if let Ok(path) = std::env::var("PATH") {
-        options["env"] = json!({"PATH": path});
+    let env: serde_json::Map<String, Value> = forwarded(std::env::vars())
+        .into_iter()
+        .map(|(k, v)| (k, json!(v)))
+        .collect();
+    if !env.is_empty() {
+        options["env"] = Value::Object(env);
     }
     let args = json!({
         "window_id": window_id,
@@ -173,6 +186,20 @@ mod tests {
             osc7501("error", Some(5), Some("a\nb")),
             "\x1b]7501;state=error:app=mcp-view:msg=YWI=\x1b\\"
         );
+    }
+
+    #[test]
+    fn panes_we_open_keep_home_path_and_our_settings() {
+        let env = [
+            ("PATH", "/bin"),
+            ("HOME", "/tmp/throwaway"),
+            ("MCP_VIEW_REDUCED_MOTION", "1"),
+            ("SECRET_TOKEN", "x"),
+            ("TERM", "xterm"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+        let names: Vec<String> = forwarded(env.into_iter()).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(names, ["PATH", "HOME", "MCP_VIEW_REDUCED_MOTION"]);
     }
 
     #[test]

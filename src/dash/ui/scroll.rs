@@ -808,4 +808,28 @@ mod board_tests {
         d.batch(&[Event::FocusGained, moved, Event::FocusLost]);
         assert!(!screen(&d, W, H).contains('╭'));
     }
+
+    fn refresh_button(d: &Dash) -> (u16, u16) {
+        (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(Hit::Refresh)).unwrap()
+    }
+
+    #[test]
+    fn hidden_refresh_cant_be_clicked() {
+        let mut d = long();
+        let at = refresh_button(&d);
+        d.dash.chrome = Chrome::None;
+        screen(&d, W, H);
+        let (effects, _) = d.batch(&[click(at)]);
+        assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    #[test]
+    fn a_press_on_a_blank_hover_frame_only_reveals_even_after_focus_in_the_same_batch() {
+        let mut d = long();
+        let at = refresh_button(&d);
+        d.dash.chrome = Chrome::Hover;
+        assert!(!screen(&d, W, H).contains("refresh"));
+        let (effects, _) = d.batch(&[Event::FocusGained, click(at)]);
+        assert!(effects.is_empty(), "{effects:?}");
+    }
 }

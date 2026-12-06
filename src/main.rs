@@ -1,6 +1,7 @@
 //! faceplate: live terminal dashboards that you and your agents both read.
 //! MCP tool results, MCP App tools and TOML dashboards as A2UI terminal UI.
 
+mod agents;
 mod dash;
 mod fleet;
 mod mcp;
@@ -138,6 +139,16 @@ enum Cmd {
         /// With `check`: seed a source's cache with a result you already have, as ID=FILE.
         #[arg(long)]
         seed: Vec<String>,
+    },
+    /// Your Claude Code and Codex sessions on this machine: who is working, who
+    /// waits for you, who needs you. Reads local session files and sends nothing.
+    Agents {
+        /// Sessions changed within this long (s, m, h, d). Default 24h.
+        #[arg(long)]
+        since: Option<String>,
+        /// Made-up sessions that move, for screenshots. Reads no session file.
+        #[arg(long)]
+        demo: bool,
     },
     /// Every pane of this Rex session: state (OSC 7501), message, title and program.
     /// The agent board reads it: `exec = ["faceplate", "rex-status", "--json"]`.
@@ -308,6 +319,20 @@ fn run(cli: Cli) -> Result<()> {
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
         },
+        Cmd::Agents { since, demo } => agents::open(
+            since.as_deref(),
+            *demo,
+            &dash::Options {
+                theme: cli.theme,
+                float: cli.float,
+                print: mode == Mode::Print,
+                json: cli.json,
+                follow: cli.follow,
+                width: cli.width,
+                minimal: cli.minimal,
+                reveal: cli.reveal,
+            },
+        ),
         Cmd::RexStatus { json, others } => {
             let doc = fleet::collect(*others)?;
             if *json {
@@ -375,6 +400,7 @@ fn place(cli: &Cli) -> Result<()> {
             Cmd::Dash { name: Some(n), target: None, .. } if n != "gallery" => {
                 dash::load(n).map(|(_, d)| d.title).unwrap_or_else(|_| "faceplate".into())
             }
+            Cmd::Agents { .. } => "Agents".into(),
             _ => "faceplate".into(),
         };
         rex::split(args, cli.focus, &label)?

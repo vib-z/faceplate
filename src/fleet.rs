@@ -93,6 +93,7 @@ pub fn assemble(
                 "since": rec["updated_at"],
                 "title": title["title"],
                 "program": program,
+                "cwd": fg["cwd"],
                 "self": me.is_some() && b["block_id"].as_str() == me,
             })
         })

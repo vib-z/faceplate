@@ -751,6 +751,7 @@ fn strings(fetch: &Fetch) -> Vec<String> {
     match fetch {
         Fetch::Exec(argv) => argv.clone(),
         Fetch::File(p) => vec![p.to_string_lossy().into_owned()],
+        Fetch::Agents(_) => vec![],
         Fetch::Tool { args, .. } => {
             let mut out = vec![];
             walk(args, &mut out);
@@ -789,6 +790,7 @@ pub fn fill(fetch: &Fetch, list: &[Filter]) -> Fetch {
         Fetch::Exec(argv) => Fetch::Exec(argv.iter().map(|a| fill_str(a, list)).collect()),
         Fetch::File(p) => Fetch::File(fill_str(&p.to_string_lossy(), list).into()),
         Fetch::Tool { via, tool, args } => Fetch::Tool { via: via.clone(), tool: tool.clone(), args: fill_value(args, list) },
+        Fetch::Agents(r) => Fetch::Agents(r.clone()),
     }
 }
 

@@ -1,0 +1,1129 @@
+//! `faceplate agents`: the Claude Code and Codex sessions on this machine, read
+//! from their own session files. Read-only and local: it opens files under
+//! `${CLAUDE_CONFIG_DIR:-~/.claude}/projects` and `${CODEX_HOME:-~/.codex}/sessions`,
+//! reads at most the head and the last 256 KB of each, and writes nothing.
+//! Inside Rex it also asks Rex for each pane's own state (OSC 7501).
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::dash::{self, spec::Dashboard};
+
+const SPEC: &str = include_str!("agents.toml");
+
+/// Sessions changed longer ago than this are left out (`--since` widens it).
+const SINCE: u64 = 24 * 3600;
+/// The most sessions on the board, newest first.
+const CAP: usize = 40;
+const HEAD: u64 = 64 << 10;
+const TAIL: u64 = 256 << 10;
+/// A file written this recently is a session at work.
+const WORKING: i64 = 10;
+/// A tool call quiet this long, with no result, is likely a permission prompt.
+const PROMPT_QUIET: i64 = 60;
+/// A tool that asks the owner a question waits on them almost at once.
+const ASK_QUIET: i64 = 3;
+/// A session quiet this long is idle.
+const IDLE: i64 = 30 * 60;
+/// Tools that ask the owner something, so a pending one is waiting on them.
+const ASKS: [&str; 3] = ["AskUserQuestion", "ExitPlanMode", "request_user_input"];
+/// Tools that run for a long time on their own: never read as a prompt.
+const LONG: [&str; 3] = ["Task", "Agent", "Workflow"];
+
+/// The source a board names with `builtin = "agents"`. It holds no path: the
+/// folders come from the environment, so a spec cannot aim it elsewhere.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reader {
+    since: u64,
+    demo: bool,
+}
+
+impl Reader {
+    pub fn new(since: Option<u64>) -> Reader {
+        Reader { since: since.unwrap_or(SINCE), demo: false }
+    }
+
+    pub fn describe(&self) -> String {
+        if self.demo { "made-up agent sessions (--demo)".into() } else { format!("agent sessions changed in the last {}", short(self.since as i64)) }
+    }
+
+    /// The document as a tool result, as every other source gives it.
+    pub fn result(&self) -> Result<Value> {
+        let doc = self.doc(Roots::from_env);
+        Ok(json!({"content": [{"type": "text", "text": doc.to_string()}]}))
+    }
+
+    /// `--demo` never asks for the folders, so it reads nothing of HOME.
+    fn doc(&self, roots: impl FnOnce() -> Roots) -> Value {
+        if self.demo {
+            return demo(crate::views::now());
+        }
+        let start = Instant::now();
+        let roots = roots();
+        let panes = if in_rex() { rex_panes() } else { None };
+        let mut doc = collect(&roots, self.since, SystemTime::now(), panes.as_deref());
+        doc["summary"]["read_ms"] = json!(start.elapsed().as_millis() as u64);
+        doc
+    }
+}
+
+fn in_rex() -> bool {
+    std::env::var_os("REX_BLOCK").is_some() || std::env::var_os("REX_SERVER").is_some()
+}
+
+/// Rex's pane states. Asking Rex runs `rex` a few times a pane and can take
+/// seconds, so after the first answer it is asked again in the background,
+/// at most every `REX_EVERY`, and each refresh uses the latest answer.
+fn rex_panes() -> Option<Vec<Pane>> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LAST: Mutex<Option<(Instant, Option<Vec<Pane>>)>> = Mutex::new(None);
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    const REX_EVERY: Duration = Duration::from_secs(5);
+    let ask = || crate::fleet::collect(true).ok().map(|d| panes(&d));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match &*last {
+        None => {
+            let p = ask();
+            *last = Some((Instant::now(), p.clone()));
+            p
+        }
+        Some((at, p)) => {
+            if at.elapsed() > REX_EVERY && !ASKING.swap(true, Ordering::SeqCst) {
+                std::thread::spawn(move || {
+                    let p = ask();
+                    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), p));
+                    ASKING.store(false, Ordering::SeqCst);
+                });
+            }
+            p.clone()
+        }
+    }
+}
+
+/// `faceplate agents`: the board built into the binary.
+pub fn open(since: Option<&str>, demo: bool, o: &dash::Options) -> Result<()> {
+    let mut board = Dashboard::parse(SPEC)?;
+    let since = since.map(crate::views::parse_duration).transpose()?;
+    for s in &mut board.sources {
+        if let dash::spec::Fetch::Agents(r) = &mut s.fetch {
+            r.since = since.unwrap_or(r.since);
+            r.demo = demo;
+        }
+    }
+    // Not a file: the cache name and folder are the board's own.
+    board.dir = std::env::temp_dir();
+    board.spec = PathBuf::from(if demo { "<built in>/agents-demo.toml" } else { "<built in>/agents.toml" });
+    dash::blocks::apply(&mut board, None);
+    dash::open_board(if demo { "agents-demo" } else { "agents" }, board, o)
+}
+
+// ---------------------------------------------------------------------------
+// Where sessions live
+// ---------------------------------------------------------------------------
+
+pub struct Roots {
+    claude: PathBuf,
+    codex: PathBuf,
+    home: Option<PathBuf>,
+}
+
+impl Roots {
+    fn from_env() -> Roots {
+        let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        Roots::new(var("HOME"), var("CLAUDE_CONFIG_DIR"), var("CODEX_HOME"))
+    }
+
+    /// `${CLAUDE_CONFIG_DIR:-~/.claude}/projects` and `${CODEX_HOME:-~/.codex}`.
+    fn new(home: Option<PathBuf>, claude: Option<PathBuf>, codex: Option<PathBuf>) -> Roots {
+        let under = |dot: &str| home.clone().unwrap_or_default().join(dot);
+        Roots {
+            claude: claude.unwrap_or_else(|| under(".claude")).join("projects"),
+            codex: codex.unwrap_or_else(|| under(".codex")),
+            home,
+        }
+    }
+
+    /// A folder as the owner would type it: `~/.claude/projects`.
+    fn show(&self, p: &Path) -> String {
+        match self.home.as_deref().filter(|h| !h.as_os_str().is_empty()).and_then(|h| p.strip_prefix(h).ok()) {
+            Some(rest) => format!("~/{}", rest.display()),
+            None => p.display().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Tool {
+    Claude,
+    Codex,
+}
+
+impl Tool {
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Claude => "Claude Code",
+            Tool::Codex => "Codex",
+        }
+    }
+}
+
+struct Found {
+    tool: Tool,
+    path: PathBuf,
+    modified: SystemTime,
+    size: u64,
+}
+
+/// A regular file, never a link, pipe or device: those are skipped.
+fn regular(path: &Path) -> Option<std::fs::Metadata> {
+    std::fs::symlink_metadata(path).ok().filter(|m| m.file_type().is_file())
+}
+
+fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+}
+
+/// Every session file changed since `cutoff`: `projects/*/*.jsonl` and
+/// `sessions/**/rollout-*.jsonl`, newest first, at most `CAP`.
+fn find(roots: &Roots, cutoff: SystemTime) -> Vec<Found> {
+    let mut out = vec![];
+    let mut keep = |tool, path: PathBuf| {
+        if let Some(m) = regular(&path)
+            && let Ok(modified) = m.modified()
+            && modified >= cutoff
+        {
+            out.push(Found { tool, path, modified, size: m.len() });
+        }
+    };
+    for project in entries(&roots.claude).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())) {
+        for f in entries(&project) {
+            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // Older Claude Code wrote each subagent beside its session as agent-*.jsonl.
+            if name.ends_with(".jsonl") && !name.starts_with("agent-") {
+                keep(Tool::Claude, f);
+            }
+        }
+    }
+    // sessions/YYYY/MM/DD/rollout-*.jsonl; a day folder older than the cutoff is skipped whole.
+    let codex = roots.codex.join("sessions");
+    let mut stack = vec![(codex, 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        for p in entries(&dir) {
+            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+            if m.is_dir() && depth < 3 {
+                if m.modified().is_ok_and(|t| t >= cutoff) {
+                    stack.push((p, depth + 1));
+                }
+            } else {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.starts_with("rollout-") && name.ends_with(".jsonl") {
+                    keep(Tool::Codex, p);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out.truncate(CAP);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Reading a file's ends
+// ---------------------------------------------------------------------------
+
+/// The complete JSON lines in the first `HEAD` and the last `TAIL` bytes. A
+/// small file is read once and both are all of it. A line that does not
+/// parse, or is cut by the window, is skipped.
+struct Ends {
+    head: Vec<Value>,
+    tail: Vec<Value>,
+}
+
+fn read_ends(path: &Path, size: u64) -> Ends {
+    let read = || -> std::io::Result<Ends> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !f.metadata()?.file_type().is_file() {
+            return Ok(Ends { head: vec![], tail: vec![] });
+        }
+        if size <= HEAD + TAIL {
+            let mut all = vec![];
+            f.take(HEAD + TAIL).read_to_end(&mut all)?;
+            let lines = parse(&all, false);
+            return Ok(Ends { head: lines.clone(), tail: lines });
+        }
+        let mut head = vec![];
+        (&mut f).take(HEAD).read_to_end(&mut head)?;
+        let cut = head.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        f.seek(SeekFrom::Start(size - TAIL))?;
+        let mut tail = vec![];
+        f.take(TAIL).read_to_end(&mut tail)?;
+        Ok(Ends { head: parse(&head[..cut], false), tail: parse(&tail, true) })
+    };
+    read().unwrap_or(Ends { head: vec![], tail: vec![] })
+}
+
+fn parse(bytes: &[u8], skip_first: bool) -> Vec<Value> {
+    bytes
+        .split(|b| *b == b'\n')
+        .skip(usize::from(skip_first))
+        .filter_map(|l| serde_json::from_slice::<Value>(l).ok())
+        .filter(Value::is_object)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// One session
+// ---------------------------------------------------------------------------
+
+/// Where the conversation stands, read from the transcript alone.
+#[derive(Debug, Clone, PartialEq)]
+enum Turn {
+    /// The owner (or a tool result) spoke last: the model is on it.
+    Prompted,
+    /// A tool call has no result yet.
+    Tool { name: String, approval: bool },
+    /// The assistant replied and the turn ended.
+    Replied,
+    /// Nothing to go on.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    NeedsYou,
+    Working,
+    Waiting,
+    Idle,
+}
+
+impl State {
+    fn word(self) -> &'static str {
+        match self {
+            State::NeedsYou => "needs you",
+            State::Working => "working",
+            State::Waiting => "waiting for you",
+            State::Idle => "idle",
+        }
+    }
+
+    /// The word with its glyph, so the board reads without colour.
+    fn shown(self) -> String {
+        let glyph = match self {
+            State::NeedsYou => "▲",
+            State::Working => "◐",
+            State::Waiting => "●",
+            State::Idle => "○",
+        };
+        format!("{glyph} {}", self.word())
+    }
+
+    fn from_rex(word: &str, quiet: i64) -> Option<State> {
+        match word {
+            "working" => Some(State::Working),
+            "blocked" | "error" => Some(State::NeedsYou),
+            "idle" | "done" => Some(if quiet > IDLE { State::Idle } else { State::Waiting }),
+            _ => None,
+        }
+    }
+}
+
+/// The state rules, in order. `quiet` is seconds since the file last changed.
+/// docs/AGENTS-BOARD.md states them; the tests below check each one.
+fn classify(turn: &Turn, quiet: i64, bypass: bool) -> State {
+    match turn {
+        Turn::Tool { name, approval } if *approval || (ASKS.contains(&name.as_str()) && quiet > ASK_QUIET) => State::NeedsYou,
+        _ if quiet > IDLE => State::Idle,
+        _ if quiet <= WORKING => State::Working,
+        Turn::Tool { name, .. } if quiet > PROMPT_QUIET && !bypass && !LONG.contains(&name.as_str()) => State::NeedsYou,
+        Turn::Tool { .. } | Turn::Prompted => State::Working,
+        Turn::Replied | Turn::Unknown => State::Waiting,
+    }
+}
+
+#[derive(Debug, Default)]
+struct Session {
+    id: String,
+    cwd: String,
+    branch: String,
+    model: String,
+    title: String,
+    first_prompt: String,
+    last_tool: String,
+    context: Option<u64>,
+    cost: Option<f64>,
+    bypass: bool,
+    calls: Vec<Call>,
+    turn: Option<Turn>,
+}
+
+#[derive(Debug, Clone)]
+struct Call {
+    id: String,
+    at: String,
+    tool: String,
+    detail: String,
+    error: bool,
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+/// One line, at most `n` characters.
+fn line(text: &str, n: usize) -> String {
+    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = crate::translate::clean(&one);
+    if one.chars().count() <= n { one } else { format!("{}…", one.chars().take(n - 1).collect::<String>()) }
+}
+
+/// A prompt worth a title: what the owner typed, not a command wrapper or
+/// injected context.
+fn prompt(text: &str) -> Option<String> {
+    let t = text.trim();
+    let wrapped = t.starts_with('<') || t.starts_with("# AGENTS.md") || t.starts_with("[Request interrupted") || t.starts_with("Caveat:");
+    (!t.is_empty() && !wrapped).then(|| line(t, 80))
+}
+
+/// A tool call's input in a few words: what it ran or touched.
+fn detail(input: &Value) -> String {
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let text = if let Some(d) = input["description"].as_str() {
+        d.to_string()
+    } else if let Some(p) = input["file_path"].as_str().or(input["path"].as_str()).or(input["notebook_path"].as_str()) {
+        base(p)
+    } else if let Some(c) = input["command"].as_str().or(input["cmd"].as_str()) {
+        c.to_string()
+    } else if let Some(a) = input["command"].as_array().or(input["cmd"].as_array()) {
+        a.iter().map(s).collect::<Vec<_>>().join(" ")
+    } else if let Some(p) = input["pattern"].as_str().or(input["query"].as_str()).or(input["url"].as_str()) {
+        p.to_string()
+    } else {
+        String::new()
+    };
+    line(&text, 60)
+}
+
+fn claude(ends: &Ends) -> Session {
+    let mut x = Session::default();
+    for r in &ends.head {
+        if r["type"] == "user" && r["isMeta"] != true && r["isSidechain"] != true && x.first_prompt.is_empty() {
+            let c = &r["message"]["content"];
+            let text = c.as_str().or_else(|| c.as_array().and_then(|a| a.iter().find(|b| b["type"] == "text")).map(|b| s(&b["text"])));
+            if let Some(p) = text.and_then(prompt) {
+                x.first_prompt = p;
+            }
+        }
+    }
+    let (mut custom, mut ai, mut summary, mut last_prompt) = (None, None, None, None);
+    let mut pending: Vec<(String, String)> = vec![];
+    let mut phase = Turn::Unknown;
+    let mut results: HashMap<String, bool> = HashMap::new();
+    for r in &ends.tail {
+        if x.id.is_empty() {
+            x.id = s(&r["sessionId"]).to_string();
+        }
+        if let Some(c) = r["cwd"].as_str() {
+            x.cwd = c.to_string();
+        }
+        if let Some(b) = r["gitBranch"].as_str().filter(|b| !b.is_empty() && *b != "HEAD") {
+            x.branch = b.to_string();
+        }
+        if let Some(m) = r["permissionMode"].as_str() {
+            x.bypass = m == "bypassPermissions";
+        }
+        match s(&r["type"]) {
+            "custom-title" => custom = r["customTitle"].as_str().map(str::to_string),
+            "ai-title" => ai = r["aiTitle"].as_str().map(str::to_string),
+            "summary" => summary = r["summary"].as_str().map(str::to_string),
+            "last-prompt" => last_prompt = r["lastPrompt"].as_str().map(str::to_string),
+            "permission-mode" => x.bypass = r["permissionMode"] == "bypassPermissions",
+            "cost-state" => x.cost = r["totalCostUSD"].as_f64(),
+            "assistant" if r["isSidechain"] != true => {
+                let m = &r["message"];
+                if let Some(model) = m["model"].as_str().filter(|m| !m.starts_with('<')) {
+                    x.model = model.to_string();
+                }
+                let u = &m["usage"];
+                if u.is_object() {
+                    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                    x.context = Some(n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"));
+                }
+                for b in m["content"].as_array().into_iter().flatten() {
+                    match s(&b["type"]) {
+                        "tool_use" => {
+                            let name = s(&b["name"]).to_string();
+                            pending.push((s(&b["id"]).to_string(), name.clone()));
+                            x.calls.push(Call { id: s(&b["id"]).into(), at: s(&r["timestamp"]).into(), tool: name.clone(), detail: detail(&b["input"]), error: false });
+                            x.last_tool = name;
+                            phase = Turn::Prompted;
+                        }
+                        "text" => phase = Turn::Replied,
+                        _ => {}
+                    }
+                }
+            }
+            "user" if r["isSidechain"] != true && r["isMeta"] != true => {
+                let c = &r["message"]["content"];
+                let mut said = c.as_str().map(str::to_string);
+                for b in c.as_array().into_iter().flatten() {
+                    match s(&b["type"]) {
+                        "tool_result" => {
+                            let id = s(&b["tool_use_id"]);
+                            pending.retain(|(p, _)| p != id);
+                            results.insert(id.to_string(), b["is_error"] == true);
+                            phase = Turn::Prompted;
+                        }
+                        "text" => said = Some(s(&b["text"]).to_string()),
+                        _ => {}
+                    }
+                }
+                if let Some(t) = said {
+                    // An interrupt hands the turn back to the owner.
+                    phase = if t.starts_with("[Request interrupted") { Turn::Replied } else { Turn::Prompted };
+                }
+            }
+            _ => {}
+        }
+    }
+    for call in &mut x.calls {
+        call.error = results.get(&call.id).copied().unwrap_or(false);
+    }
+    x.turn = Some(match pending.last() {
+        Some((_, name)) => Turn::Tool { name: name.clone(), approval: false },
+        None => phase,
+    });
+    x.title = custom.or(ai).or(summary).map(|t| line(&t, 80)).filter(|t| !t.is_empty())
+        .or_else(|| Some(x.first_prompt.clone()).filter(|t| !t.is_empty()))
+        .or_else(|| last_prompt.as_deref().and_then(prompt))
+        .unwrap_or_default();
+    x
+}
+
+fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
+    let mut x = Session::default();
+    let user_text = |p: &Value| -> Option<String> {
+        if p["type"] == "message" && p["role"] == "user" {
+            p["content"].as_array()?.iter().find_map(|b| b["text"].as_str().and_then(prompt))
+        } else if p["type"] == "user_message" {
+            p["message"].as_str().and_then(prompt)
+        } else {
+            None
+        }
+    };
+    for r in &ends.head {
+        let p = &r["payload"];
+        if r["type"] == "session_meta" {
+            x.id = s(&p["id"]).to_string();
+            x.cwd = s(&p["cwd"]).to_string();
+            x.branch = s(&p["git"]["branch"]).to_string();
+        }
+        if x.first_prompt.is_empty()
+            && let Some(t) = user_text(p)
+        {
+            x.first_prompt = t;
+        }
+    }
+    let mut pending: Vec<(String, String)> = vec![];
+    let mut approval = false;
+    let mut phase = Turn::Unknown;
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for r in &ends.tail {
+        let p = &r["payload"];
+        match (s(&r["type"]), s(&p["type"])) {
+            ("turn_context", _) => {
+                x.cwd = s(&p["cwd"]).to_string();
+                x.model = s(&p["model"]).to_string();
+            }
+            ("event_msg", "task_started") | ("event_msg", "user_message") => phase = Turn::Prompted,
+            ("event_msg", "task_complete") | ("event_msg", "turn_aborted") => {
+                phase = Turn::Replied;
+                pending.clear();
+            }
+            ("event_msg", w) if w.ends_with("approval_request") => approval = true,
+            ("event_msg", "token_count") => {
+                if let Some(n) = p["info"]["last_token_usage"]["input_tokens"].as_u64() {
+                    x.context = Some(n);
+                }
+            }
+            ("response_item", "function_call" | "custom_tool_call" | "local_shell_call") => {
+                let name = s(&p["name"]).to_string();
+                let name = if name.is_empty() { "shell".to_string() } else { name };
+                let input = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_else(|| p["action"].clone());
+                let id = s(&p["call_id"]).to_string();
+                at.insert(id.clone(), x.calls.len());
+                x.calls.push(Call { id: id.clone(), at: s(&r["timestamp"]).into(), tool: name.clone(), detail: detail(&input), error: false });
+                pending.push((id, name.clone()));
+                x.last_tool = name;
+            }
+            ("response_item", "function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
+                let id = s(&p["call_id"]);
+                pending.retain(|(c, _)| c != id);
+                approval = false;
+                let out = p["output"].as_str().unwrap_or("");
+                if let Some(&k) = at.get(id) {
+                    x.calls[k].error = out.contains("\"exit_code\":1") || out.starts_with("Exit code: 1");
+                }
+            }
+            _ => {}
+        }
+    }
+    x.turn = Some(match pending.last() {
+        Some((_, name)) => Turn::Tool { name: name.clone(), approval },
+        None => phase,
+    });
+    x.title = names.get(&x.id).map(|t| line(t, 80)).filter(|t| !t.is_empty()).unwrap_or_else(|| x.first_prompt.clone());
+    x
+}
+
+/// Codex's own session names, `session_index.jsonl`, from its last 256 KB.
+fn codex_names(codex: &Path) -> HashMap<String, String> {
+    let path = codex.join("session_index.jsonl");
+    let Some(m) = regular(&path) else { return HashMap::new() };
+    read_ends(&path, m.len())
+        .tail
+        .into_iter()
+        .filter_map(|r| Some((r["id"].as_str()?.to_string(), r["thread_name"].as_str()?.to_string())))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Rex panes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct Pane {
+    tool: Tool,
+    cwd: String,
+    state: String,
+}
+
+/// The agent panes in `faceplate rex-status --json`.
+fn panes(doc: &Value) -> Vec<Pane> {
+    doc["blocks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            let what = format!("{} {}", s(&b["app"]), s(&b["program"])).to_lowercase();
+            let tool = if what.contains("claude") { Tool::Claude } else if what.contains("codex") { Tool::Codex } else { return None };
+            Some(Pane { tool, cwd: s(&b["cwd"]).to_string(), state: s(&b["state"]).to_string() })
+        })
+        .filter(|p| !p.cwd.is_empty())
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// The document
+// ---------------------------------------------------------------------------
+
+fn short(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
+}
+
+fn tokens(n: u64) -> String {
+    match n {
+        n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
+        n if n >= 1000 => format!("{}k", n / 1000),
+        n => n.to_string(),
+    }
+}
+
+fn epoch(t: SystemTime) -> i64 {
+    t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Seconds at the start of today, local time.
+fn midnight(now: i64) -> i64 {
+    jiff::Timestamp::from_second(now)
+        .ok()
+        .and_then(|t| t.to_zoned_datetime(crate::dash::collab::local()).start_of_day().ok())
+        .map_or(now - now % 86_400, |z| z.timestamp().as_second())
+}
+
+pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]>) -> Value {
+    let cutoff = now - Duration::from_secs(since);
+    let names = codex_names(&roots.codex);
+    let mut taken = vec![false; panes.map_or(0, <[Pane]>::len)];
+    let mut rows = vec![];
+    let mut calls: Vec<(String, Value)> = vec![];
+    let (now_s, today) = (epoch(now), midnight(epoch(now)));
+    let mut cost_today = 0.0;
+    for f in find(roots, cutoff) {
+        let ends = read_ends(&f.path, f.size);
+        let x = match f.tool {
+            Tool::Claude => claude(&ends),
+            Tool::Codex => codex(&ends, &names),
+        };
+        let quiet = now_s - epoch(f.modified);
+        let turn = x.turn.clone().unwrap_or(Turn::Unknown);
+        let from_file = classify(&turn, quiet, x.bypass);
+        // A pane running this tool in this folder: the newest session takes it.
+        let pane = panes.and_then(|ps| {
+            let k = ps.iter().enumerate().position(|(k, p)| !taken[k] && p.tool == f.tool && p.cwd == x.cwd && !x.cwd.is_empty())?;
+            taken[k] = true;
+            Some(&ps[k])
+        });
+        let (state, signal) = match pane.and_then(|p| State::from_rex(&p.state, quiet)) {
+            Some(st) => (st, "rex"),
+            None => (from_file, "file"),
+        };
+        let project = Path::new(&x.cwd)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| f.path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        let id = if x.id.is_empty() {
+            f.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        } else {
+            x.id.clone()
+        };
+        if epoch(f.modified) >= today {
+            cost_today += x.cost.unwrap_or(0.0);
+        }
+        for c in x.calls.iter().rev().take(8) {
+            let msg = if c.detail.is_empty() { format!("{project} · {}", c.tool) } else { format!("{project} · {} · {}", c.tool, c.detail) };
+            calls.push((c.at.clone(), json!({"time": c.at, "level": if c.error { "error" } else { "info" }, "msg": msg})));
+        }
+        rows.push(json!({
+            "id": id,
+            "tool": f.tool.name(),
+            "project": project,
+            "cwd": x.cwd,
+            "branch": x.branch,
+            "model": x.model,
+            "state": state.word(),
+            "shown": state.shown(),
+            "signal": signal,
+            "rank": state as u8,
+            "active_at": epoch(f.modified),
+            "age": short(quiet),
+            "last_tool": x.last_tool,
+            "context_tokens": x.context,
+            "context": x.context.map(tokens).unwrap_or_default(),
+            "cost_usd": x.cost,
+            "title": x.title,
+        }));
+    }
+    rows.sort_by_key(|r| (r["rank"].as_u64(), -r["active_at"].as_i64().unwrap_or(0)));
+    calls.sort_by(|a, b| a.0.cmp(&b.0));
+    let calls: Vec<Value> = calls.into_iter().rev().take(40).rev().map(|c| c.1).collect();
+    let count = |st: State| rows.iter().filter(|r| r["state"] == st.word()).count();
+    let looked = [roots.show(&roots.claude), roots.show(&roots.codex.join("sessions"))];
+    let summary = json!({
+        "sessions": rows.len(),
+        "needs_you": count(State::NeedsYou),
+        "working": count(State::Working),
+        "waiting": count(State::Waiting),
+        "idle": count(State::Idle),
+        "cost_today_usd": (cost_today * 100.0).round() / 100.0,
+        "since": short(since as i64),
+    });
+    let note = if rows.is_empty() {
+        format!(
+            "No Claude Code or Codex sessions changed in the last {}.\n\nLooked in {} and {}.\n\nStart one with `claude` or `codex` in a project folder, widen the window with `faceplate agents --since 7d`, or see the board on made-up data with `faceplate agents --demo`.",
+            short(since as i64), looked[0], looked[1]
+        )
+    } else {
+        format!("{} sessions changed in the last {} · read from {} and {} · local files, nothing is sent", rows.len(), short(since as i64), looked[0], looked[1])
+    };
+    json!({
+        "updated": jiff::Timestamp::from_second(now_s).map(|t| t.to_string()).unwrap_or_default(),
+        "looked_in": looked,
+        "rex": panes.is_some(),
+        "summary": summary,
+        "sessions": rows,
+        "calls": calls,
+        "note": note,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// --demo: made-up sessions that move, for recordings. It reads no file.
+// ---------------------------------------------------------------------------
+
+pub fn demo(now: i64) -> Value {
+    // One agent stuck on a prompt, one waiting on your reply, the rest at work:
+    // the board's point, readable in the first second of a recording.
+    const PEOPLE: [(&str, &str, &str, &str, State, &str); 7] = [
+        ("Claude Code", "billing-api", "fix/invoice-rounding", "claude-opus-5-5", State::NeedsYou, "Migrate invoices on staging"),
+        ("Codex", "web-app", "feat/dark-mode", "gpt-5.5-codex", State::Waiting, "Dark theme toggle"),
+        ("Claude Code", "docs-site", "main", "claude-sonnet-5-5", State::Working, "Rewrite the quickstart"),
+        ("Claude Code", "ios-client", "feat/offline-sync", "claude-opus-5-5", State::Working, "Queue edits while offline"),
+        ("Codex", "data-pipeline", "chore/upgrade-arrow", "gpt-5.5-codex", State::Working, "Upgrade arrow, fix tests"),
+        ("Claude Code", "infra", "ops/rotate-certs", "claude-sonnet-5-5", State::Working, "Rotate staging certs"),
+        ("Claude Code", "design-system", "feat/tokens", "claude-haiku-5-5", State::Working, "Colour tokens from palette"),
+    ];
+    // Each agent's own run of calls, by project.
+    const TOOLS: [[(&str, &str); 4]; 7] = [
+        [("Read", "invoice.rs"), ("Edit", "invoice.rs"), ("Bash", "cargo test rounding"), ("Bash", "psql -f migrate.sql")],
+        [("Read", "settings.tsx"), ("Edit", "settings.tsx"), ("Bash", "npm test"), ("Edit", "theme.css")],
+        [("Read", "quickstart.md"), ("Write", "quickstart.md"), ("Grep", "faceplate dash"), ("Bash", "mdbook build")],
+        [("Edit", "SyncQueue.swift"), ("Bash", "xcodebuild test"), ("Read", "Store.swift"), ("Edit", "Store.swift")],
+        [("Bash", "uv lock --upgrade"), ("Bash", "pytest tests/parquet"), ("Read", "reader.py"), ("Edit", "reader.py")],
+        [("Read", "staging.tf"), ("Write", "rotate_certs.sh"), ("Bash", "shellcheck rotate_certs.sh"), ("Edit", "README.md")],
+        [("Read", "palette.json"), ("Write", "tokens.css"), ("Bash", "npm run build"), ("Grep", "--color-")],
+    ];
+    let tick = now / 2;
+    let mut rows = vec![];
+    let mut calls = vec![];
+    for (i, (tool, project, branch, model, state, title)) in PEOPLE.iter().enumerate() {
+        let (i, state) = (i as i64, *state);
+        let (quiet, last) = match state {
+            State::NeedsYou => (75 + now % 40, "Bash"),
+            State::Waiting => (200 + now % 100, "Edit"),
+            _ => ((now + i) % 6, TOOLS[i as usize][((tick + i) % 4) as usize].0),
+        };
+        let ctx = 18_000 + ((now / 2 + i * 7919) % 140) as u64 * 1000;
+        rows.push(json!({
+            "id": format!("demo-{i}"), "tool": tool, "project": project, "cwd": format!("~/code/{project}"),
+            "branch": branch, "model": model, "state": state.word(), "shown": state.shown(), "signal": "demo",
+            "rank": state as u8, "active_at": now - quiet, "age": short(quiet), "last_tool": last,
+            "context_tokens": ctx, "context": tokens(ctx), "cost_usd": (i as f64 + 1.0) * 0.83, "title": title,
+        }));
+        if state == State::Working {
+            for k in 0..4 {
+                let t = tick - k * 3 - i;
+                let (name, what) = TOOLS[i as usize][(t + i).rem_euclid(4) as usize];
+                let at = jiff::Timestamp::from_second(t * 2 + i % 2).map(|t| t.to_string()).unwrap_or_default();
+                let level = if (t * 7 + i * 3).rem_euclid(29) == 0 { "error" } else { "info" };
+                calls.push(json!({"time": at, "level": level, "msg": format!("{project} · {name} · {what}")}));
+            }
+        }
+    }
+    calls.sort_by(|a, b| s(&a["time"]).cmp(s(&b["time"])));
+    let count = |st: State| rows.iter().filter(|r| r["state"] == st.word()).count();
+    json!({
+        "updated": jiff::Timestamp::from_second(now).map(|t| t.to_string()).unwrap_or_default(),
+        "looked_in": [],
+        "rex": false,
+        "summary": {
+            "sessions": rows.len(), "needs_you": count(State::NeedsYou), "working": count(State::Working),
+            "waiting": count(State::Waiting), "idle": count(State::Idle), "cost_today_usd": 23.24, "since": "24h",
+        },
+        "sessions": rows,
+        "calls": calls,
+        "note": "Made-up sessions (--demo). Run faceplate agents to see your own.",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A throwaway folder with a Claude Code and a Codex home in it.
+    struct Fixture {
+        dir: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Fixture {
+            let dir = std::env::temp_dir().join(format!("faceplate-agents-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Fixture { dir }
+        }
+
+        fn roots(&self) -> Roots {
+            Roots::new(Some(self.dir.clone()), None, None)
+        }
+
+        /// Write a session file whose last change was `ago` seconds back.
+        fn write(&self, rel: &str, lines: &[Value], ago: u64) -> PathBuf {
+            let path = self.dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            std::fs::write(&path, text).unwrap();
+            touch(&path, ago);
+            path
+        }
+
+        fn claude(&self, name: &str, lines: &[Value], ago: u64) -> PathBuf {
+            self.write(&format!(".claude/projects/-work-{name}/{name}.jsonl"), lines, ago)
+        }
+
+        fn codex(&self, name: &str, lines: &[Value], ago: u64) -> PathBuf {
+            self.write(&format!(".codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-{name}.jsonl"), lines, ago)
+        }
+
+        fn doc(&self) -> Value {
+            collect(&self.roots(), SINCE, SystemTime::now(), None)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn touch(path: &Path, ago: u64) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
+    }
+
+    fn prompt(id: &str, text: &str) -> Value {
+        json!({"type": "user", "sessionId": id, "cwd": format!("/work/{id}"), "gitBranch": "feat/x", "timestamp": "2026-12-06T10:00:00Z",
+               "message": {"role": "user", "content": text}})
+    }
+
+    fn tool(id: &str, call: &str, name: &str) -> Value {
+        json!({"type": "assistant", "sessionId": id, "timestamp": "2026-12-06T10:00:01Z",
+               "message": {"model": "claude-test-1", "content": [{"type": "tool_use", "id": call, "name": name, "input": {"command": "cargo test"}}],
+                           "usage": {"input_tokens": 12, "cache_read_input_tokens": 40_000, "cache_creation_input_tokens": 3_000}}})
+    }
+
+    fn result(id: &str, call: &str) -> Value {
+        json!({"type": "user", "sessionId": id, "timestamp": "2026-12-06T10:00:02Z",
+               "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "ok"}]}})
+    }
+
+    fn reply(id: &str) -> Value {
+        json!({"type": "assistant", "sessionId": id, "timestamp": "2026-12-06T10:00:03Z",
+               "message": {"model": "claude-test-1", "content": [{"type": "text", "text": "Done."}], "stop_reason": "end_turn"}})
+    }
+
+    fn session<'a>(doc: &'a Value, project: &str) -> &'a Value {
+        doc["sessions"].as_array().unwrap().iter().find(|s| s["project"] == project).unwrap_or_else(|| panic!("{project}: {doc:#}"))
+    }
+
+    #[test]
+    fn each_state_rule_holds() {
+        let pending = |name: &str| Turn::Tool { name: name.into(), approval: false };
+        // working: the file changed in the last 10 s, or a tool call is running.
+        assert_eq!(classify(&Turn::Replied, 5, false), State::Working);
+        assert_eq!(classify(&pending("Bash"), 30, false), State::Working);
+        assert_eq!(classify(&Turn::Prompted, 300, false), State::Working);
+        // waiting for you: the last turn ended with the assistant's reply.
+        assert_eq!(classify(&Turn::Replied, 60, false), State::Waiting);
+        assert_eq!(classify(&Turn::Unknown, 60, false), State::Waiting);
+        // needs you: a call with no result, quiet past a minute.
+        assert_eq!(classify(&pending("Bash"), 120, false), State::NeedsYou);
+        // ...unless nothing can prompt (bypass) or the tool runs long on its own.
+        assert_eq!(classify(&pending("Bash"), 120, true), State::Working);
+        assert_eq!(classify(&pending("Task"), 120, false), State::Working);
+        // A question to the owner, or a recorded approval request, needs them at once.
+        assert_eq!(classify(&pending("AskUserQuestion"), 5, true), State::NeedsYou);
+        assert_eq!(classify(&Turn::Tool { name: "shell".into(), approval: true }, 1, false), State::NeedsYou);
+        // idle: quiet for more than 30 minutes.
+        assert_eq!(classify(&Turn::Replied, 3600, false), State::Idle);
+        assert_eq!(classify(&pending("Bash"), 3600, false), State::Idle);
+        // Rex's own word wins where a pane matches.
+        assert_eq!(State::from_rex("blocked", 5000), Some(State::NeedsYou));
+        assert_eq!(State::from_rex("idle", 60), Some(State::Waiting));
+        assert_eq!(State::from_rex("unknown", 60), None);
+    }
+
+    #[test]
+    fn claude_fixtures_read_as_each_state() {
+        let f = Fixture::new("claude");
+        f.claude("alpha", &[prompt("alpha", "Make the parser faster"), tool("alpha", "t1", "Bash")], 2);
+        f.claude("beta", &[prompt("beta", "Tidy the docs"), tool("beta", "t1", "Read"), result("beta", "t1"), reply("beta")], 90);
+        f.claude("gamma", &[prompt("gamma", "Delete the old cache"), tool("gamma", "t1", "Bash")], 200);
+        f.claude("delta", &[prompt("delta", "Old work"), reply("delta")], 7200);
+        let doc = f.doc();
+        let alpha = session(&doc, "alpha");
+        assert_eq!(alpha["state"], "working");
+        assert_eq!((alpha["tool"].as_str(), alpha["branch"].as_str(), alpha["model"].as_str()), (Some("Claude Code"), Some("feat/x"), Some("claude-test-1")));
+        assert_eq!((alpha["last_tool"].as_str(), alpha["context"].as_str()), (Some("Bash"), Some("43k")));
+        assert_eq!(alpha["title"], "Make the parser faster");
+        assert_eq!(session(&doc, "beta")["state"], "waiting for you");
+        assert_eq!(session(&doc, "gamma")["state"], "needs you");
+        assert_eq!(session(&doc, "delta")["state"], "idle");
+        // Sorted needs-you first.
+        assert_eq!(doc["sessions"][0]["project"], "gamma");
+        assert_eq!(doc["summary"]["needs_you"], 1);
+        assert_eq!(doc["summary"]["working"], 1);
+        assert_eq!(doc["summary"]["waiting"], 1);
+        assert!(doc["calls"].as_array().unwrap().iter().any(|c| c["msg"] == "alpha · Bash · cargo test"), "{doc:#}");
+    }
+
+    #[test]
+    fn a_title_entry_beats_the_first_prompt() {
+        let f = Fixture::new("title");
+        let t = json!({"type": "custom-title", "sessionId": "alpha", "customTitle": "Parser speed-up"});
+        f.claude("alpha", &[prompt("alpha", "<command-name>/clear</command-name>"), prompt("alpha", "Make it\nfaster"), reply("alpha"), t], 60);
+        assert_eq!(session(&f.doc(), "alpha")["title"], "Parser speed-up");
+        let g = Fixture::new("title2");
+        g.claude("alpha", &[prompt("alpha", "<command-name>/clear</command-name>"), prompt("alpha", "Make it\nfaster"), reply("alpha")], 60);
+        assert_eq!(session(&g.doc(), "alpha")["title"], "Make it faster");
+    }
+
+    #[test]
+    fn codex_fixtures_read_as_each_state() {
+        let f = Fixture::new("codex");
+        let meta = |id: &str| json!({"type": "session_meta", "payload": {"id": id, "cwd": format!("/work/{id}")}});
+        let ctx = |id: &str| json!({"type": "turn_context", "payload": {"cwd": format!("/work/{id}"), "model": "codex-test"}});
+        let ev = |t: &str| json!({"type": "event_msg", "payload": {"type": t}});
+        let user = json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the flaky test"}]}});
+        let call = json!({"type": "response_item", "timestamp": "2026-12-06T10:00:01Z", "payload": {"type": "function_call", "name": "shell", "call_id": "c1", "arguments": "{\"command\":[\"npm\",\"test\"]}"}});
+        let out = json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "ok"}});
+        f.codex("one", &[meta("one"), user.clone(), ctx("one"), ev("task_started"), call.clone(), out.clone(), ev("task_complete")], 120);
+        f.codex("two", &[meta("two"), user.clone(), ctx("two"), ev("task_started"), call.clone(), ev("exec_approval_request")], 20);
+        f.codex("three", &[meta("three"), user, ctx("three"), ev("task_started"), call], 3);
+        let doc = f.doc();
+        let one = session(&doc, "one");
+        assert_eq!((one["state"].as_str(), one["tool"].as_str(), one["model"].as_str()), (Some("waiting for you"), Some("Codex"), Some("codex-test")));
+        assert_eq!(one["title"], "Fix the flaky test");
+        assert_eq!(one["last_tool"], "shell");
+        assert_eq!(session(&doc, "two")["state"], "needs you");
+        assert_eq!(session(&doc, "three")["state"], "working");
+    }
+
+    #[test]
+    fn a_malformed_line_is_skipped() {
+        let f = Fixture::new("bad");
+        let path = f.claude("alpha", &[prompt("alpha", "Ship it"), reply("alpha")], 0);
+        let good = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{{not json\n{good}\u{0}\u{0}garbage\n")).unwrap();
+        touch(&path, 60);
+        let doc = f.doc();
+        assert_eq!(session(&doc, "alpha")["state"], "waiting for you");
+        assert_eq!(session(&doc, "alpha")["title"], "Ship it");
+    }
+
+    #[test]
+    fn a_huge_file_is_read_in_bounded_time() {
+        let f = Fixture::new("huge");
+        let path = f.claude("alpha", &[], 0);
+        // 4 GB of holes, then a real last turn: only the ends are read.
+        let mut file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(4 << 30).unwrap();
+        file.seek(SeekFrom::End(0)).unwrap();
+        use std::io::Write;
+        writeln!(file, "\n{}\n{}", prompt("alpha", "Big one"), reply("alpha")).unwrap();
+        drop(file);
+        touch(&path, 60);
+        let start = Instant::now();
+        let doc = f.doc();
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert_eq!(session(&doc, "alpha")["state"], "waiting for you");
+    }
+
+    #[test]
+    fn no_sessions_gives_the_empty_state() {
+        let f = Fixture::new("empty");
+        let doc = f.doc();
+        assert_eq!(doc["sessions"], json!([]));
+        let note = doc["note"].as_str().unwrap();
+        assert!(note.contains("No Claude Code or Codex sessions"), "{note}");
+        assert!(note.contains("~/.claude/projects") && note.contains("~/.codex/sessions"), "{note}");
+        assert!(note.contains("faceplate agents --demo"), "{note}");
+    }
+
+    #[test]
+    fn old_sessions_and_strays_are_left_out() {
+        let f = Fixture::new("old");
+        f.claude("alpha", &[prompt("alpha", "Old")], 3 * 86_400);
+        f.write(".claude/projects/-work-beta/notes.txt", &[prompt("beta", "Not a session")], 0);
+        f.write(".claude/projects/-work-gamma/agent-1.jsonl", &[prompt("gamma", "A subagent")], 0);
+        assert_eq!(f.doc()["sessions"], json!([]));
+        let wide = collect(&f.roots(), 7 * 86_400, SystemTime::now(), None);
+        assert_eq!(wide["sessions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_config_folders_come_from_the_environment() {
+        let r = Roots::new(Some("/h".into()), None, None);
+        assert_eq!((r.claude.as_path(), r.codex.as_path()), (Path::new("/h/.claude/projects"), Path::new("/h/.codex")));
+        let r = Roots::new(Some("/h".into()), Some("/c".into()), Some("/x".into()));
+        assert_eq!((r.claude.as_path(), r.codex.as_path()), (Path::new("/c/projects"), Path::new("/x")));
+        // An override is read, and HOME's folders are not.
+        let f = Fixture::new("env");
+        f.claude("home", &[prompt("home", "In HOME")], 0);
+        f.write("alt/projects/-work-alt/alt.jsonl", &[prompt("alt", "In CLAUDE_CONFIG_DIR")], 0);
+        let roots = Roots::new(Some(f.dir.clone()), Some(f.dir.join("alt")), None);
+        let doc = collect(&roots, SINCE, SystemTime::now(), None);
+        let projects: Vec<&str> = doc["sessions"].as_array().unwrap().iter().filter_map(|s| s["project"].as_str()).collect();
+        assert_eq!(projects, ["alt"]);
+    }
+
+    #[test]
+    fn a_spec_cannot_point_the_source_at_another_folder() {
+        let parse = |src: &str| Dashboard::parse(&format!("title = \"t\"\n[[source]]\nid = \"a\"\n{src}\n"));
+        assert!(parse("builtin = \"agents\"\nsince = \"3d\"").is_ok());
+        for bad in [
+            "builtin = \"agents\"\nfile = \"/etc/hosts\"",
+            "builtin = \"agents\"\nexec = [\"cat\", \"/etc/hosts\"]",
+            "builtin = \"agents\"\npath = \"/tmp\"",
+            "builtin = \"agents\"\nargs = { dir = \"/tmp\" }",
+            "builtin = \"files\"",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rex_panes_decide_the_state_where_they_match() {
+        let f = Fixture::new("rex");
+        f.claude("alpha", &[prompt("alpha", "Go"), reply("alpha")], 60);
+        f.claude("beta", &[prompt("beta", "Go"), reply("beta")], 60);
+        let pane = Pane { tool: Tool::Claude, cwd: "/work/alpha".into(), state: "blocked".into() };
+        let doc = collect(&f.roots(), SINCE, SystemTime::now(), Some(&[pane]));
+        assert_eq!((session(&doc, "alpha")["state"].as_str(), session(&doc, "alpha")["signal"].as_str()), (Some("needs you"), Some("rex")));
+        assert_eq!((session(&doc, "beta")["state"].as_str(), session(&doc, "beta")["signal"].as_str()), (Some("waiting for you"), Some("file")));
+        let doc = json!({"blocks": [{"app": "claude-code", "program": "claude", "cwd": "/w", "state": "working"}, {"app": "", "program": "zsh", "cwd": "/w", "state": "idle"}]});
+        assert_eq!(panes(&doc).len(), 1);
+    }
+
+    #[test]
+    fn json_gives_each_session_and_a_summary() {
+        use crate::dash::ui::{Dash, Fetched};
+        let f = Fixture::new("json");
+        f.claude("alpha", &[prompt("alpha", "Go"), reply("alpha")], 60);
+        let board = Dashboard::parse(SPEC).unwrap();
+        let doc = f.doc();
+        let mut d = Dash::new(board, crate::theme::Palette::preset(crate::theme::Preset::Terminal), vec![]);
+        let result = json!({"content": [{"type": "text", "text": doc.to_string()}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        let out = dash::json_view(&d);
+        assert_eq!(out["agents"]["sessions"][0]["project"], "alpha");
+        assert_eq!(out["agents"]["summary"]["waiting"], 1);
+        let panel = |t: &str| out["panels"].as_array().unwrap().iter().find(|p| p["title"] == t).cloned().unwrap();
+        assert_eq!(panel("Waiting for you")["data"]["value"], 1);
+        assert!(panel("Sessions")["error"].is_null(), "{out:#}");
+        assert!(panel("Recent tool calls")["error"].is_null(), "{out:#}");
+        let text = dash::print(&d, 120);
+        assert!(text.contains("● waiting for you") && text.contains("alpha"), "{text}");
+    }
+
+    #[test]
+    fn demo_never_reads_home() {
+        let r = Reader { since: SINCE, demo: true };
+        let doc = r.doc(|| panic!("--demo asked for the session folders"));
+        assert_eq!(doc["sessions"].as_array().unwrap().len(), 7);
+        assert_eq!(doc["looked_in"], json!([]));
+        // The pain first: one needs you, on top; one waits on your reply; the rest work.
+        let s = &doc["summary"];
+        assert_eq!((s["needs_you"].as_u64(), s["waiting"].as_u64(), s["working"].as_u64()), (Some(1), Some(1), Some(5)));
+        assert_eq!(doc["sessions"][0]["state"], "needs you");
+        // It moves while the states hold still.
+        assert_ne!(demo(1_000_000)["calls"], demo(1_000_010)["calls"]);
+    }
+
+    #[test]
+    fn the_board_draws_with_and_without_sessions() {
+        use crate::dash::ui::{Dash, Fetched};
+        for doc in [demo(1_796_500_000), Fixture::new("draw").doc()] {
+            let mut d = Dash::new(Dashboard::parse(SPEC).unwrap(), crate::theme::Palette::preset(crate::theme::Preset::Terminal), vec![]);
+            let result = json!({"content": [{"type": "text", "text": doc.to_string()}]});
+            d.set_fetched(0, Fetched { at: crate::views::now(), result });
+            for w in [40, 100, 160] {
+                dash::print(&d, w);
+            }
+        }
+    }
+}

@@ -152,6 +152,7 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
             };
             json!({ "tool": tool, "via": via, "args": args })
         }
+        Fetch::Agents(r) => json!({ "builtin": r.describe() }),
     };
     v.to_string()
 }
@@ -195,8 +196,9 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
                     s.id.clone(),
                     CachedSource {
                         call: source_key(s, &dash.dir),
-                        now: st.now.clone(),
-                        prev: st.prev.clone(),
+                        // Session titles and prompts stay in memory, never in the cache.
+                        now: st.now.clone().filter(|_| !matches!(s.fetch, Fetch::Agents(_))),
+                        prev: st.prev.clone().filter(|_| !matches!(s.fetch, Fetch::Agents(_))),
                     },
                 )
             })
@@ -351,6 +353,12 @@ async fn fetch_local(s: &spec::Source, dir: &Path) -> Result<Value> {
             Some(Err(e)) => bail!("running {}: {e}", argv[0]),
             None => bail!("running {}: the command was never prepared", argv[0]),
         },
+        Fetch::Agents(r) => {
+            let r = r.clone();
+            tokio::task::spawn_blocking(move || r.result())
+                .await
+                .context("the session read stopped")?
+        }
         Fetch::Tool { .. } => bail!("not a file or command source"),
     }
 }
@@ -512,7 +520,7 @@ fn spawn_refresh(rt: &tokio::runtime::Runtime, dash: &Dashboard, ids: &[usize], 
                     args: args.clone(),
                 },
             )),
-            Fetch::File(_) | Fetch::Exec(_) | Fetch::Tool { via: Via::Exec, .. } => {
+            Fetch::File(_) | Fetch::Exec(_) | Fetch::Agents(_) | Fetch::Tool { via: Via::Exec, .. } => {
                 let (s, dir, tx) = (s.clone(), dash.dir.clone(), tx.clone());
                 rt.spawn(async move {
                     let msg = match fetch_local(&s, &dir).await {
@@ -805,7 +813,7 @@ impl Options {
     /// board's own `chrome =`, then settings.toml, then minimal. Reveal:
     /// `--reveal`, then settings.toml, then click. A printed board (`--print`,
     /// `--json`, `--follow`) keeps its frames unless one of them asks.
-    fn board(&self, mut dash: Dashboard, s: crate::settings::Settings) -> (Dashboard, spec::Reveal) {
+    pub(crate) fn board(&self, mut dash: Dashboard, s: crate::settings::Settings) -> (Dashboard, spec::Reveal) {
         dash.chrome = if self.minimal {
             spec::Chrome::Minimal
         } else if dash.chrome_given {
@@ -820,6 +828,12 @@ impl Options {
 
 pub fn open(name: &str, o: &Options) -> Result<()> {
     let (name, dash) = load(name)?;
+    open_board(&name, dash, o)
+}
+
+/// A board already loaded: a spec file's, or one built into the binary.
+pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
+    let name = name.to_string();
     let palette = Palette::resolve(
         o.theme,
         &[&crate::theme::user_config()?, &dash.theme],
@@ -1036,7 +1050,13 @@ pub fn json_view(d: &Dash) -> Value {
             })
         })
         .collect();
-    json!({
+    // The agents source's own document: each session and the summary.
+    let agents = d.dash.sources.iter().zip(&d.sources).find(|(s, _)| matches!(s.fetch, Fetch::Agents(_)));
+    let agents = agents
+        .and_then(|(_, st)| st.now.as_ref())
+        .and_then(|f| f.result["content"][0]["text"].as_str())
+        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let mut out = json!({
         "title": d.dash.title,
         "updated": d.oldest(),
         "age": d.oldest().map(|t| views::ago(views::now() - t)),
@@ -1044,7 +1064,11 @@ pub fn json_view(d: &Dash) -> Value {
         "panels": panels,
         "sources": sources,
         "filters": d.filters_json(),
-    })
+    });
+    if let Some(a) = agents {
+        out["agents"] = a;
+    }
+    out
 }
 
 /// Draw once as plain text, as tall as the dashboard needs.

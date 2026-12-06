@@ -1586,11 +1586,12 @@ impl Dash {
         let prev = if n >= 2 { cs[n - 2].close } else { last.open };
         let ch = last.close - prev;
         let (arrow, c) = if ch >= 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
-        let pct = if prev.abs() > f64::EPSILON { ch / prev.abs() * 100.0 } else { 0.0 };
+        // No percent from a zero price: it would be infinite.
+        let pct = (prev.abs() > f64::EPSILON).then(|| format!(" ({:+.2}%)", ch / prev.abs() * 100.0)).unwrap_or_default();
         let head = vec![
             Span::styled(fmt_num(last.close, fmt), self.st(pal.text).add_modifier(Modifier::BOLD)),
             Span::styled(
-                format!(" {arrow} {}{} ({pct:+.2}%)", if ch >= 0.0 { "+" } else { "-" }, fmt_num(ch.abs(), fmt)),
+                format!(" {arrow} {}{}{pct}", if ch >= 0.0 { "+" } else { "-" }, fmt_num(ch.abs(), fmt)),
                 self.st(c),
             ),
             Span::styled(format!("  {}", last.label), self.st(pal.muted)),
@@ -1657,8 +1658,11 @@ impl Dash {
         for (row, v) in [(0, hi), (rows / 2, (hi + lo) / 2.0), (rows - 1, lo)] {
             put(buf, ax, top + row, &fmt_num(v, fmt), aw - 1, self.st(pal.muted));
         }
-        let lrow = (((hi - last.close) / step).floor() as u16).min(rows - 1);
-        put(buf, ax.saturating_sub(1), top + lrow, &format!("◀{}", fmt_num(last.close, fmt)), aw, self.st(c));
+        // The last close is tagged where it sits, while that candle is shown.
+        if start + shown.len() == n {
+            let lrow = (((hi - last.close) / step).floor().max(0.0) as u16).min(rows - 1);
+            put(buf, ax.saturating_sub(1), top + lrow, &format!("◀{}", fmt_num(last.close, fmt)), aw, self.st(c));
+        }
         let by = top + rows;
         put(buf, r.x, by, &trunc(&shown[0].label, 12), cols, self.st(pal.muted));
         let ll = trunc(&shown[shown.len() - 1].label, 12);
@@ -2944,6 +2948,38 @@ mod tests {
         assert!(text(&panel(&d, 0, 40, 6)).contains("10│"));
         assert!(d.compact_line(0, 30).spans.iter().map(|s| s.content.as_ref()).collect::<String>().contains("Mon 10"));
         assert!(caption(&d).ends_with("total 13 · 10 shown"), "{}", caption(&d));
+    }
+
+    #[test]
+    fn candles_must_be_valid_prices_in_time_order() {
+        let candles = |bars: serde_json::Value| {
+            adhoc(
+                "[[panel]]\ntitle = \"c\"\nsource = \"s\"\nkind = \"candles\"\nlabel = \"b[].t\"\nopen = \"b[].o\"\nhigh = \"b[].h\"\nlow = \"b[].l\"\nclose = \"b[].c\"\n",
+                serde_json::json!({ "b": bars }),
+            )
+        };
+        let err = |d: Dash| d.panels[0].data.as_ref().unwrap_err().to_string();
+        // A high under its low is not a candle; nothing is made up to fit.
+        let e = err(candles(serde_json::json!([{"t": "a", "o": 10, "h": 9, "l": 15, "c": 13}])));
+        assert!(e.contains("row 1") && e.contains("high 9") && e.contains("low 15"), "{e}");
+        let e = err(candles(serde_json::json!([{"t": "a", "o": "NaN", "h": "Infinity", "l": 1, "c": 2}])));
+        assert!(e.contains("row 1") && e.contains("not a finite"), "{e}");
+        // Times with offsets sort by the instant, not the text.
+        let d = candles(serde_json::json!([
+            {"t": "2026-12-05T06:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2},
+            {"t": "2026-12-05T10:00:00+05:00", "o": 1, "h": 2, "l": 1, "c": 2},
+            {"t": "2026-12-05T04:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2},
+        ]));
+        let Ok(PanelData::Candles(cs)) = &d.panels[0].data else { panic!() };
+        assert_eq!(cs.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["2026-12-05T04:00:00Z", "2026-12-05T10:00:00+05:00", "2026-12-05T06:00:00Z"]);
+        // The close tag marks the last candle only when it is on screen.
+        let bars: Vec<serde_json::Value> = (0..50).map(|k| serde_json::json!({"t": k, "o": 100 + k, "h": 101 + k, "l": 99 + k, "c": 100 + k})).collect();
+        let mut d = candles(serde_json::json!(bars));
+        d.panels[0].selected = 49;
+        assert!(text(&panel(&d, 0, 40, 10)).contains("◀149"));
+        d.panels[0].selected = 0;
+        let s = text(&panel(&d, 0, 40, 10));
+        assert!(!s.contains('◀'), "{s}");
     }
 
     #[test]

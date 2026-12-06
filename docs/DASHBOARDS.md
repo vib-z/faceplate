@@ -500,7 +500,7 @@ label = "deals[].name"
 
 ### candles
 
-Open, high, low and close per row. Rising candles are hollow (`║`), falling ones solid (`┃`), so direction reads without colour. The header gives the last close and its change, and a tag marks it on the price axis.
+Open, high, low and close per row. Rising candles are hollow (`║`), falling ones solid (`┃`), so direction reads without colour. The header gives the last close and its change, and a tag marks it on the price axis while that candle is on screen. A row missing a price is skipped. A price that is not a finite number, a high under its low, or an open or close outside them is a panel error naming the row, because a candle is never made up to fit. When every label is a time, the bars are sorted by the instant, so offsets and newest-first feeds read left to right in time.
 
 ```toml
 [[panel]]

@@ -473,7 +473,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
             PanelData::Gauge { value, max }
         }
         Kind::Scatter => PanelData::Scatter(scatter(panel, rows, skip)),
-        Kind::Candles => PanelData::Candles(candles(panel, rows, skip)),
+        Kind::Candles => PanelData::Candles(candles(panel, rows, skip)?),
         // A gauge with a target, bands or a dial is a one-row bullet.
         Kind::Bullet | Kind::Gauge => PanelData::Bullets(bullets(panel, rows, skip)?),
         Kind::Scorecard => PanelData::Scorecard(scorecard(panel, rows, skip)?),
@@ -945,35 +945,46 @@ fn scatter(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Dot> {
         .collect()
 }
 
-fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Candle> {
+/// Bars as sent, checked: a row without all four prices is skipped, and
+/// one whose prices are not finite or do not fit inside its high and low is
+/// an error, never a candle made up to fit.
+fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<Candle>, String> {
     let e = &panel.chart.ohlc;
-    let mut out: Vec<Candle> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| {
-            let n = |k: usize| to_number(&e[k].at(r, skip));
-            let (open, high, low, close) = (n(0)?, n(1)?, n(2)?, n(3)?);
-            Some(Candle {
-                label: panel
-                    .label
-                    .as_ref()
-                    .map_or_else(|| (i + 1).to_string(), |l| display(&l.at(r, skip), &NumFmt::default())),
+    let mut out: Vec<(Option<f64>, Candle)> = vec![];
+    for (i, r) in rows.iter().enumerate() {
+        let n = |k: usize| to_number(&e[k].at(r, skip));
+        let (Some(open), Some(high), Some(low), Some(close)) = (n(0), n(1), n(2), n(3)) else {
+            continue;
+        };
+        let row = i + 1;
+        if ![open, high, low, close].iter().all(|v| v.is_finite()) {
+            return Err(format!("row {row}: open {open}, high {high}, low {low}, close {close} is not a finite price"));
+        }
+        if high < low {
+            return Err(format!("row {row}: high {high} is below low {low}"));
+        }
+        if let Some((name, v)) = [("open", open), ("close", close)].into_iter().find(|(_, v)| *v < low || *v > high) {
+            return Err(format!("row {row}: {name} {v} is outside low {low} to high {high}"));
+        }
+        let raw = panel.label.as_ref().map(|l| l.at(r, skip));
+        out.push((
+            raw.as_ref().and_then(|v| super::plots::instant(v)).map(|t| t.0),
+            Candle {
+                label: raw.map_or_else(|| row.to_string(), |v| display(&v, &NumFmt::default())),
                 open,
-                high: high.max(open).max(close),
-                low: low.min(open).min(close),
+                high,
+                low,
                 close,
                 row: (*r).clone(),
-            })
-        })
-        .collect();
-    // Price APIs often send the newest bar first: draw oldest to newest.
-    if out.len() > 1
-        && out.iter().all(|c| parse_day(&c.label).is_some())
-        && out[0].label > out[out.len() - 1].label
-    {
-        out.reverse();
+            },
+        ));
     }
-    out
+    // Price APIs often send the newest bar first: when every label is a
+    // time, the bars go oldest to newest by the instant itself.
+    if out.iter().all(|c| c.0.is_some()) {
+        out.sort_by(|a, b| a.0.unwrap_or(0.0).total_cmp(&b.0.unwrap_or(0.0)));
+    }
+    Ok(out.into_iter().map(|c| c.1).collect())
 }
 
 fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>, String> {

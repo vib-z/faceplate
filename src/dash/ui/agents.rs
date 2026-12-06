@@ -119,7 +119,7 @@ impl Dash {
     }
 
     /// Rex's glyph for a state, from the motion kinds' table so the two agree.
-    fn collab_glyph(&self, s: State) -> (String, Color) {
+    pub(super) fn collab_glyph(&self, s: State) -> (String, Color) {
         use super::motion::State as M;
         let p = &self.palette;
         let (m, c) = match s {

@@ -1,0 +1,65 @@
+{
+ "regions": [
+  {
+   "name": "Frankfurt",
+   "lat": 50.11,
+   "lon": 8.68,
+   "p95_ms": 38
+  },
+  {
+   "name": "London",
+   "lat": 51.51,
+   "lon": -0.13,
+   "p95_ms": 41
+  },
+  {
+   "name": "Virginia",
+   "lat": 38.95,
+   "lon": -77.45,
+   "p95_ms": 52
+  },
+  {
+   "name": "Oregon",
+   "lat": 45.84,
+   "lon": -119.7,
+   "p95_ms": 64
+  },
+  {
+   "name": "S\u00e3o Paulo",
+   "lat": -23.55,
+   "lon": -46.63,
+   "p95_ms": 118
+  },
+  {
+   "name": "Mumbai",
+   "lat": 19.08,
+   "lon": 72.88,
+   "p95_ms": 97
+  },
+  {
+   "name": "Singapore",
+   "lat": 1.35,
+   "lon": 103.82,
+   "p95_ms": 71
+  },
+  {
+   "name": "Tokyo",
+   "lat": 35.68,
+   "lon": 139.69,
+   "p95_ms": 66
+  },
+  {
+   "name": "Sydney",
+   "lat": -33.87,
+   "lon": 151.21,
+   "p95_ms": 142,
+   "status": "down"
+  },
+  {
+   "name": "Johannesburg",
+   "lat": -26.2,
+   "lon": 28.05,
+   "p95_ms": 131
+  }
+ ]
+}

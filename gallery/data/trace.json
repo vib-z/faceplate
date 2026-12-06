@@ -1,0 +1,68 @@
+{
+ "spans": [
+  {
+   "span_id": "1",
+   "name": "GET /api/orders",
+   "start": 0,
+   "end": 412
+  },
+  {
+   "span_id": "2",
+   "parent_id": "1",
+   "name": "auth.check",
+   "start": 3,
+   "end": 21
+  },
+  {
+   "span_id": "3",
+   "parent_id": "1",
+   "name": "orders.list",
+   "start": 24,
+   "end": 352
+  },
+  {
+   "span_id": "4",
+   "parent_id": "3",
+   "name": "cache.get",
+   "start": 26,
+   "end": 31,
+   "status": "ok"
+  },
+  {
+   "span_id": "5",
+   "parent_id": "3",
+   "name": "db.query orders",
+   "start": 33,
+   "end": 241
+  },
+  {
+   "span_id": "6",
+   "parent_id": "3",
+   "name": "db.query items",
+   "start": 244,
+   "end": 301
+  },
+  {
+   "span_id": "7",
+   "parent_id": "3",
+   "name": "pricing.quote",
+   "start": 302,
+   "end": 349,
+   "status": "error"
+  },
+  {
+   "span_id": "8",
+   "parent_id": "7",
+   "name": "retry",
+   "start": 320,
+   "end": 347
+  },
+  {
+   "span_id": "9",
+   "parent_id": "1",
+   "name": "render json",
+   "start": 355,
+   "end": 401
+  }
+ ]
+}

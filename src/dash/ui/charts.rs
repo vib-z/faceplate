@@ -57,7 +57,7 @@ pub struct ChartsState {
 
 /// Kinds whose items scroll with the wheel.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples | Kind::Agenda)
+    matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples | Kind::Agenda | Kind::Timeline)
 }
 
 pub(super) fn trunc(s: &str, w: usize) -> String {
@@ -72,19 +72,19 @@ pub(super) fn trunc(s: &str, w: usize) -> String {
     t
 }
 
-fn width(s: &str) -> u16 {
+pub(super) fn width(s: &str) -> u16 {
     s.chars().count() as u16
 }
 
 /// Write `s` at (x, y), no wider than `max` cells.
-fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, style: Style) {
+pub(super) fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, style: Style) {
     if max > 0 && buf.area.contains(ratatui::layout::Position { x, y }) {
         buf.set_stringn(x, y, s, max as usize, style);
     }
 }
 
 /// Put a one-cell marker where nothing is written yet.
-fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
+pub(super) fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
     if buf.area.contains(ratatui::layout::Position { x, y }) && buf[(x, y)].symbol() == " " {
         buf.set_string(x, y, s, style);
     }
@@ -139,7 +139,7 @@ fn level(v: f64, max: f64) -> usize {
 }
 
 /// Short axis numbers: compact past ten thousand.
-fn axis(n: f64, fmt: &NumFmt) -> String {
+pub(super) fn axis(n: f64, fmt: &NumFmt) -> String {
     if n.abs() >= 10_000.0 && fmt.format != Format::Percent {
         let money = fmt.format == Format::Money;
         fmt_num(
@@ -291,12 +291,13 @@ impl Dash {
             Kind::Multiples => (n.div_ceil(3) * 4 + 2).clamp(6, 20),
             Kind::Image => 16,
             Kind::Agenda => 12,
+            Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => self.plot_height(i),
             _ => 8,
         }
     }
 
     /// The selected item when the panel has focus, and the hovered one.
-    fn picks(&self, i: usize, hovered: Option<usize>) -> (Option<usize>, Option<usize>) {
+    pub(super) fn picks(&self, i: usize, hovered: Option<usize>) -> (Option<usize>, Option<usize>) {
         let sel = (i == self.focus).then_some(self.panels[i].selected);
         (sel, hovered)
     }
@@ -312,7 +313,7 @@ impl Dash {
         s
     }
 
-    fn nothing(&self, f: &mut Frame, r: Rect) {
+    pub(super) fn nothing(&self, f: &mut Frame, r: Rect) {
         f.render_widget(
             Paragraph::new("nothing to show").style(self.st(self.palette.muted)),
             r,
@@ -494,6 +495,7 @@ impl Dash {
             PanelData::Scorecard(sc) => self.draw_scorecard(f, i, r, sc, color, hovered),
             PanelData::Image { src, alt } => self.draw_image(f, i, r, src, alt),
             PanelData::Agenda { events, days } => self.draw_agenda(f, i, r, events, days, color, hovered),
+            PanelData::Plot(pl) => self.draw_plot(f, i, r, pl, color, hovered),
             _ => {}
         }
     }
@@ -727,6 +729,7 @@ impl Dash {
                 by.sort_by(|a, b| b.value.total_cmp(&a.value));
                 items(by.iter().map(|x| (x.label.clone(), share(x.value, total))).collect(), 0)
             }
+            PanelData::Plot(pl) => self.plot_line(i, pl, w),
             _ => return None,
         })
     }
@@ -744,6 +747,12 @@ impl Dash {
         if self.grid_stride(i).is_some() {
             keys.push(("← → / ↑ ↓", "across the grid / along it"));
         }
+        match p.kind {
+            Kind::Timeline => keys.push(("↑ ↓", "walk the spans; the edge shows each one's times")),
+            Kind::Map => keys.push(("↑ ↓", "walk the places; the picked one is always named")),
+            Kind::Flow => keys.push(("↑ ↓", "walk the steps, column by column; their edges light up")),
+            _ => {}
+        }
         if p.kind == Kind::Agenda {
             keys.push(("↑ ↓", "walk the events; the month follows"));
             keys.push(("click a day", "a day marked • picks its first event"));
@@ -757,6 +766,7 @@ impl Dash {
         match (&self.panels[i].data, p.kind) {
             (Ok(PanelData::Matrix(m)), Kind::Heatmap) => Some(m.series.len().max(1)),
             (Ok(PanelData::Series(_)), Kind::Calendar) => Some(7),
+            (Ok(PanelData::Plot(crate::dash::plots::Plot::Uptime(u))), Kind::Uptime) => Some(u.services.len().max(1)),
             _ => None,
         }
     }
@@ -2641,6 +2651,10 @@ mod tests {
             ("multiples", "web-1 33"),
             ("agenda", "next Deploy window"),
             ("image", "A sunset"),
+            ("timeline", "✕ 1 failed"),
+            ("uptime", "web 99.89% ✕"),
+            ("map", "10 places"),
+            ("flow", "✕ 1 error"),
         ]);
         let d = gallery(&[]);
         let line = |i: usize, w: u16| d.compact_line(i, w).spans.iter().map(|s| s.content.to_string()).collect::<String>();
@@ -2658,6 +2672,40 @@ mod tests {
         assert!(s.contains("570 ms") && s.contains("p50 180 · p99 570") && s.contains("554 over 182 days"), "{s}");
     }
 
+    #[test]
+    fn plots_draw_boxes_lanes_cells_and_places_and_fall_back_to_lists() {
+        let mut d = gallery(&[
+            "timeline · today's deploys and jobs on swimlanes",
+            "uptime · 90 days per service",
+            "map · p95 latency by edge region",
+            "flow · a CI run: e2e failed",
+        ]);
+        // Flow: boxes with times when wide, bare names when not, a list when narrow.
+        let s = text(&panel(&d, 3, 160, 40));
+        assert!(s.contains("│✕ e2e 4m 12s│") && s.contains("─▸│○ package│"), "{s}");
+        let s = text(&panel(&d, 3, 60, 20));
+        assert!(s.contains("✓ checkout─┼─▸✓ build") && !s.contains("4m 12s"), "{s}");
+        let s = text(&panel(&d, 3, 40, 12));
+        assert!(s.contains("✕ e2e 4m 12s ← build, lint") && s.contains("✕ 1 error · ◐ 1 working · 9 steps"), "{s}");
+        // Swimlanes: a row a lane on a clock axis, failures named, now marked.
+        let s = text(&panel(&d, 0, 100, 12));
+        assert!(s.contains("10:00") && s.contains("✕ rollback") && s.contains('┊'), "{s}");
+        // Uptime: a cell per bucket (or per few), the share as text.
+        let s = text(&panel(&d, 1, 60, 8));
+        assert!(s.contains("web    ") && s.contains("▁█ 99.89% · 90d") && s.contains("90d ago"), "{s}");
+        // Map: labelled markers on a map, a list when small.
+        let s = text(&panel(&d, 2, 100, 24));
+        assert!(s.contains("● Frankfurt 38 ms") || s.contains("Frankfurt 38 ms ●"), "{s}");
+        let s = text(&panel(&d, 2, 28, 6));
+        assert!(s.contains("✕ Sydney 142 ms"), "{s}");
+        // A click on a step picks it.
+        d.focus = 3;
+        let t = panel(&d, 3, 160, 40);
+        let (x, y) = find(&t, "◐ api");
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert_eq!(d.panels[3].data.as_ref().unwrap().caption(d.panels[3].selected, &Default::default()).unwrap(), "api · working · 3m · after build");
+    }
+
     fn panel(d: &Dash, i: usize, w: u16, h: u16) -> Terminal<TestBackend> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw_panel(f, i, f.area())).unwrap();
@@ -2665,7 +2713,7 @@ mod tests {
     }
 
     /// Text each chart shows at every size, so an agent reading the screen gets it.
-    const NEEDLES: [(&str, &str); 18] = [
+    const NEEDLES: [(&str, &str); 23] = [
         ("gauge · p95 ms as a dial: lower is better, target 250 ms", "570 ms"),
         ("histogram · p95 latency over the last minute (ms)", "p50"),
         ("stacked · signups by day and plan", "Free"),
@@ -2683,6 +2731,11 @@ mod tests {
         ("scorecard · requests per second against a target of 150", "150.1"),
         ("multiples · CPU % by host", "web-1"),
         ("agenda · this month and what is next", "next: Deploy window"),
+        ("timeline · today's deploys and jobs on swimlanes", "api"),
+        ("timeline · one request's trace as a waterfall", "GET /api"),
+        ("uptime · 90 days per service", "99.96%"),
+        ("map · p95 latency by edge region", "Sydney"),
+        ("flow · a CI run: e2e failed", "checkout"),
         ("image · a picture from a data URI", "A sunset"),
     ];
 

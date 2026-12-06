@@ -186,6 +186,9 @@ pub enum Kind {
     /// tokens, with the cost under it; a row per agent with `label`.
     #[serde(rename = "token_meter", alias = "tokenmeter")]
     TokenMeter,
+    /// Rows as a tree, from paths or id and parent: guides, folds, a state
+    /// glyph per node, and a size bar with folder subtotals.
+    Tree,
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
@@ -1308,6 +1311,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::MetricTabs | Kind::TabGroup => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
         Kind::TokenMeter => {}
+        Kind::Tree => need(label.is_some(), "a tree needs label: a path such as files[].path, or a name with fields.parent")?,
         // Checked by motion2::compile.
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => {}
     }
@@ -1361,7 +1365,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     if (group_by.is_some()
         || matches!(
             p.kind,
-            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape | Kind::Stepper | Kind::Marquee
+            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape | Kind::Stepper | Kind::Marquee | Kind::Tree
         ))
         && rows.is_none()
     {

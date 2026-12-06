@@ -220,7 +220,7 @@ impl Dash {
     }
 
     fn filters(&self, i: usize) -> bool {
-        matches!(self.dash.panels.get(i).map(|p| p.kind), Some(Kind::Table | Kind::List))
+        matches!(self.dash.panels.get(i).map(|p| p.kind), Some(Kind::Table | Kind::List | Kind::Tree))
     }
 
     /// `/`: start typing a filter for the focused table or list.
@@ -328,7 +328,9 @@ impl Dash {
             return r;
         }
         let pal = &self.palette;
-        let shown = self.panels[i].data.as_ref().map_or(0, PanelData::len);
+        let (shown, total) = self
+            .tree_matches(i)
+            .unwrap_or((self.panels[i].data.as_ref().map_or(0, PanelData::len), a.total));
         let mut spans = vec![
             Span::styled("/ ", self.st(pal.accent)),
             Span::styled(a.filter.clone(), self.st(pal.text)),
@@ -336,7 +338,7 @@ impl Dash {
         if typing {
             spans.push(Span::styled("▏", self.st(pal.accent)));
         }
-        spans.push(Span::styled(format!("  {shown} of {}", a.total), self.st(pal.muted)));
+        spans.push(Span::styled(format!("  {shown} of {total}"), self.st(pal.muted)));
         let hint = if typing { "  Enter keeps · Esc clears" } else { "  Esc clears" };
         if Line::from(spans.clone()).width() + super::charts::cells(&hint) <= r.width as usize {
             spans.push(Span::styled(hint, self.st(pal.muted)));

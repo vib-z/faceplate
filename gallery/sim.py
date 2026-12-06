@@ -622,8 +622,20 @@ def cards():
             share = curve[w] + (0 if w == 0 else int(noise("ret", k, w) * 7) - 3)
             active = round(size * share / 100) + (s // 5 % 6) * 2 * (w == 8 - k and w > 0)
             retention.append({"cohort": f"W{44 + k}", "week": f"W{w}", "active": active})
+    # A made-up project by lines for the tree: one file grows while it is
+    # worked on, one fails, one is blocked, and a new one comes and goes
+    # every twenty seconds.
+    files = [("app/src/main.rs", 210, "done"), ("app/src/ui/table.rs", 1520, "done"),
+             ("app/src/ui/cards.rs", 980 + (s // 5 % 6) * 15, "working"), ("app/src/ui/charts.rs", 1340, "done"),
+             ("app/src/model.rs", 760, "done"), ("app/src/spec.rs", 640, "failed"),
+             ("app/tests/render.rs", 420, "done"), ("app/tests/gallery.rs", 180, "blocked"),
+             ("app/docs/guide.md", 350, "done"), ("app/docs/gallery.md", 900, "done")]
+    if (s // 20) % 2:
+        files.append(("app/src/ui/tree.rs", 120, "working"))
+    files = [{"path": p, "lines": n, "status": st} for p, n, st in files]
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention}
+            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention,
+            "files": files}
 
 
 def markets():

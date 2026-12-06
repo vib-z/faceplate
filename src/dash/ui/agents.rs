@@ -718,7 +718,7 @@ impl Dash {
     // tasks
     // -----------------------------------------------------------------------
 
-    fn task_glyph(&self, s: State) -> (&'static str, Color) {
+    pub(super) fn task_glyph(&self, s: State) -> (&'static str, Color) {
         let p = &self.palette;
         match s {
             State::Done => ("✓", p.good),

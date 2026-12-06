@@ -73,7 +73,45 @@ impl Dash {
         out
     }
 
+    /// The lines, or the standings; print adds each item's rank in each
+    /// period under them, which a page cannot hover for.
     pub(super) fn draw_bump(&self, f: &mut Frame, i: usize, r: Rect, b: &c2::Bump, hovered: Option<usize>) {
+        let rows = print_rows(self.print, b.m.series.len() + 1);
+        if rows == 0 || r.height < rows + 8 || b.m.labels.is_empty() {
+            return self.bump_chart(f, i, r, b, hovered);
+        }
+        let top = Rect { height: r.height - rows, ..r };
+        self.bump_chart(f, i, top, b, hovered);
+        self.bump_table(f, Rect { y: top.bottom(), height: rows, ..r }, b);
+    }
+
+    /// Ranks by period, the latest at the right and as many as fit, `…`
+    /// heading the names when earlier ones are left out:
+    /// `      W1  W2  W3` over `A     #1  #2  #1`.
+    fn bump_table(&self, f: &mut Frame, r: Rect, b: &c2::Bump) {
+        let (pal, m) = (&self.palette, &b.m);
+        let order = b.standing();
+        let rank_w = width(&format!("#{}", m.series.len())) as usize;
+        let cw = m.labels.iter().map(|l| width(l) as usize).max().unwrap_or(0).clamp(rank_w, 10) + 2;
+        let nw = order.iter().map(|s| width(&m.series[*s]) as usize).max().unwrap_or(0).min(usize::from(r.width) / 3).max(1);
+        let fit = (usize::from(r.width).saturating_sub(nw) / cw).clamp(1, m.labels.len());
+        let from = m.labels.len() - fit;
+        let cell = |t: &str| format!("{:>cw$}", trunc(t, cw - 2));
+        let head: String = (from..m.labels.len()).map(|l| cell(&m.labels[l])).collect();
+        let lead = if from > 0 { "…" } else { "" };
+        put(f.buffer_mut(), r.x, r.y, &format!("{lead:<nw$}{head}"), r.width, self.st(pal.muted));
+        let (shown, more) = print_cut(true, order.len(), usize::from(r.height) - 1);
+        for (k, &s) in order.iter().take(shown).enumerate() {
+            let ranks: String = (from..m.labels.len()).map(|l| cell(&b.ranks[l][s].map_or("—".into(), |x| format!("#{x}")))).collect();
+            let line = format!("{:<nw$}{ranks}", trunc(&m.series[s], nw));
+            put(f.buffer_mut(), r.x, r.y + 1 + k as u16, &line, r.width, self.st(pal.text));
+        }
+        if more > 0 {
+            put(f.buffer_mut(), r.x, r.y + 1 + shown as u16, &format!("+{more} more items"), r.width, self.st(pal.muted));
+        }
+    }
+
+    fn bump_chart(&self, f: &mut Frame, i: usize, r: Rect, b: &c2::Bump, hovered: Option<usize>) {
         let pal = &self.palette;
         let m = &b.m;
         let (n, items) = (m.labels.len(), m.series.len());
@@ -202,6 +240,10 @@ impl Dash {
         let view = usize::from(r.height - sh).min(order.len());
         self.visible.borrow_mut()[i] = view.max(1);
         let offset = self.panels[i].offset.min(order.len() - view);
+        let (view, more) = print_cut(self.print, order.len(), view);
+        if more > 0 {
+            put(f.buffer_mut(), r.x, r.y + view as u16, &format!("+{more} more items"), r.width, self.st(pal.muted));
+        }
         let arrived = (grow::sweep(self.chart_motion(i).entering()) * view as f64).ceil() as usize;
         for (row, &s) in order.iter().skip(offset).take(view.min(arrived)).enumerate() {
             let y = r.y + row as u16;

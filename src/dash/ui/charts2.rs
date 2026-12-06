@@ -77,10 +77,30 @@ fn prior(before: Option<&PanelData>, label: &str, series: &str) -> Option<f64> {
     b.values[l][s]
 }
 
+/// Rows print adds under a chart for a list of `n`: none on screen, and at
+/// most 20, the last then saying how many more.
+fn print_rows(print: bool, n: usize) -> u16 {
+    if print { n.min(20) as u16 } else { 0 }
+}
+
+/// Of `len` rows in `view`, how many a page shows and how many the last
+/// row says it leaves out: a page cannot scroll, so a cut list says so.
+fn print_cut(print: bool, len: usize, view: usize) -> (usize, usize) {
+    match len.saturating_sub(view) {
+        k if print && k > 0 && view > 1 => (view - 1, k + 1),
+        _ => (view, 0),
+    }
+}
+
 impl Dash {
     pub(super) fn charts2_height(&self, i: usize) -> u16 {
         let n = self.len(i) as u16;
-        match self.dash.panels[i].kind {
+        let extra = match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Sankey(s))) => print_rows(self.print, s.links.len()),
+            Ok(PanelData::Charts2(Data::Bump(b))) => print_rows(self.print, b.m.series.len() + 1),
+            _ => 0,
+        };
+        extra + match self.dash.panels[i].kind {
             Kind::ColumnChart => 14,
             Kind::DivergingBar => (n + 3).clamp(5, 16),
             Kind::Combo => 14,
@@ -2277,6 +2297,33 @@ pub(crate) mod tests {
         let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"\nwarn = 120", json!({"r": [{"k": "Move", "v": 150, "max": 100}]}));
         let watch = d.charts2_watch(0);
         assert_eq!(watch[0].1, Some(150.0), "{watch:?}");
+    }
+
+    #[test]
+    fn print_lists_a_sankeys_flows_and_a_bumps_ranks_by_period() {
+        // Review 20: at 90 wide, print gave node totals and one flow, not the 46% and 54% shares.
+        let flows = json!([
+            {"from": "Search", "to": "Signup", "value": 60}, {"from": "Referral", "to": "Signup", "value": 40},
+            {"from": "Signup", "to": "Basic", "value": 46}, {"from": "Signup", "to": "Pro", "value": 54},
+        ]);
+        let mut d = one("kind = \"sankey\"", flows);
+        d.print = true;
+        let s = draw(&d, 90, d.natural_height(0) + 2);
+        for flow in ["Search → Signup 60 · 100%", "Signup → Pro 54 · 54%", "Signup → Basic 46 · 46%", "Referral → Signup 40 · 100%"] {
+            assert!(s.contains(flow), "{flow}\n{s}");
+        }
+        assert!(s.contains('⣿') || s.contains('█'), "the plot stays above the list\n{s}");
+        // Review 20: A [7,2,4] and B [1,5,3] over W1 to W3 printed no ranks by period.
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].A\", \"m[].B\"]";
+        let mut d = one(spec, json!({"m": [{"t": "W1", "A": 7, "B": 1}, {"t": "W2", "A": 2, "B": 5}, {"t": "W3", "A": 4, "B": 3}]}));
+        d.print = true;
+        let s = draw(&d, 90, d.natural_height(0) + 2);
+        let row = |name: &str| s.lines().find(|l| l.starts_with(&format!("│{name} ")) && l.contains('#')).unwrap_or_else(|| panic!("{name}\n{s}")).to_string();
+        assert!(s.lines().any(|l| l.contains("W1  W2  W3")), "{s}");
+        assert!(row("A").contains("#1  #2  #1") && row("B").contains("#2  #1  #2"), "{s}");
+        // Not printing: the plot alone.
+        d.print = false;
+        assert!(!draw(&d, 90, 16).contains("W1  W2  W3"));
     }
 
     #[test]

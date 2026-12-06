@@ -13,16 +13,34 @@ struct Placed {
 }
 
 impl Dash {
+    /// The bands, or the ranked flows when bands cannot show them. Print
+    /// adds the ranked flows under the bands: the shares a page cannot hover for.
     pub(super) fn draw_sankey(&self, f: &mut Frame, i: usize, r: Rect, s: &c2::Sankey, hovered: Option<usize>) {
+        let summary = sankey_summary(s, &self.dash.panels[i].fmt);
+        let rows = print_rows(self.print, s.links.len());
+        let plot = Rect { height: r.height - rows, ..r };
+        if rows > 0 && plot.height >= 8 {
+            if self.sankey_plot(f, i, plot, s, &summary, hovered) {
+                return self.sankey_list(f, i, Rect { y: plot.bottom(), height: rows, ..r }, s, &summary, hovered);
+            }
+        } else if self.sankey_plot(f, i, r, s, &summary, hovered) {
+            return;
+        }
+        self.sankey_list(f, i, r, s, &summary, hovered)
+    }
+
+    /// Draws the bands, or nothing and false when they cannot fit.
+    fn sankey_plot(&self, f: &mut Frame, i: usize, r: Rect, s: &c2::Sankey, summary: &str, hovered: Option<usize>) -> bool {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        let summary = sankey_summary(s, fmt);
         let stages = s.stages();
         if s.links.is_empty() {
-            return self.nothing(f, r);
+            self.nothing(f, r);
+            return true;
         }
         if r.height < 4 || r.width < 24 {
-            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Sankey(s.clone())), &summary);
+            self.draw_short(f, i, r, &PanelData::Charts2(Data::Sankey(s.clone())), summary);
+            return true;
         }
         let motion = self.chart_motion(i);
         let old = match motion {
@@ -63,7 +81,7 @@ impl Dash {
         let per = if stages > 1 { span / (stages as u16 - 1) } else { span };
         // Too tight for bands that say anything: the flows, biggest first.
         if stages < 2 || per < 8 || g.height < 3 {
-            return self.sankey_list(f, i, r, s, &summary, hovered);
+            return false;
         }
         // Order each stage to cut crossings: by value, then toward the
         // middle of what feeds it and of what it feeds.
@@ -73,7 +91,7 @@ impl Dash {
         }
         // A stage with more nodes than rows cannot show them all: the list.
         if order.iter().any(|st| st.len() > usize::from(g.height)) {
-            return self.sankey_list(f, i, r, s, &summary, hovered);
+            return false;
         }
         for st in &mut order {
             st.sort_by(|a, b| value[*b].total_cmp(&value[*a]));
@@ -248,9 +266,10 @@ impl Dash {
             self.hit(Rect::new(p.x, p.y0, 1, p.rows), Hit::Item(i, s.links.len() + n));
         }
         if sh > 0 {
-            let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
+            let line = Line::from(Span::styled(fit_parts(summary, r.width), self.st(pal.muted)));
             put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
+        true
     }
 
     /// The flows as a ranked list: `Google → Signup 1,240 · 31%`.
@@ -264,6 +283,11 @@ impl Dash {
         let view = usize::from(r.height - sh).min(ranked.len());
         self.visible.borrow_mut()[i] = view.max(1);
         let offset = self.panels[i].offset.min(ranked.len() - view);
+        // A page cannot scroll: the last row says how many smaller flows it leaves out.
+        let (view, more) = print_cut(self.print, ranked.len(), view);
+        if more > 0 {
+            put(f.buffer_mut(), r.x, r.y + view as u16, &format!("+{more} smaller flows"), r.width, self.st(pal.muted));
+        }
         // In: the rows arrive top down.
         let arrived = (grow::sweep(self.chart_motion(i).entering()) * view as f64).ceil() as usize;
         for (row, k) in ranked.iter().skip(offset).take(view.min(arrived)).enumerate() {

@@ -1192,11 +1192,6 @@ impl Dash {
     fn draw_lines(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        if r.height < 5 {
-            return self.series_rows(f, i, r, m);
-        }
-        let lh = self.legend(f, i, r, m, true, 2);
-        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
         let shown = self.shown(i, m);
         let n = m.labels.len();
         let lines: Vec<Vec<(f64, f64)>> = shown
@@ -1215,6 +1210,13 @@ impl Dash {
                 .map(|p| p.1)
                 .chain(thr),
         );
+        // Under five rows a chart cannot be read, and past ratatui's reach
+        // it cannot be drawn: each series' last value in words.
+        if r.height < 5 || !super::plottable(lo, hi) {
+            return self.series_rows(f, i, r, m);
+        }
+        let lh = self.legend(f, i, r, m, true, 2);
+        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
         // Entrance: each line traces left to right on the axes of the whole
         // data; the threshold stays.
         let enter = self.entrance(i);

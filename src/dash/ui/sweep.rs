@@ -332,6 +332,26 @@ fn hostile_data_never_panics_or_hangs() {
     assert!(fails.is_empty(), "{}", report(&fails));
 }
 
+#[test]
+fn values_too_far_apart_to_chart_are_said_in_words() {
+    // ratatui's canvas overflows placing a point on a span near f64's limit
+    // and walks a line out to usize::MAX: the draw never ends. The sweep's
+    // inputs turn every number the same; these mix the ends of the line.
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut one = board("kind = \"line\"\nvalue = \"r[].v\"\nlabel = \"r[].k\"");
+        feed(&mut one, 0, json!({"r": [{"k": "a", "v": 0}, {"k": "b", "v": 1e308}]}));
+        let mut two = board("kind = \"line\"\nlabel = \"r[].k\"\nseries = [\"r[].v\", \"r[].w\"]");
+        feed(&mut two, 0, json!({"r": [{"k": "a", "v": 0, "w": 1}, {"k": "b", "v": 1e308, "w": 2}]}));
+        let _ = tx.send((shot(&one, 400, 40, 12), shot(&two, 400, 40, 12)));
+    });
+    let (one, two) = rx.recv_timeout(Duration::from_secs(10)).expect("the line hung");
+    let dots = |s: &str| s.chars().any(|c| ('\u{2801}'..='\u{28FF}').contains(&c));
+    assert!(one.contains("1.0e308") && !dots(&one), "one series: its last value in words, no chart\n{one}");
+    assert!(two.contains("1.0e308") && !dots(&two), "two series: each last value in words, no chart\n{two}");
+}
+
 /// Known failures, by gallery title and hostile input: the sweep skips
 /// each, and each has an ignored test of its own that its owner turns on
 /// once it passes.
@@ -350,6 +370,8 @@ macro_rules! known {
 }
 
 known! {
+    timeline_min: "timeline · one request's trace as a waterfall", Min;
+    timeline_max: "timeline · one request's trace as a waterfall", Max;
     share_area_wide_text: "share_area · visits by channel, share", WideText;
     grouped_nan_text: "grouped · signups by weekday and plan", NanText;
     grouped_min: "grouped · signups by weekday and plan", Min;
@@ -376,7 +398,4 @@ known! {
     gauge_inf_text: "gauge · spend against budget", InfText;
     diffstat_inf_text: "diffstat · this branch", InfText;
     grouped_inf_text: "grouped · signups by weekday and plan", InfText;
-    line_max: "line · p50 and p95 latency with a 500 ms threshold", Max;
-    timeline_min: "timeline · one request's trace as a waterfall", Min;
-    timeline_max: "timeline · one request's trace as a waterfall", Max;
 }

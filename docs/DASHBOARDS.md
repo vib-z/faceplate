@@ -7,7 +7,7 @@ mcp-view dash NAME           # open it in a pane beside you
 mcp-view dash check NAME     # validate, then dry-run every panel on the cached results
 mcp-view dash check NAME --seed calendar=result.json   # dry-run on a result you already have
 mcp-view dash save NAME FILE # check a spec, then keep it in the library (- reads stdin; --replace overwrites)
-mcp-view dash gallery        # every panel kind on made-up data (docs/GALLERY.md); recipes/ has 28 ready dashboards
+mcp-view dash gallery        # every panel kind on made-up data (docs/GALLERY.md); recipes/ has 33 ready dashboards
 mcp-view dash                # the library: pick one to open, q in it comes back (a plain list when piped)
 mcp-view --json dash NAME    # for agents: every panel's data as JSON, stale sources refreshed first
 ```
@@ -363,7 +363,7 @@ confirm = "Send this answer to the pane?"
 `gallery/job.toml` shows a job folder of agent lanes: each subfolder with a `BRIEF.md`. It runs `gallery/job.py`, a small stdlib script. For each lane it shows the state of the Rex pane labelled after it (`charts`, or `night-charts`), whether it has a `REPORT.md`, an open `QUESTION*.md` (one whose name does not say `answered`) verbatim in a needs card, the newest commit of the worktree its brief names ("Worktree `path`, branch `name`"), and when anything in it last changed. The spec names no job. Give the folder in the environment, or add it after `job.py` in the spec:
 
 ```sh
-MCP_VIEW_JOB=~/code/herdr-jobs/<job> mcp-view dash gallery/job.toml
+MCP_VIEW_JOB=~/jobs/<job> mcp-view dash gallery/job.toml
 ```
 
 ### Actions that run a command

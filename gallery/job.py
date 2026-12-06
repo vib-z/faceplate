@@ -116,7 +116,7 @@ def main(argv):
         argv = argv[:i] + argv[i + 2:]
     job = argv[0] if argv else os.environ.get("MCP_VIEW_JOB")
     if not job:
-        sys.exit("job.py: give the job folder: MCP_VIEW_JOB=~/code/herdr-jobs/<job>, or add it after job.py in the spec")
+        sys.exit("job.py: give the job folder: MCP_VIEW_JOB=~/jobs/<job>, or add it after job.py in the spec")
     job = os.path.expanduser(job)
     if not os.path.isdir(job):
         sys.exit(f"job.py: no folder {job}")

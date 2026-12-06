@@ -3,8 +3,14 @@ name = "rex-mcp-view"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "MCP tool results and MCP Apps drawn as A2UI terminal UI in Rex"
+rust-version = "1.90"
+description = "Live terminal dashboards in TOML for MCP tools, commands and files, with JSON output agents can read"
 repository = "https://github.com/vib-z/rex-mcp-view"
+readme = "README.md"
+keywords = ["mcp", "tui", "dashboard", "ratatui", "agents"]
+categories = ["command-line-utilities", "visualization"]
+# The recordings are for the README on GitHub, not the crate.
+exclude = ["docs/media/"]
 
 [[bin]]
 name = "mcp-view"

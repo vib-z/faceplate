@@ -1,6 +1,6 @@
 # A job folder of agent lanes: who waits on you, each lane's state, report,
 # question and newest commit. It names no job: give the folder with
-#   MCP_VIEW_JOB=~/code/herdr-jobs/<job> mcp-view dash gallery/job.toml
+#   MCP_VIEW_JOB=~/jobs/<job> mcp-view dash gallery/job.toml
 # or add it after job.py below (a path from this file's folder). Pane states
 # come from `mcp-view rex-status`, so run it inside Rex.
 title = "Job"

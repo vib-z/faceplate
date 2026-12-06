@@ -1,0 +1,30 @@
+# Recordings
+
+Every image here is recorded with [VHS](https://github.com/charmbracelet/vhs) (MIT) from a tape in `tapes/`, on the gallery's simulated data only. Theme: Catppuccin Mocha, 1200x760 (the social preview is 1280x640).
+
+| File | Tape | Shows |
+|---|---|---|
+| hero.gif | hero.tape | `gallery/motion.toml` opening, then live |
+| board.png, board.gif, confirm.png | board.tape | `recipes/ops.toml`, and the read-only check before it runs its commands |
+| agents.png, agents.gif, action.png | agents.tape | `recipes/agent-fleet.toml`, and the y/N an action opens |
+| market.png, market.gif | market.tape | `recipes/trading-desk.toml` |
+| table.png, table.gif | table.tape | a table with filter chips (`tapes/tasks.toml`) and the inspector |
+| json.png, json.gif | json.tape | a board beside `mcp-view --json --follow` (needs tmux and jq) |
+| social.png | social.tape, social-board.tape | the repository's social preview |
+
+## Re-record
+
+From the repo root, with `vhs` installed (`brew install vhs`) and a release build on `PATH`:
+
+```sh
+cargo build --release
+export PATH="$PWD/target/release:$PATH"
+for t in hero board agents market table json; do vhs docs/media/tapes/$t.tape; done
+
+# the social preview: a title strip over a board
+vhs docs/media/tapes/social.tape && vhs docs/media/tapes/social-board.tape
+ffmpeg -i /tmp/mcp-view-social-title.png -i /tmp/mcp-view-social-board.png \
+  -filter_complex "[0][1]vstack,pad=1280:640:0:(oh-ih)/2:color=0x1e1e2e" -y docs/media/social.png
+```
+
+Each tape sources `tapes/setup.sh` first, out of frame. It sets `HOME` to a fresh `/tmp/mcp-view-demo` and copies `gallery/` and `recipes/` there, so a recording never reads your own dashboards, caches or confirms, and never writes into the repo. The json tape runs tmux on its own socket (`-L mcp-view-demo`) and kills only that server.

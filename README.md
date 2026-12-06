@@ -1,144 +1,185 @@
-# rex-mcp-view
+# mcp-view
 
-`mcp-view` shows MCP tool results, MCP App tools included, as terminal UI in a [Rex](https://www.superlogical.com/rex) pane beside you instead of raw JSON or a browser window. Dashboards put several sources on one screen: KPIs, bar and line charts, tables and lists, refreshed together, with actions behind a confirm.
+Live dashboards in your terminal, written in TOML, fed by MCP tools, commands and files. Agents read the same boards as JSON.
 
+![The motion gallery opening, then updating live](docs/media/hero.gif)
+
+`mcp-view` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
+
+It runs in any terminal. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
+
+## Install
+
+Rust 1.90 or newer:
+
+```sh
+cargo install --git https://github.com/vib-z/rex-mcp-view --locked
 ```
-MCP server or connector result -> translate -> A2UI v1.0 -> a2ui-tui (Ratatui) -> a Rex pane, in your terminal's theme
-dashboard spec (TOML) -> sources refreshed together -> native Ratatui panels -> a Rex pane
+
+That installs one binary, `mcp-view`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
+
+```sh
+git clone https://github.com/vib-z/rex-mcp-view
+cd rex-mcp-view
+cargo install --path . --locked
 ```
 
-See [DESIGN.md](DESIGN.md) for the data flow, the A2UI mapping and the safety rules, [docs/DASHBOARDS.md](docs/DASHBOARDS.md) for dashboards, and [docs/TODO.md](docs/TODO.md) for what is left out.
+Recipes on simulated data need Python 3 (standard library only).
 
-## Use
+## Try it in 30 seconds
+
+1. The gallery, every kind on made-up data:
+
+   ```sh
+   mcp-view dash gallery
+   ```
+
+2. A recipe, from the clone. It runs a small simulator, so it first asks you to confirm the exact command is read-only; press `y`:
+
+   ```sh
+   mcp-view dash recipes/trading-desk.toml
+   ```
+
+3. Your own board. Save this as `board.toml` with a `stats.json` beside it:
+
+   ```toml
+   title = "My first board"
+   stale_after = "10m"
+
+   [[source]]
+   id = "stats"
+   file = "stats.json"
+
+   [[source]]
+   id = "prs"
+   exec = ["gh", "pr", "list", "--repo", "cli/cli", "--state", "all", "--limit", "5", "--json", "title,state"]
+
+   [[panel]]
+   title = "Signups today"
+   source = "stats"
+   kind = "kpi"
+   value = "signups"
+
+   [[panel]]
+   title = "Signups by day"
+   source = "stats"
+   kind = "bar"
+   label = "days[].day"
+   value = "days[].n"
+
+   [[panel]]
+   title = "Pull requests"
+   source = "prs"
+   kind = "table"
+   size = "full"
+   columns = [
+     { path = "[].title", title = "Title" },
+     { path = "[].state", title = "State" },
+   ]
+   ```
+
+   ```json
+   { "signups": 42, "days": [ {"day": "Mon", "n": 31}, {"day": "Tue", "n": 38}, {"day": "Wed", "n": 42} ] }
+   ```
+
+   ```sh
+   mcp-view dash check board.toml   # validate, and dry-run every panel
+   mcp-view dash board.toml
+   ```
+
+   A source can also be an MCP server (`command = [...]` or `url = "..."` with a `tool`), or a claude.ai connector. [docs/DASHBOARDS.md](docs/DASHBOARDS.md) has the whole spec.
+
+## A short tour
+
+KPIs and charts (`recipes/ops.toml`):
+
+![Service health: requests, latency, error rate, checks and queues](docs/media/board.png)
+
+An agent fleet: who is working, who is blocked, what waits on you, and what it costs (`recipes/agent-fleet.toml`):
+
+![Agent fleet: states, approvals, plan, cost by agent and a shared log](docs/media/agents.png)
+
+A market board with an order book, depth and a trade tape (`recipes/trading-desk.toml`):
+
+![Trading desk: tape, watchlist, candles, order book, depth and trades](docs/media/market.png)
+
+A data table with filter chips, and the inspector open on one row:
+
+![A task table filtered to todo, with the inspector on the right](docs/media/table.png)
+
+Every kind, with its spec and what it draws at three sizes, is in [docs/GALLERY.md](docs/GALLERY.md).
+
+## For agents
+
+```sh
+mcp-view --json dash NAME             # every panel's data, summary and errors, once
+mcp-view --json --follow dash NAME    # then one line per change, until killed
+mcp-view --print --width 100 dash NAME   # the board drawn once as plain text
+```
+
+Each panel carries a `summary`: the panel in one line, with numbers printed and states written as a glyph plus a word (`▲ blocked`, `✓ done`), so it never depends on colour. On the right below, an agent follows the board on the left:
+
+![A market board beside the JSON change stream an agent reads from it](docs/media/json.png)
+
+[docs/AGENTS.md](docs/AGENTS.md) has the JSON shapes and the rules agents follow.
+
+## Safety
+
+- A command a source runs, or an MCP tool not marked read-only, waits for your `y` on a prompt that shows the exact program, arguments and folder. The answer is remembered for that exact command.
+- Actions run only from their key, after a y/N that shows what will run. Never during a refresh, never in `--print` or `--json`.
+- Server content is untrusted: App HTML is never run, control characters are stripped, and secret files are never read.
+
+![The read-only check before a board runs its commands](docs/media/confirm.png)
+
+[SECURITY.md](SECURITY.md) has the full model and how to report a problem.
+
+## More ways to use it
 
 ```sh
 # A tool result (a CallToolResult, or just its content) from a file or stdin
 mcp-view render result.json
-claude-output | mcp-view render -
+some-agent-output | mcp-view render -
 
-# An MCP server over stdio or streamable HTTP (no auth in v1)
+# An MCP server over stdio or streamable HTTP (no auth yet)
 mcp-view connect -- npx -y some-mcp-server
 mcp-view connect --url http://127.0.0.1:8080/mcp
 mcp-view connect --no-call -- ./server          # browse only
 mcp-view connect --call get_stats --args '{"days":7}' -- ./server
 
 # Saved views that refresh
-mcp-view save today --connector "Google Calendar" --tool list_events --args '{"pageSize":10}' --stale 30m
 mcp-view save stats --tool project_stats -- ./server
-mcp-view open today                              # cached at once, refreshed when stale; r refreshes
+mcp-view open stats                              # cached at once, refreshed when stale; r refreshes
 
-# Dashboards: ~/.config/rex-mcp-view/dashboards/NAME.toml
-mcp-view dash my-week                            # open it; cached at once, stale sources refresh
-mcp-view dash check my-week                      # validate, and dry-run every panel on the cache
+# The dashboard library: ~/.config/rex-mcp-view/dashboards/NAME.toml
+mcp-view dash save my-week spec.toml             # check a spec, then copy it there
+mcp-view dash my-week
 mcp-view dash                                    # list them
 ```
 
-- Inside Rex (`$REX_BLOCK` set), `mcp-view` splits your pane and runs in a new pane on its right, then prints the pane's ids as JSON. A pane beside you is the default because only there does your terminal theme show as it really is: its own background, transparency included. `--float` opens a floating layer instead, painted ANSI black (colour 0 of your theme) because a layer must cover what is under it. `--inline` runs in the current pane.
-- `--focus` is `auto` by default: the new pane takes the keyboard only when launched from the focused pane of the active window (where you are typing). `--focus=true|false` forces it. Agents pass `--focus=false`.
-- Colours come from your terminal: its default foreground and background, and its named ANSI colours by role (lines and muted text dark gray, done green, warnings yellow, errors red, accent cyan). Nothing paints a background: selected rows and buttons use reverse video, and popups keep your terminal's background. `--theme tokens|tokens-light` opts into the rex-tui-kit truecolor palette; `~/.config/rex-mcp-view/theme.toml` and a dashboard's `[theme]` can set any role, RGB included (see [docs/DASHBOARDS.md](docs/DASHBOARDS.md#colours)).
-- The mouse works throughout: hover for exact values, click to select or press a button, wheel to scroll. Everything also works from the keyboard.
-- `--print` draws once as plain text (also used when stdout is not a terminal).
-- Status goes to Rex with OSC 7501: `working` during a call (with progress when the server sends it), `error` on failure, `idle` otherwise.
+A saved spec reads relative `file` paths from the library folder, so give paths outside it in full.
 
-## Safety
+- Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
+- The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.
+- Inside Rex (`$REX_BLOCK` set), `mcp-view` opens in a new pane to the right of yours; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
 
-- Tools annotated `readOnlyHint: true` run without asking. Anything else asks for a y/N confirm, and is refused in non-interactive runs. `--no-call` sends no `tools/call` or `resources/read`.
-- Server content is untrusted: App HTML is never rendered or run, control characters are stripped, and images are shown only from raster `data:` URLs (the renderer would otherwise read local file paths).
-- No OAuth. Never reads secret, token or `.env` files. View files refuse anything that looks like a secret, and tools named like writers (`send_*`, `create_*`, `delete_*`...) cannot be saved.
-- Dashboard actions run only from their key or button, after `y` on a confirm that shows the exact tool and final arguments; never during a refresh, never in `--print`, never without a terminal. Dashboard sources only read, as above.
-- Caches (`~/.cache/rex-mcp-view/`) hold real results, so they are written readable by you alone.
-- claude.ai connector views refresh through `claude -p` allowed to use only that one tool (plus ToolSearch to load it). The UI says each refresh costs a Claude call, and the result shown is the raw `tool_result`, never the model's retelling.
+## Docs
 
-## What it looks like
-
-Made-up data from the test server in this repo (`cargo run --example test_server`), blank lines trimmed:
-
-```
- ○ mcp-view · mcp-view-test-server
-TOOLS (3)                        │
-  project_stats ro               │ project_stats
-  weather_app ◆app ro            │
-  delete_note                    │ ╭──────────────────────────────────────────────╮
-RESOURCES (1)                    │ │ projects                                     │
-  weather-app                    │ │ ╭──────────────────────────────────────────╮ │
-PROMPTS (1)                      │ │ │ atlas                                    │ │
-  summarize_projects             │ │ │ owner: Ana                               │ │
-                                 │ │ │ open: 12                                 │ │
-                                 │ │ │ status: on track                         │ │
- project_stats · 0.3s  ↑↓ select · enter call/read · space/pgdn scroll · q quit
-```
-
-An App-linked tool gets a card with its `ui://` URI, visibility, CSP and permissions, and a disabled "Open App" button (blank lines trimmed):
-
-```
- ○ mcp-view · weather_app
- ╭──────────────────────────────────────────────────────────────────╮
- │ MCP App                                                          │
- │ uri: ui://weather/app.html                                       │
- │ visibility: ["model","app"]                                      │
- │ csp: {"connectDomains":[],"resourceDomains":["https://cdn.exam…  │
- │ permissions: {"clipboardWrite":{}}                               │
- │ ┌──────────────────────────────────────────────────────────────┐ │
- │ │ Open App (not in v1)                                         │ │
-```
-
-A dashboard, with made-up data (`tests/fixtures/dash_sales.toml`, as the snapshot test draws it at 100 columns):
-
-```
- ◆ Sales this week                                                      updated 2h ago   ⟳ refresh
-╭ Revenue ──────────────╮╭ Charges ──────────────╮╭ Signups ──────────────╮╭ Weekly target ────────╮
-│    ▀█    █▀▀ █▀█ ▀▀█  ││          █▀█          ││      ▀█  █▀█ ▀▀█      ││$1,692.00 of $2,000.00 │
-│  $  █    █▀█ ▀▀█ █▀▀  ││          █▀█          ││       █  █ █  ▀█      ││  ━━━━━━━━━━━━━━━━━━━━ │
-│    ▀▀▀ ▀ ▀▀▀ ▀▀▀ ▀▀▀  ││          ▀▀▀          ││      ▀▀▀ ▀▀▀ ▀▀▀      ││          85%          │
-│  ▲ +$199.00 (+13.3%)  ││     ▲ +1 (+14.3%)     ││                       ││                       │
-╰ $1,692.00 ────────────╯╰───────────────────────╯╰───────────────────────╯╰───────────────────────╯
-╭ Revenue by plan ───────────────────────────────╮╭ Daily active users ────────────────────────────╮
-│Enterprise       ███████████████████████ $899.00││1,600│                         ⢀⣀⠤⡀             │
-│Team             ███████████████         $597.00││     │                  ⢀⣀⡠⠤⠒⠊⠉⠁  ⠘⢄            │
-│Pro              █████                   $196.00││     │    ⣀⣀⠤⠤⠤⠤⠤⠤⠤⠤⠤⠒⠒⠉⠁           ⠣⡀          │
-│                                                ││1,250│⠒⠊⠉⠉                           ⠈⢆         │
-│                                                ││     │                                 ⠱⡀       │
-│                                                ││900  │                                  ⠈⠉⠑⠒⠒⠒⠤⠤│
-│                                                ││     └──────────────────────────────────────────│
-│                                                ││     Mon 30 Nov                        Sun 6 Dec│
-╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────╯
-╭ Latest charges ────────────────────────────────╮╭ Signups per day ───────────────────────────────╮
-│Customer             Plan                 Amount││                        ██████                  │
-│Ana Lima             Pro                  $49.00││                  ▅▅▅▅▅▅██████                  │
-│Raj Patel            Team                $199.00││      ██████      ████████████                  │
-│Sam Okafor           Pro                  $49.00││████████████▄▄▄▄▄▄████████████▁▁▁▁▁▁            │
-│Mei Chen             Enterprise          $899.00││████████████████████████████████████▆▆▆▆▆▆      │
-╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────╯
-╭ Failed payments ───────────────────────────────╮╭ Notes ─────────────────────────────────────────╮
-│• Kai Moreau                        card expired││On call                                         │
-│• Noa Levi                    insufficient funds││• Ana until Friday                              │
-│                                                ││• Refunds over $500 need a second pair of eyes  │
-│                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
-╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────╯
-  e Email receipt                                                                    ? help  q quit
-```
-
-## Build and test
-
-```sh
-cargo build                     # Rust 1.100.1 via rust-toolchain.toml
-cargo test                      # translator, spec and mapping fixtures, TestBackend snapshots and hit-testing, in-process rmcp client-server test
-cargo clippy --all-targets
-UPDATE_SNAPSHOTS=1 cargo test   # accept renderer and dashboard snapshot changes
-```
-
-`tokens/tokens.json` is a copy of `rex-tui-kit/tokens/tokens.json`; a test fails when the copy differs from `~/code/rex-tui-kit/tokens/tokens.json` on a machine that has it.
+- [docs/DASHBOARDS.md](docs/DASHBOARDS.md): the dashboard spec, every kind's fields, sources, actions, layout and motion
+- [docs/GALLERY.md](docs/GALLERY.md): every kind drawn at three sizes
+- [docs/RECIPES.md](docs/RECIPES.md): the 33 recipes, and checked sources for Vercel, PostHog, Linear, Gmail, Google Calendar and more
+- [docs/AGENTS.md](docs/AGENTS.md): reading boards from an agent
+- [DESIGN.md](DESIGN.md): data flow, the A2UI mapping for tool results, and the safety rules
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, and add a kind
 
 ## Credits
 
 - [rmcp](https://github.com/modelcontextprotocol/rust-sdk), the official Rust MCP SDK (Apache-2.0).
 - [Ratatui](https://github.com/ratatui/ratatui) and [crossterm](https://github.com/crossterm-rs/crossterm) (MIT).
-- [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with one Cargo.toml change (no system libchafa); see `vendor/a2ui-tui/VENDORED.md`.
-- The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and its MCP catalog.
-- The [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`).
+- [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer for tool results. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with one Cargo.toml change; see `vendor/a2ui-tui/VENDORED.md`.
+- [cell-motion](https://github.com/vib-z/cell-motion) (MIT): `src/motion/` is a Rust port of its generators. See [NOTICE](NOTICE).
+- The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps).
+- The recordings in `docs/media/` are made with [VHS](https://github.com/charmbracelet/vhs); the tapes are in `docs/media/tapes/`.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

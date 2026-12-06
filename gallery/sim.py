@@ -710,6 +710,41 @@ def desk(focus="ACME", levels=10):
 FEEDS.update({f.__name__: f for f in [desk]})
 
 
+INCIDENTS = [("api", "Elevated error rate on writes", 42), ("mail", "Delayed delivery to one provider", 95),
+             ("search", "Slow queries after an index rebuild", 28), ("web", "Static assets failed in one region", 12),
+             ("db", "Failover to the replica", 7), ("auth", "Sign-in errors for SSO accounts", 33)]
+
+
+def status_page():
+    """A public status page: the overall state, what is open now, 90 days
+    of uptime per service, latency percentiles, past incidents and the
+    regions that check from outside."""
+    c = checks()
+    open_now = [x for x in c["checks"] if x["status"] != "up"]
+    down = sum(x["status"] == "down" for x in open_now)
+    summary = ("All systems operational" if not open_now
+               else f"{down} down" if down == len(open_now) else f"{len(open_now)} degraded" if not down
+               else f"{down} down, {len(open_now) - down} degraded")
+    minute = int(NOW // 60)
+    latency = []
+    for m in range(minute - 59, minute + 1):
+        base = 80 + 30 * math.sin(m / 9) + 25 * noise("p50", m)
+        latency.append({"time": iso(m * 60), "p50": round(base), "p95": round(base * (1.9 + 0.4 * noise("p95", m))),
+                        "p99": round(base * (3.1 + 1.2 * noise("p99", m) ** 2))})
+    day = int(NOW // 86400)
+    incidents = [{"at": iso((day - 3 - 11 * k) * 86400 + int(86400 * noise("inc", k))), "who": svc,
+                  "what": f"Resolved · {what} · {mins} min"} for k, (svc, what, mins) in enumerate(INCIDENTS)]
+    incidents = [{"at": x["checked"], "who": x["name"], "what": f"Investigating · {x['name']} is {x['status']}"} for x in open_now] + incidents
+    return {"summary": summary, "operational": not open_now, "alerts": c["alerts"],
+            "services": [{"name": x["name"], "days": x["history"]} for x in c["checks"]],
+            "checks": c["checks"], "up": c["up"], "total": c["total"], "latency": latency,
+            "incidents": incidents,
+            "regions": [{**r, "p95_ms": None if r["status"] == "down" else r["p95_ms"]} for r in c["regions"]]}
+
+
+FEEDS.update({f.__name__: f for f in [status_page]})
+
+
 def write_all(folder):
     os.makedirs(folder, exist_ok=True)
     for name, f in FEEDS.items():

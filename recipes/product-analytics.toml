@@ -5,6 +5,16 @@
 # source for your analytics export with the same fields.
 title = "Product analytics"
 stale_after = "10m"
+# From 100 columns, a bento grid: a letter a cell, a the first panel.
+# Narrower, the plain grid in this reading order.
+layout = [
+  "aaaacc",
+  "bbbbcc",
+  "bbbbcc",
+  "bbbbdd",
+  "eeffdd",
+  "eeffdd",
+]
 
 [[source]]
 id = "product"

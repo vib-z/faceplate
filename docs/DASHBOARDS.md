@@ -1932,6 +1932,61 @@ From 100 columns the drawer keeps the right half, so the board stays in sight; n
 
 Motion: in, the drawer slides in from the right edge in four steps over the board, then its history traces in from the left · update, `[` or `]` opens another row and its history traces again, with no slide · attention: none · rest, the drawer with its history and fields. Reduced motion shows the rest frame at once.
 
+### Bento layout
+
+A board's `layout` puts its panels on a grid, after Magic UI's and Aceternity's bento grids. Each string is a row and each letter a cell: `a` is the first panel, `b` the second, and `.` leaves a cell empty. A panel takes every cell with its letter, so it can span columns and rows, and its cells must make a rectangle. Every panel needs at least one cell. A board with `[[page]]` blocks has no layout, because the pages place its panels. Each of these is a spec error that names the letter and the panel.
+
+```toml
+title = "Product analytics"
+layout = [
+  "aaaacc",
+  "bbbbcc",
+  "bbbbcc",
+  "bbbbdd",
+  "eeffdd",
+  "eeffdd",
+]
+```
+
+The grid shows from 100 columns when the board has four rows for each grid row. Narrower or shorter, the board falls back to its plain grid in the layout's reading order (left to right, top to bottom, by each panel's first cell), and each panel keeps its own one-line form when it has to fold. `--print` keeps that reading order too. Hover, click and the inspector work as on each panel. `recipes/product-analytics.toml` has one.
+
+At 120x30:
+
+```
+ ◆ Product analytics                                                         ● live · 1m  updated just now   ⟳ refresh
+╭ Traffic ─────────────────────────────────────────────────────────── just now ╮╭ Visit to paid · 30 days ─── just now ╮
+│ [Page views] 100.9k      │ Visitors  34.6k         │ Signups  1.2k  ▲ +16.4% ││Visited   ███████████████ 35,606  100%│
+│ ━━━━━━━━━━━━━━━━━━━━━━━━                                                     ││               ↓ 32%                  │
+╰ Page views · 100.9k · ▲ +11.6% vs prior 30d (90.4k) · last 30 days ──────────╯│Viewed p…      █████      11,365   32%│
+╭ By day ─────────────────────────────────────────── 7d ·[30d]· 90d ─ just now ╮│               ↓ 12%                  │
+│         5k┤                                                                  ││Signed up        █         1,339  3.8%│
+│                      ▅           ▁     █       ▇             ▂     ▅         ││               ↓ 58%                  │
+│                    ▇ █ ▄       ▅ █ ▄   █       █ ▅ █ ▆     ▆ █ ▄ █ █         ││Activated        █           779  2.2%│
+│            ▂     ▄ █ █ █       █ █ █ █ █     ▅ █ █ █ █     █ █ █ █ █         ││               ↓ 21%                  │
+│            █     █ █ █ █ ▇     █ █ █ █ █   ▂ █ █ █ █ █ ▃   █ █ █ █ █         ││Subscrib…        █           166  0.5%│
+│       2.5k┤█ ▇   █ █ █ █ █ ▂ ▃ █ █ █ █ █   █ █ █ █ █ █ █   █ █ █ █ █ ▃       ││                                      │
+│            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       ││                                      │
+│            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       ││                                      │
+│            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       │╰──────────────────────────────────────╯
+│          0┤█ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       │╭ Retention by signup week ── just now ╮
+│                      Wed 11 Nov  Tue 17 Nov  Mon 23 Nov  Sun 29 Nov  Sat 5 D…││Oct 8  ██ ▒▒ ▒▒ ▒▒ ▒▒ ░░ ░░ ░░        │
+│last Sat 5 Dec 2.2k · total 100.9k · max Fri 20 Nov 4.5k · …                  ││Oct 15 ██ ▒▒ ▒▒ ▒▒ ▒▒ ░░ ░░ ╌╌        │
+╰ last 30 days · total 100.9k · ▲ +11.6% vs prior 30d ─────────────────────────╯│Oct 22 ██ ▒▒ ▒▒ ▒▒ ░░ ░░ ╌╌ ╌╌        │
+╭ Top pages · 30 days ─────── just now ╮╭ Plan mix by week ────────── just now ╮│Oct 29 ██ ▒▒ ▒▒ ▒▒ ▒▒ ╌╌ ╌╌ ╌╌        │
+│1  /                     ███████ 24.2k││█ free 55% ▼ · ▓ pro 32% ▲ · ▒ team 1…││Nov 5  ██ ▒▒ ▒▒ ▒▒ ╌╌ ╌╌ ╌╌ ╌╌        │
+│2  /pricing              ████▍   15.1k││100%┤▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒││Nov 12 ██ ▒▒ ▒▒ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌        │
+│3  /blog/launch-week     ███▎    11.4k││     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓││Nov 19 ██ ▒▒ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌        │
+│4  /docs/getting-start…  ███▎    11.1k││ 50%┤█████████████████████████████████││Nov 26 ██ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌        │
+│5  /docs/api             ██       7.1k││     █████████████████████████████████││       week 0   week 3   week 6       │
+│6  /changelog            █▊       6.1k││  0%┤█████████████████████████████████││· 0  ░ ≤25%  ▒ ≤50%  ▓ ≤75%  █ ≤100%  │
+│7  /customers            █▌         5k││     Sat 12 Sep              Sat 5 Dec││max 100% at week 0 · Nov 26           │
+│8  /docs/billing         █▏         4k││largest free 55% · …                  ││total 1,649.8%                        │
+╰──────────────────────────────────────╯╰──────────────────────────────────────╯╰──────────────────────────────────────╯
+                                                                                            : commands  ? help  q quit
+```
+
+Motion: in, the panels come in reading order, each with its own entrance, two frames apart (the last ones together after 16 frames) · update: none of its own, a resize is immediate · attention: none · rest, the grid. Reduced motion and `--print` show the rest frame.
+
 ## Keys and mouse
 
 Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. A long value wraps under its value column; a list of numbers shows its shape and range (`▁▂▄▆█ 20 values · 23.03–25.26`) above every number; a list of objects shows one item a row (`• symbol ACME · last 176.83`). From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

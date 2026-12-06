@@ -1793,15 +1793,18 @@ impl Dash {
     fn draw_gauge(&self, f: &mut Frame, i: usize, r: Rect, value: f64, max: f64, color: Color) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        let ratio = if max > 0.0 {
-            (value / max).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        // The share says what it is, even past the end of the bar (120%).
+        // With no share to draw (∞ of ∞) there is no bar, and it reads —.
+        let share = if max > 0.0 { value / max * 100.0 } else { 0.0 };
+        let ratio = (!share.is_nan()).then(|| (share / 100.0).clamp(0.0, 1.0));
         let top = r.y + r.height.saturating_sub(3) / 2;
         let v = fmt_num(value, fmt);
         let of = format!(" of {}", fmt_num(max, fmt));
-        let pct = format!("{:.0}%", ratio * 100.0);
+        let pct = match ratio {
+            None => "—".to_string(),
+            Some(_) if share.abs() < 1e15 => format!("{share:.0}%"),
+            Some(_) => format!("{}%", fmt_num(share, &NumFmt::default())),
+        };
         let mut label = vec![Span::styled(
             v.clone(),
             Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -1813,7 +1816,7 @@ impl Dash {
             Paragraph::new(Line::from(label)).alignment(Alignment::Center),
             Rect::new(r.x, top, r.width, 1),
         );
-        if top + 1 < r.bottom() {
+        if let Some(ratio) = ratio.filter(|_| top + 1 < r.bottom()) {
             // Entrance: the bar grows from its baseline; the numbers are final.
             let g = LineGauge::default()
                 .ratio(self.settle_ratio(i, ratio) * motion::enter::grown(self.entrance(i)))

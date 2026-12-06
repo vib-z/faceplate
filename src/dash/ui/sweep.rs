@@ -369,6 +369,21 @@ fn bars_at_the_ends_of_the_number_line_stay_full_and_say_their_values() {
     }
 }
 
+#[test]
+fn a_gauge_says_its_share_past_the_bar_and_draws_none_without_one() {
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let gauge = |v: Value, m: Value| {
+        let mut d = board("kind = \"gauge\"\nvalue = \"v\"\nmax = \"m\"");
+        feed(&mut d, 0, json!({"v": v, "m": m}));
+        shot(&d, 400, 30, 7)
+    };
+    let over = gauge(json!(120), json!(100));
+    let bar = over.lines().find(|l| l.contains('━')).unwrap_or_default();
+    assert!(over.contains("120%") && !bar.contains('─'), "a full bar, the true share\n{over}");
+    let none = gauge(json!("inf"), json!("inf"));
+    assert!(none.contains("inf of inf") && none.contains('—') && !none.contains('━') && !none.contains("%"), "no share: no bar, no percent\n{none}");
+}
+
 /// Known failures, by gallery title and hostile input: the sweep skips
 /// each, and each has an ignored test of its own that its owner turns on
 /// once it passes.
@@ -400,6 +415,5 @@ known! {
     treemap_tiny: "treemap · pipeline value by stage", Tiny;
     waterfall_tiny: "waterfall · MRR movement this month", Tiny;
     diffstat_max: "diffstat · this branch", Max;
-    gauge_inf_text: "gauge · spend against budget", InfText;
     diffstat_inf_text: "diffstat · this branch", InfText;
 }

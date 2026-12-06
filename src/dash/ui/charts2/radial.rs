@@ -180,8 +180,16 @@ impl Dash {
             rings.iter().map(|x| if whole { format!(" {} / {} {}", fmt_num(x.value, fmt), fmt_num(x.max, fmt), x.pct()) } else { format!(" {}", x.pct()) }).collect()
         };
         let room = |t: &[String]| usize::from(r.width.saturating_sub(lw + 1 + t.iter().map(|s| width(s)).max().unwrap_or(0))).min(20);
-        let tails = if room(&tails(true)) >= 6 { tails(true) } else { tails(false) };
+        let whole = room(&tails(true)) >= 6;
+        let tails = tails(whole);
         let cells = room(&tails);
+        // A changed number flashes from its first changed digit.
+        let old = match self.chart_motion(i) {
+            Motion::Settle(PanelData::Charts2(Data::Rings(o)), _) => Some(o),
+            _ => None,
+        };
+        let was = |k: usize| old.and_then(|o| o.iter().find(|x| x.label == rings[k].label));
+        let few = old.is_some_and(|o| grow::few_changed((0..n).filter(|k| was(*k).map(|x| x.value) != Some(rings[*k].value)).count(), o.len().max(n)));
         for (row, k) in (offset..offset + view).enumerate() {
             let x = &rings[k];
             let y = r.y + row as u16;
@@ -191,7 +199,9 @@ impl Dash {
             let colour = if n == 1 { self.panel_color(i) } else { pal.series(k) };
             put(buf, r.x + lw + 1, y, &pips(shown[k], cells), cells as u16, self.st(colour));
             let tx = r.x + lw + 1 + cells as u16;
-            put(buf, tx, y, tail, r.right().saturating_sub(tx), self.st(pal.text));
+            let before = was(k).map(|o| if whole { format!(" {} / {} {}", fmt_num(o.value, fmt), fmt_num(o.max, fmt), o.pct()) } else { format!(" {}", o.pct()) });
+            let spans = self.flash(i, before.as_deref().filter(|_| few), tail, self.st(pal.text));
+            buf.set_line(tx, y, &Line::from(spans), r.right().saturating_sub(tx));
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
         }
         if sh > 0 {

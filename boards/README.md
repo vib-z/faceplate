@@ -36,6 +36,11 @@ Before you open a pull request:
 faceplate dash check boards/NAME.toml
 ```
 
-Every panel must say `ok`. For a board on a live service, check it against a saved result: `faceplate dash check boards/NAME.toml --seed SOURCE_ID=boards/data/NAME.json`.
+Every panel must say `ok`.
+
+A board on a live service (an MCP tool, a connector, or a command that needs your account) needs two more things, so a reviewer can check it without your account:
+
+1. A made-up result in the tool's shape, saved as `boards/data/NAME.json`, and the check run against it: `faceplate dash check boards/NAME.toml --seed SOURCE_ID=boards/data/NAME.json`. `--seed` works with `dash check` only.
+2. A screenshot or capture of a simulated copy, never of your live data. Copy the board to a scratch file in `boards/`, change the live source to `file = "data/NAME.json"`, and capture that copy. Leave the copy out of the pull request.
 
 The reviewer runs the same check, opens the board at 60 and 160 columns (`faceplate --print --width 60 dash boards/NAME.toml`), and reads the TOML and any data file for anything private. The pull request template asks for the same things: `.github/PULL_REQUEST_TEMPLATE/board.md`.

@@ -59,7 +59,7 @@ Made a board others could use? Add it to [`boards/`](boards/README.md).
 
 1. Put the board in `boards/NAME.toml`, named in kebab-case for what it shows, and any made-up data in `boards/data/NAME.json`.
 2. Use public or made-up data only. No secrets, tokens, real IDs or real session text; use `<placeholders>` where a reader puts their own.
-3. Run `faceplate dash check boards/NAME.toml`. Every panel must say `ok`.
+3. Run `faceplate dash check boards/NAME.toml`. Every panel must say `ok`. A board on a live service also needs a made-up result in `boards/data/NAME.json`, checked with `--seed SOURCE_ID=boards/data/NAME.json`, and its screenshot comes from a simulated copy that reads that file (see [`boards/README.md`](boards/README.md)).
 4. Add a row for it to the table in `boards/README.md`.
 5. Open a pull request with the board template (add `?template=board.md` to the pull request URL). It asks for the TOML, one screenshot or `--print` capture, the data source, and that the check passes and nothing private is in it.
 

@@ -658,6 +658,25 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_fast_source_says_how_many_seconds_stale_it_is() {
+        // "stale 6s" (or 7s, should the clock tick while drawing).
+        let seconds = |s: &str, mark: &str| {
+            s.split(mark).skip(1).all(|rest| {
+                let n = rest.chars().take_while(char::is_ascii_digit).count();
+                n > 0 && rest[n..].starts_with("s ╮")
+            }) && s.contains(mark)
+        };
+        let mut d = board_aged(7);
+        d.dash.sources[0].every = Some(1);
+        let s = screen(&d, 120, 40);
+        assert!(seconds(&s, " ✕ stale ") && !s.contains("just now ╮"), "{s}");
+        let mut d = board_aged(3);
+        d.dash.sources[0].every = Some(1);
+        let s = screen(&d, 120, 40);
+        assert!(seconds(&s, "─ stale "), "{s}");
+    }
+
+    #[test]
     fn a_failed_or_running_fetch_keeps_the_data_on_screen() {
         let mut d = board();
         d.set_failed(0, "board.json: gone".into());

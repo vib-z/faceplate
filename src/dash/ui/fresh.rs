@@ -59,16 +59,22 @@ impl Dash {
             None => (self.dash.stale_after_secs, 5 * self.dash.stale_after_secs),
         };
         let a = age(secs);
+        // A stale age has its number, however young: "stale 4s".
+        let old = if secs < 60 {
+            format!("{secs}s")
+        } else {
+            a.clone()
+        };
         Some(if secs >= bad {
             Fresh {
-                long: format!("✕ stale {a}"),
+                long: format!("✕ stale {old}"),
                 short: "✕ stale".into(),
                 color: pal.bad,
                 dim: true,
             }
         } else if secs >= warn {
             Fresh {
-                long: format!("stale {a}"),
+                long: format!("stale {old}"),
                 short: "stale".into(),
                 color: pal.warn,
                 dim: true,

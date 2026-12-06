@@ -1,6 +1,7 @@
 //! mcp-view: MCP tool results and MCP App tools as A2UI terminal UI in Rex.
 
 mod dash;
+mod fleet;
 mod mcp;
 mod motion;
 mod rex;
@@ -123,6 +124,16 @@ enum Cmd {
         #[arg(long)]
         seed: Vec<String>,
     },
+    /// Every pane of this Rex session: state (OSC 7501), message, title and program.
+    /// The agent board reads it: `exec = ["mcp-view", "rex-status", "--json"]`.
+    RexStatus {
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Leave out the pane this runs in (the dashboard itself).
+        #[arg(long)]
+        others: bool,
+    },
 }
 
 fn main() {
@@ -156,6 +167,7 @@ fn mode(cli: &Cli) -> Mode {
 fn run(cli: Cli) -> Result<()> {
     let print_only = match &cli.cmd {
         Cmd::Save { .. } => true,
+        Cmd::RexStatus { .. } => true,
         Cmd::Dash { name, .. } => match name.as_deref() {
             Some("check" | "save") => true,
             // The library is a picker in a terminal, a plain list otherwise.
@@ -254,6 +266,15 @@ fn run(cli: Cli) -> Result<()> {
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
         },
+        Cmd::RexStatus { json, others } => {
+            let doc = fleet::collect(*others)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&doc)?);
+            } else {
+                print!("{}", fleet::table(&doc));
+            }
+            Ok(())
+        }
     }
 }
 

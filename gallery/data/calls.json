@@ -1,0 +1,49 @@
+{
+ "calls": [
+  {
+   "command": [
+    "cargo",
+    "build"
+   ],
+   "exit": 0,
+   "duration": 4.2,
+   "at": "2026-12-05T19:40:02Z",
+   "output": "   Compiling rex-mcp-view v0.4.0\n    Finished `dev` profile [unoptimized] target(s) in 4.21s"
+  },
+  {
+   "command": "rg -n \"Via::\" src",
+   "exit": 0,
+   "duration": 0.1,
+   "at": "2026-12-05T19:41:10Z",
+   "output": [
+    "src/dash/spec.rs:206:  Via::Connector(server) => {",
+    "src/dash/mod.rs:357:  match &action.via {",
+    "src/dash/library.rs:49:  via: Via::Connector(c),",
+    "src/dash/ui.rs:1815:  if let Via::Connector(_) = a.via {",
+    "src/dash/ui.rs:1990:  Via::Exec => \"a command\".into(),"
+   ]
+  },
+  {
+   "verb": "Edited",
+   "command": "src/dash/ui/agents.rs (+212 -18)",
+   "exit": 0,
+   "duration": 0.0,
+   "at": "2026-12-05T19:42:30Z",
+   "output": []
+  },
+  {
+   "command": "cargo test",
+   "exit": 101,
+   "duration": 38.5,
+   "at": "2026-12-05T19:43:05Z",
+   "output": "running 86 tests\ntest dash::ui::agents::tests::every_kind_renders ... FAILED\n\nfailures:\n    dash::ui::agents::tests::every_kind_renders\n\ntest result: FAILED. 85 passed; 1 failed"
+  },
+  {
+   "command": "cargo test agents",
+   "status": "running",
+   "duration": 12,
+   "at": "2026-12-05T19:46:28Z",
+   "output": "running 12 tests\ntest dash::collab::tests::needs_wait_oldest_first ... ok"
+  }
+ ]
+}

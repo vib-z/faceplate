@@ -1,0 +1,200 @@
+# Every collaboration panel on made-up data (files in gallery/agents/).
+# mcp-view dash gallery/agents.toml
+title = "Agents gallery"
+refresh_every = "5s"
+
+[[source]]
+id = "fleet"
+file = "agents/fleet.json"
+
+[[source]]
+id = "plan"
+file = "agents/plan.md"
+
+[[source]]
+id = "deploy"
+file = "agents/deploy.json"
+
+[[source]]
+id = "log"
+file = "agents/app.log"
+
+[[source]]
+id = "events"
+file = "agents/events.json"
+
+[[source]]
+id = "board"
+file = "agents/board.json"
+
+[[source]]
+id = "asks"
+file = "agents/approvals.json"
+
+[[source]]
+id = "alerts"
+file = "agents/alerts.json"
+
+[[source]]
+id = "checks"
+file = "agents/checks.json"
+
+[[source]]
+id = "diff"
+file = "agents/diff.txt"
+
+[[source]]
+id = "thread"
+file = "agents/thread.json"
+
+[[source]]
+id = "config"
+file = "agents/config.json"
+
+[[panel]]
+title = "Alert"
+source = "alerts"
+kind = "alert"
+
+[[panel]]
+id = "agents"
+title = "Agents"
+source = "fleet"
+kind = "agents"
+
+[[panel]]
+id = "approvals"
+title = "Approvals"
+source = "asks"
+kind = "approvals"
+
+[[panel]]
+title = "Plan"
+source = "plan"
+kind = "tasks"
+
+[[panel]]
+title = "Deploy web"
+source = "deploy"
+kind = "jobprogress"
+
+[[panel]]
+title = "Health"
+source = "checks"
+kind = "checks"
+
+[[panel]]
+title = "App log"
+source = "log"
+kind = "log"
+
+[[panel]]
+title = "Activity"
+source = "events"
+kind = "feed"
+
+[[panel]]
+id = "board"
+title = "Board"
+source = "board"
+kind = "kanban"
+lanes = ["todo", "doing", "review", "done"]
+
+[[panel]]
+title = "Clock"
+kind = "clock"
+zones = ["UTC", "America/New_York", "Asia/Kolkata"]
+
+[[panel]]
+title = "Changes"
+source = "diff"
+kind = "diffstat"
+size = "medium"
+
+[[panel]]
+title = "Countdown"
+kind = "clock"
+until = "2026-12-06T07:30:00Z"
+size = "small"
+
+[[panel]]
+title = "Thread"
+source = "thread"
+kind = "thread"
+
+[[panel]]
+title = "Config"
+source = "config"
+kind = "inspect"
+
+# Actions ask y/N with the exact command first. These only echo, so the
+# gallery shows the flow without changing anything.
+
+[[action]]
+key = "m"
+label = "Message"
+panel = "agents"
+input = "Message to the selected agent"
+exec = ["echo", "would send to {label}:", "{input}"]
+confirm = "Send this message?"
+
+[[action]]
+key = "a"
+label = "Approve"
+panel = "approvals"
+exec = ["echo", "approved", "{id}", "({what})"]
+confirm = "Approve the selected request?"
+
+[[action]]
+key = "d"
+label = "Deny"
+panel = "approvals"
+exec = ["echo", "denied", "{id}"]
+confirm = "Deny the selected request?"
+
+[[action]]
+key = ">"
+label = "Move right"
+panel = "board"
+exec = ["echo", "move card {id} to {lane_next}"]
+confirm = "Move the selected card one lane right?"
+
+[[source]]
+id = "calls"
+file = "data/calls.json"
+
+[[source]]
+id = "usage"
+file = "data/usage.json"
+
+[[source]]
+id = "patch"
+file = "data/patch.json"
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "fleet"
+kind = "needs"
+
+[[panel]]
+title = "Calls"
+source = "calls"
+kind = "calls"
+
+[[panel]]
+title = "Usage"
+source = "usage"
+kind = "quota"
+
+[[panel]]
+title = "Diff"
+source = "patch"
+kind = "diff"
+
+[[action]]
+key = "o"
+label = "Jump to pane"
+panel = "needs"
+exec = ["echo", "would focus {block_id}"]
+confirm = "Jump to this pane?"

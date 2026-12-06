@@ -1,0 +1,54 @@
+# The Rex session as an agent board: who is waiting on you, then every pane
+# with its state and what it last said. Run it inside Rex:
+#   mcp-view dash gallery/fleet.toml
+# rex-status reads the session live; this file names no pane.
+title = "Fleet"
+refresh_every = "5s"
+
+[[source]]
+id = "fleet"
+exec = ["mcp-view", "rex-status", "--json", "--others"]
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "fleet"
+kind = "needs"
+
+[[panel]]
+id = "agents"
+title = "Agents"
+source = "fleet"
+kind = "agents"
+
+# Every action asks y/N with the exact command first.
+
+[[action]]
+key = "f"
+label = "Jump to pane"
+panel = "needs"
+exec = ["rex", "focus", "{block_id}"]
+confirm = "Jump to the pane that is waiting?"
+
+[[action]]
+key = "m"
+label = "Answer"
+panel = "needs"
+input = "Your answer (Enter submits it in that pane)"
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+confirm = "Send this answer to the pane?"
+
+[[action]]
+key = "o"
+label = "Open pane"
+panel = "agents"
+exec = ["rex", "focus", "{block_id}"]
+confirm = "Jump to this pane?"
+
+[[action]]
+key = "s"
+label = "Send"
+panel = "agents"
+input = "Message to the selected pane (Enter submits it there)"
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+confirm = "Send this message to the pane?"

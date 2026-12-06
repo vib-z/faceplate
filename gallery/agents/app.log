@@ -1,0 +1,12 @@
+2026-12-06T02:26:02Z INFO  server listening on :8080
+2026-12-06T02:26:07Z INFO  fetched 12 rows from orders in 41ms
+2026-12-06T02:26:09Z WARN  slow response from payments: 2.3s (threshold 1s)
+2026-12-06T02:26:12Z ERROR connection reset by peer while reading from cache-2; retrying in 500ms with backoff, attempt 2 of 5
+2026-12-06T02:26:13Z INFO  cache-2 reconnected
+2026-12-06T02:26:20Z DEBUG gc pause 3ms
+2026-12-06T02:27:01Z INFO  fetched 9 rows from orders in 38ms
+2026-12-06T02:27:30Z WARN  queue depth 812 above 500
+2026-12-06T02:28:05Z INFO  deploy 41 started by lead
+2026-12-06T02:28:55Z ERROR migration 0042 failed: column "plan" already exists
+2026-12-06T02:29:02Z INFO  rolled back migration 0042
+2026-12-06T02:30:10Z INFO  fetched 14 rows from orders in 44ms

@@ -35,6 +35,8 @@ pub enum PanelData {
     },
     List(Vec<(String, String, Value)>),
     Text(String),
+    /// Agents, tasks, log, kanban and the other collaboration panels.
+    Collab(super::collab::Collab),
     /// Motion kinds: one item per row, or one for the whole result.
     Motion(Vec<motion::Item>),
 }
@@ -46,6 +48,7 @@ impl PanelData {
             PanelData::Series(p) => p.len(),
             PanelData::Table { rows, .. } => rows.len(),
             PanelData::List(items) => items.len(),
+            PanelData::Collab(c) => c.len(),
             PanelData::Motion(items) => items.len(),
             _ => 0,
         }
@@ -69,6 +72,7 @@ impl PanelData {
             }),
             PanelData::Table { rows, .. } => rows.get(i).cloned(),
             PanelData::List(items) => items.get(i).map(|x| x.2.clone()),
+            PanelData::Collab(c) => c.row(i),
             PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             _ => None,
         }
@@ -96,6 +100,7 @@ impl PanelData {
                 "detail": detail,
             })).collect::<Vec<_>>()}),
             PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+            PanelData::Collab(c) => c.json(crate::views::now()),
             PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
                 "label": x.label,
                 "value": x.value,
@@ -133,6 +138,7 @@ impl PanelData {
                     format!("{l} · {d}")
                 }
             }),
+            PanelData::Collab(c) => c.caption(i, crate::views::now()),
             PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             _ => None,
         }
@@ -252,6 +258,9 @@ fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
 
 /// Evaluate a panel against its source's latest result (None: not fetched).
 pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, String> {
+    if let (Some(cfg), None) = (&panel.collab, panel.source) {
+        return super::collab::evaluate(panel.kind, cfg, &Value::Null).map(PanelData::Collab);
+    }
     let Some(result) = result else {
         return match (&panel.text, panel.source) {
             (Some(t), None) => Ok(PanelData::Text(t.clone())),
@@ -262,6 +271,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         return Err(e);
     }
     let root = data_root(result);
+    if let Some(cfg) = &panel.collab {
+        return super::collab::evaluate(panel.kind, cfg, &root).map(PanelData::Collab);
+    }
     let skip = panel.rows.as_ref().map_or(0, Vec::len);
     let rows: Vec<&Value> = match &panel.rows {
         Some(prefix) => {
@@ -368,6 +380,23 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             },
         }),
+        Kind::Agents
+        | Kind::Tasks
+        | Kind::JobProgress
+        | Kind::Log
+        | Kind::Feed
+        | Kind::Kanban
+        | Kind::Approvals
+        | Kind::Alert
+        | Kind::Clock
+        | Kind::Checks
+        | Kind::Inspect
+        | Kind::DiffStat
+        | Kind::Thread
+        | Kind::Needs
+        | Kind::Calls
+        | Kind::Quota
+        | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
     };
     let pie = panel.kind == Kind::Pie;
     // A pie keeps six slices by default and folds the rest into one "Other".

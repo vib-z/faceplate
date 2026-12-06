@@ -1,0 +1,8 @@
+{"job": "deploy web", "steps": [
+  {"name": "checkout", "state": "done", "secs": 4},
+  {"name": "build", "state": "done", "secs": 72},
+  {"name": "test", "state": "done", "secs": 220},
+  {"name": "migrate database", "state": "running", "started": "2026-12-06T02:43:00Z"},
+  {"name": "deploy", "state": "pending"},
+  {"name": "smoke test", "state": "pending", "expected": 30}
+]}

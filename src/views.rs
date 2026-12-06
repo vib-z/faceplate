@@ -39,7 +39,17 @@ pub struct Cache {
     pub result: Value,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests that print times (gallery captures) set the clock.
+    pub static FROZEN_NOW: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
 pub fn now() -> i64 {
+    #[cfg(test)]
+    if let Some(t) = FROZEN_NOW.with(|c| c.get()) {
+        return t;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)

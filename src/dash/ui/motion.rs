@@ -329,7 +329,26 @@ impl Dash {
             use crate::dash::spec::Kind::*;
             let rows = matches!(
                 self.dash.panels[i].kind,
-                List | Agents | Tasks | Approvals | Alert | Checks | Needs | Kanban | Thread | DiffStat | JobProgress | Inspect | Diff
+                List | Agents
+                    | Tasks
+                    | Approvals
+                    | Alert
+                    | Checks
+                    | Needs
+                    | Kanban
+                    | Thread
+                    | DiffStat
+                    | JobProgress
+                    | Inspect
+                    | Diff
+                    | Progress
+                    | Meter
+                    | Heartbeat
+                    | Status
+                    | Queue
+                    | Transfer
+                    | Countdown
+                    | Toggle
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };
@@ -989,9 +1008,12 @@ impl Dash {
         }
     }
 
+    /// A bar's fill: the settled value over its max, grown from the
+    /// baseline while the panel draws in.
     fn frac(&self, i: usize, it: &Item, tick: Tick) -> f64 {
+        let grow = enter::grown(self.entrance(i));
         match (self.settled(i, it, tick, |x| x.value), it.max) {
-            (Some(v), Some(mx)) if mx > 0.0 => m::clamp01(v / mx),
+            (Some(v), Some(mx)) if mx > 0.0 => m::clamp01(v / mx) * grow,
             _ => 0.0,
         }
     }
@@ -1003,10 +1025,11 @@ impl Dash {
             let hi = up.max(down);
             if hi <= 1.0 { 1.0 } else { hi }
         });
+        let grow = enter::grown(self.entrance(i));
         if scale <= 0.0 {
             (0.0, 0.0)
         } else {
-            (m::clamp01(up / scale), m::clamp01(down / scale))
+            (m::clamp01(up / scale) * grow, m::clamp01(down / scale) * grow)
         }
     }
 

@@ -153,6 +153,14 @@ mod tests {
             "jobprogress · a build",
             "inspect · the fleet file",
             "diff · the change itself",
+            "progress · build steps",
+            "meter · check latency",
+            "heartbeat · agent activity",
+            "status · agents",
+            "queue · backlogs",
+            "transfer · sync",
+            "countdown · timers",
+            "toggle · feature flags",
         ] {
             let at = |f: u64, enter: bool| {
                 let mut d = load("gallery/gallery.toml", f, &[title]);
@@ -170,7 +178,10 @@ mod tests {
             let frames: Vec<Vec<bool>> = (100..109).map(|f| rows(&at(f, true))).collect();
             let rest = rows(&at(108, false));
             let n = |r: &Vec<bool>| r.iter().filter(|x| **x).count();
-            assert!(n(&frames[0]) < n(&rest), "{title}: starts with fewer rows\n{}", at(100, true));
+            // Frame one is not the rest frame: rows still to come, or (one row)
+            // its bars still growing.
+            assert_ne!(at(100, true), at(100, false), "{title}: frame one draws in");
+            assert!(n(&frames[0]) <= n(&rest), "{title}\n{}", at(100, true));
             assert!(frames.windows(2).all(|p| n(&p[0]) <= n(&p[1])), "{title}: rows only arrive");
             // Top down: the rows still to come are one block (a footer, like
             // an axis, may stand below it from the first frame).

@@ -1094,6 +1094,24 @@ source = "headlines"
 kind = "marquee"
 value = "news[].title"
 
+[[source]]
+id = "highlights"
+file = "data/highlights.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "carousel · this month's highlights (sim)"
+source = "highlights"
+kind = "carousel"
+items = "cards"
+
+[[panel]]
+title = "orbit · the fleet by state (sim)"
+source = "fleet"
+kind = "orbit"
+items = "agents"
+fields = { centre = 'lead ?? "lead"', message = "last_line", at = "since" }
+
 [[panel]]
 title = "leaderboard · top accounts"
 source = "cards"

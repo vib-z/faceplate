@@ -1,0 +1,30 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "thought": {
+  "status": "running",
+  "started_at": "2026-12-05T19:46:30Z",
+  "reasoning": "The test fails only on the merge commit, so start from the merge base.\nThe base passes, so the conflict resolution changed something.\nChecking the merge: the config loader was edited on both sides.\nOne side renamed refresh to refresh_every; the other added a default.",
+  "steps": [
+   {
+    "label": "Find where it breaks",
+    "status": "complete",
+    "sources": [
+     "ci log"
+    ]
+   },
+   {
+    "label": "Read the merge",
+    "status": "active",
+    "sources": [
+     "git diff",
+     "config.rs"
+    ]
+   },
+   {
+    "label": "Write the fix",
+    "status": "pending",
+    "sources": []
+   }
+  ]
+ }
+}

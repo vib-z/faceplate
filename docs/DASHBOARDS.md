@@ -797,6 +797,29 @@ items = "notifications"
 
 Motion: in: cards cascade top down, one a frame · update: a new card enters at the top while the others step down a row a frame; the title pings and counts the unread · attention: a card that needs the owner breathes its glyph until it is read · rest: cards with titles, details and ages.
 
+### reasoning
+
+A model's thinking, as a chat app shows it. While the data says it is still working, a header `◐ Thinking… 12s` sits over the text, which shows its last lines under a rule. When it is done the panel folds to one line, `✓ Thought for 14s · 38 lines`, and Enter opens the whole text. A chain of thought shows its steps under the header as `✓ ◐ ○` lines with the sources each one used as `[docs.rs]` chips. The time is the data's own `secs`, its start to its end, or, while it streams, its start to now. Hovering the header gives the time and the number of lines. One row high it is `◐ Thinking 12s · "checking the merge…"`, or `✓ Thought for 14s · 38 lines` when done.
+
+| Role | Names it looks for |
+|---|---|
+| `text` | `text`, `reasoning`, `thinking`, `content`, `output`, `message` |
+| `state`, `done` | `state`, `status` (a word for working or done); `done`, `finished`, `complete`, `is_done` |
+| `started`, `ended`, `secs` | `started`, `started_at`, `start`, `since`; `ended`, `ended_at`, `finished_at`, `done_at`; `secs`, `seconds`, `elapsed`, `duration` |
+| `steps` | `steps`, `chain`, `chain_of_thought`: a list of strings or rows with `label`, `state` and `sources` |
+
+`items` names the object (default: the result). A plain string is the text of a finished thought. An end time means done. Steps that are not a list, or a `secs` that is not a number, are a panel error.
+
+```toml
+[[panel]]
+title = "Reasoning"
+source = "agent"
+kind = "reasoning"
+items = "thought"
+```
+
+Motion: in: the header, then the text types in · update: new text types on; the shimmer brightens one letter of `Thinking…` at a time at 3 Hz, only while streaming, as the panel's one loop; done draws the check and folds the text away in two steps · attention: none · rest: `✓ Thought for 14s · 38 lines`, or the header and the last lines while it streams.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

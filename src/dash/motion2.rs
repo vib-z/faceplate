@@ -16,7 +16,7 @@ use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
 pub fn is_motion2(k: Kind) -> bool {
-    matches!(k, Kind::Orderbook | Kind::Notifications)
+    matches!(k, Kind::Orderbook | Kind::Notifications | Kind::Reasoning)
 }
 
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
@@ -37,13 +37,24 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("type", "type ?? kind ?? category ?? level ?? severity"),
             ("needs", "needs ?? needs_owner ?? action_required ?? urgent"),
         ],
+        Kind::Reasoning => &[
+            ("text", "text ?? reasoning ?? thinking ?? content ?? output ?? message"),
+            ("state", "state ?? status"),
+            ("done", "done ?? finished ?? complete ?? is_done"),
+            ("started", "started ?? started_at ?? start ?? since"),
+            ("ended", "ended ?? ended_at ?? finished_at ?? done_at"),
+            ("secs", "secs ?? seconds ?? elapsed ?? duration"),
+            ("steps", "steps ?? chain ?? chain_of_thought"),
+            ("label", "label ?? title ?? text ?? name ?? step"),
+            ("sources", "sources ?? search ?? results ?? links ?? chips"),
+        ],
         _ => &[],
     }
 }
 
 /// Kinds that read one object (the result, or `items`), not a list of rows.
 fn reads_object(kind: Kind) -> bool {
-    matches!(kind, Kind::Orderbook)
+    matches!(kind, Kind::Orderbook | Kind::Reasoning)
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +105,43 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
 pub enum Data {
     Book(Book),
     Notes(Vec<Note>),
+    Thought(Thought),
+}
+
+/// A model's reasoning: its text, whether it still streams, how long it
+/// took, and the steps of a chain of thought.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thought {
+    pub text: String,
+    pub streaming: bool,
+    pub started: Option<i64>,
+    pub ended: Option<i64>,
+    pub secs: Option<f64>,
+    pub steps: Vec<Step>,
+    pub row: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub label: String,
+    pub state: super::collab::State,
+    /// Search results it used, shown as `[source]` chips.
+    pub sources: Vec<String>,
+    pub row: Value,
+}
+
+impl Thought {
+    pub fn lines(&self) -> usize {
+        self.text.lines().count()
+    }
+
+    /// Seconds it thought for: as the data says, from its start to its end,
+    /// or (while it streams) from its start to `now`.
+    pub fn elapsed(&self, now: i64) -> Option<f64> {
+        self.secs
+            .or_else(|| Some((self.ended? - self.started?) as f64))
+            .or_else(|| self.started.filter(|_| self.streaming).map(|s| (now - s).max(0) as f64))
+    }
 }
 
 /// One notification card.
@@ -266,7 +314,71 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
     match kind {
         Kind::Orderbook => book(&obj, cfg, &f).map(Data::Book),
         Kind::Notifications => Ok(Data::Notes(notes(cfg, root, &f))),
+        Kind::Reasoning => thought(&obj, &f).map(Data::Thought),
         _ => Err(format!("{kind:?} is not one of these kinds")),
+    }
+}
+
+fn thought(obj: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Thought, String> {
+    // A bare string is the text of a finished thought.
+    if let Value::String(s) = obj {
+        return Ok(Thought { text: s.clone(), streaming: false, started: None, ended: None, secs: None, steps: vec![], row: obj.clone() });
+    }
+    let raw = |role: &str| f(role, obj);
+    let ended = super::collab::epoch(&raw("ended"));
+    let streaming = match (truthy(&raw("done")), super::plots::state_of(&raw("state"))) {
+        (Some(done), _) => !done,
+        (None, Some(st)) => st == super::collab::State::Working,
+        (None, None) => false,
+    } && ended.is_none();
+    let secs = match raw("secs") {
+        Value::Null => None,
+        v => Some(to_number(&v).filter(|s| s.is_finite() && *s >= 0.0).ok_or_else(|| format!("secs {} is not a number of seconds", text(&v)))?),
+    };
+    let steps = match raw("steps") {
+        Value::Array(a) => a,
+        Value::Null => vec![],
+        v => return Err(format!("steps {} is not a list", text(&v))),
+    };
+    let steps = steps
+        .into_iter()
+        .map(|r| {
+            let label = match &r {
+                Value::String(s) => s.clone(),
+                _ => text(&f("label", &r)),
+            };
+            let sources = match f("sources", &r) {
+                Value::Array(a) => a.iter().map(|s| match s {
+                    Value::Object(_) => text(&s.get("title").or(s.get("name")).or(s.get("url")).cloned().unwrap_or(Value::Null)),
+                    other => text(other),
+                }).filter(|s| !s.is_empty()).collect(),
+                Value::Null => vec![],
+                one => vec![text(&one)],
+            };
+            let state = super::plots::state_of(&f("state", &r)).unwrap_or(if streaming {
+                super::collab::State::Todo
+            } else {
+                super::collab::State::Done
+            });
+            Step { label, state, sources, row: r }
+        })
+        .collect();
+    Ok(Thought {
+        text: text_keep_lines(&raw("text")),
+        streaming,
+        started: super::collab::epoch(&raw("started")),
+        ended,
+        secs,
+        steps,
+        row: obj.clone(),
+    })
+}
+
+/// Text with its line breaks, unlike `text`, which joins them.
+fn text_keep_lines(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim_end().to_string(),
+        other => text(other),
     }
 }
 
@@ -394,6 +506,8 @@ impl Data {
         match self {
             Data::Book(b) => b.len(),
             Data::Notes(n) => n.len(),
+            // The header, then each step.
+            Data::Thought(t) => 1 + t.steps.len(),
         }
     }
 
@@ -401,6 +515,10 @@ impl Data {
         match self {
             Data::Book(b) => b.level(i).map(|(_, l)| l.row.clone()),
             Data::Notes(n) => n.get(i).map(|x| x.row.clone()),
+            Data::Thought(t) => match i {
+                0 => Some(t.row.clone()),
+                k => t.steps.get(k - 1).map(|s| s.row.clone()),
+            },
         }
     }
 
@@ -426,6 +544,13 @@ impl Data {
                 "" => x.title.clone(),
                 d => format!("{} · {d}", x.title),
             }),
+            Data::Thought(t) => match i {
+                0 => Some(super::collab::count(t.lines(), "line", "lines")),
+                k => t.steps.get(k - 1).map(|s| {
+                    let src = if s.sources.is_empty() { String::new() } else { format!(" · {}", s.sources.join(", ")) };
+                    format!("{} {}{src}", s.state.word(), s.label)
+                }),
+            },
         }
     }
 
@@ -442,6 +567,12 @@ impl Data {
                 "{} · {} unread",
                 super::collab::count(n.len(), "notification", "notifications"),
                 n.iter().filter(|x| x.unread).count()
+            ),
+            Data::Thought(t) => format!(
+                "{} · {}{}",
+                if t.streaming { "thinking" } else { "thought" },
+                super::collab::count(t.lines(), "line", "lines"),
+                t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
         }
     }
@@ -474,6 +605,15 @@ impl Data {
                     "type": x.kind,
                     "needs": x.needs,
                 })).collect::<Vec<_>>(),
+            }),
+            Data::Thought(t) => json!({
+                "text": t.text,
+                "streaming": t.streaming,
+                "lines": t.lines(),
+                "secs": t.secs.or_else(|| Some((t.ended? - t.started?) as f64)),
+                "started": t.started,
+                "ended": t.ended,
+                "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),
             }),
         }
     }
@@ -539,6 +679,28 @@ mod tests {
         assert_eq!(d.summary(&NumFmt::default()), "5 notifications · 2 unread");
         assert_eq!(d.json(&NumFmt::default())["unread"], 2);
         assert!(data("kind = \"notifications\"", json!(null)).is_ok_and(|d| d.len() == 0));
+    }
+
+    #[test]
+    fn reasoning_reads_its_state_steps_and_time_every_way() {
+        let r = |body: Value| data("kind = \"reasoning\"", body);
+        let streaming = json!({"reasoning": "a\nb\n", "status": "running", "started_at": 1796499990,
+            "steps": [{"title": "Search", "status": "complete", "sources": [{"title": "docs.rs"}, "github"]}, "Read the code"]});
+        let Ok(Data::Thought(t)) = r(streaming) else { panic!() };
+        assert!(t.streaming && t.lines() == 2);
+        assert_eq!(t.elapsed(1796500002), Some(12.0));
+        assert_eq!(t.steps[0].sources, ["docs.rs", "github"]);
+        assert_eq!(t.steps[0].state, crate::dash::collab::State::Done);
+        assert_eq!(t.steps[1].label, "Read the code");
+        assert_eq!(t.steps[1].state, crate::dash::collab::State::Todo, "a step without a state waits while it streams");
+        let Ok(Data::Thought(done)) = r(json!({"text": "x", "done": true, "secs": 14})) else { panic!() };
+        assert!(!done.streaming && done.elapsed(0) == Some(14.0));
+        let Ok(Data::Thought(ended)) = r(json!({"text": "x", "state": "working", "started": 1796499900, "ended": 1796499930})) else { panic!() };
+        assert!(!ended.streaming, "an end time means done");
+        assert!(matches!(r(json!("just text")), Ok(Data::Thought(t)) if t.text == "just text" && !t.streaming));
+        assert_eq!(r(json!({"steps": 3})).unwrap_err(), "steps 3 is not a list");
+        assert_eq!(r(json!({"secs": "soon"})).unwrap_err(), "secs soon is not a number of seconds");
+        assert!(r(json!(null)).is_ok());
     }
 
     #[test]

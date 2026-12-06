@@ -85,7 +85,7 @@ fn width(s: &str) -> usize {
 }
 
 /// Greedy word wrap; long words are cut.
-fn wrap(text: &str, w: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, w: usize) -> Vec<String> {
     let w = w.max(1);
     let mut out = vec![];
     for para in text.split('\n') {

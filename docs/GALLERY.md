@@ -6099,4 +6099,100 @@ items = "notifications"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### reasoning
+
+```toml
+[[source]]
+id = "thinking"
+file = "data/thinking.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "reasoning · debugging a merge (sim)"
+source = "thinking"
+kind = "reasoning"
+items = "thought"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ reasoning · debugging a mer╮
+│◐ Thinking… 10s             │
+│✓ Find where it breaks      │
+╰ thinking for 10s · 4… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ reasoning · debugging a merge (sim) ─────────── just now ╮
+│◐ Thinking… 10s                                           │
+│✓ Find where it breaks [ci log]                           │
+│◐ Read the merge [git diff] [config.rs]                   │
+│○ Write the fix                                           │
+││ Checking the merge: the config loader was edited on both│
+││ sides.                                                  │
+││ One side renamed refresh to refresh_every; the other    │
+││ added a default.                                        │
+╰ thinking for 10s · 4 lines so far ───────────────────────╯
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ reasoning · debugging a merge (sim) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│◐ Thinking… 10s                                                                                                                                               │
+│✓ Find where it breaks [ci log]                                                                                                                               │
+│◐ Read the merge [git diff] [config.rs]                                                                                                                       │
+│○ Write the fix                                                                                                                                               │
+││ The test fails only on the merge commit, so start from the merge base.                                                                                      │
+││ The base passes, so the conflict resolution changed something.                                                                                              │
+││ Checking the merge: the config loader was edited on both sides.                                                                                             │
+││ One side renamed refresh to refresh_every; the other added a default.                                                                                       │
+╰ thinking for 10s · 4 lines so far ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

@@ -51,9 +51,10 @@ impl Dash {
     }
 
     /// The hovered number's caption: "12,873.50 · was 12,861.00".
-    pub(in crate::dash::ui) fn motion2_caption(&self, i: usize, d: &PanelData) -> Option<String> {
+    pub(in crate::dash::ui) fn motion2_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
         let p = &self.dash.panels[i];
         match d {
+            PanelData::Motion2(crate::dash::motion2::Data::Thought(t)) if item == 0 => Some(self.thought_caption(t)),
             // Only under the pointer: the focused number already shows itself.
             PanelData::Kpi(_) if p.kind == Kind::Odometer && !matches!(self.hover, Some(Hit::Item(h, _)) if h == i) => {
                 None

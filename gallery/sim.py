@@ -583,9 +583,42 @@ def inbox():
     return {"updated": iso(NOW), "notifications": cards}
 
 
+THOUGHT = [
+    "The test fails only on the merge commit, so start from the merge base.",
+    "The base passes, so the conflict resolution changed something.",
+    "Checking the merge: the config loader was edited on both sides.",
+    "One side renamed refresh to refresh_every; the other added a default.",
+    "The resolution kept the old name, so the default never applies.",
+    "Fix: read refresh_every, and fall back to refresh with a warning.",
+]
+
+
+def thinking():
+    """For reasoning: a thought every 30 seconds that streams for 20, its
+    text arriving a sentence every few seconds, then done."""
+    cycle, stream = 30, 20
+    start = int(NOW // cycle) * cycle
+    age = NOW - start
+    done = age >= stream
+    said = THOUGHT if done else THOUGHT[: 1 + int(age / stream * len(THOUGHT))]
+    def step(label, at, sources=()):
+        state = "complete" if done or age > at + 6 else "active" if age > at else "pending"
+        return {"label": label, "status": state, "sources": list(sources)}
+    out = {
+        "status": "complete" if done else "running",
+        "started_at": iso(start),
+        "reasoning": "\n".join(said),
+        "steps": [step("Find where it breaks", 0, ["ci log"]), step("Read the merge", 6, ["git diff", "config.rs"]),
+                  step("Write the fix", 12)],
+    }
+    if done:
+        out["secs"] = stream
+    return {"updated": iso(NOW), "thought": out}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, markets, inbox]}
+                                  fleet, motion, markets, inbox, thinking]}
 
 
 def write_all(folder):

@@ -23,6 +23,7 @@ use crate::dash::spec::Kind;
 mod book;
 mod notes;
 mod odometer;
+mod thought;
 
 impl Dash {
     pub(super) fn motion2_height(&self, i: usize) -> u16 {
@@ -32,6 +33,7 @@ impl Dash {
                 Data::Book(b) => (b.asks.len().min(10) + b.bids.len().min(10)) as u16 + 4,
                 // Eight cards, the count of older ones and the border.
                 Data::Notes(n) => (2 * n.len().min(8) + usize::from(n.len() > 8) + 2) as u16,
+                Data::Thought(t) => return self.thought_height(i, t).max(3),
             },
             _ => 8,
         }
@@ -50,6 +52,7 @@ impl Dash {
         match d {
             Data::Book(b) => self.draw_book(f, i, r, b, hovered),
             Data::Notes(n) => self.draw_notes(f, i, r, n, hovered),
+            Data::Thought(t) => self.draw_thought(f, i, r, t, hovered),
         }
         let _ = color;
     }
@@ -59,6 +62,7 @@ impl Dash {
         match d {
             Data::Book(b) => self.book_line(i, b, w),
             Data::Notes(n) => self.notes_line(i, n, w),
+            Data::Thought(t) => self.thought_line(i, t, w),
         }
     }
 
@@ -73,7 +77,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) => return false,
+            Data::Notes(_) | Data::Thought(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -92,6 +96,7 @@ impl Dash {
                 ("↑ ↓", "walk the levels; the window follows"),
                 ("Enter", "the level's row"),
             ],
+            Some(Kind::Reasoning) => vec![("Enter", "the whole text, every field")],
             Some(Kind::Notifications) => vec![
                 ("↑ ↓", "select a card"),
                 ("Enter", "the card's row, every field"),

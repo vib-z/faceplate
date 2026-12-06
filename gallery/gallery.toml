@@ -736,3 +736,14 @@ title = "notifications · inbox (sim)"
 source = "inbox"
 kind = "notifications"
 items = "notifications"
+
+[[source]]
+id = "thinking"
+file = "data/thinking.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "reasoning · debugging a merge (sim)"
+source = "thinking"
+kind = "reasoning"
+items = "thought"

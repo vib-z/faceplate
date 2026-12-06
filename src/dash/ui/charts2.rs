@@ -1558,6 +1558,46 @@ fn slots(n: usize, k: u16, g: Rect, sel: Option<usize>) -> Slots {
     Slots { cw, gap: gap(cw), gw, view, start, g: Rect::new(g.x + pad, g.y, used, g.height) }
 }
 
+/// The part of segment `a`–`b` inside the box `lo`..=`hi`, or None.
+/// Cohen–Sutherland: an end outside moves onto the edge it is past, the
+/// crossing worked out in whole numbers (`cross`), never as a float sum of
+/// two huge values that cancel.
+fn clip(mut a: [i64; 2], mut b: [i64; 2], lo: [i64; 2], hi: [i64; 2]) -> Option<([i64; 2], [i64; 2])> {
+    let code = |p: [i64; 2]| (0..2).fold(0u8, |c, k| c | u8::from(p[k] < lo[k]) << (2 * k) | u8::from(p[k] > hi[k]) << (2 * k + 1));
+    // Each move puts one coordinate on an edge; four settle any segment.
+    for _ in 0..8 {
+        let (ca, cb) = (code(a), code(b));
+        if ca | cb == 0 {
+            return Some((a, b));
+        }
+        if ca & cb != 0 {
+            return None;
+        }
+        let (out, other, c) = if ca != 0 { (&mut a, b, ca) } else { (&mut b, a, cb) };
+        let k = usize::from(c & 0b11 == 0);
+        let edge = if c >> (2 * k) & 1 == 1 { lo[k] } else { hi[k] };
+        *out = cross(*out, other, k, edge);
+    }
+    None
+}
+
+/// The point where segment `p`–`q` has coordinate `k` equal to `at`, which
+/// lies between theirs: the other coordinate rounded, exact for any i64
+/// ends, since |dy| x |a| stays under 2^128.
+fn cross(p: [i64; 2], q: [i64; 2], k: usize, at: i64) -> [i64; 2] {
+    let j = 1 - k;
+    let d = i128::from(q[k]) - i128::from(p[k]);
+    let e = i128::from(q[j]) - i128::from(p[j]);
+    let a = i128::from(at) - i128::from(p[k]);
+    let den = d.unsigned_abs();
+    let mag = (e.unsigned_abs() * a.unsigned_abs() + den / 2) / den;
+    let off = if (e < 0) ^ (a < 0) ^ (d < 0) { -(mag as i128) } else { mag as i128 };
+    let mut out = [0; 2];
+    out[k] = at;
+    out[j] = (i128::from(p[j]) + off) as i64;
+    out
+}
+
 /// A braille dot grid over a box, two dots across and four down a cell.
 struct Dots {
     cols: usize,
@@ -1598,29 +1638,12 @@ impl Dots {
     }
 
     /// Dots from one point to another, every step one dot. The segment is
-    /// clipped to the grid first (Liang–Barsky), so a point far off it, as
-    /// an old value settling on a new axis, costs no more than one on it.
-    fn line(&mut self, (x0, y0): (i64, i64), (x1, y1): (i64, i64)) {
-        let (ax, ay) = (x0 as f64, y0 as f64);
-        let (dx, dy) = (x1 as f64 - ax, y1 as f64 - ay);
-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
-        let edges = [(-dx, ax + 1.0), (dx, self.w() as f64 - ax), (-dy, ay + 1.0), (dy, self.h() as f64 - ay)];
-        for (p, q) in edges {
-            if p == 0.0 {
-                if q < 0.0 {
-                    return;
-                }
-            } else if p < 0.0 {
-                t0 = t0.max(q / p);
-            } else {
-                t1 = t1.min(q / p);
-            }
-        }
-        if t0 > t1 {
-            return;
-        }
-        let (sx, sy) = ((ax + dx * t0).round(), (ay + dy * t0).round());
-        let (ex, ey) = ((ax + dx * t1).round(), (ay + dy * t1).round());
+    /// clipped to the grid first, in whole numbers, so a point far off it,
+    /// as an old value settling on a new axis, costs no more than one on
+    /// it, and loses nothing even at the ends of i64.
+    fn line(&mut self, a: (i64, i64), b: (i64, i64)) {
+        let Some(([sx, sy], [ex, ey])) = clip([a.0, a.1], [b.0, b.1], [-1, -1], [self.w(), self.h()]) else { return };
+        let (sx, sy, ex, ey) = (sx as f64, sy as f64, ex as f64, ey as f64);
         let n = ((ex - sx).abs().max((ey - sy).abs()) as i64).max(1);
         for k in 0..=n {
             let x = sx + ((ex - sx) * k as f64 / n as f64).round();
@@ -1949,6 +1972,16 @@ pub(crate) mod tests {
         });
         let bits = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the settle stalled");
         assert!(bits[..4].iter().all(|b| *b == 0xC0) && bits[4..].iter().all(|b| *b == 0), "{bits:?}");
+        // Verify 3: from -i64::MAX to i64::MAX the clipped ends cancelled in
+        // floats, and the row collapsed to one dot: [40, 00, 00, 00].
+        let mut g = Dots::new(Rect::new(0, 0, 4, 2));
+        g.line((-i64::MAX, 3), (i64::MAX, 3));
+        assert_eq!(g.bits, [0xC0, 0xC0, 0xC0, 0xC0, 0, 0, 0, 0]);
+        // A diagonal across the whole number line crosses the grid on its diagonal.
+        let (mut far, mut near) = (Dots::new(Rect::new(0, 0, 4, 2)), Dots::new(Rect::new(0, 0, 4, 2)));
+        far.line((-i64::MAX, -i64::MAX), (i64::MAX, i64::MAX));
+        near.line((0, 0), (7, 7));
+        assert_eq!(far.bits, near.bits);
     }
 
     /// Every kind with long and wide labels, long titles and long
@@ -2411,6 +2444,18 @@ pub(crate) mod tests {
         }
         let data = d.panels[0].data.clone().unwrap();
         assert_eq!(d.data_caption(0, &data, 1).unwrap(), "W2 · a 0 · b 0 · a total of 0 has no shares");
+        // Verify 4: among 100 points, every column sampled past W2 and filled.
+        let pts: Vec<Value> = (1..=100).map(|k| if k == 2 { json!({"t": "W2", "a": 0, "b": 0}) } else { json!({"t": format!("W{k}"), "a": 50, "b": 50}) }).collect();
+        let dense = one(spec, json!({ "m": pts }));
+        dense.hold_still();
+        for w in [59u16, 60] {
+            let s = draw(&dense, w, 12);
+            let plot: Vec<Vec<char>> = s.lines().skip(2).take(7).map(|l| l.chars().collect()).collect();
+            let gaps: Vec<usize> = (6..usize::from(w) - 2).filter(|&x| plot.iter().all(|row| row[x] == ' ')).collect();
+            assert_eq!(gaps.len(), 1, "{w}: one column for W2\n{s}");
+            let hits = dense.hits.borrow();
+            assert!(hits.iter().any(|(r, h)| *h == Hit::Item(0, 1) && usize::from(r.x) == gaps[0]), "{w}: the gap names W2\n{s}");
+        }
         assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 50% · b 50% · of 100");
     }
 
@@ -2581,6 +2626,12 @@ pub(crate) mod tests {
         assert!(s.contains("a 29%") && s.contains("b 70%") && s.contains("largest b 70%"), "{s}");
         let data = d.panels[0].data.clone().unwrap();
         assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 29% · b 70% · of 100");
+        // Verify 4: [1e308, 1] read 100% beside <1%: 1e308 + 1 is 1e308, so a looked like the whole.
+        let d = one(spec, json!({"r": [{"k": "W1", "a": 1e308, "b": 1}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 12);
+        let legend = s.lines().nth(1).unwrap();
+        assert!(legend.contains("a 99%") && legend.contains("b <1%") && !legend.contains("100%"), "{s}");
     }
 
     #[test]
@@ -3027,4 +3078,3 @@ pub(crate) mod tests {
         assert_eq!(draw(&still, 40, 14), after);
     }
 }
-

@@ -30,7 +30,8 @@ pub(super) fn home_short(s: &str) -> String {
 }
 
 /// `s` in lines of at most `w` characters, broken between words; a word
-/// longer than a line (a path) breaks after a `/`, else where it must.
+/// longer than a line (a path, a list) breaks after a `/` or a `,`, else
+/// where it must.
 pub(super) fn wrap(s: &str, w: usize) -> Vec<String> {
     let w = w.max(1);
     let mut out: Vec<String> = vec![];
@@ -54,7 +55,7 @@ pub(super) fn wrap(s: &str, w: usize) -> Vec<String> {
             // Too long for any line: fill this one, after a `/` if one fits.
             let room = w - used - usize::from(used > 0);
             let head: String = word.chars().take(room).collect();
-            let cut = head.rfind('/').map(|b| head[..=b].chars().count()).filter(|&c| c > 0).unwrap_or(room);
+            let cut = head.rfind(['/', ',']).map(|b| head[..=b].chars().count()).filter(|&c| c > 0).unwrap_or(room);
             if cut == 0 {
                 out.push(std::mem::take(&mut line));
                 continue;

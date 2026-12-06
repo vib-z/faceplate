@@ -31,6 +31,7 @@ mod frames;
 mod line;
 mod pace;
 mod switches;
+pub(super) mod wipe;
 pub use frames::Frames;
 
 /// What a drawing reads the time from.
@@ -266,7 +267,7 @@ impl Dash {
     }
 
     /// This frame animates: draw again on the next tick.
-    fn moving(&self) {
+    pub(super) fn moving(&self) {
         let mut c = self.clock.get();
         c.moving = true;
         self.clock.set(c);

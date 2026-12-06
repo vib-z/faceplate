@@ -26,6 +26,7 @@ use crate::theme::Palette;
 
 pub mod charts;
 mod agents;
+mod blocks;
 mod body;
 mod commands;
 mod compact;
@@ -171,6 +172,9 @@ pub enum Hit {
     Command(usize),
     /// A page on the tab row (or its `← +N` and `+N →`).
     Tab(usize),
+    /// A choice in a panel's own chrome (panel, choice): a range, a card,
+    /// a tab of a group.
+    Choice(usize, usize),
     Yes,
     No,
     Close,
@@ -244,6 +248,8 @@ pub struct Dash {
     line_title_w: Cell<u16>,
     /// The width tier of the last frame, so a dragged pane does not flap.
     last_mode: Cell<Option<super::layout::Mode>>,
+    /// Range toggles, linked panels, filters and the rest of the blocks.
+    pub blocks: blocks::State,
 }
 
 impl Dash {
@@ -288,6 +294,7 @@ impl Dash {
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
             last_mode: Cell::new(None),
+            blocks: Default::default(),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -336,6 +343,7 @@ impl Dash {
             self.toast_changes(i);
             self.collab_toasts(i);
         }
+        self.blocks_recomputed(source);
     }
 
     pub fn set_fetched(&mut self, s: usize, f: Fetched) {
@@ -793,6 +801,9 @@ impl Dash {
         {
             return None;
         }
+        if let Some(effect) = self.blocks_key(k) {
+            return effect;
+        }
         if let Some(effect) = self.collab_key(k) {
             return effect;
         }
@@ -964,6 +975,7 @@ impl Dash {
                 self.set_zoom(true);
             }
             Hit::Tab(t) => self.go_tab(t),
+            Hit::Choice(i, k) => self.choose(i, k),
             Hit::Item(i, j) => {
                 self.set_focus(i);
                 self.select(i, j);
@@ -1514,10 +1526,19 @@ impl Dash {
         {
             return self.legend_caption(i, s);
         }
+        if let Some(Hit::Choice(h, k)) = self.hover
+            && h == i
+        {
+            return self.choice_caption(i, k, width);
+        }
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
             (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
+            // A range's window and total, until the owner picks a point.
+            (Ok(_), None) if (i != self.focus || ps.selected == 0) && p.blocks.range.is_some() => {
+                self.block_caption(i, width).map(|c| (c, pal.muted))
+            }
             (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
             _ => None,
         }

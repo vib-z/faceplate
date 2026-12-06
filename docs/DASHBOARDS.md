@@ -973,6 +973,32 @@ A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings
 
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
 
+## Blocks
+
+Blocks are whole pieces of a dashboard, after shadcn's blocks: a range toggle on a chart, cards that drive a chart, tabs that hold panels, filters for the whole board, a sidebar, the inspector's history and a bento grid. `recipes/` puts them together into whole boards on made-up data.
+
+### range toggle
+
+`ranges` puts a range toggle in a chart's top border: ` 7d · 30d ·[90d]`. `range_by` is the time of each row (any date or time `dash` reads), and `range` the range shown first (the last listed by default). Rows outside the window drop before anything is summed, so the chart, the legend and every number on the panel cover the same days. A window ends at the newest row, so a feed that stopped yesterday still shows its last 30 days. Ranges are written as a number and a unit (`90s`, `12h`, `7d`, `4w`, `3mo`, `1y`) or `all`. They work on any panel that reads rows: line, area, bar, column and the rest of the charts, tables and KPIs.
+
+```toml
+[[panel]]
+title = "Visitors"
+source = "visitors"
+kind = "area"
+label = "days[].date | day"
+series = ["days[].desktop", "days[].mobile"]
+ranges = ["7d", "30d", "90d"]
+range_by = "days[].date"
+range = "30d"
+```
+
+The bottom border gives the window, its total, its change against the window before, and each other range's total: `last 30 days · total 13,910 · ▲ +9.6% vs prior 30d · 7d 3,255 · 90d 38,531`, whole parts only. Hidden series leave the totals too. A window before with fewer rows than the window on show is partial (the data starts inside it), so no change is given rather than one against part of a window; `all` has nothing before it. Once the owner moves the selection, the bottom border shows the selected point instead, as on any chart.
+
+`<` and `>` switch the focused panel's range (a spec action on the key wins), and a click on a range switches to it. Hovering a range gives its window and total: `90d · last 90 days · total 38,531 · click to show`. Where the toggle does not fit it shortens to `‹[30d]›`, whose arrows click to the range before and after. The one-line form is `30d · 13,910 · ▲ +9.6% · ▁▃▅█`. `--print` draws the range shown first with every range's total in the bottom border; `--json` adds `range` (the range on show, its window, total, the total before and the change) and `ranges` (each name, window and total).
+
+Motion. In: as its chart. Update: on a switch the bracket slides to the new range a tab a frame, its last place dim for a frame (four steps at most), the chart retraces from the left within 300 ms with a two-column dim edge, and the window total settles in eighths. New data from a refresh moves as the chart does, with no retrace. Attention: none of its own. Rest: the range on show bracketed and the bottom border reading `last 30 days · total …`; `--print`, `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` switch at once.
+
 ## Keys and mouse
 
 Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

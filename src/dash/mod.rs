@@ -3,6 +3,7 @@
 //! `model` turn results into panel data, `ui` is the screen; this module owns
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
+pub mod blocks;
 pub mod charts_model;
 pub mod collab;
 pub mod command;
@@ -914,7 +915,7 @@ pub fn json_view(d: &Dash) -> Value {
             if let (Some(Value::Object(o)), Some((status, _))) = (&mut data, &picture) {
                 o.insert("status".into(), json!(status));
             }
-            json!({
+            let mut o = json!({
                 "id": p.id,
                 "title": p.title,
                 "kind": format!("{:?}", p.kind).to_lowercase(),
@@ -923,7 +924,9 @@ pub fn json_view(d: &Dash) -> Value {
                 "caption": d.caption_text(i),
                 "error": error,
                 "source_error": source_error,
-            })
+            });
+            d.blocks_json(i, &mut o);
+            o
         })
         .collect();
     let sources: Vec<Value> = d

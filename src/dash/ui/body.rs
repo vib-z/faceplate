@@ -65,6 +65,7 @@ impl Dash {
         if self.zoom {
             self.more_below.set(false);
             self.draw_panel(f, self.focus, body);
+            self.after_panel(f, self.focus, body);
             return;
         }
         let mode = self.mode(body.width, body.height);
@@ -294,6 +295,7 @@ impl Dash {
                 acc += u32::from(*span);
                 let x1 = area.x + (u32::from(area.width) * acc / total) as u16;
                 self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
+                self.after_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
             }
             y += h;
             shown += 1;

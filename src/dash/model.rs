@@ -318,6 +318,12 @@ pub(super) fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> 
 
 /// Evaluate a panel against its source's latest result (None: not fetched).
 pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, String> {
+    evaluate_at(panel, result, super::blocks::At::default())
+}
+
+/// Evaluate a panel with a range toggle in another window than the one on
+/// show (blocks.rs): another range, or the window before.
+pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At) -> Result<PanelData, String> {
     if let (Some(cfg), None) = (&panel.collab, panel.source) {
         return super::collab::evaluate(panel.kind, cfg, &Value::Null).map(PanelData::Collab);
     }
@@ -347,6 +353,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         }
         None => vec![&root],
     };
+    let rows = super::blocks::window(&panel.blocks, rows, skip, at);
     let limited = |n: usize| panel.limit.map_or(n, |l| l.min(n));
     let mut data = match panel.kind {
         Kind::Kpi => PanelData::Kpi(reduce(

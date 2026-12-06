@@ -275,6 +275,14 @@ pub struct PanelSpec {
     pub down: Option<String>,
     /// Progress and steps: seconds taken; a finished line shows it.
     pub elapsed: Option<String>,
+    // Blocks (src/dash/blocks.rs).
+    /// A range toggle in the top border: `ranges = ["7d", "30d", "90d"]`.
+    #[serde(default)]
+    pub ranges: Vec<String>,
+    /// The time each row is at, for `ranges` (`days[].date`).
+    pub range_by: Option<String>,
+    /// The range shown first (default: the last of `ranges`).
+    pub range: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -411,6 +419,8 @@ pub struct Panel {
     pub up: Option<Expr>,
     pub down: Option<Expr>,
     pub elapsed: Option<Expr>,
+    /// Range toggles, linked panels and the drawer's history.
+    pub blocks: super::blocks::PanelCfg,
 }
 
 #[derive(Debug, Clone)]
@@ -1036,6 +1046,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         )),
     };
     let chart = super::charts_model::compile(&what, p, &fmt)?;
+    let blocks = super::blocks::compile(&what, p)?;
 
     let need = |ok: bool, msg: &str| {
         if ok {
@@ -1151,6 +1162,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     all.extend(columns.iter().map(|c| &c.expr));
     all.extend(chart.exprs());
     all.extend([&delta, &rate, &up, &down, &elapsed].into_iter().flatten());
+    all.extend(blocks.exprs());
     if let Some(Max::Expr(e)) = &max {
         all.push(e);
     }
@@ -1239,6 +1251,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         up,
         down,
         elapsed,
+        blocks,
     })
 }
 

@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 30] = [
+const DATA: [(&str, &str); 31] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -39,6 +39,7 @@ const DATA: [(&str, &str); 30] = [
     ("usage", include_str!("../../gallery/data/usage.json")),
     ("patch", include_str!("../../gallery/data/patch.json")),
     ("motion", include_str!("../../gallery/data/motion.json")),
+    ("visitors", include_str!("../../gallery/data/visitors.json")),
 ];
 
 pub fn open(o: &Options) -> Result<()> {

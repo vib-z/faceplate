@@ -536,6 +536,28 @@ FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, d
                                   fleet, motion]}
 
 
+# --- blocks lane: dashboard blocks and recipes --------------------------------
+
+
+def visitors(days=91):
+    """Daily visitors by device for the last 91 days, as shadcn's interactive
+    area chart shows them: a weekly rhythm (mobile up at weekends), a slow
+    rise, and the odd spike."""
+    today = int(NOW // 86400)
+    out = []
+    for d in range(today - days + 1, today + 1):
+        weekend = (d + 3) % 7 >= 5  # 1970-01-01 was a Thursday
+        rise = 1 + 0.35 * (d - today + days) / days
+        spike = 1.7 if noise("spike", d) > 0.95 else 1.0
+        desktop = 210 * (0.7 if weekend else 1.0) * rise * spike * (0.8 + 0.4 * noise("desktop", d))
+        mobile = 150 * (1.45 if weekend else 1.0) * rise * spike * (0.75 + 0.5 * noise("mobile", d))
+        out.append({"date": iso(d * 86400)[:10], "desktop": round(desktop), "mobile": round(mobile)})
+    return {"days": out}
+
+
+FEEDS.update({f.__name__: f for f in [visitors]})
+
+
 def write_all(folder):
     os.makedirs(folder, exist_ok=True)
     for name, f in FEEDS.items():

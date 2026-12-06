@@ -256,7 +256,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 _ => return Err("the value or max is not a number".into()),
             }
         }
-        Kind::Bar | Kind::Line | Kind::Sparkline => PanelData::Series(series(panel, &rows, skip)),
+        Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => {
+            PanelData::Series(series(panel, &rows, skip))
+        }
         Kind::Table => {
             let rows = &rows[..limited(rows.len())];
             let values: Vec<Vec<Value>> = rows
@@ -312,8 +314,19 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             (None, None) => String::new(),
         }),
     };
-    if let (PanelData::Series(p), Some(l)) = (&mut data, panel.limit) {
-        p.truncate(l);
+    let pie = panel.kind == Kind::Pie;
+    // A pie keeps six slices by default and folds the rest into one "Other".
+    if let (PanelData::Series(p), Some(l)) = (&mut data, panel.limit.or(pie.then_some(6)))
+        && p.len() > l
+    {
+        let rest = p.split_off(if pie { l.saturating_sub(1) } else { l });
+        if pie {
+            p.push(Point {
+                label: "Other".into(),
+                value: rest.iter().map(|x| x.value).sum(),
+                rows: rest.into_iter().flat_map(|x| x.rows).collect(),
+            });
+        }
     }
     Ok(data)
 }

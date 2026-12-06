@@ -3,6 +3,7 @@
 //! `model` turn results into panel data, `ui` is the screen; this module owns
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
+pub mod library;
 pub mod mapping;
 pub mod model;
 pub mod spec;
@@ -60,34 +61,6 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     Ok((name, dash))
 }
 
-/// `mcp-view dash` with no name: the dashboards there are.
-pub fn list() -> Result<()> {
-    let dir = dashboards_dir();
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .map(|d| {
-            d.filter_map(|e| e.ok())
-                .filter_map(|e| {
-                    e.file_name()
-                        .to_str()?
-                        .strip_suffix(".toml")
-                        .map(str::to_string)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
-    if names.is_empty() {
-        println!(
-            "no dashboards in {} (see docs/DASHBOARDS.md)",
-            dir.display()
-        );
-    }
-    for n in names {
-        println!("{n}");
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Cache: the latest and the previous result of each source
 // ---------------------------------------------------------------------------
@@ -121,7 +94,7 @@ fn read_cache(name: &str) -> CacheFile {
         .unwrap_or_default()
 }
 
-fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
+pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
     let mut cache = read_cache(name);
     dash.sources
         .iter()
@@ -374,13 +347,15 @@ fn start_refresh(
 ) {
     let ask = unconfirmed(&d.dash, &ids);
     if !ask.is_empty() && d.interactive && !d.print {
-        let tools = ask
+        let mut tools: Vec<String> = ask
             .iter()
             .map(|i| match &d.dash.sources[*i].via {
                 Via::Connector(server) => label(server, &d.dash.sources[*i].tool),
                 Via::Mcp(_) => unreachable!("only connector sources ask"),
             })
             .collect();
+        tools.sort();
+        tools.dedup(); // one line per tool, however many sources call it
         *pending = ids;
         d.popup = Some(Popup::ReadOnly { tools });
         return;
@@ -581,9 +556,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         st.prev = st.now.take();
         st.now = Some(Fetched { at, result });
     }
-    if !seeds.is_empty() {
-        write_cache(&name, &dash, &states)?;
-    }
+    // A seed is a dry run: it never reaches the cache the dashboard opens from.
     let mut ok = true;
     for (i, p) in dash.panels.iter().enumerate() {
         let head = format!("panel {} {:?} ({:?})", i + 1, p.title, p.kind).to_lowercase();
@@ -612,10 +585,10 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             model::PanelData::Series(pts) => format!(
                 "{} {}: {}",
                 pts.len(),
-                if p.kind == spec::Kind::Bar {
-                    "bars"
-                } else {
-                    "points"
+                match p.kind {
+                    spec::Kind::Bar => "bars",
+                    spec::Kind::Pie => "slices",
+                    _ => "points",
                 },
                 pts.iter()
                     .take(6)

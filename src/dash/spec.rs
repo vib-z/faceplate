@@ -58,6 +58,7 @@ pub enum Kind {
     List,
     Text,
     Gauge,
+    Pie,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -574,7 +575,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             value.is_some() && max.is_some(),
             "a gauge needs value and max",
         )?,
-        Kind::Bar | Kind::Line | Kind::Sparkline => need(
+        Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => need(
             value.is_some() || group_by.is_some(),
             "needs value (one bar or point per row) or group_by",
         )?,
@@ -588,10 +589,10 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     if p.agg.is_some()
         && !matches!(
             p.kind,
-            Kind::Kpi | Kind::Gauge | Kind::Bar | Kind::Line | Kind::Sparkline
+            Kind::Kpi | Kind::Gauge | Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie
         )
     {
-        bail!("{what}: agg works on kpi, gauge, bar, line and sparkline panels");
+        bail!("{what}: agg works on kpi, gauge, bar, line, sparkline and pie panels");
     }
 
     let mut all: Vec<&Expr> = [&value, &label, &group_by].into_iter().flatten().collect();
@@ -618,7 +619,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .map_err(|e| e.context(what.clone()))?;
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
-        Kind::Sparkline => Size::Medium,
+        Kind::Sparkline | Kind::Pie => Size::Medium,
         _ => Size::Large,
     });
     Ok(Panel {
@@ -634,7 +635,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         max,
         text: p.text.clone(),
         fmt,
-        sort: p.sort,
+        // Pies read largest slice first unless the spec says otherwise.
+        sort: p.sort.or((p.kind == Kind::Pie).then_some(Sort::Desc)),
         limit: p.limit,
         size,
         height: p.height,

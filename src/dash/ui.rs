@@ -10,6 +10,7 @@ use ratatui::{
     symbols,
     text::{Line, Span},
     widgets::{
+        canvas::{Canvas, Points},
         Axis, Bar, BarChart, BarGroup, Block, BorderType, Chart, Clear, Dataset, GraphType,
         LineGauge, Paragraph, Row, Sparkline, SparklineBar, Table, TableState, Wrap,
     },
@@ -302,7 +303,7 @@ impl Dash {
     fn scroll(&mut self, panel: usize, d: i64) {
         let max = match self.dash.panels[panel].kind {
             Kind::Text => 10_000,
-            Kind::Bar | Kind::Table | Kind::List => {
+            Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
             }
             _ => 0,
@@ -512,7 +513,7 @@ impl Dash {
             Some(Hit::Panel(i) | Hit::Item(i, _))
                 if matches!(
                     self.dash.panels[i].kind,
-                    Kind::Bar | Kind::Table | Kind::List | Kind::Text
+                    Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text
                 ) =>
             {
                 self.scroll(i, d.signum() * 3)
@@ -645,12 +646,6 @@ impl Dash {
         } else {
             Span::styled(" ◆ ", self.st(p.accent))
         };
-        let title = Span::styled(
-            display(&Value::String(self.dash.title.clone()), &NumFmt::default()),
-            Style::default().fg(p.text).add_modifier(Modifier::BOLD),
-        );
-        f.render_widget(Paragraph::new(Line::from(vec![glyph, title])), r);
-
         let age = match self.oldest() {
             Some(t) => format!("updated {}", crate::views::ago(crate::views::now() - t)),
             None => "never updated".into(),
@@ -671,6 +666,21 @@ impl Dash {
         let w = (line.width() as u16).min(r.width);
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
         f.render_widget(Paragraph::new(line), right);
+        // The title takes what is left, shortened with … when it runs out.
+        let room = r.width.saturating_sub(w + 1 + glyph.width() as u16) as usize;
+        let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
+        let shown = if full.chars().count() > room {
+            let mut t: String = full.chars().take(room.saturating_sub(1)).collect();
+            t.push('…');
+            t
+        } else {
+            full
+        };
+        let title = Span::styled(shown, Style::default().fg(p.text).add_modifier(Modifier::BOLD));
+        f.render_widget(
+            Paragraph::new(Line::from(vec![glyph, title])),
+            Rect::new(r.x, r.y, r.width.saturating_sub(w), 1),
+        );
         self.hit(
             Rect::new(right.right().saturating_sub(bw + 1), r.y, bw, 1),
             Hit::Refresh,
@@ -754,6 +764,7 @@ impl Dash {
             Kind::Sparkline => 6,
             Kind::Line => 12,
             Kind::Bar => (n + 2).clamp(5, 14),
+            Kind::Pie => (n + 2).clamp(9, 12),
             Kind::Table => (n + 3).clamp(6, 16),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
@@ -774,7 +785,12 @@ impl Dash {
         let mut rows: Vec<Vec<usize>> = vec![];
         let mut used = 12;
         for (i, p) in self.dash.panels.iter().enumerate() {
-            let span = if width < 70 { 12 } else { p.size.span() };
+            // Narrow: numbers two to a row, everything else full width.
+            let span = match (width < 70, p.size) {
+                (false, size) => size.span(),
+                (true, super::spec::Size::Small) => 6,
+                (true, _) => 12,
+            };
             if used + span > 12 {
                 rows.push(vec![]);
                 used = 0;
@@ -932,6 +948,7 @@ impl Dash {
             PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
             PanelData::Series(pts) => match p.kind {
                 Kind::Bar => self.draw_bars(f, i, inner, pts, color, hovered),
+                Kind::Pie => self.draw_pie(f, i, inner, pts, hovered),
                 Kind::Line => self.draw_line(f, i, inner, pts, color),
                 _ => self.draw_sparkline(f, i, inner, pts, color),
             },
@@ -1172,6 +1189,135 @@ impl Dash {
             .alignment(Alignment::Right);
             f.render_widget(v, Rect::new(r.x + chart_w, y, vw + 1, 1));
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, idx));
+        }
+    }
+
+    /// A donut in braille dots (foreground only, so the terminal's own
+    /// background shows through), with a legend that selects like bars do.
+    fn draw_pie(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        pts: &[super::model::Point],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let ps = &self.panels[i];
+        let total: f64 = pts.iter().map(|x| x.value.max(0.0)).sum();
+        if pts.is_empty() || total <= 0.0 {
+            f.render_widget(
+                Paragraph::new("nothing to show").style(self.st(pal.muted)),
+                r,
+            );
+            return;
+        }
+        let focused = i == self.focus;
+        let picked = hovered.or(focused.then_some(ps.selected));
+        let slice_color = |j: usize| {
+            if pts[j].label == "Other" && j + 1 == pts.len() {
+                pal.muted
+            } else {
+                pal.series(j)
+            }
+        };
+        let mut ends = vec![0.0];
+        for x in pts {
+            ends.push(ends.last().copied().unwrap_or(0.0) + x.value.max(0.0) / total);
+        }
+
+        // A cell is about twice as tall as wide: two columns per row is round.
+        let disc_h = r.height;
+        let disc_w = (disc_h * 2).min(r.width / 2).max(2);
+        let disc = Rect::new(r.x, r.y, disc_w, disc_h);
+        let (w, h) = (f64::from(disc_w) * 2.0, f64::from(disc_h) * 4.0);
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        let rad = cx.min(cy) - 0.5;
+        let hole = rad * 0.55;
+        let canvas = Canvas::default()
+            .marker(symbols::Marker::Braille)
+            .x_bounds([0.0, w])
+            .y_bounds([0.0, h])
+            .paint(|ctx| {
+                for j in 0..pts.len() {
+                    let outer = if picked == Some(j) { rad } else { rad * 0.9 };
+                    let mut coords = vec![];
+                    for yy in 0..h as usize {
+                        for xx in 0..w as usize {
+                            let (x, y) = (xx as f64 + 0.5, yy as f64 + 0.5);
+                            let (dx, dy) = (x - cx, y - cy);
+                            let d = dx.hypot(dy);
+                            if d > outer || d < hole {
+                                continue;
+                            }
+                            // Clockwise from twelve o'clock, 0..1.
+                            let t = (dx.atan2(dy) / std::f64::consts::TAU).rem_euclid(1.0);
+                            if t >= ends[j] && t < ends[j + 1] {
+                                coords.push((x, y));
+                            }
+                        }
+                    }
+                    ctx.draw(&Points {
+                        coords: &coords,
+                        color: slice_color(j),
+                    });
+                }
+            });
+        f.render_widget(canvas, disc);
+        // The hole holds the total, or the picked slice's share.
+        let centre = match picked {
+            Some(j) if j < pts.len() => format!("{:.0}%", pts[j].value.max(0.0) / total * 100.0),
+            _ => fmt_num(total, &p.fmt),
+        };
+        let cw = centre.chars().count() as u16;
+        if disc_h >= 5 && cw + 2 <= (hole as u16) {
+            f.render_widget(
+                Paragraph::new(Span::styled(
+                    centre,
+                    self.st(pal.text).add_modifier(Modifier::BOLD),
+                ))
+                .alignment(Alignment::Center),
+                Rect::new(disc.x, disc.y + disc_h / 2, disc_w, 1),
+            );
+        }
+
+        let legend = Rect::new(
+            r.x + disc_w + 1,
+            r.y,
+            r.width.saturating_sub(disc_w + 1),
+            r.height,
+        );
+        let view = legend.height as usize;
+        let offset = ps.offset.min(pts.len().saturating_sub(view));
+        let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
+        let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1);
+        // Rows sit in the middle of the legend when they all fit.
+        let top = legend.y + (legend.height.saturating_sub(pts.len() as u16)) / 2;
+        for (k, x) in pts.iter().enumerate().skip(offset).take(view) {
+            let y = top + (k - offset) as u16;
+            let pct = format!("{:>3.0}%", x.value.max(0.0) / total * 100.0);
+            let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 4);
+            let label: String = if x.label.is_empty() { "(none)" } else { &x.label }
+                .chars()
+                .take(label_w)
+                .collect();
+            let mut ls = self.st(pal.text);
+            if focused && k == ps.selected {
+                ls = ls.add_modifier(Modifier::REVERSED);
+            }
+            if hovered == Some(k) {
+                ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            }
+            let line = Line::from(vec![
+                Span::styled("● ", self.st(slice_color(k))),
+                Span::styled(format!("{label:<label_w$}"), ls),
+                Span::styled(format!(" {:>vw$}", values[k]), self.st(pal.text)),
+                Span::styled(format!(" {pct}"), self.st(pal.muted)),
+            ]);
+            let row = Rect::new(legend.x, y, legend.width, 1);
+            f.render_widget(Paragraph::new(line), row);
+            self.hit(row, Hit::Item(i, k));
         }
     }
 

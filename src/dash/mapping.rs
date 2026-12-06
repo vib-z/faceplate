@@ -284,6 +284,22 @@ fn weekday(y: i32, m: u32, d: u32) -> &'static str {
     ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][w as usize]
 }
 
+/// UTC calendar date of a Unix time in seconds, or milliseconds past 1e11.
+fn epoch_date(n: f64) -> String {
+    let secs = if n > 1e11 { n / 1000.0 } else { n };
+    // Howard Hinnant's civil_from_days.
+    let z = (secs / 86_400.0).floor() as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -297,6 +313,11 @@ fn transform(t: Transform, v: Value) -> Value {
             _ => Value::Null,
         };
     }
+    // Epoch numbers (seconds or milliseconds) become their UTC date.
+    let v = match v.as_f64() {
+        Some(n) if n > 1e9 => Value::String(epoch_date(n)),
+        _ => v,
+    };
     let Some(s) = v.as_str() else { return v };
     let Some((y, m, d)) = ymd(s) else { return v };
     Value::String(match t {
@@ -449,6 +470,57 @@ pub fn display(v: &Value, f: &NumFmt) -> String {
 /// What a panel's paths read: `structuredContent`, else the text content
 /// parsed as JSON when it is JSON (as `render` does), else the text itself.
 pub fn data_root(result: &Value) -> Value {
+    let mut v = raw_root(result);
+    text_tables(&mut v);
+    v
+}
+
+/// Text tables some servers send ("day|views\n2026-12-01|40", or Markdown
+/// pipes) become arrays of row objects, so `results[].views` walks them.
+fn text_tables(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(text_tables),
+        Value::Object(o) => o.values_mut().for_each(text_tables),
+        Value::String(s) => {
+            if let Some(rows) = parse_text_table(s) {
+                *v = Value::Array(rows);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_text_table(s: &str) -> Option<Vec<Value>> {
+    let cells = |l: &str| -> Vec<String> {
+        let l = l.trim();
+        let l = l.strip_prefix('|').unwrap_or(l);
+        let l = l.strip_suffix('|').unwrap_or(l);
+        l.split('|').map(|c| c.trim().to_string()).collect()
+    };
+    let mut lines = s.lines().filter(|l| !l.trim().is_empty());
+    let head = cells(lines.next()?);
+    if head.len() < 2 || head.iter().any(|h| h.is_empty() || h.contains(' ')) {
+        return None;
+    }
+    let mut rows = vec![];
+    for l in lines {
+        let c = cells(l);
+        if c.len() != head.len() {
+            return None;
+        }
+        if c.iter().all(|x| !x.is_empty() && x.chars().all(|ch| matches!(ch, '-' | ':'))) {
+            continue; // Markdown's |---|---| rule
+        }
+        let row = head.iter().zip(c).map(|(h, x)| {
+            let n = x.parse::<f64>().ok().filter(|n| n.is_finite());
+            (h.clone(), n.map_or(Value::String(x), Value::from))
+        });
+        rows.push(Value::Object(row.collect()));
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn raw_root(result: &Value) -> Value {
     if let Some(s) = result.get("structuredContent").filter(|s| !s.is_null()) {
         return s.clone();
     }
@@ -465,7 +537,16 @@ pub fn data_root(result: &Value) -> Value {
     match texts.as_slice() {
         [] => Value::Null,
         [one] => parse(one),
-        many => Value::Array(many.iter().map(|t| parse(t)).collect()),
+        many => {
+            // Servers often follow the data with a note in prose: when one
+            // block holds JSON, that block is the data.
+            let all: Vec<Value> = many.iter().map(|t| parse(t)).collect();
+            let json: Vec<&Value> = all.iter().filter(|v| v.is_object() || v.is_array()).collect();
+            match json.as_slice() {
+                [one] => (*one).clone(),
+                _ => Value::Array(all),
+            }
+        }
     }
 }
 
@@ -654,5 +735,21 @@ mod tests {
             h.starts_with("the result has no key \"items\" (keys there: data, total, tags)"),
             "{h}"
         );
+    }
+
+    #[test]
+    fn text_tables_epoch_dates_and_a_trailing_note() {
+        let r = json!({"content": [
+            {"type": "text", "text": "{\"results\": \"day|n\\n2026-12-01|4\\n2026-12-02|5\"}"},
+            {"type": "text", "text": "A note after the data."}
+        ]});
+        let root = data_root(&r);
+        assert_eq!(root["results"][1]["day"], "2026-12-02");
+        assert_eq!(root["results"][1]["n"], json!(5.0));
+        let md = parse_text_table("| a | b |\n|---|---|\n| x | 1 |").unwrap();
+        assert_eq!(md, vec![json!({"a": "x", "b": 1.0})]);
+        assert!(parse_text_table("not | a table").is_none());
+        assert_eq!(epoch_date(1_796_466_796_994.0), "2026-12-05");
+        assert_eq!(epoch_date(951_782_400.0), "2000-02-29");
     }
 }

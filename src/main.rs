@@ -102,12 +102,18 @@ enum Cmd {
     },
     /// Open a saved view: cached result at once, refreshed when stale; r refreshes.
     Open { name: String },
-    /// Open a dashboard (`dash NAME`), check a spec (`dash check NAME`), or list them (`dash`).
+    /// Open a dashboard (`dash NAME`), check a spec (`dash check NAME`), save one to the
+    /// library (`dash save NAME FILE|-`), or browse the library (`dash`).
     /// Specs live in ~/.config/rex-mcp-view/dashboards/NAME.toml; see docs/DASHBOARDS.md.
     Dash {
         name: Option<String>,
-        /// The dashboard to check, after `check`.
+        /// The dashboard to check or save, after `check` or `save`.
         target: Option<String>,
+        /// With `save`: the spec file, or - for stdin.
+        file: Option<String>,
+        /// With `save`: overwrite a dashboard already saved under that name.
+        #[arg(long)]
+        replace: bool,
         /// With `check`: seed a source's cache with a result you already have, as ID=FILE.
         #[arg(long)]
         seed: Vec<String>,
@@ -145,7 +151,12 @@ fn mode(cli: &Cli) -> Mode {
 fn run(cli: Cli) -> Result<()> {
     let print_only = match &cli.cmd {
         Cmd::Save { .. } => true,
-        Cmd::Dash { name, .. } => name.as_deref().is_none_or(|n| n == "check"),
+        Cmd::Dash { name, .. } => match name.as_deref() {
+            Some("check" | "save") => true,
+            // The library is a picker in a terminal, a plain list otherwise.
+            None => !std::io::stdout().is_terminal(),
+            Some(_) => false,
+        },
         _ => false,
     };
     let mode = if print_only { Mode::Print } else { mode(&cli) };
@@ -193,8 +204,24 @@ fn run(cli: Cli) -> Result<()> {
             command,
         ),
         Cmd::Open { name } => open(&cli, mode, palette, name),
-        Cmd::Dash { name, target, seed } => match (name.as_deref(), target) {
-            (None, _) => dash::list(),
+        Cmd::Dash {
+            name,
+            target,
+            file,
+            replace,
+            seed,
+        } => match (name.as_deref(), target) {
+            (None, _) if mode == Mode::Print => dash::library::print(),
+            (None, _) => dash::library::pick(&dash::Options {
+                theme: cli.theme,
+                float: cli.float,
+                print: false,
+                width: cli.width,
+            }),
+            (Some("save"), Some(t)) => {
+                dash::library::save(t, file.as_deref().unwrap_or("-"), *replace)
+            }
+            (Some("save"), None) => bail!("dash save NAME FILE (or - for stdin)"),
             (Some("check"), Some(t)) => {
                 if !dash::check(t, seed)? {
                     std::process::exit(1);
@@ -211,7 +238,7 @@ fn run(cli: Cli) -> Result<()> {
                     width: cli.width,
                 },
             ),
-            (Some(_), Some(_)) => bail!("dash NAME, or dash check NAME"),
+            (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
         },
     }
 }

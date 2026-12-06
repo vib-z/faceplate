@@ -6,8 +6,11 @@ A dashboard is one TOML file: the MCP tools to call, the panels to draw from the
 mcp-view dash NAME           # open it in a pane beside you
 mcp-view dash check NAME     # validate, then dry-run every panel on the cached results
 mcp-view dash check NAME --seed calendar=result.json   # dry-run on a result you already have
-mcp-view dash                # list dashboards
+mcp-view dash save NAME FILE # check a spec, then keep it in the library (- reads stdin; --replace overwrites)
+mcp-view dash                # the library: pick one to open, q in it comes back (a plain list when piped)
 ```
+
+Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail are in [RECIPES.md](RECIPES.md).
 
 ## The spec
 
@@ -25,7 +28,7 @@ args = { query = "is:unread in:inbox", pageSize = 20, view = "THREAD_VIEW_SUMMAR
 id = "unread"
 title = "Unread"
 source = "inbox"
-kind = "table"                 # kpi, bar, line, sparkline, table, list, text, gauge
+kind = "table"                 # kpi, bar, line, sparkline, pie, table, list, text, gauge
 size = "full"                  # small (1/4 width), medium (1/3), large (1/2), full
 columns = [
   { path = "threads[].messages[0].sender", title = "From" },
@@ -47,25 +50,25 @@ Panel fields:
 | Field | For | Meaning |
 |---|---|---|
 | `value` | all but text and table | the number (kpi, gauge, bar, line, sparkline) or the right-hand text (list) |
-| `label` | bar, line, sparkline, list | each item's name |
-| `group_by` | bar, line, sparkline | one item per distinct value, in first-seen order |
+| `label` | bar, line, sparkline, pie, list | each item's name |
+| `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
 | `columns` | table | paths, or `{ path, title, format }` |
 | `max` | gauge | a number or a path |
 | `text` | text | Markdown: headings, bullets, bold |
 | `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
-| `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N |
+| `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 
 ## Mapping language
 
-A path walks the tool's result: `structuredContent` when the server sends it, else the JSON inside the first text block, else the text itself.
+A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.
 
 - `a.b` reads a key, `a[0]` an index, `a[]` every item. The part up to the first `[]` is the panel's rows: one table row, list item or bar input each.
 - `x ?? y` takes the first that is not missing. Every path in it walks the same rows. A literal can come last: `resultCountEstimate ?? 0`.
-- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12) and `| len` transform the value. Numbers in strings ("1,204") count as numbers.
+- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12) and `| len` transform the value. The date ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204") count as numbers.
 - In action `args`, `{path}` reads the selected row. A string that is only `{path}` keeps the value's type; inside other text it is written out.
 
 `dash check` names the first step of a path that finds nothing and the keys that are there instead.

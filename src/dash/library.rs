@@ -1,0 +1,234 @@
+//! Saved dashboards: `dash save` puts a checked spec in the library, and
+//! `dash` with no name lists the library, or in a terminal opens it as a
+//! picker: Enter or a click opens a dashboard, q there comes back here.
+
+use anyhow::{Result, bail};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
+use ratatui::{
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use std::time::Duration;
+
+use super::spec::{Dashboard, Via};
+use super::{Options, cached_states, dashboards_dir, spec_path};
+use crate::mcp::Target;
+use crate::theme::Palette;
+use crate::views;
+
+pub struct Entry {
+    pub name: String,
+    pub title: String,
+    /// Connector names, server commands or URLs, once each.
+    pub sources: Vec<String>,
+    pub panels: usize,
+    /// When its oldest shown data was fetched.
+    pub refreshed: Option<i64>,
+    pub broken: Option<String>,
+}
+
+pub fn entries() -> Vec<Entry> {
+    let mut names: Vec<String> = std::fs::read_dir(dashboards_dir())
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".toml")?.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| match super::load(&name) {
+            Ok((name, dash)) => {
+                let mut sources: Vec<String> = vec![];
+                for s in &dash.sources {
+                    let who = match &s.via {
+                        Via::Connector(c) => c.clone(),
+                        Via::Mcp(Target::Stdio { command }) => command[0].clone(),
+                        Via::Mcp(Target::Http { url }) => url.clone(),
+                    };
+                    if !sources.contains(&who) {
+                        sources.push(who);
+                    }
+                }
+                let refreshed = cached_states(&name, &dash)
+                    .iter()
+                    .filter_map(|s| s.now.as_ref().map(|f| f.at))
+                    .min();
+                Entry {
+                    title: dash.title.clone(),
+                    sources,
+                    panels: dash.panels.len(),
+                    refreshed,
+                    broken: None,
+                    name,
+                }
+            }
+            Err(e) => Entry {
+                title: name.clone(),
+                name,
+                sources: vec![],
+                panels: 0,
+                refreshed: None,
+                broken: Some(format!("{e:#}")),
+            },
+        })
+        .collect()
+}
+
+fn about(e: &Entry, now: i64) -> String {
+    if let Some(b) = &e.broken {
+        return format!("✕ {b}");
+    }
+    let when = e
+        .refreshed
+        .map_or("never refreshed".into(), |t| format!("refreshed {}", views::ago(now - t)));
+    format!("{} · {} panels · {when}", e.sources.join(", "), e.panels)
+}
+
+/// `dash` without a terminal: one line each.
+pub fn print() -> Result<()> {
+    let all = entries();
+    if all.is_empty() {
+        println!(
+            "no dashboards in {} (see docs/DASHBOARDS.md)",
+            dashboards_dir().display()
+        );
+    }
+    let w = all.iter().map(|e| e.name.len()).max().unwrap_or(0);
+    let now = views::now();
+    for e in &all {
+        println!("{:<w$}  {} · {}", e.name, e.title, about(e, now));
+    }
+    Ok(())
+}
+
+/// `dash save NAME FILE|-`: check the spec, then keep it in the library.
+pub fn save(name: &str, file: &str, replace: bool) -> Result<()> {
+    let text = if file == "-" {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(file)?
+    };
+    Dashboard::parse(&text)?;
+    let (name, path) = spec_path(name)?;
+    if path.exists() && !replace {
+        bail!(
+            "{name} is already saved ({}); pass --replace to overwrite it",
+            path.display()
+        );
+    }
+    std::fs::create_dir_all(dashboards_dir())?;
+    std::fs::write(&path, text)?;
+    println!("saved {name} ({}); open it with: mcp-view dash {name}", path.display());
+    Ok(())
+}
+
+/// The picker. Opening a dashboard hands the terminal to it until it quits.
+pub fn pick(o: &Options) -> Result<()> {
+    let pal = Palette::resolve(o.theme, &[&crate::theme::user_config()?], o.float)?;
+    let mut sel = 0usize;
+    loop {
+        let all = entries();
+        sel = sel.min(all.len().saturating_sub(1));
+        let mut term = crate::ui::init_terminal();
+        crate::rex::report("idle", None, Some("Dashboards"));
+        let mut hover: Option<usize> = None;
+        let chosen = (|| -> Result<Option<String>> {
+            loop {
+                let mut rows_at: Vec<(Rect, usize)> = vec![];
+                term.draw(|f| {
+                    let a = f.area();
+                    let st = |c| Style::default().fg(c);
+                    let head = Line::from(vec![
+                        Span::styled(" Dashboards", st(pal.text).add_modifier(Modifier::BOLD)),
+                        Span::styled(format!("  {}", dashboards_dir().display()), st(pal.muted)),
+                    ]);
+                    f.render_widget(Paragraph::new(head), Rect::new(a.x, a.y, a.width, 1));
+                    if all.is_empty() {
+                        f.render_widget(
+                            Paragraph::new(" nothing saved yet: ask Claude for a dashboard, or mcp-view dash save NAME FILE")
+                                .style(st(pal.muted)),
+                            Rect::new(a.x, a.y + 2, a.width, 1),
+                        );
+                    }
+                    let now = views::now();
+                    let tw = all.iter().map(|e| e.title.chars().count()).max().unwrap_or(0).min(32);
+                    for (k, e) in all.iter().enumerate() {
+                        let y = a.y + 2 + k as u16 * 2;
+                        if y + 1 >= a.height.saturating_sub(1) {
+                            break;
+                        }
+                        let picked = k == sel;
+                        let mut ts = st(if picked { pal.accent } else { pal.text }).add_modifier(Modifier::BOLD);
+                        if hover == Some(k) {
+                            ts = ts.add_modifier(Modifier::UNDERLINED);
+                        }
+                        let line = Line::from(vec![
+                            Span::styled(if picked { " › " } else { "   " }, st(pal.accent)),
+                            Span::styled(format!("{:<tw$}", e.title), ts),
+                            Span::styled(format!("  {}", e.name), st(pal.muted)),
+                        ]);
+                        let sub = Line::from(Span::styled(
+                            format!("   {}", about(e, now)),
+                            st(if e.broken.is_some() { pal.bad } else { pal.muted }),
+                        ));
+                        let r = Rect::new(a.x, y, a.width, 2);
+                        f.render_widget(Paragraph::new(vec![line, sub]), r);
+                        rows_at.push((r, k));
+                    }
+                    let foot = " ↑↓ select · enter or click open · q quit";
+                    f.render_widget(
+                        Paragraph::new(foot).style(st(pal.muted)),
+                        Rect::new(a.x, a.y + a.height.saturating_sub(1), a.width, 1),
+                    );
+                })?;
+                if !event::poll(Duration::from_millis(500))? {
+                    continue;
+                }
+                let at = |x: u16, y: u16| {
+                    rows_at
+                        .iter()
+                        .find(|(r, _)| y >= r.y && y < r.y + r.height && x >= r.x && x < r.x + r.width)
+                        .map(|(_, k)| *k)
+                };
+                match event::read()? {
+                    Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
+                        KeyCode::Char('q') | KeyCode::Esc => return Ok(None),
+                        KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            sel = (sel + 1).min(all.len().saturating_sub(1))
+                        }
+                        KeyCode::Enter if !all.is_empty() => return Ok(Some(all[sel].name.clone())),
+                        _ => {}
+                    },
+                    Event::Mouse(m) => match m.kind {
+                        MouseEventKind::Moved => hover = at(m.column, m.row),
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            if let Some(k) = at(m.column, m.row) {
+                                sel = k;
+                                return Ok(Some(all[k].name.clone()));
+                            }
+                        }
+                        MouseEventKind::ScrollDown => sel = (sel + 1).min(all.len().saturating_sub(1)),
+                        MouseEventKind::ScrollUp => sel = sel.saturating_sub(1),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        })();
+        crate::ui::restore_terminal();
+        match chosen? {
+            None => return Ok(()),
+            Some(name) => {
+                if let Err(e) = super::open(&name, o) {
+                    eprintln!("mcp-view: {e:#}");
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    }
+}

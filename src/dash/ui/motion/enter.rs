@@ -382,6 +382,50 @@ mod tests {
         }
     }
 
+    /// Frames 100 to 105 of `title` from `path` entering at 100, and the
+    /// rest frame at each of them (a tape that scrolls moves at rest), at 80
+    /// by 20.
+    fn entrance_frames(path: &str, title: &str) -> (Vec<String>, Vec<String>) {
+        let at = |f: u64, enter: bool| {
+            let mut d = load(path, 100, &[title]);
+            if enter {
+                d.enter();
+            }
+            d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+            screen(&d, 80, 20)
+        };
+        ((100..106).map(|f| at(f, true)).collect(), (100..106).map(|f| at(f, false)).collect())
+    }
+
+    /// A tape's entries arrive left to right, each in its own place: a frame
+    /// is the rest frame with its later entries not yet there.
+    #[test]
+    fn tape_entries_arrive_left_to_right() {
+        for (path, title) in [("gallery/gallery.toml", "tape · watchlist"), ("gallery/motion.toml", "Markets")] {
+            let (frames, rests) = entrance_frames(path, title);
+            assert_ne!(frames[0], rests[0], "{title}: frame one draws in\n{}", frames[0]);
+            assert_eq!(frames[4], rests[4], "{title}");
+            // Entries only arrive: fewer cells still to come each frame.
+            let n: Vec<usize> = frames.iter().zip(&rests).map(|(f, r)| f.chars().zip(r.chars()).filter(|(a, b)| a != b).count()).collect();
+            assert!(n.windows(2).all(|p| p[0] >= p[1]) && n[0] > 0, "{title}: {n:?}");
+            for (f, rest) in frames.iter().zip(&rests) {
+                for (a, b) in f.lines().zip(rest.lines()) {
+                    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+                    // Where the frame differs from rest it is blank, and from
+                    // there to the box's edge it stays blank.
+                    if let Some(d) = (0..a.len()).find(|&k| a[k] != b[k]) {
+                        assert!(a[d..a.len() - 1].iter().all(|c| *c == ' '), "{title}: left to right\n{f}");
+                    }
+                }
+            }
+            let mut still = load(path, 100, &[title]);
+            still.hold_still();
+            let rest = screen(&still, 80, 20);
+            still.enter();
+            assert_eq!(screen(&still, 80, 20), rest, "{title}: reduced motion");
+        }
+    }
+
     /// A heatmap and a calendar develop: every cell is there from the first
     /// frame, its shade deepening a step a frame to its own; the axes, the
     /// scale and the numbers stand.

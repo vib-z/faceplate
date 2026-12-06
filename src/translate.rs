@@ -19,6 +19,10 @@ const MAX_TREE: usize = 32;
 /// At most this many components drawn, shared children and templates counted
 /// each time they draw.
 const MAX_DRAWN: usize = 50_000;
+/// A surface's data model holds at most this many values in all, nested at
+/// most `MODEL_DEPTH` deep, however its updates build it.
+const MODEL_VALUES: usize = 20_000;
+const MODEL_DEPTH: usize = 2 * MAX_DEPTH;
 
 /// A tool's link to an MCP App (`_meta.ui.resourceUri` on the tool, plus the
 /// resource's `_meta.ui` when we have read it).
@@ -580,15 +584,16 @@ fn operation(m: &Value) -> Result<&'static str, String> {
 /// basic catalog, raster `data:` images only, no audio or video sources. Every
 /// string is cleaned and cut, every list and object capped, nesting capped.
 /// The messages are played here, so what reaches the renderer is the final
-/// surface: a `createSurface` with no components, its data updates, and one
-/// `updateComponents` holding every component, inline or updated, checked as
-/// a whole. Err says why it cannot be drawn: a message of the wrong shape, or
-/// a component tree that loops or nests too deep.
+/// surface: a `createSurface` with no components and its final data model,
+/// and one `updateComponents` holding every component, inline or updated,
+/// checked as a whole. Err says why it cannot be drawn: a message of the
+/// wrong shape, a data model past its budget, or a component tree that loops
+/// or nests too deep.
 pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
     let mut first_surface: Option<String> = None;
     // The surface as played so far: its createSurface, data updates, components.
-    let mut create: Option<Value> = None;
-    let mut updates: Vec<Value> = vec![];
+    let mut live = false;
+    let mut data = json!({});
     let mut comps: Vec<Value> = vec![];
     for mut m in messages.into_iter().take(MAX_ITEMS) {
         let op = operation(&m)?;
@@ -600,21 +605,18 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
         // A surface's component list has its own, larger cap.
         let list = m[op].get_mut("components").map(Value::take);
         limit(&mut m, 0);
-        if op != "createSurface" && op != "deleteSurface" && create.is_none() {
+        if op != "createSurface" && op != "deleteSurface" && !live {
             return Err(format!("{op} before createSurface"));
         }
         if op == "createSurface" || op == "deleteSurface" {
-            (create, updates, comps) = (None, vec![], vec![]);
+            (live, data, comps) = (op == "createSurface", json!({}), vec![]);
         }
+        let p = &mut m[op];
         match op {
-            "createSurface" => {
-                let data = m[op].get_mut("dataModel").map(Value::take).filter(Value::is_object);
-                create = Some(json!({"version": "v1.0", "createSurface": {"surfaceId": SURFACE, "catalogId": BASIC_CATALOG, "dataModel": data.unwrap_or_else(|| json!({}))}}));
-            }
+            "createSurface" => write(&mut data, "/", p["dataModel"].take())?,
             "updateDataModel" => {
-                let p = &mut m[op];
-                p["surfaceId"] = json!(SURFACE);
-                updates.push(json!({"version": "v1.0", "updateDataModel": p.take()}));
+                let path = p["path"].as_str().unwrap_or("/").to_string();
+                write(&mut data, &path, p["value"].take())?
             }
             _ => {}
         }
@@ -629,12 +631,96 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
             }
         }
     }
-    let Some(create) = create else { return Ok(vec![]) };
-    let mut out = vec![create];
-    out.extend(updates);
-    out.push(json!({"version": "v1.0", "updateComponents": {"surfaceId": SURFACE, "components": comps}}));
+    if !live {
+        return Ok(vec![]);
+    }
+    let out = vec![
+        json!({"version": "v1.0", "createSurface": {"surfaceId": SURFACE, "catalogId": BASIC_CATALOG, "dataModel": data}}),
+        json!({"version": "v1.0", "updateComponents": {"surfaceId": SURFACE, "components": comps}}),
+    ];
     check_tree(&out)?;
     Ok(out)
+}
+
+/// One data update, as A2UI applies it (a null value removes, missing parents
+/// are made), within the budget: a path at most `MODEL_DEPTH` deep, a list
+/// grown by one item at a time up to `MAX_ITEMS`, and the whole model at most
+/// `MODEL_VALUES` values and `MODEL_DEPTH` deep. Err leaves nothing allocated
+/// past the update itself.
+fn write(data: &mut Value, path: &str, value: Value) -> Result<(), String> {
+    let tokens: Vec<String> = match path.strip_prefix('/').unwrap_or(path) {
+        "" => vec![],
+        p => p.split('/').map(|t| t.replace("~1", "/").replace("~0", "~")).collect(),
+    };
+    if tokens.len() > MODEL_DEPTH {
+        return Err(format!("a data update's path is deeper than {MODEL_DEPTH}"));
+    }
+    let Some((last, parents)) = tokens.split_last() else {
+        *data = match value {
+            Value::Null => json!({}),
+            v @ Value::Object(_) => v,
+            _ => return Err("the data model is not an object".into()),
+        };
+        return budget(data);
+    };
+    // The index a list may take: an item it has, or one past its end.
+    let index = |a: &Vec<Value>, t: &str| match t.parse::<usize>() {
+        Ok(k) if k < a.len() || (k == a.len() && k < MAX_ITEMS) => Ok(k),
+        _ => Err(format!("a data update writes past the end of a list ({t:?} of {})", a.len())),
+    };
+    let mut at = &mut *data;
+    for t in parents {
+        if !at.is_object() && !at.is_array() {
+            *at = json!({});
+        }
+        at = match at {
+            Value::Array(a) => {
+                let k = index(a, t)?;
+                if k == a.len() {
+                    a.push(json!({}));
+                }
+                &mut a[k]
+            }
+            Value::Object(o) => o.entry(t.clone()).or_insert_with(|| json!({})),
+            _ => unreachable!("made an object above"),
+        };
+    }
+    match at {
+        Value::Array(a) => {
+            let k = index(a, last)?;
+            if k == a.len() {
+                a.push(Value::Null);
+            }
+            a[k] = value;
+        }
+        Value::Object(o) if value.is_null() => {
+            o.remove(last);
+        }
+        Value::Object(o) => {
+            o.insert(last.clone(), value);
+        }
+        other => *other = json!({ last.as_str(): value }),
+    }
+    budget(data)
+}
+
+/// The data model within `MODEL_VALUES` values and `MODEL_DEPTH` deep.
+fn budget(data: &Value) -> Result<(), String> {
+    fn walk(v: &Value, depth: usize, n: &mut usize) -> Result<(), String> {
+        *n += 1;
+        if *n > MODEL_VALUES {
+            return Err(format!("the data model would hold more than {MODEL_VALUES} values"));
+        }
+        if depth > MODEL_DEPTH {
+            return Err(format!("the data model would nest deeper than {MODEL_DEPTH}"));
+        }
+        match v {
+            Value::Array(a) => a.iter().try_for_each(|x| walk(x, depth + 1, n)),
+            Value::Object(o) => o.values().try_for_each(|x| walk(x, depth + 1, n)),
+            _ => Ok(()),
+        }
+    }
+    walk(data, 0, &mut 0)
 }
 
 /// Every component the messages add, inline or updated, makes one tree that
@@ -969,6 +1055,32 @@ mod tests {
         for msgs in [m] {
             crate::ui::Surface::new(&msgs).unwrap().height(40);
         }
+    }
+
+    #[test]
+    fn data_updates_stay_within_the_budget() {
+        let create = json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "catalogId": "x", "dataModel": {"list": [1, 2]}}});
+        let comps = json!({"version": "v1.0", "updateComponents": {"surfaceId": "s", "components": [{"id": "root", "component": "Text", "text": {"path": "/list/0"}}]}});
+        let update = |path: &str, value: Value| json!({"version": "v1.0", "updateDataModel": {"surfaceId": "s", "path": path, "value": value}});
+        let run = |u: Vec<Value>| sanitize_messages([vec![create.clone(), comps.clone()], u].concat());
+        // A small update far past a list's end: an error, not 10 million nulls.
+        let err = run(vec![update("/list/10000000", json!(1))]).unwrap_err();
+        assert!(err.contains("past the end of a list"), "{err}");
+        assert!(run(vec![update("/list/10000000/x", json!(1))]).is_err());
+        // A deep pointer: an error, not a chain of objects.
+        let deep = "/a".repeat(1000);
+        assert!(run(vec![update(&deep, json!(1))]).unwrap_err().contains("deeper than"));
+        // Updates that each pass but together grow the model too big.
+        let wide: Vec<Value> = (0..MAX_ITEMS).map(|k| update(&format!("/k{k}"), json!((0..MAX_ITEMS).collect::<Vec<_>>()))).collect();
+        assert!(run(wide).unwrap_err().contains("more than"));
+        // Within budget it is applied here, as A2UI would, and the renderer
+        // gets only the final model.
+        let m = run(vec![update("/list/2", json!(3)), update("/list/0", json!(null)), update("/x/y", json!("z")), update("/gone", json!(null))]).unwrap();
+        assert_eq!(m[0]["createSurface"]["dataModel"], json!({"list": [null, 2, 3], "x": {"y": "z"}}));
+        assert!(m.iter().all(|m| m.get("updateDataModel").is_none()));
+        // On a dashboard it is a panel error.
+        let r = Value::Array(vec![create.clone(), comps.clone(), update("/list/10000000", json!(1))]);
+        assert!(crate::dash::cards::a2ui::evaluate(&r, None).is_err());
     }
 
     #[test]

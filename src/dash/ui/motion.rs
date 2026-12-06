@@ -1009,14 +1009,17 @@ impl Dash {
         }
     }
 
-    /// A bar's fill: the settled value over its max, grown from the
-    /// baseline while the panel draws in.
     fn frac(&self, i: usize, it: &Item, tick: Tick) -> f64 {
-        let grow = enter::grown(self.entrance(i));
         match (self.settled(i, it, tick, |x| x.value), it.max) {
-            (Some(v), Some(mx)) if mx > 0.0 => m::clamp01(v / mx) * grow,
+            (Some(v), Some(mx)) if mx > 0.0 => m::clamp01(v / mx),
             _ => 0.0,
         }
+    }
+
+    /// A bar's drawn fill: grown from the baseline while the panel draws in.
+    /// Only shapes grow; the printed numbers use the true value.
+    fn grown(&self, i: usize, fill: f64) -> f64 {
+        fill * enter::grown(self.entrance(i))
     }
 
     fn transfer_fracs(&self, i: usize, it: &Item, tick: Tick) -> (f64, f64) {
@@ -1026,11 +1029,10 @@ impl Dash {
             let hi = up.max(down);
             if hi <= 1.0 { 1.0 } else { hi }
         });
-        let grow = enter::grown(self.entrance(i));
         if scale <= 0.0 {
             (0.0, 0.0)
         } else {
-            (m::clamp01(up / scale) * grow, m::clamp01(down / scale) * grow)
+            (m::clamp01(up / scale), m::clamp01(down / scale))
         }
     }
 
@@ -1076,7 +1078,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         match p.kind {
             Kind::Progress | Kind::Meter => {
-                let (fill, track) = m::meter_text(self.frac(i, it, tick), w);
+                let (fill, track) = m::meter_text(self.grown(i, self.frac(i, it, tick)), w);
                 let c = match p.kind {
                     Kind::Meter => it.value.and_then(|v| self.tone(i, v)).map_or(color, |t| t.0),
                     _ => color,
@@ -1114,6 +1116,7 @@ impl Dash {
                 let (u, d) = self.transfer_fracs(i, it, tick);
                 let half = w.saturating_sub(1) / 2;
                 let right = w.saturating_sub(half + 1);
+                let (u, d) = (self.grown(i, u), self.grown(i, d));
                 let (uf, ut) = m::meter_text(u, half);
                 // Down fills from the right: whole cells, then the partial cell
                 // as a left-eighth glyph in reverse video, so the colour sits
@@ -1256,7 +1259,7 @@ impl Dash {
         match kind {
             Kind::Progress => {
                 let avg = items.iter().map(|x| self.frac(i, x, tick)).sum::<f64>() / n as f64;
-                let (fill, track) = m::meter_text(avg, 8);
+                let (fill, track) = m::meter_text(self.grown(i, avg), 8);
                 Line::from(vec![
                     Span::styled(fill, self.st(color)),
                     Span::styled(track, self.st(pal.line)),
@@ -1361,7 +1364,7 @@ impl Dash {
         match p.kind {
             Kind::Progress | Kind::Meter => {
                 let bw = w.saturating_sub(2).max(1);
-                let (fill, track) = m::meter_text(self.frac(i, it, tick), bw);
+                let (fill, track) = m::meter_text(self.grown(i, self.frac(i, it, tick)), bw);
                 let tone = it.value.and_then(|v| self.tone(i, v));
                 let c = tone.map_or(color, |t| t.0);
                 let pct = self.pct_text(i, it, tick).trim().to_string();
@@ -1401,7 +1404,7 @@ impl Dash {
                     lines.push(Line::from(Span::styled(value, bold(c))));
                     lines.push(bar);
                 } else {
-                    let (fill, track) = m::meter_text(self.frac(i, it, tick), w.saturating_sub(6).max(1));
+                    let (fill, track) = m::meter_text(self.grown(i, self.frac(i, it, tick)), w.saturating_sub(6).max(1));
                     lines.push(Line::from(vec![
                         Span::styled(fill, self.st(c)),
                         Span::styled(track, self.st(pal.line)),

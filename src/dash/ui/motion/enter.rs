@@ -160,15 +160,21 @@ mod tests {
     /// reduced motion draws them at once.
     #[test]
     fn rows_cascade_in_top_down_on_first_data() {
-        for title in [
-            "list · health checks",
-            "agents · the board",
-            "tasks · the plan",
-            "checks · services",
-            "kanban · tasks by status",
-            "jobprogress · a build",
-            "inspect · the fleet file",
-            "diff · the change itself",
+        cascade_in(&["list · health checks", "agents · the board", "tasks · the plan", "checks · services"]);
+    }
+
+    /// Kanban cards arrive a row at a time across the lanes; job steps, an
+    /// inspect tree and a diff's lines top down.
+    #[test]
+    fn boards_trees_and_diffs_cascade_in() {
+        cascade_in(&["kanban · tasks by status", "jobprogress · a build", "inspect · the fleet file", "diff · the change itself"]);
+    }
+
+    /// The motion kinds' rows cascade in and their bars grow; their
+    /// percentages are final from the first frame.
+    #[test]
+    fn motion_rows_cascade_in_and_bars_grow() {
+        cascade_in(&[
             "progress · build steps",
             "meter · check latency",
             "heartbeat · agent activity",
@@ -177,9 +183,18 @@ mod tests {
             "transfer · sync",
             "countdown · timers",
             "toggle · feature flags",
-            "agenda · this month and what is next",
-            "text · a note",
-        ] {
+        ]);
+    }
+
+    /// An agenda's events cascade in beside a standing month grid; a note's
+    /// lines appear top down.
+    #[test]
+    fn agendas_and_text_arrive_top_down() {
+        cascade_in(&["agenda · this month and what is next", "text · a note"]);
+    }
+
+    fn cascade_in(titles: &[&str]) {
+        for &title in titles {
             let at = |f: u64, enter: bool| {
                 let mut d = load("gallery/gallery.toml", f, &[title]);
                 if enter {
@@ -212,6 +227,16 @@ mod tests {
                 // Its progress bar grows from the baseline as the steps arrive.
                 let bar = |s: &str| s.lines().find(|l| l.trim_end_matches('│').trim_end().ends_with('%')).map_or(0, |l| l.chars().filter(|c| "▏▎▍▌▋▊▉█".contains(*c)).count());
                 assert!(bar(&at(100, true)) < bar(&at(108, false)), "{title}\n{}", at(100, true));
+            }
+            // Every word and number on screen is final from the first frame:
+            // a bar grows, its percentage does not.
+            for f in [100, 103] {
+                let mut rest = words(&at(f, false));
+                for w in words(&at(f, true)) {
+                    let k = rest.iter().position(|x| *x == w);
+                    assert!(k.is_some(), "{title}: {w:?} is not on the rest frame\n{}", at(f, true));
+                    rest.remove(k.unwrap());
+                }
             }
             assert_eq!(at(107, true), at(107, false), "{title}: every row by the eighth frame");
             let mut still = load("gallery/gallery.toml", 100, &[title]);

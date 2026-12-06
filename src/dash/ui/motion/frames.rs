@@ -85,6 +85,8 @@ impl Frames {
             d.unsee(seen);
             return Err(e);
         }
+        // Written and flushed: only now is a confirm on screen.
+        d.confirm_written();
         self.shown = Some(next);
         self.written += 1;
         Ok(true)

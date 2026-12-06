@@ -163,7 +163,8 @@ pub const GUARD: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Review {
-    /// When it was first drawn (and written: a failed write takes it back).
+    /// When the first frame holding it reached the terminal: set by the
+    /// frame writer after the write and flush succeed.
     pub shown: Option<std::time::Instant>,
     width: u16,
     /// Rows the popup shows at once; 0 when it cannot show any.
@@ -178,7 +179,6 @@ impl Review {
     /// After a draw at `width`, showing `page` of `rows` rows from `top`.
     pub fn saw(self, width: u16, page: usize, rows: usize, top: usize) -> Review {
         let mut r = if self.width == width { self } else { Review { width, shown: self.shown, ..Review::default() } };
-        r.shown.get_or_insert_with(std::time::Instant::now);
         (r.page, r.rows) = (page, rows);
         if page > 0 && top <= r.seen {
             r.seen = r.seen.max(top + page);

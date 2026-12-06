@@ -184,8 +184,12 @@ impl Dash {
                     input = true;
                     if k.kind == KeyEventKind::Press {
                         self.wheel.latch = None;
-                        stale = true;
-                        self.key(*k)
+                        // Only a key that changed what the hits mean makes
+                        // them stale: an unbound one keeps the click after it.
+                        let before = self.view_sig();
+                        let effect = self.key(*k);
+                        stale |= self.popup.is_some() || self.view_sig() != before;
+                        effect
                     } else {
                         None
                     }
@@ -228,6 +232,27 @@ impl Dash {
             self.mouse(m);
         }
         input
+    }
+
+    /// What the frame's hits mean, in a number: the popup's kind, zoom,
+    /// focus, page, scroll offsets, selection, sort, filter, row order and
+    /// whether chrome shows. Equal before and after a key: its hits stand.
+    fn view_sig(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.popup.as_ref().map(std::mem::discriminant).hash(&mut h);
+        (self.zoom, self.focus, self.page.get(), self.tab.get(), self.chrome_show()).hash(&mut h);
+        for ps in &self.panels {
+            (ps.offset, ps.selected, ps.unpicked, ps.rev).hash(&mut h);
+        }
+        let mut pan: Vec<_> = self.wheel.pan.iter().collect();
+        pan.sort();
+        pan.hash(&mut h);
+        let mut arrange: Vec<_> = self.charts.arrange.iter().map(|(i, a)| (*i, a.sort, &a.filter)).collect();
+        arrange.sort();
+        arrange.hash(&mut h);
+        self.charts.typing.hash(&mut h);
+        h.finish()
     }
 
     /// One wheel tick, queued for `wheel_flush`.
@@ -1096,5 +1121,82 @@ columns = [{path = "runs[].id", title = "Id"}]
         d.a_moment_later();
         let (effects, _) = d.batch(&[key('y')]);
         assert!(effects.is_empty(), "an action was authorized after the draw failed");
+    }
+
+    #[test]
+    fn noop_key_preserves_visible_click() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Refresh);
+        let (effects, _) = d.batch(&[Event::Key(KeyEvent::from(KeyCode::F(12))), click(at)]);
+        assert_eq!(effects, vec![Effect::Refresh(vec![0])]);
+    }
+
+    #[test]
+    fn confirm_guard_starts_after_successful_output() {
+        #[derive(Clone, Default)]
+        struct Writer(std::rc::Rc<Cell<bool>>);
+        impl io::Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0.replace(false) {
+                    std::thread::sleep(crate::dash::command::GUARD + Duration::from_millis(20));
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        let out = Writer::default();
+        let mut term = Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(out.clone()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 100, 50)) },
+        )
+        .unwrap();
+        let mut frames = super::super::Frames::default();
+        frames.draw(&mut term, &d).unwrap();
+        d.batch(&[key('e')]);
+        frames.touch();
+        out.0.set(true);
+        assert!(frames.draw(&mut term, &d).unwrap());
+        assert!(d.batch(&[key('y')]).0.is_empty(), "the just-written confirm must still be guarded");
+    }
+
+    #[test]
+    fn a_refresh_with_the_same_ids_preserves_the_clicked_row() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Item(0, 2));
+        let runs: Vec<_> = (0..40).rev().map(|id| json!({"id": id, "name": format!("updated run {id}")})).collect();
+        d.set_fetched(
+            0,
+            super::super::Fetched {
+                at: crate::views::now(),
+                result: json!({"structuredContent": {"rows": [{"k": "a", "v": 3}], "runs": runs}}),
+            },
+        );
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(37).unwrap()["id"], 2);
+        d.batch(&[click(at)]);
+        assert_eq!(d.selected_row(0).unwrap()["id"], 2);
+    }
+
+    #[test]
+    fn last_click_does_not_treat_a_new_row_as_a_double_click() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Item(0, 0));
+        d.batch(&[click(at)]);
+        let runs: Vec<_> = (0..40).rev().map(|id| json!({"id": id, "name": format!("run {id}")})).collect();
+        d.set_fetched(
+            0,
+            super::super::Fetched {
+                at: crate::views::now(),
+                result: json!({"structuredContent": {"rows": [{"k": "a", "v": 3}], "runs": runs}}),
+            },
+        );
+        screen(&d, W, H);
+        assert_eq!(d.hit_at(at.0, at.1), Some(Hit::Item(0, 0)));
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(0).unwrap()["id"], 39);
+        d.batch(&[click(at)]);
+        assert!(d.popup.is_none(), "two different rows are not a double click");
     }
 }

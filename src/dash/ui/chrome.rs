@@ -44,7 +44,7 @@ const BLANK: border::Set = border::Set {
     horizontal_bottom: " ",
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Show {
     Hidden,
     /// Fading in or out.

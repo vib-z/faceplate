@@ -535,7 +535,7 @@ impl Dash {
             },
             Collab::Diff(d) => {
                 let (a, r) = collab::diff_totals(d);
-                (None, format!("+{a} −{r}"))
+                (None, format!("+{} −{}", collab::lines(a), collab::lines(r)))
             }
             Collab::Needs(a) => match a.len() {
                 0 => (Some(("✓".into(), pal.good)), "clear".into()),
@@ -1703,7 +1703,7 @@ impl Dash {
         let nums: Vec<(String, String)> = vis
             .iter()
             .map(|&j| match (d[j].added, d[j].removed) {
-                (Some(a), Some(b)) => (format!("+{a}"), format!("−{b}")),
+                (Some(a), Some(b)) => (format!("+{}", collab::lines(a)), format!("−{}", collab::lines(b))),
                 _ => ("bin".into(), String::new()),
             })
             .collect();
@@ -1711,7 +1711,7 @@ impl Dash {
         let rw = nums.iter().map(|n| width(&n.1)).max().unwrap_or(2);
         let most = vis
             .iter()
-            .map(|&j| d[j].added.unwrap_or(0) + d[j].removed.unwrap_or(0))
+            .map(|&j| d[j].added.unwrap_or(0).saturating_add(d[j].removed.unwrap_or(0)))
             .max()
             .unwrap_or(1)
             .max(1);
@@ -1730,9 +1730,10 @@ impl Dash {
                     Span::styled(format!(" {b:>rw$}"), self.st(pal.bad)),
                 ];
                 if bar_w >= 4 {
-                    let (ad, rm) = (x.added.unwrap_or(0), x.removed.unwrap_or(0));
-                    let len = ((ad + rm) as usize * bar_w).div_ceil(most as usize).min(bar_w);
-                    let plus = if ad + rm == 0 { 0 } else { (ad as usize * len + (ad + rm) as usize / 2) / (ad + rm) as usize };
+                    // In u128, so counts near u64::MAX cannot overflow.
+                    let (ad, rm) = (u128::from(x.added.unwrap_or(0)), u128::from(x.removed.unwrap_or(0)));
+                    let len = ((ad + rm) * bar_w as u128).div_ceil(u128::from(most)).min(bar_w as u128) as usize;
+                    let plus = if ad + rm == 0 { 0 } else { ((ad * len as u128 + (ad + rm) / 2) / (ad + rm)) as usize };
                     spans.push(Span::raw("  "));
                     spans.push(Span::styled("+".repeat(plus), self.st(pal.good)));
                     spans.push(Span::styled("−".repeat(len - plus), self.st(pal.bad)));
@@ -1750,9 +1751,9 @@ impl Dash {
                     format!("{n} file{} changed, ", if n == 1 { "" } else { "s" }),
                     self.st(pal.muted),
                 ),
-                Span::styled(format!("+{ta}"), self.st(pal.good)),
+                Span::styled(format!("+{}", collab::lines(ta)), self.st(pal.good)),
                 Span::styled(" ", self.st(pal.muted)),
-                Span::styled(format!("−{tr}"), self.st(pal.bad)),
+                Span::styled(format!("−{}", collab::lines(tr)), self.st(pal.bad)),
             ]);
             f.render_widget(Paragraph::new(line), Rect::new(r.x, r.bottom() - 1, r.width, 1));
         }

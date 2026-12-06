@@ -414,6 +414,4 @@ known! {
     range_bar_long_decor: "range_bar · 52-week range, last price", LongDecor;
     treemap_tiny: "treemap · pipeline value by stage", Tiny;
     waterfall_tiny: "waterfall · MRR movement this month", Tiny;
-    diffstat_max: "diffstat · this branch", Max;
-    diffstat_inf_text: "diffstat · this branch", InfText;
 }

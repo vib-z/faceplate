@@ -2771,6 +2771,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_icicle_zooms_into_the_tile_picked_when_siblings_share_a_name() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        // Review 19: the second of two tiles named Team (3) was picked, and Enter opened the first (9).
+        let spec = "kind = \"icicle\"\nitems = \"r\"\nfields = { id = \"id\", parent = \"parent\", label = \"name\", value = \"v\" }";
+        let data = json!({"r": [
+            {"id": "a", "name": "Team", "v": 9}, {"id": "b", "name": "Team", "v": 3},
+            {"id": "a1", "parent": "a", "name": "Alice", "v": 9}, {"id": "b1", "parent": "b", "name": "Bob", "v": 3},
+        ]});
+        let mut d = one(spec, data);
+        d.hold_still();
+        let key = |d: &mut Dash, c: KeyCode| d.key(KeyEvent::from(c));
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Right);
+        assert!(draw(&d, 80, 10).lines().last().unwrap().contains("Team · 3 · 25%"), "{}", draw(&d, 80, 10));
+        key(&mut d, KeyCode::Enter);
+        at(&d, 1000);
+        let s = draw(&d, 80, 10);
+        assert!(s.contains("Bob") && !s.contains("Alice"), "{s}");
+    }
+
+    #[test]
     fn icicles_draw_in_level_by_level_and_settle_on_a_change() {
         let spec = "kind = \"icicle\"";
         let data = |web: u32| json!([{"path": "eng/infra", "value": 50}, {"path": "eng/web", "value": web}, {"path": "sales/crm", "value": 30}, {"path": "sales/ads", "value": 10}]);

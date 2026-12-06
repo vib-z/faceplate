@@ -624,6 +624,9 @@ pub struct Box5 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TNode {
     pub name: String,
+    /// Who the node is, unique in the tree: its path, or its id (or row)
+    /// when rows hang by parent. Two tiles with one name keep two keys.
+    pub key: String,
     pub parent: Option<usize>,
     pub depth: usize,
     pub value: f64,
@@ -1511,7 +1514,7 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
     if rows.len() > MAX_NODES {
         return Err(format!("a hierarchy of {} rows is more than a panel shows: at most {MAX_NODES}", rows.len()));
     }
-    let mut nodes = vec![TNode { name: "all".into(), parent: None, depth: 0, value: 0.0, children: vec![], row: Value::Null }];
+    let mut nodes = vec![TNode { name: "all".into(), key: String::new(), parent: None, depth: 0, value: 0.0, children: vec![], row: Value::Null }];
     // Own values; a parent's value is the most of its own and its children's sum.
     let mut own: Vec<Option<f64>> = vec![None];
     let mut by_key: HashMap<String, usize> = HashMap::new();
@@ -1519,7 +1522,7 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
         if let Some(&k) = by_key.get(&key) {
             return k;
         }
-        nodes.push(TNode { name, parent: Some(parent), depth: nodes[parent].depth + 1, value: 0.0, children: vec![], row: Value::Null });
+        nodes.push(TNode { name, key: key.clone(), parent: Some(parent), depth: nodes[parent].depth + 1, value: 0.0, children: vec![], row: Value::Null });
         own.push(None);
         let k = nodes.len() - 1;
         nodes[parent].children.push(k);

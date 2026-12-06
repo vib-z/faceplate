@@ -3003,6 +3003,45 @@ mod tests {
     }
 
     #[test]
+    fn timelines_and_uptime_put_every_record_on_its_own_time() {
+        use crate::dash::plots::{Health, Plot};
+        let timeline = |spans: serde_json::Value| adhoc("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"timeline\"\n", serde_json::json!({ "spans": spans }));
+        // A span without a lane gets a row (and a hit) of its own.
+        let mut d = timeline(serde_json::json!([
+            {"name": "Build", "lane": "CI", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:20:00Z"},
+            {"name": "Unassigned", "start": "2026-12-05T10:30:00Z", "end": "2026-12-05T11:00:00Z"},
+        ]));
+        let t = panel(&d, 0, 80, 8);
+        assert!(text(&t).contains("│—   ") && text(&t).contains("on 2 lanes"), "{}", text(&t));
+        let lane = find(&t, "│—");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (60, lane.1));
+        assert!(d.caption_text(0).unwrap().contains("Unassigned"), "{:?}", d.caption_text(0));
+        // Times and plain offsets on one axis are an error, not a scale.
+        let d = timeline(serde_json::json!([
+            {"name": "a", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:20:00Z"},
+            {"name": "b", "start": 5, "end": 9},
+        ]));
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("b") && e.contains("times"), "{e}");
+        // Uptime: buckets by date, newest right, services aligned by date.
+        let d = adhoc("[[panel]]\ntitle = \"u\"\nsource = \"s\"\nkind = \"uptime\"\n", serde_json::json!({"services": [
+            {"name": "api", "days": [{"date": "2026-12-05", "uptime": 0}, {"date": "2026-12-04", "uptime": 100}]},
+            {"name": "web", "days": [{"date": "2026-12-03", "uptime": 100}, {"date": "2026-12-04", "uptime": 100}]},
+        ]}));
+        let Ok(PanelData::Plot(Plot::Uptime(u))) = &d.panels[0].data else { panic!() };
+        let healths = |s: usize| u.services[s].buckets.iter().map(|b| (b.label.clone(), b.health)).collect::<Vec<_>>();
+        assert_eq!(healths(0), [("Thu 3 Dec".into(), Health::NoData), ("Fri 4 Dec".into(), Health::Up), ("Sat 5 Dec".into(), Health::Down)]);
+        assert_eq!(healths(1), [("Thu 3 Dec".into(), Health::Up), ("Fri 4 Dec".into(), Health::Up), ("Sat 5 Dec".into(), Health::NoData)]);
+        assert_eq!(u.ends, ("3d ago".to_string(), "now".to_string()));
+        // A history that ended weeks ago names its last day, not "now".
+        let days: Vec<serde_json::Value> = (3..=32).map(|k| serde_json::json!({"date": if k <= 31 { format!("2026-10-{k:02}") } else { "2026-11-01".into() }, "uptime": 100})).collect();
+        let d = adhoc("[[panel]]\ntitle = \"u\"\nsource = \"s\"\nkind = \"uptime\"\n", serde_json::json!({"services": [{"name": "old", "days": days}]}));
+        let s = text(&panel(&d, 0, 40, 6));
+        let axis = s.lines().nth(2).unwrap();
+        assert!(axis.contains("Sun 1 Nov") && !axis.contains("now"), "{s}");
+    }
+
+    #[test]
     fn tiny_panels_never_panic() {
         let d = gallery(&[]);
         for i in 0..d.dash.panels.len() {

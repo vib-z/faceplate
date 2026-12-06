@@ -378,6 +378,7 @@ impl Dash {
     }
 
     pub fn set_fetched(&mut self, s: usize, f: Fetched) {
+        let Some(f) = self.choice_landed(s, f) else { return };
         let st = &mut self.sources[s];
         // The same data again (a live refetch) keeps the previous result, so
         // a KPI's change line holds until the data changes.
@@ -394,6 +395,9 @@ impl Dash {
     }
 
     pub fn set_failed(&mut self, s: usize, error: String) {
+        if self.choice_failed(s, &error) {
+            return;
+        }
         let st = &mut self.sources[s];
         st.refreshing = false;
         st.live = false;
@@ -1187,7 +1191,7 @@ impl Dash {
         let muted = |t: String| Span::styled(t, self.st(p.muted));
         // Richest first. The title shortens before the age does, and the
         // refresh button always stays; the filters word goes last but one.
-        let word = self.filters_word(r.width);
+        let word = self.filters_word();
         let lead = || word.iter().flat_map(|w| [w.clone(), Span::raw("  ")]).collect::<Vec<_>>();
         let mut candidates: Vec<Vec<Span>> = vec![];
         for (long, age) in [

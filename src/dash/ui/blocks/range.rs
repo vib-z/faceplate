@@ -28,14 +28,23 @@ impl Dash {
         let each = (0..r.spans.len())
             .map(|k| evaluate_at(p, result, At { span: Some(k), back: 0 }).ok())
             .collect();
-        let prior = evaluate_at(p, result, At { span: None, back: 1 }).ok().filter(|d| d.len() > 0);
-        self.blocks.ranges.insert(i, (each, prior));
+        let before = evaluate_at(p, result, At { span: None, back: 1 });
+        let covered = before.as_ref().err().is_none_or(|e| e != b::NOT_COVERED);
+        let prior = before.ok();
+        self.blocks.ranges.insert(i, (each, prior, covered));
     }
 
     /// The sum a range shows: every point of the series on show.
+    /// A metric tabs panel totals what its chart shows.
     fn total_of(&self, i: usize, d: &PanelData) -> Option<f64> {
-        let hidden = self.charts.hidden.get(&i);
+        let hidden = self.charts.hidden.get(&self.driven(i).unwrap_or(i));
         b::total(d, &|name| hidden.is_some_and(|h| h.contains(name)))
+    }
+
+    /// The data covers the window before the one on show (`all` has none).
+    fn prior_covered(&self, i: usize) -> bool {
+        let timed = self.dash.panels[i].blocks.range.as_ref().is_some_and(|r| r.span().secs.is_some());
+        !timed || self.blocks.ranges.get(&i).is_none_or(|r| r.2)
     }
 
     /// The data in the window before the one on show, when it is whole.
@@ -46,7 +55,7 @@ impl Dash {
     /// Range `k`'s total, and the total of the window before when `k` is
     /// the range on show.
     pub(super) fn range_total(&self, i: usize, k: usize) -> (Option<f64>, Option<f64>) {
-        let Some((each, prior)) = self.blocks.ranges.get(&i) else { return (None, None) };
+        let Some((each, prior, _)) = self.blocks.ranges.get(&i) else { return (None, None) };
         let active = self.dash.panels[i].blocks.range.as_ref().is_some_and(|r| r.active == k);
         let now = each.get(k).and_then(Option::as_ref).and_then(|d| self.total_of(i, d));
         let before = prior.as_ref().filter(|_| active).and_then(|d| self.total_of(i, d));
@@ -108,6 +117,8 @@ impl Dash {
         let mut parts = vec![r.span().words(), format!("total {}", fmt_num(shown, &p.fmt))];
         if let Some((d, _)) = b::delta(now, self.range_total(i, r.active).1) {
             parts.push(format!("{d} vs prior {}", r.span().name));
+        } else if !self.prior_covered(i) {
+            parts.push(format!("no full {} before", r.span().name));
         }
         let others: Vec<String> = (0..r.spans.len())
             .filter(|&k| k != r.active)
@@ -169,6 +180,7 @@ impl Dash {
             "total": now,
             "prior": prior,
             "delta": now.and_then(|n| b::delta(n, prior)).map(|d| d.0),
+            "prior_covered": self.prior_covered(i),
         });
         o["ranges"] = r
             .spans
@@ -287,6 +299,78 @@ ranges = ["7d", "30d", "90d"]
 range_by = "days[].date"
 range = "30d"
 "#;
+
+    /// Review finding 13: the window before is judged by what the data
+    /// covers, not by its row count; one the data starts inside says so;
+    /// and a change from zero takes the new value's sign.
+    #[test]
+    fn the_window_before_counts_when_the_data_covers_it() {
+        let kpi = |span: &str| format!("[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"rows[].n\"\nagg = \"sum\"\nranges = [\"{span}\", \"all\"]\nrange = \"{span}\"\nrange_by = \"rows[].at\"\n");
+        let rows = |days: &[(u32, i64)]| json!({"rows": days.iter().map(|(d, n)| json!({"at": format!("2026-02-{d:02}T12:00:00Z"), "n": n})).collect::<Vec<_>>()});
+        let range = |d: &Dash| crate::dash::json_view(d)["panels"][0]["range"].clone();
+        let d = fed(&kpi("2d"), rows(&[(5, 8), (7, 5), (9, 6), (10, 4)]), 100);
+        let r = range(&d);
+        assert_eq!((&r["total"], &r["prior"], &r["delta"], &r["prior_covered"]), (&json!(10.0), &json!(5.0), &json!("▲ +100.0%"), &json!(true)), "{r}");
+        let d = fed(&kpi("1d"), rows(&[(8, 0), (9, 0), (10, -5)]), 100);
+        assert_eq!(range(&d)["delta"], "▼ new");
+        // The data starts inside the window before: no change, and it says why.
+        let d = fed(&kpi("2d"), rows(&[(9, 6), (10, 4)]), 100);
+        let r = range(&d);
+        assert_eq!((&r["prior"], &r["prior_covered"]), (&Value::Null, &json!(false)), "{r}");
+        assert!(d.range_caption(0, 120).unwrap().contains("total 10 · no full 2d before"), "{:?}", d.range_caption(0, 120));
+    }
+
+    /// Review finding 7: a span too long to count is a spec error, and the
+    /// longest one that loads windows without overflowing.
+    #[test]
+    fn a_span_too_long_to_count_is_refused_and_the_longest_still_windows() {
+        let panel = |span: &str| format!("[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"rows[].day\"\nvalue = \"rows[].n\"\nranges = [\"{span}\", \"all\"]\nrange = \"{span}\"\nrange_by = \"rows[].date\"\n");
+        let e = super::super::tests::problem(&panel("584942417356y"));
+        assert!(e.contains("range \"584942417356y\" is longer than a dashboard can count"), "{e}");
+        let rows = json!({"rows": [{"day": "a", "date": "2026-01-05", "n": 4}, {"day": "b", "date": "2026-02-05", "n": 6}]});
+        let d = fed(&panel("292000000y"), rows, 100);
+        let o = &crate::dash::json_view(&d)["panels"][0];
+        assert_eq!((&o["range"]["total"], &o["range"]["prior"]), (&json!(10.0), &Value::Null), "{o}");
+    }
+
+    /// Review finding 6: trades never saw the window, so ranges are refused
+    /// there; combo and a summed gauge give their window's total.
+    #[test]
+    fn a_range_is_refused_where_it_cannot_window_and_totals_every_kind_it_takes() {
+        let ranged = "ranges = [\"1s\", \"all\"]\nrange = \"1s\"\nrange_by = \"rows[].date\"\n";
+        let e = super::super::tests::problem(&format!("[[panel]]\ntitle = \"T\"\nsource = \"s\"\nkind = \"trades\"\nitems = \"rows\"\n{ranged}"));
+        assert!(e.contains("a trades panel cannot window its rows"), "{e}");
+        let rows = json!({"rows": [
+            {"date": "2026-01-05T12:00:00Z", "month": "Jan", "revenue": 97, "margin": 40, "n": 97},
+            {"date": "2026-02-05T12:00:00Z", "month": "Feb", "revenue": 3, "margin": 30, "n": 3},
+        ], "budget": 100});
+        for (panel, now, all) in [
+            ("kind = \"combo\"\nlabel = \"rows[].month\"\nseries = [\"rows[].revenue\", \"rows[].margin\"]", 3.0, 100.0),
+            ("kind = \"gauge\"\nvalue = \"rows[].n\"\nagg = \"sum\"\nmax = 100", 3.0, 100.0),
+        ] {
+            let d = fed(&format!("[[panel]]\ntitle = \"P\"\nsource = \"s\"\n{panel}\n{ranged}"), rows.clone(), 100);
+            let o = &crate::dash::json_view(&d)["panels"][0];
+            assert_eq!((&o["range"]["total"], &o["ranges"][1]["total"]), (&json!(now), &json!(all)), "{panel}: {o}");
+        }
+    }
+
+    /// Review finding 5: a window compares times to the millisecond, so
+    /// two readings 150 ms apart in different seconds share a 1s window.
+    #[test]
+    fn a_window_keeps_the_times_own_precision() {
+        let panel = "[[panel]]\ntitle = \"Readings\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"rows[].day\"\nvalue = \"rows[].n\"\nranges = [\"1s\", \"all\"]\nrange = \"1s\"\nrange_by = \"rows[].date\"\n";
+        let rows = json!({"rows": [
+            {"day": "a", "date": "2026-02-05T12:00:00.950Z", "n": 9},
+            {"day": "b", "date": "2026-02-05T13:00:01.100+01:00", "n": 1},
+            {"day": "c", "n": 100},
+        ]});
+        let d = fed(panel, rows, 100);
+        let o = &crate::dash::json_view(&d)["panels"][0];
+        assert_eq!((&o["range"]["total"], &o["range"]["delta"]), (&json!(10.0), &Value::Null), "{}", o["range"]);
+        assert_eq!(o["ranges"][1]["total"], json!(110.0));
+        // A civil time without an offset keeps its fraction too.
+        assert_eq!(crate::dash::collab::epoch_ms(&json!("2026-02-05 12:00:00.950")).map(|t| t % 1000), Some(950));
+    }
 
     #[test]
     fn a_range_windows_the_rows_and_its_caption_gives_the_total_and_the_change() {
@@ -423,9 +507,9 @@ range = "30d"
         assert_eq!(d.panels[0].data.as_ref().map(PanelData::len), Ok(0));
         let shown = screen(&d, 60, 20);
         assert!(!shown.contains("NaN"), "{shown}");
-        // One row: a total and no change to compare.
+        // One row: a total, and the window before is not covered.
         let d = fed(RANGED, json!({"days": [{"date": "2026-12-05", "desktop": 1, "mobile": 2}]}), 100);
-        assert_eq!(d.range_caption(0, 200).unwrap(), "last 30 days · total 3 · 7d 3 · 90d 3");
+        assert_eq!(d.range_caption(0, 200).unwrap(), "last 30 days · total 3 · no full 30d before · 7d 3 · 90d 3");
         // `all` has no window before it.
         let all = RANGED.replace(r#"["7d", "30d", "90d"]"#, r#"["30d", "all"]"#).replace("range = \"30d\"", "range = \"all\"");
         let d = fed(&all, visitors(), 100);

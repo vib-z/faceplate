@@ -116,18 +116,21 @@ pub struct PanelCfg {
     pub related: Option<Related>,
 }
 
-/// A panel whose rows the detail drawer lists when they share a value
-/// with the row open: by name as written, by number once linked.
+/// A panel whose rows the detail drawer lists when they share a key with
+/// the row open: the panel by name as written, by number once linked, and
+/// the key as read in this panel's row (`here`) and in its (`there`).
 #[derive(Debug, Clone)]
 pub struct Related {
     pub panel: usize,
     name: String,
+    pub here: Expr,
+    pub there: Expr,
 }
 
 impl PanelCfg {
     /// The paths a block reads in each row, which walk the panel's rows.
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
-        self.range.iter().map(|r| &r.by).chain(&self.history)
+        self.range.iter().map(|r| &r.by).chain(&self.history).chain(self.related.iter().map(|r| &r.here))
     }
 }
 
@@ -152,20 +155,15 @@ pub fn parse_span(s: &str) -> Result<Span> {
     if n == 0 {
         bail!("range {s:?} is empty");
     }
-    Ok(Span { name: t.into(), secs: Some(n * unit) })
-}
-
-/// Kinds whose rows can be windowed: the ones evaluated from `[]` rows.
-fn windows(kind: Kind) -> bool {
-    !kind.is_collab()
-        && !matches!(
-            kind,
-            Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow | Kind::Text | Kind::Typewriter | Kind::Image | Kind::Clock
-        )
+    // A window is measured in milliseconds, so a span must count in them.
+    match n.checked_mul(unit).filter(|&secs| secs <= i64::MAX as u64 / 1000) {
+        Some(secs) => Ok(Span { name: t.into(), secs: Some(secs) }),
+        None => bail!("range {s:?} is longer than a dashboard can count"),
+    }
 }
 
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
-    if (p.history.is_some() || p.related.is_some()) && !matches!(p.kind, Kind::Table | Kind::List) {
+    if (p.history.is_some() || p.related.is_some() || p.related_by.is_some()) && !matches!(p.kind, Kind::Table | Kind::List) {
         bail!("{what}: history and related are for table and list panels, whose rows open the detail drawer");
     }
     if p.kind == Kind::TabGroup {
@@ -200,9 +198,6 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
         (None, _) => bail!("{what}: ranges need range_by, the time of each row (days[].date)"),
         (Some(_), true) => bail!("{what}: range_by needs ranges, such as [\"7d\", \"30d\", \"90d\"]"),
         (Some(by), false) => {
-            if !windows(p.kind) {
-                bail!("{what}: a {:?} panel has no rows to window; ranges work on charts, tables and numbers", p.kind);
-            }
             let spans = p.ranges.iter().map(|s| parse_span(s)).collect::<Result<Vec<_>>>().map_err(|e| e.context(what.to_string()))?;
             if spans.len() > 9 {
                 bail!("{what}: at most 9 ranges");
@@ -224,7 +219,18 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
         }
     };
     let history = p.history.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.to_string()))?;
-    let related = p.related.clone().map(|name| Related { panel: usize::MAX, name });
+    let path = |s: &String| Expr::parse(s).map_err(|e| e.context(what.to_string()));
+    let related = match (&p.related, &p.related_by) {
+        (None, None) => None,
+        (None, Some(_)) => bail!("{what}: related_by is for related, the panel whose rows it matches"),
+        (Some(_), None) => bail!("{what}: related needs related_by, the key a row and its related rows share, as [\"this[].path\", \"that[].path\"]"),
+        (Some(name), Some(by)) => {
+            let [here, there] = by.as_slice() else {
+                bail!("{what}: related_by is two paths, this panel's key and the related panel's, such as [\"services[].name\", \"audits[].service\"]");
+            };
+            Some(Related { panel: usize::MAX, name: name.clone(), here: path(here)?, there: path(there)? })
+        }
+    };
     Ok(PanelCfg { range, tabs, group: None, history, related })
 }
 
@@ -343,6 +349,13 @@ pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times `metrics` reduced a chart's series, for the test that
+    /// a draw does not.
+    pub static REDUCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A metric tabs panel as the chart it copies, for evaluation.
 pub fn as_driven(panel: &Panel) -> Option<Panel> {
     let t = panel.blocks.tabs.as_ref()?;
@@ -364,6 +377,8 @@ pub struct Metric {
 /// spec's cards, or one per series summed.
 pub fn metrics(tabs: &Tabs, fmt: &NumFmt, now: &super::model::PanelData, prior: Option<&super::model::PanelData>) -> Vec<Metric> {
     use super::model::PanelData;
+    #[cfg(test)]
+    REDUCED.with(|n| n.set(n.get() + 1));
     let PanelData::Matrix(m) = now else { return vec![] };
     let cards: Vec<Card> = if tabs.cards.is_empty() {
         m.series.iter().map(|s| Card { series: s.clone(), title: s.clone(), agg: Agg::Sum, fmt: None }).collect()
@@ -399,42 +414,58 @@ pub struct At {
 }
 
 /// The rows inside a range window. Rows without a readable time cannot be
-/// placed, so a window leaves them out; `all` keeps every row and has
-/// nothing before it. A window before with fewer rows than the window on
-/// show is partial (the data starts inside it): it is left empty, so no
-/// change is measured against part of a window.
-pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> Vec<&'a Value> {
-    let Some(r) = &cfg.range else { return rows };
+/// placed, so a window leaves them out; `all` keeps every row. None for
+/// the window before `all`, and for a window before that the data does not
+/// cover (its oldest time is inside the window or after it), so no change
+/// is measured against part of a window; a covered one counts, however
+/// few rows it holds.
+pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> Option<Vec<&'a Value>> {
+    let Some(r) = &cfg.range else { return Some(rows) };
     let back = at.back;
     let span = at.span.and_then(|k| r.spans.get(k)).unwrap_or(r.span());
     let Some(secs) = span.secs else {
-        return if back == 0 { rows } else { vec![] };
+        return (back == 0).then_some(rows);
     };
-    let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch(&r.by.at(row, skip))).collect();
-    let Some(newest) = at.iter().flatten().max().copied() else { return vec![] };
-    let span = secs as i64;
+    // To the millisecond: a whole second would move a time across the edge.
+    let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch_ms(&r.by.at(row, skip))).collect();
+    let Some(newest) = at.iter().flatten().max().copied() else { return Some(vec![]) };
+    let span = secs as i64 * 1000;
+    // Edges past the clock's range clamp: no time lies beyond them.
     let inside = |back: u32, t: &Option<i64>| {
-        let end = newest - span * i64::from(back);
-        t.is_some_and(|t| t > end - span && t <= end)
+        let end = newest.saturating_sub(span.saturating_mul(i64::from(back)));
+        t.is_some_and(|t| t > end.saturating_sub(span) && t <= end)
     };
-    if back > 0 && at.iter().filter(|t| inside(back, t)).count() < at.iter().filter(|t| inside(0, t)).count() {
-        return vec![];
+    let start = newest.saturating_sub(span.saturating_mul(i64::from(back) + 1));
+    if back > 0 && at.iter().flatten().min().is_some_and(|&oldest| oldest > start) {
+        return None;
     }
-    rows.into_iter().zip(at).filter(|(_, t)| inside(back, t)).map(|(row, _)| row).collect()
+    Some(rows.into_iter().zip(at).filter(|(_, t)| inside(back, t)).map(|(row, _)| row).collect())
 }
 
+/// Why a window before has no data: the data starts inside it.
+pub const NOT_COVERED: &str = "the data starts inside the window before";
+
 /// The sum a range caption reports: a number's value, a series' points,
-/// or every shown cell of a chart with several series.
+/// every shown cell of a chart with several series, a combo's bars, each
+/// bullet's value, a histogram's count, or a table's or list's rows.
 pub fn total(d: &super::model::PanelData, hidden: &dyn Fn(&str) -> bool) -> Option<f64> {
+    use super::charts2_model::Data;
     use super::model::PanelData;
+    let cells = |m: &super::charts_model::Matrix, series: &mut dyn Iterator<Item = usize>| -> f64 {
+        series.filter(|s| !hidden(&m.series[*s])).map(|s| (0..m.labels.len()).map(|l| m.values[l][s].unwrap_or(0.0)).sum::<f64>()).sum()
+    };
     let t = match d {
         PanelData::Kpi(v) => super::mapping::to_number(v)?,
+        PanelData::Gauge { value, .. } => *value,
         PanelData::Series(pts) => pts.iter().map(|p| p.value).sum(),
-        PanelData::Matrix(m) => (0..m.series.len())
-            .filter(|s| !hidden(&m.series[*s]))
-            .map(|s| (0..m.labels.len()).map(|l| m.values[l][s].unwrap_or(0.0)).sum::<f64>())
-            .sum(),
+        PanelData::Matrix(m) => cells(m, &mut (0..m.series.len())),
+        // The bars: the line beside them is on another axis.
+        PanelData::Charts2(Data::Combo(c)) => cells(&c.m, &mut (0..c.m.series.len().min(1))),
+        PanelData::Bullets(rows) => rows.iter().map(|r| r.value).sum(),
+        PanelData::Histogram { bins, .. } => bins.iter().map(|p| p.value).sum(),
         PanelData::Scorecard(s) => s.value,
+        PanelData::Table { rows, .. } => rows.len() as f64,
+        PanelData::List(items) => items.len() as f64,
         _ => return None,
     };
     t.is_finite().then_some(t)
@@ -449,7 +480,11 @@ pub fn delta(now: f64, before: Option<f64>) -> Option<(String, std::cmp::Orderin
         return None;
     }
     if b == 0.0 {
-        return (now != 0.0).then(|| ("▲ new".to_string(), Ordering::Greater));
+        return match now.total_cmp(&0.0) {
+            Ordering::Greater => Some(("▲ new".to_string(), Ordering::Greater)),
+            Ordering::Less => Some(("▼ new".to_string(), Ordering::Less)),
+            Ordering::Equal => None,
+        };
     }
     let pct = (now - b) / b.abs() * 100.0;
     Some(match pct {
@@ -520,8 +555,10 @@ pub struct Area {
 }
 
 /// A board's `layout` rows, a letter a cell: `a` is the first panel, `b`
-/// the second, and `.` an empty cell. None without a layout.
-pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option<Bento>> {
+/// the second, and `.` an empty cell. A panel a tab group holds (`held`
+/// names its group) takes the group's place, so it has no cells of its
+/// own. None without a layout.
+pub fn bento(layout: &[String], titles: &[String], held: &[Option<String>], pages: bool) -> Result<Option<Bento>> {
     if layout.is_empty() {
         return Ok(None);
     }
@@ -553,6 +590,9 @@ pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option
             if k >= titles.len() {
                 bail!("layout: {c:?} is panel {}, and the board has {}", k + 1, titles.len());
             }
+            if let Some(Some(group)) = held.get(k) {
+                bail!("layout: {c:?} ({:?}) is a tab of the group {group:?}, which holds its place; give its cells to the group", titles[k]);
+            }
             if areas.iter().any(|a| a.panel == k) {
                 continue;
             }
@@ -573,7 +613,7 @@ pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option
             }
         }
     }
-    if let Some(k) = (0..titles.len()).find(|k| !areas.iter().any(|a| a.panel == *k)) {
+    if let Some(k) = (0..titles.len()).find(|&k| held.get(k).is_none_or(Option::is_none) && !areas.iter().any(|a| a.panel == k)) {
         bail!("layout: panel {} {:?} has no cells; give it some as {:?}", k + 1, titles[k], letter(k));
     }
     Ok(Some(Bento { cols: cols as u16, rows: grid.len() as u16, areas }))
@@ -598,12 +638,21 @@ pub struct Filter {
     pub id: String,
     pub title: String,
     pub options: Vec<String>,
+    /// The choice the board shows: the last one whose data landed.
     pub active: usize,
+    /// A choice whose data is still on its way.
+    pub choosing: Option<usize>,
 }
 
 impl Filter {
+    /// The value the board shows and saves.
     pub fn value(&self) -> &str {
         &self.options[self.active]
+    }
+
+    /// The value its sources are filled with: a choice on its way, else the value.
+    fn wanted(&self) -> &str {
+        &self.options[self.choosing.unwrap_or(self.active)]
     }
 }
 
@@ -631,9 +680,20 @@ impl Filters {
     }
 
     /// Every taker filled with `list`'s values passes the checks a source
-    /// passes: it only reads and names no secret.
+    /// passes: it only reads and names no secret. A file path also stays
+    /// inside the board's folder: no root and no `..`.
     pub fn check(&self, list: &[Filter]) -> Result<()> {
-        self.takers.iter().try_for_each(|t| super::spec::check_fetch(&format!("source {:?}", t.id), &fill(&t.fetch, list)))
+        self.takers.iter().try_for_each(|t| {
+            let what = format!("source {:?}", t.id);
+            let fetch = fill(&t.fetch, list);
+            super::spec::check_fetch(&what, &fetch)?;
+            if let Fetch::File(p) = &fetch
+                && !p.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
+            {
+                bail!("{what}: {:?} leaves the board's folder, and a file path filled from a filter stays inside it", p.display().to_string());
+            }
+            Ok(())
+        })
     }
 
     /// The chosen value of each filter, by id: what persists per board.
@@ -659,14 +719,23 @@ impl Filters {
 
 const MAX_OPTIONS: usize = 20;
 
+/// Each `{filter.<id>}` a template holds, as its byte range and id, in order.
+fn placeholders(s: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    const OPEN: &str = "{filter.";
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(at) = s[from..].find(OPEN).map(|a| from + a) {
+        let id = at + OPEN.len();
+        let Some(end) = s[id..].find('}').map(|e| id + e) else { break };
+        out.push((at..end + 1, &s[id..end]));
+        from = end + 1;
+    }
+    out
+}
+
 /// The filter ids a string names, in order.
 fn named(s: &str) -> Vec<&str> {
-    s.match_indices("{filter.")
-        .filter_map(|(at, open)| {
-            let rest = &s[at + open.len()..];
-            rest.find('}').map(|end| &rest[..end])
-        })
-        .collect()
+    placeholders(s).into_iter().map(|p| p.1).collect()
 }
 
 fn strings(fetch: &Fetch) -> Vec<String> {
@@ -689,8 +758,19 @@ fn strings(fetch: &Fetch) -> Vec<String> {
     }
 }
 
+/// The template with each placeholder it holds replaced by its filter's
+/// value, as it is: a value is never read for placeholders.
 fn fill_str(s: &str, list: &[Filter]) -> String {
-    list.iter().fold(s.to_string(), |s, f| s.replace(&format!("{{filter.{}}}", f.id), f.value()))
+    let mut out = String::new();
+    let mut last = 0;
+    for (at, id) in placeholders(s) {
+        if let Some(f) = list.iter().find(|f| f.id == id) {
+            out.push_str(&s[last..at.start]);
+            out.push_str(f.wanted());
+            last = at.end;
+        }
+    }
+    out + &s[last..]
 }
 
 fn fill_value(v: &Value, list: &[Filter]) -> Value {
@@ -746,7 +826,7 @@ pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnM
                 let mut c = f.id.chars();
                 c.next().map(|h| h.to_uppercase().chain(c).collect()).unwrap_or_default()
             });
-            list.push(Filter { id: f.id.clone(), title, options: f.options.clone(), active });
+            list.push(Filter { id: f.id.clone(), title, options: f.options.clone(), active, choosing: None });
             Ok(())
         })();
         note(r);
@@ -770,6 +850,7 @@ pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnM
             note(Err(anyhow::anyhow!("{what}: the program cannot be a {{filter}}")));
         }
         takers.push(Taker { source: i, id: s.id.clone(), fetch: s.fetch.clone(), uses });
+        s.filled = true;
         s.fetch = fill(&s.fetch, &list);
     }
     let filters = Filters { list, takers };
@@ -807,6 +888,41 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Review finding 4: a value that holds another filter's placeholder
+    /// goes in as it is, and adds no dependency on that filter.
+    #[test]
+    fn a_value_goes_in_as_it_is_and_names_no_other_filter() {
+        let spec = r#"title = "t"
+[[filter]]
+id = "a"
+options = ["x{filter.b}", "y"]
+[[filter]]
+id = "b"
+options = ["1", "2"]
+[[source]]
+id = "s"
+exec = ["echo", "{filter.a}"]
+[[source]]
+id = "u"
+exec = ["echo", "{filter.b}-{filter.a}"]
+[[panel]]
+title = "S"
+source = "s"
+kind = "text"
+[[panel]]
+title = "U"
+source = "u"
+kind = "text"
+"#;
+        let d = super::super::spec::Dashboard::parse(spec).unwrap();
+        let argv = |s: usize| match &d.sources[s].fetch {
+            Fetch::Exec(a) => a[1].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((argv(0), argv(1)), ("x{filter.b}".to_string(), "1-x{filter.b}".to_string()));
+        assert_eq!((d.filters.takers_of(0), d.filters.takers_of(1)), (vec![0, 1], vec![1]));
+    }
+
     fn cfg(ranges: &[&str], active: usize) -> PanelCfg {
         PanelCfg {
             range: Some(Range {
@@ -841,24 +957,24 @@ mod tests {
     fn a_window_ends_at_the_newest_row_and_the_one_before_follows_it() {
         let days: Vec<Value> = (1..=20).map(|d| json!({"date": format!("2026-06-{d:02}"), "n": d})).collect();
         let rows: Vec<&Value> = days.iter().collect();
-        let n = |c: &PanelCfg, back| -> Vec<i64> {
-            window(c, rows.clone(), 2, At { span: None, back }).iter().map(|r| r["n"].as_i64().unwrap()).collect()
+        let n = |c: &PanelCfg, back| -> Option<Vec<i64>> {
+            window(c, rows.clone(), 2, At { span: None, back }).map(|w| w.iter().map(|r| r["n"].as_i64().unwrap()).collect())
         };
-        assert_eq!(n(&cfg(&["7d", "all"], 0), 0), (14..=20).collect::<Vec<_>>());
-        assert_eq!(n(&cfg(&["7d", "all"], 0), 1), (7..=13).collect::<Vec<_>>());
-        assert_eq!(n(&cfg(&["7d", "all"], 0), 3), Vec::<i64>::new(), "before the data starts");
-        assert_eq!(n(&cfg(&["14d"], 0), 1), Vec::<i64>::new(), "6 rows before 14: partial, no change");
-        assert_eq!(n(&cfg(&["7d", "all"], 1), 0).len(), 20, "all keeps every row");
-        assert!(n(&cfg(&["7d", "all"], 1), 1).is_empty(), "all has nothing before it");
+        assert_eq!(n(&cfg(&["7d", "all"], 0), 0), Some((14..=20).collect()));
+        assert_eq!(n(&cfg(&["7d", "all"], 0), 1), Some((7..=13).collect()));
+        assert_eq!(n(&cfg(&["7d", "all"], 0), 3), None, "before the data starts");
+        assert_eq!(n(&cfg(&["14d"], 0), 1), None, "the data starts inside it: partial, no change");
+        assert_eq!(n(&cfg(&["7d", "all"], 1), 0).unwrap().len(), 20, "all keeps every row");
+        assert_eq!(n(&cfg(&["7d", "all"], 1), 1), None, "all has nothing before it");
         // Newest-first data and rows with no time: the window is by time.
         let mut mixed = days.clone();
         mixed.reverse();
         mixed.push(json!({"date": "not a date", "n": 99}));
         let rows: Vec<&Value> = mixed.iter().collect();
-        let got: Vec<i64> = window(&cfg(&["3d"], 0), rows.clone(), 2, At::default()).iter().map(|r| r["n"].as_i64().unwrap()).collect();
+        let got: Vec<i64> = window(&cfg(&["3d"], 0), rows.clone(), 2, At::default()).unwrap().iter().map(|r| r["n"].as_i64().unwrap()).collect();
         assert_eq!(got, [20, 19, 18]);
         // Another range than the one on show, for its total.
-        let other = window(&cfg(&["3d", "7d"], 0), rows, 2, At { span: Some(1), back: 0 });
+        let other = window(&cfg(&["3d", "7d"], 0), rows, 2, At { span: Some(1), back: 0 }).unwrap();
         assert_eq!(other.len(), 7);
     }
 
@@ -879,8 +995,8 @@ mod tests {
     #[test]
     fn filters_fill_tool_arguments_deep_and_leave_other_braces_alone() {
         let list = vec![
-            Filter { id: "range".into(), title: "Range".into(), options: vec!["7d".into(), "30d".into()], active: 1 },
-            Filter { id: "region".into(), title: "Region".into(), options: vec!["eu".into()], active: 0 },
+            Filter { id: "range".into(), title: "Range".into(), options: vec!["7d".into(), "30d".into()], active: 1, choosing: None },
+            Filter { id: "region".into(), title: "Region".into(), options: vec!["eu".into()], active: 0, choosing: None },
         ];
         let tool = Fetch::Tool {
             via: super::super::spec::Via::Exec,

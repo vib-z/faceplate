@@ -176,16 +176,23 @@ impl Dash {
     }
 
     /// Draw the rail down the left of `body`; give back the rest.
-    pub(in crate::dash::ui) fn draw_rail(&self, f: &mut Frame, body: Rect) -> Rect {
-        let form = self.blocks.rail.borrow().form;
-        let w = match form {
+    /// The columns the rail takes from a body `w` by `h`: none, or its
+    /// width and the gap after it.
+    pub(in crate::dash::ui) fn rail_cols(&self, w: u16, h: u16) -> u16 {
+        let rail = match self.blocks.rail.borrow().form {
             Some(Rail::Full(w)) => w,
             Some(Rail::Glyphs) => GLYPHS,
-            _ => return body,
+            _ => return 0,
         };
-        if body.width <= w + 1 || body.height == 0 {
+        if w <= rail + 1 || h == 0 { 0 } else { rail + 1 }
+    }
+
+    pub(in crate::dash::ui) fn draw_rail(&self, f: &mut Frame, body: Rect) -> Rect {
+        let cols = self.rail_cols(body.width, body.height);
+        if cols == 0 {
             return body;
         }
+        let w = cols - 1;
         let full = w > GLYPHS;
         let pal = &self.palette;
         let tabs: Vec<Tab> = self.spec_tabs();
@@ -268,7 +275,7 @@ impl Dash {
             let r = Rect::new(body.x + 1, body.bottom() - 1, w - 2, 1);
             f.render_widget(Paragraph::new(Span::styled(text, self.st(color))), r);
         }
-        Rect::new(body.x + w + 1, body.y, body.width - w - 1, body.height)
+        Rect::new(body.x + cols, body.y, body.width - cols, body.height)
     }
 
     /// Hovering a page in the rail: its title, panel count and problems,

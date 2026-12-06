@@ -40,7 +40,7 @@ fn short(v: f64, fmt: &NumFmt) -> String {
 
 impl Dash {
     /// The panel metric tabs panel `i` drives, when it is on this board.
-    fn driven(&self, i: usize) -> Option<usize> {
+    pub(super) fn driven(&self, i: usize) -> Option<usize> {
         let t = self.dash.panels[i].blocks.tabs.as_ref()?;
         (t.drives < self.dash.panels.len() && t.drives != i && self.dash.panels[t.drives].title == t.driven)
             .then_some(t.drives)
@@ -59,20 +59,55 @@ impl Dash {
         }
     }
 
+    /// Panel `i`'s cards now and before its last change, reduced once a
+    /// revision of its data: a draw reads them and reduces nothing.
+    fn with_cards<R>(&self, i: usize, f: impl FnOnce(&[Metric], &[Metric]) -> R) -> R {
+        let rev = self.panels[i].rev;
+        if self.blocks.cards.borrow().get(&i).is_none_or(|c| c.0 != rev) {
+            let now = self.metrics_in(i, self.panels[i].data.as_ref().ok());
+            let before = self.metrics_in(i, self.panels[i].before.as_ref());
+            self.blocks.cards.borrow_mut().insert(i, (rev, now, before));
+        }
+        let cards = self.blocks.cards.borrow();
+        let (_, now, before) = &cards[&i];
+        f(now, before)
+    }
+
     pub(super) fn metrics_of(&self, i: usize) -> Vec<Metric> {
-        self.metrics_in(i, self.panels[i].data.as_ref().ok())
+        self.with_cards(i, |now, _| now.to_vec())
+    }
+
+    /// Card `k`'s number before the last change.
+    fn value_before(&self, i: usize, k: usize) -> Option<f64> {
+        self.with_cards(i, |_, before| before.get(k).and_then(|c| c.value))
     }
 
     fn card_of(&self, i: usize) -> usize {
-        self.blocks.tab.get(&i).copied().unwrap_or(0)
+        self.blocks.tab.get(&i).map_or(0, |t| t.0)
     }
 
     /// Show only the chosen card's series on the chart it drives: a
     /// column chart evaluates that series alone, the others hide the rest.
+    /// The card is found by its title, so new data that reorders the cards
+    /// keeps it; if it is gone, the first card shows and the footer says so.
     pub(super) fn drive(&mut self, i: usize) {
         let Some(d) = self.driven(i) else { return };
         let metrics = self.metrics_of(i);
-        let Some(card) = metrics.get(self.card_of(i)) else { return };
+        let k = match self.blocks.tab.get(&i) {
+            Some((_, title)) => match metrics.iter().position(|c| &c.title == title) {
+                Some(k) => k,
+                None => {
+                    if let Some(first) = metrics.first() {
+                        let note = format!("{}: {title} is no longer in the data, so {} shows", self.dash.panels[i].title, first.title);
+                        self.status = Some((note, false));
+                    }
+                    0
+                }
+            },
+            None => 0,
+        };
+        let Some(card) = metrics.get(k) else { return };
+        self.blocks.tab.insert(i, (k, card.title.clone()));
         let all = self.dash.panels[i].blocks.tabs.as_ref().map_or(vec![], |t| t.all.clone());
         if !all.is_empty() {
             let shown: Vec<_> = all.into_iter().filter(|(_, n)| *n == card.series).collect();
@@ -83,7 +118,9 @@ impl Dash {
             }
             return;
         }
-        let hide = metrics.iter().filter(|c| c.series != card.series).map(|c| c.series.clone()).collect();
+        // Every series the chart has but the card's, with a card or not.
+        let Ok(crate::dash::model::PanelData::Matrix(m)) = &self.panels[d].data else { return };
+        let hide = m.series.iter().filter(|s| **s != card.series).cloned().collect();
         self.charts.hidden.insert(d, hide);
     }
 
@@ -92,7 +129,8 @@ impl Dash {
         if k >= self.metrics_of(i).len() || k == from {
             return;
         }
-        self.blocks.tab.insert(i, k);
+        let title = self.metrics_of(i)[k].title.clone();
+        self.blocks.tab.insert(i, (k, title));
         self.drive(i);
         let chart = self.driven(i);
         self.switched(i, from, chart);
@@ -118,7 +156,7 @@ impl Dash {
         if let Some(s) = self.entry(i).filter(|s| *s < m::SETTLE) {
             return Some((m::settle(0.0, v, s), v));
         }
-        let before = self.metrics_in(i, self.panels[i].before.as_ref()).get(k).and_then(|c| c.value);
+        let before = self.value_before(i, k);
         Some(match (self.since(i, self.tick()), before) {
             (Some(s), Some(b)) if s < m::SETTLE => (m::settle(b, v, s), v),
             _ => (v, v),
@@ -132,7 +170,7 @@ impl Dash {
         let Some((shown, exact)) = self.card_value(i, k, c) else {
             return vec![Span::styled("—", self.st(self.palette.muted))];
         };
-        let old = self.metrics_in(i, self.panels[i].before.as_ref()).get(k).and_then(|o| o.value);
+        let old = self.value_before(i, k);
         let mut text = write(shown, exact, &c.fmt);
         let mut was = old.map(|o| write(o, o, &c.fmt));
         if cells(&text) > room {
@@ -403,6 +441,103 @@ range = "30d"
         let mut h: Vec<String> = d.charts.hidden.get(&1).into_iter().flatten().cloned().collect();
         h.sort();
         h
+    }
+
+    /// Review finding 17: on a metric strip with a previous sample, a draw
+    /// reduces no series; the cards' numbers are reduced once a change.
+    #[test]
+    fn a_draw_reduces_no_series_once_the_data_is_in() {
+        let mut d = fed(TABS, visitors(), 100);
+        let mut newer = visitors();
+        newer["days"][90]["desktop"] = json!(999);
+        let result = json!({"content": [{"type": "text", "text": newer.to_string()}]});
+        d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result });
+        assert!(d.panels[0].before.is_some(), "a previous sample");
+        screen(&d, 160, 40);
+        let runs = || b::REDUCED.with(|n| n.get());
+        let before = runs();
+        for frame in 101..104 {
+            at(&d, frame);
+            screen(&d, 160, 40);
+        }
+        assert_eq!(runs() - before, 0, "three draws reduced again");
+    }
+
+    /// Review finding 9: the chosen card is kept by its title, so a refresh
+    /// that reorders the cards keeps it; one that drops it falls back to
+    /// the first card and says so.
+    #[test]
+    fn a_refresh_that_reorders_the_cards_keeps_the_chosen_one() {
+        let spec = r#"
+[[panel]]
+title = "Tabs"
+kind = "metric_tabs"
+drives = "chart"
+
+[[panel]]
+id = "chart"
+title = "Chart"
+source = "s"
+kind = "line"
+group_by = "rows[].day"
+split_by = "rows[].name"
+value = "rows[].n"
+agg = "sum"
+"#;
+        let alpha = json!({"day": "a", "name": "Alpha", "n": 2});
+        let beta = json!({"day": "a", "name": "Beta", "n": 7});
+        let mut d = fed(spec, json!({"rows": [alpha, beta]}), 100);
+        key(&mut d, KeyCode::Right);
+        let chosen = |d: &Dash| d.metrics_of(0)[d.card_of(0)].title.clone();
+        assert_eq!((chosen(&d), hidden(&d)), ("Beta".to_string(), vec!["Alpha".to_string()]));
+        let refresh = |d: &mut Dash, rows: Value| {
+            let result = json!({"content": [{"type": "text", "text": json!({"rows": rows}).to_string()}]});
+            d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result });
+        };
+        refresh(&mut d, json!([beta, alpha]));
+        assert_eq!((chosen(&d), hidden(&d)), ("Beta".to_string(), vec!["Alpha".to_string()]));
+        assert_eq!(d.status, None);
+        refresh(&mut d, json!([alpha]));
+        assert_eq!(chosen(&d), "Alpha");
+        assert_eq!(d.status, Some(("Tabs: Beta is no longer in the data, so Alpha shows".to_string(), false)));
+    }
+
+    /// Review finding 8: the chosen card's series is the only one its chart
+    /// shows, a series without a card included, and the chart, the card and
+    /// the tabs panel give one total.
+    #[test]
+    fn a_series_without_a_card_hides_too_and_the_totals_agree() {
+        let spec = r#"
+[[panel]]
+title = "Tabs"
+kind = "metric_tabs"
+drives = "chart"
+cards = [{ series = "alpha", title = "ALPHA" }, { series = "beta", title = "BETA" }]
+
+[[panel]]
+id = "chart"
+title = "Chart"
+source = "s"
+kind = "line"
+label = "rows[].day"
+series = ["rows[].alpha", "rows[].beta", "rows[].gamma"]
+ranges = ["7d", "all"]
+range_by = "rows[].date"
+"#;
+        let rows = json!({"rows": [
+            {"day": "a", "date": "2026-02-04", "alpha": 2, "beta": 10, "gamma": 90},
+            {"day": "b", "date": "2026-02-05", "alpha": 3, "beta": 20, "gamma": 100},
+        ]});
+        let mut d = fed(spec, rows, 100);
+        assert_eq!(hidden(&d), ["beta", "gamma"]);
+        let totals = |d: &Dash| {
+            let o = crate::dash::json_view(d);
+            (d.metrics_of(0)[d.card_of(0)].value, o["panels"][0]["range"]["total"].clone(), o["panels"][1]["range"]["total"].clone())
+        };
+        assert_eq!(totals(&d), (Some(5.0), json!(5.0), json!(5.0)));
+        d.choose_tab(0, 1);
+        assert_eq!(hidden(&d), ["alpha", "gamma"]);
+        assert_eq!(totals(&d), (Some(30.0), json!(30.0), json!(30.0)));
     }
 
     #[test]

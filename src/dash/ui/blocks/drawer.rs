@@ -42,16 +42,6 @@ pub(in crate::dash::ui) struct Motion {
     delay: u64,
 }
 
-/// A row's text values: what a related row shares with it.
-fn texts(row: &Value) -> Vec<&str> {
-    row.as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, v)| v.as_str())
-        .filter(|s| s.chars().count() >= 2)
-        .collect()
-}
-
 /// Move what was drawn in `r` right by `off`, with what was under it
 /// (`under`, row by row) showing in the columns it uncovers.
 fn slide_in(buf: &mut Buffer, r: Rect, under: &[Cell], off: u16) {
@@ -90,11 +80,16 @@ impl Dash {
         Some(e.at(&row, p.rows.as_ref().map_or(0, Vec::len))).filter(Value::is_array)
     }
 
-    /// Row `k`'s history in panel `i`: two numbers or more.
-    fn row_history(&self, i: usize, k: usize) -> Option<Vec<f64>> {
+    /// Row `k`'s history in panel `i`: two numbers or more (numbers written
+    /// as text count), or how many of its entries are not numbers. A gap is
+    /// never closed up: two samples apart would chart as neighbours.
+    fn row_history(&self, i: usize, k: usize) -> Option<Result<Vec<f64>, (usize, usize)>> {
         let Value::Array(xs) = self.history_of(i, k)? else { return None };
-        let ns: Vec<f64> = xs.iter().filter_map(Value::as_f64).collect();
-        (ns.len() >= 2).then_some(ns)
+        let ns: Vec<f64> = xs.iter().filter_map(|x| crate::dash::mapping::to_number(x).filter(|n| n.is_finite())).collect();
+        match xs.len() - ns.len() {
+            0 => (ns.len() >= 2).then_some(Ok(ns)),
+            bad => Some(Err((bad, xs.len()))),
+        }
     }
 
     /// The drawer's motion on panel `i`, `w` wide, noting it is on show;
@@ -129,13 +124,22 @@ impl Dash {
     /// in eighths, three rows tall when there is room. Gives back the rows
     /// it took.
     pub(in crate::dash::ui) fn draw_history(&self, f: &mut Frame, i: usize, r: Rect, m: &Motion) -> u16 {
-        let Some(all) = self.row_history(i, self.panels[i].selected) else { return 0 };
+        let Some(history) = self.row_history(i, self.panels[i].selected) else { return 0 };
         let tall: u16 = match r.height {
             0..=7 => return 0,
             8..=13 => 1,
             _ => 3,
         };
         let pal = &self.palette;
+        let all = match history {
+            Ok(all) => all,
+            Err((bad, of)) => {
+                let what = if bad == 1 { "is not a number" } else { "are not numbers" };
+                let line = format!("history · {bad} of {of} entries {what}: not charted");
+                f.render_widget(Paragraph::new(Span::styled(line, self.st(pal.muted))), Rect::new(r.x, r.y, r.width, 1));
+                return 2;
+            }
+        };
         // One value a column, sampled evenly when the drawer is narrow.
         let n = all.len().min(r.width as usize);
         let ns: Vec<f64> = (0..n).map(|k| all[if n == 1 { 0 } else { k * (all.len() - 1) / (n - 1) }]).collect();
@@ -172,20 +176,24 @@ impl Dash {
         2 + tall
     }
 
-    /// The lines that name the related panel's rows sharing a text value
-    /// with panel `i`'s row open, for the drawer's fields.
+    /// The lines that name the related panel's rows whose key equals the
+    /// key of panel `i`'s row open, for the drawer's fields.
     pub(in crate::dash::ui) fn related_lines(&self, i: usize) -> Vec<String> {
         let Some(rel) = &self.dash.panels[i].blocks.related else { return vec![] };
         let Some(row) = self.panels[i].data.as_ref().ok().and_then(|d| d.row(self.panels[i].selected)) else {
             return vec![];
         };
-        let keys = texts(&row);
+        let skip = |k: usize| self.dash.panels[k].rows.as_ref().map_or(0, Vec::len);
+        let key = rel.here.at(&row, skip(i));
         let title = &self.dash.panels[rel.panel].title;
+        if key.is_null() {
+            return vec![String::new(), format!("{title}: this row has no {}", rel.here.src)];
+        }
         let Ok(other) = &self.panels[rel.panel].data else {
             return vec![format!("{title}: not loaded")];
         };
         let found: Vec<Value> = (0..other.len())
-            .filter_map(|j| other.row(j).filter(|r| texts(r).iter().any(|t| keys.contains(t))).map(|r| (j, r)))
+            .filter_map(|j| other.row(j).filter(|r| rel.there.at(r, skip(rel.panel)) == key).map(|r| (j, r)))
             .map(|(j, r)| match other {
                 PanelData::Table { headers, cells, .. } => {
                     Value::Object(headers.iter().cloned().zip(cells[j].iter().map(|c| json!(c))).collect())
@@ -194,7 +202,7 @@ impl Dash {
             })
             .collect();
         vec![String::new(), match found.len() {
-            0 => format!("{title}: none share a value with this row"),
+            0 => format!("{title}: none with {} {key}", rel.there.src),
             _ => format!("{title}: {}", Value::Array(found)),
         }]
     }
@@ -233,6 +241,7 @@ source = "s"
 kind = "table"
 history = "outline[].history"
 related = "people"
+related_by = ["outline[].reviewer", "people[].name"]
 columns = [{ path = "outline[].header", title = "Header" }, { path = "outline[].reviewer", title = "Reviewer" }]
 [[panel]]
 id = "people"
@@ -241,6 +250,66 @@ source = "s"
 kind = "table"
 columns = [{ path = "people[].name", title = "Name" }, { path = "people[].role", title = "Role" }]
 "#;
+
+    /// Review finding 15: a history with an entry that is not a number is
+    /// not charted with the gap closed up; the drawer says why.
+    #[test]
+    fn a_history_with_a_gap_is_not_charted_and_says_why() {
+        let board = "[[panel]]\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\nhistory = \"rows[].h\"\ncolumns = [{ path = \"rows[].name\", title = \"Name\" }]\n";
+        let open = |h: Value| {
+            let mut d = fed(board, json!({"rows": [{"name": "one", "h": h}]}), 100);
+            d.focus = 0;
+            d.open_detail(0);
+            screen(&d, 120, 30);
+            d.clock.set(crate::dash::ui::motion::Clock { pinned: Some(200), ..Default::default() });
+            screen(&d, 120, 30)
+        };
+        let s = open(json!(["1", 3, null, "4", 8]));
+        assert!(s.contains("history · 1 of 5 entries is not a number: not charted"), "{s}");
+        assert_eq!(bars(&s), 0, "{s}");
+        let s = open(json!(["1", 3, "4", 8]));
+        assert!(s.contains("history · 4 points · 1–8 · now 8 ▲ +7"), "numbers written as text count: {s}");
+    }
+
+    /// Review finding 12: related rows share the declared key, not any
+    /// text: a healthy Search audit is not Billing's.
+    #[test]
+    fn related_rows_share_the_key_the_spec_names() {
+        let board = r#"
+[[panel]]
+title = "Services"
+source = "s"
+kind = "table"
+related = "audits"
+related_by = ["services[].name", "audits[].service"]
+columns = [{ path = "services[].name", title = "Service" }, { path = "services[].state", title = "State" }]
+[[panel]]
+id = "audits"
+title = "Audits"
+source = "s"
+kind = "table"
+columns = [{ path = "audits[].service", title = "Service" }, { path = "audits[].state", title = "State" }, { path = "audits[].on", title = "On" }]
+"#;
+        let data = json!({
+            "services": [{"name": "Billing", "state": "healthy"}],
+            "audits": [
+                {"service": "Billing", "state": "healthy", "on": "2026-02-01"},
+                {"service": "Search", "state": "healthy", "on": "2026-02-02"},
+            ],
+        });
+        let mut d = fed(board, data, 100);
+        d.focus = 0;
+        d.open_detail(0);
+        let lines = d.related_lines(0).join("\n");
+        assert!(lines.contains("2026-02-01") && !lines.contains("Search"), "{lines}");
+        for (bad, why) in [
+            (board.replace("related_by = [\"services[].name\", \"audits[].service\"]\n", ""), "related needs related_by"),
+            (board.replace("[\"services[].name\", \"audits[].service\"]", "[\"services[].name\"]"), "related_by is two paths"),
+            (board.replace("related = \"audits\"\n", ""), "related_by is for related"),
+        ] {
+            assert!(problem(&bad).contains(why), "{why}: {}", problem(&bad));
+        }
+    }
 
     fn proposal() -> Value {
         serde_json::from_str(include_str!("../../../../gallery/data/proposal.json")).unwrap()

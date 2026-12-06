@@ -237,6 +237,10 @@ impl Dash {
         }
         let mut x = x0;
         let mut ends = vec![];
+        // Entrance: whole tabs, one a frame from the corner; a tab takes
+        // clicks once it is drawn.
+        let entering = self.entry(g);
+        let shows = |k: usize| entering.is_none_or(|s| k <= s as usize);
         for (k, t) in tabs.into_iter().enumerate() {
             if k > 0 {
                 buf.set_string(x, r.y, "·", edge);
@@ -253,13 +257,15 @@ impl Dash {
             buf.set_string(x, r.y, open, es);
             buf.set_line(x + 1, r.y, &Line::from(t), w);
             buf.set_string(x + 1 + w, r.y, close, es);
-            self.hit(Rect::new(x, r.y, w + 2, 1), Hit::Choice(g, k));
+            if shows(k) {
+                self.hit(Rect::new(x, r.y, w + 2, 1), Hit::Choice(g, k));
+            }
             x += w + 2;
             ends.push(x);
         }
-        // Entrance: whole tabs, one a frame from the corner, each bringing
-        // the separator before it; never a name cut mid-word.
-        if let Some(s) = self.entry(g) {
+        // The tabs not in yet blank, each taking the separator before it;
+        // never a name cut mid-word.
+        if let Some(s) = entering {
             let shown = ends[(s as usize).min(ends.len() - 1)];
             for x in shown..x0 + full {
                 buf[(x, r.y)].set_symbol("─").set_style(edge);
@@ -372,6 +378,26 @@ source = "s"
 kind = "kpi"
 value = "sections"
 "#;
+
+    /// Review finding 16: a tab takes clicks only once its entrance has
+    /// drawn it.
+    #[test]
+    fn a_tab_takes_clicks_only_once_it_shows() {
+        let mut d = fed(GROUP, proposal(), 100);
+        d.enter();
+        let tabs = |d: &Dash| -> Vec<usize> {
+            let mut ks: Vec<usize> = d.hits.borrow().iter().filter_map(|(_, h)| match h { Hit::Choice(0, k) => Some(*k), _ => None }).collect();
+            ks.sort();
+            ks
+        };
+        let first = screen(&d, 120, 30);
+        assert_eq!(tabs(&d), [0], "only the tab drawn: {first}");
+        for (frame, ks) in [(101, vec![0, 1]), (102, vec![0, 1, 2]), (110, vec![0, 1, 2])] {
+            d.clock.set(crate::dash::ui::motion::Clock { pinned: Some(frame), ..Default::default() });
+            screen(&d, 120, 30);
+            assert_eq!(tabs(&d), ks, "frame {frame}");
+        }
+    }
 
     fn proposal() -> Value {
         serde_json::from_str(include_str!("../../../../gallery/data/proposal.json")).unwrap()

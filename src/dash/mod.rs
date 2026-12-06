@@ -308,8 +308,9 @@ enum Approval {
 }
 
 /// An entry of the answers file: typed, or a bare string from before types,
-/// read as it always was: `exec <command>` a command, anything else a
-/// connector tool. (Board approvals never shipped untyped, so a bare
+/// read as it always was: `exec <command>` a command when the rest is a
+/// command key (a JSON object), anything else a connector tool, so a saved
+/// `exec list_items` still lets the connector `exec` run `list_items`. (Board approvals never shipped untyped, so a bare
 /// `agents …` is a connector's, as it was.)
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -323,8 +324,10 @@ impl From<Saved> for Approval {
         match s {
             Saved::Typed(a) => a,
             Saved::Bare(l) => match l.strip_prefix("exec ") {
-                Some(c) => Approval::Exec(c.to_string()),
-                None => Approval::Connector(l),
+                Some(c) if serde_json::from_str::<serde_json::Map<String, Value>>(c).is_ok() => {
+                    Approval::Exec(c.to_string())
+                }
+                _ => Approval::Connector(l),
             },
         }
     }
@@ -1887,6 +1890,28 @@ mod tests {
             assert!(unconfirmed(&conn, &[0]).is_empty());
             assert_eq!(unconfirmed(&board, &[0]), [0]);
         }
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bare_exec_entry_that_is_no_command_key_is_still_a_connector_approval() {
+        let dir = scratch("legacy-exec-connector");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        std::fs::write(
+            dir.join("b.toml"),
+            "title = \"t\"\n[[source]]\nid = \"c\"\nconnector = \"exec\"\ntool = \"list_items\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"c\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+        )
+        .unwrap();
+        let (_, board) = load(&dir.join("b.toml").to_string_lossy()).unwrap();
+        assert_eq!(unconfirmed(&board, &[0]), [0]);
+        std::fs::write(dir.join("read-only.json"), r#"["exec list_items"]"#).unwrap();
+        assert!(unconfirmed(&board, &[0]).is_empty());
+        // A bare `exec {…}` is still a command's yes.
+        let key = r#"{"exec":{"program":"/bin/echo","cwd":"/","args":[]}}"#;
+        let saved: Saved = serde_json::from_value(json!(format!("exec {key}"))).unwrap();
+        assert_eq!(Approval::from(saved), Approval::Exec(key.to_string()));
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
     }

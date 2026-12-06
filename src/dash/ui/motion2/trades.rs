@@ -58,6 +58,27 @@ impl Dash {
         t.prints.iter().take_while(|p| !known.contains(&p.key())).count()
     }
 
+    /// Every print not in the last refresh, counted by identity so a repeat
+    /// of a known print is still new: what alerts look at, wherever a print
+    /// sorts. Only the leading run slides in (`fresh_prints`).
+    fn unseen_prints<'a>(&self, i: usize, t: &'a Tape) -> Vec<&'a Print> {
+        let Some(Data::Tape(old)) = self.before2(i) else { return vec![] };
+        let mut known: std::collections::HashMap<String, usize> = Default::default();
+        for p in &old.prints {
+            *known.entry(p.key()).or_default() += 1;
+        }
+        t.prints
+            .iter()
+            .filter(|p| match known.get_mut(&p.key()) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .collect()
+    }
+
     /// New prints still to come in at the top this frame, and how many come
     /// in a frame: one, or a few when more than eight came.
     fn pending_prints(&self, i: usize, t: &Tape) -> (usize, usize) {
@@ -222,8 +243,8 @@ impl Dash {
     pub(super) fn trades_news(&self, i: usize, t: &Tape) -> Vec<String> {
         let Some(alert) = t.alert else { return vec![] };
         let fmt = &self.dash.panels[i].fmt;
-        t.prints[..self.fresh_prints(i, t)]
-            .iter()
+        self.unseen_prints(i, t)
+            .into_iter()
             .filter(|p| p.size >= alert)
             .map(|p| format!("{} {} @ {}", p.word(), t.size(p.size), t.price(p.price, fmt)))
             .collect()
@@ -249,6 +270,20 @@ mod tests {
 
     fn ten(from: i64) -> Vec<Value> {
         (from..from + 10).map(|k| print(k, k % 3 != 0, 0.25 + (k % 4) as f64 / 4.0)).collect()
+    }
+
+    #[test]
+    fn a_late_large_print_toasts_even_below_a_known_one() {
+        let at = |t: i64, side: &str, qty: f64| json!({"ts": t, "side": side, "price": "105", "qty": qty});
+        let mut d = board(TRADES);
+        feed(&mut d, 0, tape(vec![at(1_700_000_002, "buy", 1.0), at(1_700_000_000, "buy", 1.0)]));
+        feed(&mut d, 100, tape(vec![at(1_700_000_002, "buy", 1.0), at(1_700_000_001, "sell", 25.0), at(1_700_000_000, "buy", 1.0)]));
+        assert!(shot(&d, 140, 80, 14).contains("SELL 25"), "the tape draws it");
+        assert!(d.toasts.iter().any(|t| t.text.contains("SELL 25")), "and it toasts: {:?}", d.toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
+        // A print already seen does not toast again, even twice over.
+        let n = d.toasts.len();
+        feed(&mut d, 200, tape(vec![at(1_700_000_002, "buy", 1.0), at(1_700_000_001, "sell", 25.0), at(1_700_000_000, "buy", 1.0)]));
+        assert_eq!(d.toasts.len(), n);
     }
 
     #[test]

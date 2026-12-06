@@ -168,6 +168,10 @@ impl Dash {
                 }
             }
         }
+        // On first data the rows arrive top down: a button is pressable
+        // only where the final frame shows it.
+        let rows = Rect::new(r.x, r.y, r.width, used);
+        let shown = self.unveiled(i, rows);
         let ps = &self.panels[i];
         for (k, (b, at)) in u.buttons.iter().zip(&d.buttons).enumerate() {
             let Some(at) = at else { continue };
@@ -186,10 +190,12 @@ impl Dash {
                 st = st.add_modifier(Modifier::UNDERLINED);
             }
             f.buffer_mut().set_style(area, st);
-            self.hit(area, Hit::Item(i, k));
+            let area = area.intersection(shown);
+            if !area.is_empty() {
+                self.hit(area, Hit::Item(i, k));
+            }
         }
-        // On first data the rows arrive top down.
-        self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
+        self.unveil_rows(f, i, rows);
     }
 
     /// One line: the first heading or text, else how many items.
@@ -336,6 +342,7 @@ mod tests {
     use crate::dash::cards::Card;
     use crate::dash::model::PanelData;
     use crate::dash::ui::{Dash, Popup};
+    use crate::dash::ui::motion::Clock;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::style::Modifier;
     use serde_json::{Value, json};
@@ -602,12 +609,42 @@ mod tests {
     }
 
     #[test]
+    fn a_button_the_entrance_still_hides_is_never_pressed() {
+        // Where Acknowledge sits at rest.
+        let rest = fed(&format!("{SPEC}{ACK}"), card(1), 100);
+        rest.hold_still();
+        let screen = panel(&rest, 60, 20);
+        let (y, line) = screen.lines().enumerate().find(|(_, l)| l.contains("Acknowledge")).unwrap();
+        let (x, y) = (line[..line.find("Acknowledge").unwrap()].chars().count() as u16, y as u16);
+        // Motion on, the first frame of the entrance: the top rows only.
+        let mut d = fed(&format!("{SPEC}{ACK}"), card(1), 100);
+        d.interactive = true;
+        d.clock.set(Clock { pinned: Some(100), ..d.clock.get() });
+        d.enter();
+        let first = frame(&d, 60, 20);
+        assert!(first.contains("Deploy api") && !first.contains("Acknowledge"), "{first}");
+        key(&mut d, KeyCode::Char('a'));
+        assert!(d.popup.is_none(), "key: {:?}", d.status);
+        key(&mut d, KeyCode::Enter);
+        assert!(d.popup.is_none(), "Enter: {:?}", d.status);
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert!(d.popup.is_none(), "click: {:?}", d.status);
+        // At rest it shows, and the same click asks.
+        d.clock.set(Clock { pinned: Some(200), ..d.clock.get() });
+        d.panels[0].offset = 0;
+        assert!(frame(&d, 60, 20).contains("Acknowledge"));
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert!(matches!(d.popup, Some(Popup::Confirm { action: 0, .. })), "{:?}", d.status);
+    }
+
+    #[test]
     fn a_disabled_or_undrawn_button_is_never_pressed() {
         let mut c = card(1);
         let comps = c["card"][1]["updateComponents"]["components"].as_array_mut().unwrap();
         comps[3]["checks"] = json!([{"condition": false, "message": "not yet"}]);
         let mut d = fed(&format!("{SPEC}{ACK}"), c, 100);
         d.interactive = true;
+        d.hold_still();
         frame(&d, 60, 20);
         key(&mut d, KeyCode::Char('a'));
         assert!(d.popup.is_none());
@@ -691,6 +728,7 @@ mod tests {
         let spec = format!("{SPEC}[[action]]\nkey = \"n\"\nlabel = \"Note\"\npanel = \"deploy\"\non = \"ack\"\ninput = \"Why?\"\nexec = [\"echo\", \"{{deploy}}\", \"--\", \"{{value}}\"]\n");
         let mut d = fed(&spec, card(1), 100);
         d.interactive = true;
+        d.hold_still();
         panel(&d, 60, 20);
         key(&mut d, KeyCode::Enter);
         assert!(matches!(d.popup, Some(Popup::Input { .. })), "{:?}", d.status);

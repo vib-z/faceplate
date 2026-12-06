@@ -744,8 +744,9 @@ pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]
             x.id.clone()
         };
         if epoch(f.modified) >= today {
-            // A cost past any real bill is clamped, so the total stays a number.
-            let c = x.cost.filter(|c| c.is_finite()).unwrap_or(0.0);
+            // A cost below zero or past any real bill is skipped or clamped,
+            // so the total stays a number from 0 to MAX_COST.
+            let c = x.cost.filter(|c| c.is_finite() && *c >= 0.0).unwrap_or(0.0);
             cost_today = (cost_today + c).min(MAX_COST);
         }
         for c in x.calls.iter().rev().take(8) {
@@ -1057,6 +1058,13 @@ mod tests {
             }
         }
         assert!(Reader::new(Some(u64::MAX)).describe().contains("d"));
+        // Two costs of -f64::MAX are skipped: the total is 0, not null.
+        let f = Fixture::new("odd-negative");
+        let owed = json!({"type": "cost-state", "totalCostUSD": -f64::MAX});
+        f.claude("alpha", &[prompt("alpha", "Go"), owed.clone()], 0);
+        f.claude("beta", &[prompt("beta", "Go"), owed], 0);
+        let doc = collect(&f.roots(), SINCE, SystemTime::now(), None);
+        assert_eq!(doc["summary"]["cost_today_usd"].as_f64(), Some(0.0));
     }
 
     #[test]

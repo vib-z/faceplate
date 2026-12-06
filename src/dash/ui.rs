@@ -1117,9 +1117,11 @@ impl Dash {
             Hit::Tab(t) => self.go_tab(t),
             Hit::Choice(i, k) => self.choose(i, k),
             Hit::Item(i, j) if self.is_a2ui(i) => {
-                let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
-                self.a2ui_press(i, j);
+                match self.drawn_row(i, j) {
+                    Some(j) => self.a2ui_press(i, j),
+                    None => self.status = Some(("that button changed since it was drawn; nothing was sent".into(), true)),
+                }
             }
             Hit::Item(i, j) => {
                 let j = self.drawn_row(i, j)?;
@@ -1218,12 +1220,21 @@ impl Dash {
     }
 
     /// Panel `i`'s rows as records: each row's identity (its `id`, else
-    /// the panel's `key` when no other row shares it, else the whole row)
+    /// the panel's `key` when no other row shares it, else the whole row;
+    /// an A2UI button's component, action and context)
     /// and which of the rows with that identity it is.
     fn read_records(&self, i: usize) -> Vec<Record> {
         let Ok(d) = &self.panels[i].data else { return vec![] };
         let key = self.dash.panels[i].key.as_ref();
-        let ids: Vec<String> = (0..d.len()).map(|k| d.identity(k, key).unwrap_or_default()).collect();
+        let a2ui = self.is_a2ui(i);
+        let ids: Vec<String> = (0..d.len())
+            .map(|k| {
+                let id = d.identity(k, key).unwrap_or_default();
+                // A drawn A2UI button is also the context its action reads:
+                // after a refresh that changed it, it is not the button drawn.
+                if a2ui { format!("{id} {}", d.row(k).unwrap_or_default()) } else { id }
+            })
+            .collect();
         let mut count: std::collections::HashMap<&str, usize> = Default::default();
         for id in &ids {
             *count.entry(id).or_default() += 1;

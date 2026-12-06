@@ -129,10 +129,15 @@ impl PanelData {
     }
 
     /// What tells item `i` from the others across refreshes, so a selection
-    /// stays on it: the row's `id`, else the field the panel's `key` names,
+    /// stays on it: an A2UI button's component and action, else the row's `id`, else the field the panel's `key` names,
     /// else the kind's own identity (a tree's path, a tool call's id, a book
     /// level's price), else the whole row.
     pub fn identity(&self, i: usize, key: Option<&super::mapping::Expr>) -> Option<String> {
+        // An A2UI button is its component and action name; an `id` in its
+        // row is the server's event context, which any button may copy.
+        if let PanelData::Card(c @ super::cards::Card::A2ui(_)) = self {
+            return c.key(i).map(|k| format!("a2ui {k}"));
+        }
         let row = self.row(i);
         if let Some(r) = &row {
             if let Some(id) = r.get("id").filter(|v| !v.is_null()) {

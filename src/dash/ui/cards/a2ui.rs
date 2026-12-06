@@ -627,6 +627,44 @@ mod tests {
     }
 
     #[test]
+    fn a_click_after_a_refresh_never_lands_on_another_button() {
+        let both = format!("{SPEC}{ACK}[[action]]\nkey = \"b\"\nlabel = \"Roll back\"\npanel = \"deploy\"\non = \"rollback\"\nexec = [\"echo\", \"{{id}}\"]\n");
+        let with_ids = |ack: &str, undo: &str| {
+            let mut c = card(1);
+            let comps = c["card"][1]["updateComponents"]["components"].as_array_mut().unwrap();
+            comps[3]["action"]["event"]["context"]["id"] = json!(ack);
+            comps[5]["action"]["event"]["context"] = json!({"id": undo});
+            c
+        };
+        let mut d = fed(&both, with_ids("1", "2"), 100);
+        d.interactive = true;
+        d.hold_still();
+        let click = |d: &mut Dash, label: &str| {
+            let screen = panel(d, 60, 20);
+            let (y, line) = screen.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap();
+            let x = line[..line.find(label).unwrap()].chars().count() as u16;
+            (x, y as u16)
+        };
+        let (x, y) = click(&mut d, "Acknowledge");
+        d.hits.borrow_mut().clear();
+        d.drawn_rows.borrow_mut().clear();
+        panel(&d, 60, 20);
+        // The refresh swaps the two buttons' `id` context before the click lands.
+        super::super::tests::feed(&mut d, with_ids("2", "1"));
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert!(d.popup.is_none(), "{:?}", d.popup);
+        assert!(d.status.as_ref().unwrap().0.contains("changed since it was drawn"), "{:?}", d.status);
+        // Drawn again, the same cell is Acknowledge, with its new context.
+        d.hits.borrow_mut().clear();
+        d.drawn_rows.borrow_mut().clear();
+        panel(&d, 60, 20);
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert!(matches!(d.popup, Some(Popup::Confirm { action: 0, .. })), "{:?} {:?}", d.popup, d.status);
+        // Identity is the component and action, not the context's id.
+        assert_eq!(d.panels[0].data.as_ref().unwrap().identity(0, None).unwrap(), "a2ui ack ack");
+    }
+
+    #[test]
     fn typed_input_fills_input_and_value() {
         let spec = format!("{SPEC}[[action]]\nkey = \"n\"\nlabel = \"Note\"\npanel = \"deploy\"\non = \"ack\"\ninput = \"Why?\"\nexec = [\"echo\", \"{{deploy}}\", \"--\", \"{{value}}\"]\n");
         let mut d = fed(&spec, card(1), 100);

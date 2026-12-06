@@ -755,7 +755,9 @@ fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
 fn with_gaps(labels: &[String]) -> Option<Vec<String>> {
     let nums: Vec<i64> = labels.iter().map(|l| l.trim().parse().ok()).collect::<Option<_>>()?;
     let (lo, hi) = (*nums.first()?, *nums.last()?);
-    if hi - lo > 400 || nums.windows(2).any(|w| w[0] >= w[1]) || hi - lo + 1 == nums.len() as i64 {
+    // A span past the cap (or past i64) keeps the labels as they are.
+    let span = hi.checked_sub(lo).filter(|s| *s <= 400)?;
+    if nums.windows(2).any(|w| w[0] >= w[1]) || span + 1 == nums.len() as i64 {
         return None;
     }
     let pad = labels.iter().any(|l| l.len() > 1 && l.starts_with('0'));

@@ -2793,6 +2793,22 @@ mod tests {
     }
 
     #[test]
+    fn heatmap_gaps_fill_only_a_small_whole_range() {
+        let heat = |labels: [&str; 2]| {
+            let d = adhoc(
+                "[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\nlabel = \"r[].h\"\nsplit_by = \"r[].d\"\nvalue = \"r[].n\"\n",
+                serde_json::json!({"r": [{"h": labels[0], "d": "Mon", "n": 1}, {"h": labels[1], "d": "Mon", "n": 2}]}),
+            );
+            let Ok(PanelData::Matrix(m)) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data.as_ref().err()) };
+            m.labels.clone()
+        };
+        // The extremes of i64 keep their own labels rather than overflow.
+        assert_eq!(heat(["-9223372036854775808", "9223372036854775807"]), ["-9223372036854775808", "9223372036854775807"]);
+        // A short run of hours gets its quiet ones.
+        assert_eq!(heat(["08", "11"]), ["08", "09", "10", "11"]);
+    }
+
+    #[test]
     fn tiny_panels_never_panic() {
         let d = gallery(&[]);
         for i in 0..d.dash.panels.len() {

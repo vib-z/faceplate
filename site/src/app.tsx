@@ -6,7 +6,7 @@ import { cellFit, Cmd, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = `cargo install --git ${REPO} --locked`;
-const NAV = ["kinds", "recipes", "watch", "agents", "safety", "install"] as const;
+const NAV = ["why", "kinds", "recipes", "watch", "agents", "safety", "install"] as const;
 const DOCS = [
   ["Repository and README", REPO],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
@@ -14,6 +14,16 @@ const DOCS = [
   ["The gallery", `${REPO}/blob/main/docs/GALLERY.md`],
   ["Recipes", `${REPO}/blob/main/docs/RECIPES.md`],
   ["Security", `${REPO}/blob/main/SECURITY.md`],
+] as const;
+const MAKER = [
+  ["GitHub", "https://github.com/vib-z"],
+  ["@vib_z on X", "https://x.com/vib_z"],
+  ["LinkedIn", "https://www.linkedin.com/in/vaibhav-rana1"],
+] as const;
+const MORE = [
+  ["stampede", "https://github.com/vib-z/stampede", "Send a task from your phone, and a Claude Code lead does it in Herdr on your Mac with other agents. Nothing is merged, sent or spent until you say yes."],
+  ["tremor", "https://github.com/vib-z/tremor", "A calmer layout for the Herdr desktop app, with a live map of every agent, readable Claude Code and Codex chat, and usage per machine."],
+  ["herdr-layouts", "https://github.com/vib-z/herdr-layouts", "Seven layouts for the Herdr app, each with its own mod, a recipe and a recorded demo."],
 ] as const;
 
 const same = (h: string) => h;
@@ -40,7 +50,7 @@ function useOn() {
     const io = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) setOn(e.target.id);
     }, { rootMargin: "-45% 0px -50% 0px" });
-    for (const id of ["top", ...NAV]) { const el = document.getElementById(id); if (el) io.observe(el); }
+    for (const id of ["top", ...NAV, "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
     return () => io.disconnect();
   }, []);
   return on;
@@ -95,7 +105,8 @@ export function App() {
           <div class="hero__say">
             <div class="hero__name">
               <Name />
-              <p class="lede">Live terminal dashboards <span>that you and your agents both read, fed by MCP tools, files and commands.</span></p>
+              <p class="lede">The live board <span>you and your agents both work from.</span></p>
+              <p class="sub">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
             </div>
             <div class="hero__do">
               <Cmd lines={[INSTALL]} />
@@ -112,6 +123,12 @@ export function App() {
             <Board fit={fit} />
           </div>
         </header>
+
+        <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
+          <h2>Made for people and agents to work from together. <span>Other terminal dashboards are made for a person to look at.</span></h2>
+          <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
+          <p class="lead2">faceplate is step one. A board shows live data to you, and the same board reaches your agents as JSON. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+        </Pane>
 
         <Pane id="kinds" title="kinds" meta="91 · simulated data" lit={on === "kinds"}>
           <h2>91 panel kinds. <span>Every capture below is real output.</span></h2>
@@ -178,17 +195,33 @@ export function App() {
             </ul>
           </Pane>
         </div>
+
+        <Pane id="creator" title="creator" meta="github.com/vib-z" lit={on === "creator"} cls="duo duo--top">
+          <div class="duo__say">
+            <h2>Made by Vaibhav Rana.</h2>
+            <p>I'm working toward agents that run an always-on company by themselves, on any machine, acting on live feedback from the real world. Each project below is one piece of that.</p>
+            <ul class="links mono">
+              {MAKER.map(([label, href]) => <li><a href={href}>{label} <span aria-hidden="true">↗</span></a></li>)}
+            </ul>
+          </div>
+          <div>
+            <h3 class="mono more-h">More from the creator</h3>
+            <ul class="docs docs--more">
+              {MORE.map(([name, href, say]) => <li><a href={href}><span><b class="mono">{name}</b> {say}</span><span class="mono" aria-hidden="true">↗</span></a></li>)}
+            </ul>
+          </div>
+        </Pane>
       </main>
 
       <footer class="foot">
         <div class="foot__row">
           <div>
             <p class="foot__name mono"><b aria-hidden="true">◆</b> faceplate</p>
-            <p>Live terminal dashboards that you and your agents both read.</p>
+            <p>The live board you and your agents both work from.</p>
           </div>
           <div class="foot__small">
             <p>MIT License. Copyright (c) 2026 vib-z.</p>
-            <p>Motion generators ported from <a href="https://github.com/vib-z/cell-motion">cell-motion</a> (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Recordings and captures on simulated data only.</p>
+            <p>Motion generators ported from cell-motion (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Recordings and captures on simulated data only.</p>
           </div>
         </div>
         <Wordmark />

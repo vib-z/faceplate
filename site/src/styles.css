@@ -98,6 +98,7 @@ h1 { font-size: min(calc(100cqi / 5.72), 132px); font-weight: 700; line-height: 
 .cursor { display: inline-block; width: 0.5em; height: 0.82em; margin-left: 0.08em; vertical-align: -0.06em; background: var(--acc); box-shadow: var(--glow); color: var(--acc); }
 .lede { font-size: clamp(19px, 1.55vw, 22px); line-height: 1.3; letter-spacing: -0.01em; max-width: 26ch; text-wrap: pretty; }
 .lede span, h2 span { color: var(--muted); }
+.sub { color: var(--muted); max-width: 40ch; text-wrap: pretty; }
 .more { font-size: 15px; color: var(--muted); }
 .more:hover { color: var(--ink); }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line2); }
@@ -237,12 +238,21 @@ h3 span, .sub span { color: var(--faint); font-size: 13px; font-weight: 400; mar
 .docs a { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); text-decoration: none; }
 .docs a span:last-child { color: var(--faint); }
 .docs a:hover, .docs a:hover span { color: var(--acc); }
+.duo--top { align-items: start; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; }
+.links a { display: inline-block; padding: 6px 0; text-decoration: none; }
+.links a:hover { color: var(--acc); }
+.links span, .more-h { color: var(--faint); }
+.more-h { font-size: 12.5px; font-weight: 500; margin-bottom: 6px; }
+.docs--more a span:first-child { color: var(--muted); font-size: 14.5px; line-height: 1.5; }
+.docs--more b { color: var(--ink); font-size: 13.5px; font-weight: 700; margin-right: 6px; }
+.docs--more a:hover b { color: var(--acc); }
 
 /* footer */
 .foot { padding: 10px 4px 0; overflow: hidden; }
 .foot__row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: 16px clamp(18px, 2.4vw, 36px); }
 .foot__name { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
-.foot__row p { color: var(--muted); font-size: 14.5px; max-width: 34ch; }
+.foot__row p { color: var(--muted); font-size: 14.5px; max-width: 34ch; text-wrap: balance; }
 .foot__small p { font-size: 13.5px; max-width: 76ch; }
 .foot__small p + p { margin-top: 6px; }
 .word { display: block; width: 100%; margin-top: 22px; touch-action: pan-y; }

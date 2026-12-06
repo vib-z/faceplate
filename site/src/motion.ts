@@ -1,5 +1,5 @@
 // The page's two effects: the name that decodes in the hero, and the footer wordmark made of cells.
-// Both follow cell-motion (https://github.com/vib-z/cell-motion, MIT, (c) vib-z), which faceplate's own
+// Both follow cell-motion (MIT, (c) vib-z), which faceplate's own
 // motion is ported from: every frame is a pure function of time that lights cells, in steps, never smoothed.
 // `ease` and the scan's head-and-trail come from cell-motion/core; the shade ladder is its SHADES.
 

@@ -487,7 +487,7 @@ impl Range {
     /// Where the value sits from low (0) to high (1); past either end is
     /// outside 0..1.
     pub fn at(&self) -> f64 {
-        if self.high > self.low { (self.value - self.low) / (self.high - self.low) } else { 0.5 }
+        if self.high > self.low { along(self.value, self.low, self.high) } else { 0.5 }
     }
 
     /// "61% of range", "above range", "below range".
@@ -499,6 +499,16 @@ impl Range {
             a => format!("{}% of range", ((a * 100.0) + 1e-9).floor()),
         }
     }
+}
+
+/// Where `v` sits from `a` (0) to `b` (1). Each is first taken against the
+/// largest of the three, so a span such as -1e308 to 1e308, too wide to
+/// subtract, still places its middle at a half.
+pub fn along(v: f64, a: f64, b: f64) -> f64 {
+    let s = v.abs().max(a.abs()).max(b.abs());
+    let s = if s > 0.0 && s.is_finite() { s } else { 1.0 };
+    let (v, a, b) = (v / s, a / s, b / s);
+    if b > a { (v - a) / (b - a) } else { 0.5 }
 }
 
 /// Items ranked per period: rank 1 is the highest value, or the lowest with

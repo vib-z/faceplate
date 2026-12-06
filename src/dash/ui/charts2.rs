@@ -2647,6 +2647,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn ranges_and_boxes_place_values_on_spans_too_wide_to_subtract() {
+        // Review 13: a range of -1e308 to 1e308 put 0 at the left edge, `0% of range`.
+        let d = one("kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"", json!({"r": [{"k": "x", "v": 0, "lo": -1e308, "hi": 1e308}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 6);
+        assert!(s.contains("50% of range") && !s.contains(" 0% of range"), "{s}");
+        let row = s.lines().nth(1).unwrap();
+        let (dot, left, right) = (row.chars().position(|c| c == '●').unwrap(), row.find("e308").unwrap(), row.rfind("1.0e308").unwrap());
+        let (dot, left, right) = (dot, row[..left].chars().count(), row[..right].chars().count());
+        assert!(dot > left + 8 && dot + 8 < right, "the dot sits mid-track: {row}");
+        // Review 13: -1e308 in A and 1e308 in B gave `—` ticks and both medians at the left.
+        let d = one("kind = \"boxplot\"\nlabel = \"b[].g\"\nvalue = \"b[].v\"", json!({"b": [{"g": "A", "v": -1e308}, {"g": "B", "v": 1e308}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 6);
+        assert!(!s.contains('—'), "{s}");
+        let at = |l: usize| s.lines().nth(l).unwrap().chars().skip(1).position(|c| c == '│' || c == '┃').unwrap();
+        assert!(at(2) > at(1) + 10, "B's median sits right of A's:\n{s}");
+    }
+
+    #[test]
     fn boxes_open_from_the_median_then_whiskers_reach_out_and_settle() {
         let spec = "kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].v\"";
         let data = |top: f64| json!({"r": [{"g": "a", "v": [10, 20, 30, 40, 50, 60, top]}]});

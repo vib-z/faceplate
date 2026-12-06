@@ -1,0 +1,95 @@
+# A trading desk for one symbol, after the order books and terminals of
+# shadcn.io's web3 blocks: the tape across the top, the watchlist, the
+# symbol's candles, its order book and depth, the last trades, where each
+# symbol sits in its day range and the day's movers. Made-up prices from
+# gallery/sim.py that random-walk every 2 s; swap the exec source for your
+# own feed with the same fields.
+title = "Trading desk · ACME"
+stale_after = "10s"
+
+[[source]]
+id = "desk"
+exec = ["python3", "../gallery/sim.py", "desk"]
+refresh_every = "2s"
+
+[[panel]]
+title = "Tape · last and change today"
+source = "desk"
+kind = "tape"
+label = "symbols[].symbol"
+value = "symbols[].last"
+delta = "symbols[].change"
+size = "full"
+priority = 1
+
+[[panel]]
+title = "Watchlist"
+source = "desk"
+kind = "table"
+size = "medium"
+priority = 1
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last", format = "number" },
+  { path = "symbols[].change_percent", title = "Chg %", format = "number", suffix = "%" },
+  { path = "symbols[].volume", title = "Volume", format = "compact", meter = true, priority = 9 },
+]
+
+[[panel]]
+title = "ACME · 1-minute candles"
+source = "desk"
+kind = "candles"
+label = "bars.ACME[].time | time"
+open = "bars.ACME[].open"
+high = "bars.ACME[].high"
+low = "bars.ACME[].low"
+close = "bars.ACME[].close"
+size = "large"
+
+[[panel]]
+title = "Order book · ACME"
+source = "desk"
+kind = "table"
+size = "medium"
+columns = [
+  { path = "book[].bid_size", title = "Bid size", format = "int", meter = true },
+  { path = "book[].bid", title = "Bid", format = "number" },
+  { path = "book[].ask", title = "Ask", format = "number" },
+  { path = "book[].ask_size", title = "Ask size", format = "int", meter = true },
+]
+
+[[panel]]
+title = "Depth · shares within reach of each price"
+source = "desk"
+kind = "area"
+label = "depth[].price"
+series = ["depth[].bids", "depth[].asks"]
+format = "int"
+size = "large"
+
+[[panel]]
+title = "Trades"
+source = "desk"
+kind = "feed"
+items = "trades"
+size = "medium"
+
+[[panel]]
+title = "Day range · low 0 to high 100"
+source = "desk"
+kind = "bullet"
+label = "ranges[].symbol"
+value = "ranges[].where"
+max = 100
+size = "medium"
+
+[[panel]]
+title = "Movers today · change %"
+source = "desk"
+kind = "bar"
+value = "symbols[].change_percent"
+label = "symbols[].symbol"
+sort = "desc"
+format = "number"
+suffix = "%"
+size = "medium"

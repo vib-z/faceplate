@@ -246,13 +246,20 @@ fn connector_label(s: &spec::Source) -> Option<String> {
 /// a prepared command by its program's path, its folder and every argument,
 /// so a changed command asks again. A command that cannot run asks nothing:
 /// it fails with its reason.
-fn trust_label(s: &spec::Source, dir: &Path) -> Option<String> {
+/// A board of one's own that reads the agent sessions is confirmed by its
+/// spec file; the board built into the binary (`faceplate agents`) asks nothing.
+fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<String> {
     match &s.fetch {
         Fetch::Exec(_) => {
-            matches!(s.run, Some(Ok(_))).then(|| format!("exec {}", source_key(s, dir)))
+            matches!(s.run, Some(Ok(_))).then(|| format!("exec {}", source_key(s, &dash.dir)))
         }
+        Fetch::Agents(_) => (!crate::agents::stock(dash)).then(|| agents_label(dash)),
         _ => connector_label(s),
     }
+}
+
+fn agents_label(dash: &Dashboard) -> String {
+    format!("agents {}", dash.spec.to_string_lossy())
 }
 
 /// A prepared command as the question shows it, one value a line, as an
@@ -307,7 +314,7 @@ fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
     let yes = confirmed();
     ids.iter()
         .copied()
-        .filter(|i| trust_label(&dash.sources[*i], &dash.dir).is_some_and(|l| !yes.contains(&l)))
+        .filter(|i| trust_label(&dash.sources[*i], dash).is_some_and(|l| !yes.contains(&l)))
         .collect()
 }
 
@@ -714,6 +721,9 @@ fn start_refresh(
                 commands.push(c);
             }
         }
+        let sessions = ask
+            .iter()
+            .any(|i| matches!(d.dash.sources[*i].fetch, Fetch::Agents(_)));
         *pending = ids;
         for i in ask {
             if !pending.contains(&i) {
@@ -723,6 +733,7 @@ fn start_refresh(
         d.popup = Some(Popup::ReadOnly {
             tools,
             commands,
+            sessions,
             scroll: 0,
             review: Default::default(),
         });
@@ -747,7 +758,7 @@ fn resume(
     if yes {
         let labels: Vec<String> = unconfirmed(&d.dash, &ids)
             .iter()
-            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash.dir))
+            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash))
             .collect();
         remember_read_only(&labels)?;
     }
@@ -1677,6 +1688,54 @@ mod tests {
         std::fs::write(dir.join("t.toml"), spec("a b")).unwrap();
         let (_, changed) = load(&path).unwrap();
         assert_eq!(unconfirmed(&changed, &[0]), [0]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_stock_agents_board_reads_sessions_without_asking() {
+        let dir = scratch("agents-trust");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        // `faceplate agents` and its demo never ask.
+        for demo in [false, true] {
+            let stock = crate::agents::board(None, demo).unwrap();
+            assert!(unconfirmed(&stock, &[0]).is_empty());
+        }
+        // A board of one's own with the same source asks once.
+        std::fs::write(
+            dir.join("mine.toml"),
+            "title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"a\"\nkind = \"kpi\"\nvalue = \"summary.sessions\"\n",
+        )
+        .unwrap();
+        let path = dir.join("mine.toml").to_string_lossy().into_owned();
+        let (_, dash) = load(&path).unwrap();
+        assert_eq!(unconfirmed(&dash, &[0]), [0]);
+        // dash check and --print / --json refuse it until confirmed.
+        let mut out = vec![];
+        check_to(&path, &[], &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(NOT_OPENED), "{out}");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        // In a terminal it asks, saying what it reads.
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert!(matches!(d.popup, Some(Popup::ReadOnly { sessions: true, .. })));
+        let t = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        let mut t = t;
+        t.draw(|f| d.draw(f)).unwrap();
+        let screen: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(screen.contains("This board reads your Claude Code and Codex sessions."), "{screen}");
+        // A yes is kept, keyed on the board.
+        remember_read_only(&[agents_label(&dash)]).unwrap();
+        assert!(unconfirmed(&dash, &[0]).is_empty());
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
     }

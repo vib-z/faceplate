@@ -105,10 +105,25 @@ fn rex_panes() -> Option<Vec<Pane>> {
     }
 }
 
+/// Where the board built into the binary says it comes from.
+const STOCK: [&str; 2] = ["<built in>/agents.toml", "<built in>/agents-demo.toml"];
+
+/// The board built into the binary: it reads the sessions without asking.
+/// Any other board that names `builtin = "agents"` asks once.
+pub fn stock(board: &Dashboard) -> bool {
+    STOCK.iter().any(|s| board.spec == Path::new(s))
+}
+
 /// `faceplate agents`: the board built into the binary.
 pub fn open(since: Option<&str>, demo: bool, o: &dash::Options) -> Result<()> {
-    let mut board = Dashboard::parse(SPEC)?;
     let since = since.map(crate::views::parse_duration).transpose()?;
+    let board = board(since, demo)?;
+    dash::open_board(if demo { "agents-demo" } else { "agents" }, board, o)
+}
+
+/// The board built into the binary, ready to open.
+pub(crate) fn board(since: Option<u64>, demo: bool) -> Result<Dashboard> {
+    let mut board = Dashboard::parse(SPEC)?;
     for s in &mut board.sources {
         if let dash::spec::Fetch::Agents(r) = &mut s.fetch {
             r.since = since.unwrap_or(r.since);
@@ -117,9 +132,9 @@ pub fn open(since: Option<&str>, demo: bool, o: &dash::Options) -> Result<()> {
     }
     // Not a file: the cache name and folder are the board's own.
     board.dir = std::env::temp_dir();
-    board.spec = PathBuf::from(if demo { "<built in>/agents-demo.toml" } else { "<built in>/agents.toml" });
+    board.spec = PathBuf::from(STOCK[usize::from(demo)]);
     dash::blocks::apply(&mut board, None);
-    dash::open_board(if demo { "agents-demo" } else { "agents" }, board, o)
+    Ok(board)
 }
 
 // ---------------------------------------------------------------------------

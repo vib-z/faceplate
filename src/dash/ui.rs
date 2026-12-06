@@ -134,6 +134,8 @@ pub enum Popup {
     ReadOnly {
         tools: Vec<String>,
         commands: Vec<Vec<String>>,
+        /// The board reads the owner's Claude Code and Codex sessions.
+        sessions: bool,
         scroll: usize,
         review: std::cell::Cell<super::command::Review>,
     },
@@ -2721,10 +2723,18 @@ impl Dash {
             Popup::ReadOnly {
                 tools,
                 commands,
+                sessions,
                 scroll,
                 ..
             } => {
                 let mut l = vec![];
+                if *sessions {
+                    l.push(Line::from(Span::styled(
+                        "This board reads your Claude Code and Codex sessions.",
+                        self.st(pal.text),
+                    )));
+                    l.push(Line::from(""));
+                }
                 if !tools.is_empty() {
                     l.push(Line::from(Span::styled(
                         "Refreshing calls these claude.ai connector tools through claude -p. \
@@ -2761,8 +2771,13 @@ impl Dash {
                     }
                     l.push(Line::from(""));
                 }
+                let only_sessions = tools.is_empty() && commands.is_empty();
                 l.push(Line::from(Span::styled(
-                    "Do they only read (never write, send or delete)?",
+                    if only_sessions {
+                        "Let this board show them?"
+                    } else {
+                        "Do they only read (never write, send or delete)?"
+                    },
                     Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
                 )));
                 (
@@ -2770,7 +2785,11 @@ impl Dash {
                     pal.warn,
                     l,
                     vec![
-                        ("y  Yes, they only read".into(), Hit::Yes, pal.good),
+                        (
+                            if only_sessions { "y  Yes, show them" } else { "y  Yes, they only read" }.into(),
+                            Hit::Yes,
+                            pal.good,
+                        ),
                         ("n  No".into(), Hit::No, pal.text),
                     ],
                     *scroll,
@@ -3121,6 +3140,7 @@ mod tests {
         let question = || Popup::ReadOnly {
             tools: vec![],
             commands: vec![vec!["program  \"/bin/echo\"".into()]],
+            sessions: false,
             scroll: 0,
             review: Default::default(),
         };

@@ -458,7 +458,7 @@ target = 900
 
 ### heatmap
 
-A grid of shades in one colour: `·` for zero, then `░ ▒ ▓ █`. A cell no row gave a value is `╌`, and the legend then adds `╌ no data`. The legend says what each shade covers. When any value is negative the scale runs from the lowest value to the highest, darker higher, and the legend shows its ends (`-8 ░▒▓█ 12`). The line under the grid and the one-line form name the same peak, from the cells that have values. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
+A grid of shades in one colour: `·` for zero, then `░ ▒ ▓ █`. A cell no row gave a value is `╌`, and the legend then adds `╌ no data`. The legend says what each shade covers. When any value is negative the scale runs from the lowest value to the highest, darker higher, and the legend shows its ends (`-8 ░▒▓█ 12`). The line under the grid and the one-line form name the same peak, from the cells that have values. A box too short for a row per series shows, as rows allow: the column totals as one strip, their labels, the series ranked by their totals, the strip's scale, then the peak and the total. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
 
 ```toml
 [[panel]]
@@ -471,7 +471,7 @@ split_by = "tickets[].opened | weekday"   # rows
 
 ### calendar
 
-A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. A calendar counts things, so a negative day is a panel error. Left and right move a week.
+A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. A calendar counts things, so a negative day is a panel error. A box too short for the weekday rows runs the days in rows, oldest first, under the month names, then the legend (saying when older days are left out: `the last 78 of 182 days`) and the summary. Left and right move a week.
 
 ```toml
 [[panel]]
@@ -485,7 +485,7 @@ size = "full"
 
 ### scatter
 
-Points on two axes, with the correlation written out. `value` sizes each dot.
+Points on two axes, with the correlation written out. `value` sizes each dot. From three rows the plot draws; under that, the line of counts and ranges stands alone.
 
 ```toml
 [[panel]]

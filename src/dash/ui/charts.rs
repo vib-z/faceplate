@@ -1340,26 +1340,58 @@ impl Dash {
         let total: f64 = observed().map(|c| c.2).sum();
         // The peak, then the total beside it, or on a row of its own when
         // there is one: never half a number.
-        let (summary, total_text) = match observed().max_by(|a, b| a.2.total_cmp(&b.2)) {
+        let (peak, full) = match observed().max_by(|a, b| a.2.total_cmp(&b.2)) {
             Some((l, s, v)) => {
                 let peak = format!("max {} at {} · {}", fmt_num(v, fmt), m.labels[l], m.series[s]);
-                let total_text = format!("total {}", fmt_num(total, fmt));
-                let full = format!("{peak} · {total_text}");
-                if cells(&full) <= r.width as usize { (full, String::new()) } else { (peak, total_text) }
+                let full = format!("{peak} · total {}", fmt_num(total, fmt));
+                (peak, full)
             }
-            None => ("no values".into(), String::new()),
+            None => ("no values".to_string(), "no values".to_string()),
+        };
+        let (summary, total_text) = if cells(&full) <= r.width as usize {
+            (full.clone(), String::new())
+        } else {
+            (peak.clone(), format!("total {}", fmt_num(total, fmt)))
+        };
+        // What each shade covers on a scale.
+        let scale = |lo: f64, hi: f64| -> Vec<Span<'static>> {
+            if lo < 0.0 {
+                // A signed scale: lowest to highest, darker higher.
+                return vec![
+                    Span::styled(format!("{} ", axis(lo, fmt)), self.st(pal.muted)),
+                    Span::styled(SHADES[1..].concat(), self.st(color)),
+                    Span::styled(format!(" {}", axis(hi, fmt)), self.st(pal.muted)),
+                ];
+            }
+            let mut spans = vec![Span::styled("· 0", self.st(pal.muted))];
+            for lv in 1..=4 {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(SHADES[lv], self.st(color)));
+                let t = hi * lv as f64 / 4.0;
+                let t = if hi.fract() == 0.0 && hi >= 4.0 { t.floor() } else { t };
+                spans.push(Span::styled(format!(" ≤{}", axis(t, fmt)), self.st(pal.muted)));
+            }
+            spans
         };
         let yw = m.series.iter().map(|s| width(s)).max().unwrap_or(1).min(10) + 1;
         let fit_x = r.width.saturating_sub(yw) as usize;
         if r.height < ny as u16 + 1 || fit_x == 0 {
-            // A strip of column totals, then the summary.
+            // Short of a row per series: the columns' totals as one strip,
+            // their labels, the series ranked by their totals, then the peak;
+            // as many of those as the rows hold, in that order.
             let totals: Vec<Option<f64>> = (0..nx).map(|l| (0..ny).filter_map(|s| cell(l, s)).reduce(|a, b| a + b)).collect();
             let tlo = totals.iter().flatten().copied().fold(0.0, f64::min);
             let thi = totals.iter().flatten().copied().fold(0.0, f64::max);
-            let start = nx.saturating_sub(r.width as usize);
+            let cw = (r.width as usize / nx.max(1)).clamp(1, 3) as u16;
+            let gw = if cw >= 3 { cw - 1 } else { cw };
+            let start = nx.saturating_sub((r.width / cw) as usize);
+            // The peak and the total come first; the rest fills what is left.
+            let rows = r.height - u16::from(!total_text.is_empty() && r.height >= 3);
+            let mut y = r.y;
             let buf = f.buffer_mut();
-            if r.height >= 2 {
+            if rows >= 2 {
                 for (k, l) in (start..nx).enumerate() {
+                    let x = r.x + k as u16 * cw;
                     let (g, c) = match totals[l] {
                         None => (NO_DATA, pal.line),
                         Some(t) => {
@@ -1367,12 +1399,43 @@ impl Dash {
                             (SHADES[lv], if lv == 0 { pal.line } else { color })
                         }
                     };
-                    put(buf, r.x + k as u16, r.y, g, 1, self.st(c));
+                    put(buf, x, y, &g.repeat(gw as usize), gw, self.st(c));
                     let best = (0..ny).filter_map(|s| cell(l, s).map(|v| (s, v))).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |b| b.0);
-                    self.hit(Rect::new(r.x + k as u16, r.y, 1, 1), Hit::Item(i, l * ny + best));
+                    self.hit(Rect::new(x, y, cw, 1), Hit::Item(i, l * ny + best));
                 }
+                y += 1;
             }
-            let y = r.y + u16::from(r.height >= 2);
+            if rows >= 3 {
+                let mut next = r.x;
+                for (k, l) in (start..nx).enumerate() {
+                    let (x, label) = (r.x + k as u16 * cw, &m.labels[l]);
+                    if x >= next && x + width(label) <= r.right() {
+                        put(buf, x, y, label, width(label), self.st(pal.muted));
+                        next = x + width(label) + 1;
+                    }
+                }
+                y += 1;
+            }
+            if rows >= 5 {
+                f.render_widget(Paragraph::new(Line::from(scale(tlo, thi))), Rect::new(r.x, y, r.width, 1));
+                y += 1;
+            }
+            let buf = f.buffer_mut();
+            if rows >= 4 {
+                let mut ranked: Vec<(usize, f64)> = (0..ny).filter_map(|s| (0..nx).filter_map(|l| cell(l, s)).reduce(|a, b| a + b).map(|t| (s, t))).collect();
+                ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+                // Whole entries only: never half a number.
+                let mut line = String::new();
+                for (s, t) in ranked {
+                    let item = format!("{}{} {}", if line.is_empty() { "" } else { " · " }, m.series[s], fmt_num(t, fmt));
+                    if cells(&line) + cells(&item) > r.width as usize {
+                        break;
+                    }
+                    line.push_str(&item);
+                }
+                put(buf, r.x, y, &line, r.width, self.st(pal.text));
+                y += 1;
+            }
             put(f.buffer_mut(), r.x, y, &summary, r.width, self.st(pal.muted));
             if y + 1 < r.bottom() {
                 put(f.buffer_mut(), r.x, y + 1, &total_text, r.width, self.st(pal.muted));
@@ -1420,31 +1483,19 @@ impl Dash {
         }
         if show_legend {
             let y = r.y + ny as u16 + 1;
-            let mut spans: Vec<Span> = if lo < 0.0 {
-                // A signed scale: lowest to highest, darker higher.
-                vec![
-                    Span::styled(format!("{} ", axis(lo, fmt)), self.st(pal.muted)),
-                    Span::styled(SHADES[1..].concat(), self.st(color)),
-                    Span::styled(format!(" {}", axis(hi, fmt)), self.st(pal.muted)),
-                ]
-            } else {
-                let mut spans = vec![Span::styled("· 0", self.st(pal.muted))];
-                for lv in 1..=4 {
-                    spans.push(Span::raw("  "));
-                    spans.push(Span::styled(SHADES[lv], self.st(color)));
-                    let t = hi * lv as f64 / 4.0;
-                    let t = if hi.fract() == 0.0 && hi >= 4.0 { t.floor() } else { t };
-                    spans.push(Span::styled(format!(" ≤{}", axis(t, fmt)), self.st(pal.muted)));
-                }
-                spans
-            };
+            let mut spans = scale(lo, hi);
             if missing {
                 spans.push(Span::raw("  "));
                 spans.push(Span::styled(format!("{NO_DATA} no data"), self.st(pal.muted)));
             }
-            let room = Line::from(spans.clone()).width() + 3 + cells(&summary) <= r.width as usize;
-            if room || rows_left < 3 {
-                spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
+            let fits = |t: &str| Line::from(spans.clone()).width() + 3 + cells(t) <= r.width as usize;
+            if fits(&full) {
+                spans.push(Span::styled(format!("   {full}"), self.st(pal.muted)));
+            } else if rows_left < 3 {
+                // No row of its own: the peak if it fits whole, else nothing.
+                if fits(&peak) {
+                    spans.push(Span::styled(format!("   {peak}"), self.st(pal.muted)));
+                }
             } else {
                 put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
                 if rows_left >= 4 {
@@ -1502,17 +1553,51 @@ impl Dash {
             })
         };
         if r.height < 8 {
-            let w = r.width as usize;
-            let start = n.saturating_sub(w);
-            if r.height >= 2 {
-                let buf = f.buffer_mut();
-                for (x, k) in (start..n).enumerate() {
-                    put(buf, r.x + x as u16, r.y, glyph(k), 1, style(k));
-                    self.hit(Rect::new(r.x + x as u16, r.y, 1, 1), Hit::Item(i, k));
+            // Short of a row per weekday: the days run in rows, oldest first,
+            // with the months over the first row, the legend, then the
+            // summary; as many of those as the rows hold.
+            let (w, h) = (r.width as usize, r.height as usize);
+            let months = h >= 3;
+            let legend = h >= 4;
+            let strips = h.saturating_sub(1 + usize::from(months) + usize::from(legend)).clamp(1, n.div_ceil(w).max(1));
+            let start = n.saturating_sub(strips * w);
+            let mut y = r.y;
+            let buf = f.buffer_mut();
+            if months && h >= 2 {
+                let mut next = r.x;
+                for x in 0..w.min(n - start) {
+                    let (_, mo, dd) = cm::civil_from_days(first + (start + x) as i64);
+                    let px = r.x + x as u16;
+                    if (x == 0 || dd == 1) && px >= next && px + 3 <= r.right() {
+                        put(buf, px, y, MONTH_NAMES[mo as usize - 1], 3, self.st(pal.muted));
+                        next = px + 4;
+                    }
                 }
+                y += 1;
             }
-            let y = r.y + u16::from(r.height >= 2);
-            let rest = Rect::new(r.x, y, r.width, r.bottom() - y);
+            if h >= 2 {
+                for k in start..n {
+                    let (row, x) = ((k - start) / w, (k - start) % w);
+                    let (px, py) = (r.x + x as u16, y + row as u16);
+                    put(buf, px, py, glyph(k), 1, style(k));
+                    self.hit(Rect::new(px, py, 1, 1), Hit::Item(i, k));
+                }
+                y += strips as u16;
+            }
+            if legend {
+                let mut spans = vec![Span::styled("less ", self.st(pal.muted))];
+                for lv in 0..=4 {
+                    spans.push(Span::styled(SHADES[lv], self.st(if lv == 0 { pal.line } else { color })));
+                    spans.push(Span::raw(" "));
+                }
+                spans.push(Span::styled("more", self.st(pal.muted)));
+                if start > 0 {
+                    spans.push(Span::styled(format!("   the last {} of {n} days", n - start), self.st(pal.muted)));
+                }
+                f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
+                y += 1;
+            }
+            let rest = Rect::new(r.x, y, r.width, r.bottom().saturating_sub(y));
             self.text_lines(f, rest, vec![Line::from(Span::styled(summary, self.st(pal.muted)))]);
             return;
         }
@@ -1596,14 +1681,17 @@ impl Dash {
         // The y labels and their rule take their width first; a plot narrower
         // than 8 columns says nothing a line of text does not.
         let plot_w = r.width.checked_sub(yw + 1).filter(|w| *w >= 8);
-        let (Some(plot_w), false) = (plot_w, r.height <= 4) else {
+        let (Some(plot_w), false) = (plot_w, r.height < 3) else {
             return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
         };
         let g = Rect::new(r.x + yw + 1, r.y + 1, plot_w, r.height - 2);
         let buf = f.buffer_mut();
         put(buf, r.x, r.y, &stats, r.width, self.st(pal.muted));
-        put(buf, r.x, g.y, &format!("{:>w$}", ylabels[0], w = yw as usize), yw, self.st(pal.muted));
-        put(buf, r.x, g.bottom() - 1, &format!("{:>w$}", ylabels[1], w = yw as usize), yw, self.st(pal.muted));
+        // A one-row plot has no room for both ends; the line above gives them.
+        if g.height >= 2 {
+            put(buf, r.x, g.y, &format!("{:>w$}", ylabels[0], w = yw as usize), yw, self.st(pal.muted));
+            put(buf, r.x, g.bottom() - 1, &format!("{:>w$}", ylabels[1], w = yw as usize), yw, self.st(pal.muted));
+        }
         for y in g.y..g.bottom() {
             put(buf, g.x - 1, y, "│", 1, self.st(pal.line));
         }
@@ -3372,6 +3460,21 @@ mod tests {
     }
 
     #[test]
+    fn short_boxes_use_every_row() {
+        let titles = ["heatmap · activity by hour and weekday", "calendar · daily activity", "scatter · deals by days open and value (dot size: seats)"];
+        let d = gallery(&titles);
+        for (i, title) in titles.iter().enumerate() {
+            for h in [5, 6, 7] {
+                let t = text(&panel(&d, i, 80, h));
+                let rows: Vec<&str> = t.lines().collect();
+                for (y, row) in rows.iter().enumerate().take(h as usize - 1).skip(1) {
+                    assert!(row.trim_matches(|c| c == '│' || c == ' ').chars().count() > 0, "{title} at 80x{h}: row {y} is empty:\n{t}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn tiny_panels_never_panic() {
         let sizes = [(0, 0), (40, 0), (0, 10), (1, 1), (2, 1), (1, 2), (3, 3), (20, 3), (12, 4), (200, 3), (8, 60)];
         let d = gallery(&[]);
@@ -3411,7 +3514,7 @@ mod tests {
             "╭ f ─────────────── just now ╮\n│Seen 1,000 → 12% → Tried 120│\n│→ 33% → Kept 40 +1          │\n╰ Seen · 1,000 ──────────────╯"
         );
         let d = adhoc("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\ngroup_by = \"r[].x\"\nsplit_by = \"r[].y\"\nvalue = \"r[].v\"\n", json!({"r": [{"x": "a", "y": "p", "v": 2}, {"x": "b", "y": "q", "v": 4}]}));
-        assert_eq!(text(&panel(&d, 0, 24, 4)), "╭ h ───────── just now ╮\n│▒█                    │\n│max 4 at b · q        │\n╰ a · p · 2 ───────────╯");
+        assert_eq!(text(&panel(&d, 0, 24, 4)), "╭ h ───────── just now ╮\n│▒▒ ██                 │\n│max 4 at b · q        │\n╰ a · p · 2 ───────────╯");
     }
 
     #[test]

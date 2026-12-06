@@ -26,7 +26,9 @@ use crate::dash::model::motion::Item;
 use crate::dash::spec::Kind;
 use crate::motion as m;
 
+mod alarm;
 mod frames;
+mod pace;
 mod switches;
 pub use frames::Frames;
 
@@ -512,6 +514,9 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
+        if matches!(kind, Kind::Meter | Kind::Level) {
+            return self.toast_crossings(i);
+        }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
             return;
         }
@@ -809,14 +814,24 @@ impl Dash {
                     parts.glyph = Some(Span::raw(" "));
                     parts.graphic = true;
                     parts.text = vec![Span::styled(self.pct_text(i, it, tick), self.st(pal.text))];
+                    // Once there is a previous result, every row keeps room
+                    // for its pace so bars never shift.
+                    if p.source.is_some_and(|s| self.sources[s].prev.is_some()) {
+                        parts.text.push(match self.pace(i, it) {
+                            Some(pc @ pace::Pace::Stalled(_)) => Span::styled(format!(" {:>7}", pc.short()), self.st(pal.warn)),
+                            Some(pc) => Span::styled(format!(" {:>7}", pc.short()), self.st(pal.muted)),
+                            None => Span::raw("        "),
+                        });
+                    }
                 }
             }
             Kind::Meter => {
                 parts.graphic = true;
-                let mut t = vec![Span::styled(self.pct_text(i, it, tick), self.st(pal.text))];
+                let al = self.alarm(i, it.value, self.before(i, &it.label).and_then(|b| b.value), tick);
+                let mut t = vec![Span::styled(self.pct_text(i, it, tick), self.st(pal.text).add_modifier(al))];
                 let word = it.value.and_then(|v| self.tone(i, v));
                 t.push(match word {
-                    Some((c, w)) => Span::styled(format!(" {w:<4}"), self.st(c)),
+                    Some((c, w)) => Span::styled(format!(" {w:<4}"), self.st(c).add_modifier(al)),
                     None if p.warn.is_some() || p.bad.is_some() => Span::raw("     "),
                     None => Span::raw(""),
                 });
@@ -1295,9 +1310,15 @@ impl Dash {
                     }
                 } else {
                     tail.push(Span::styled(pct.clone(), self.st(pal.muted)));
+                    match self.pace(i, it).filter(|_| p.kind == Kind::Progress) {
+                        Some(pc @ pace::Pace::Stalled(_)) => tail.push(Span::styled(format!(" · {}", pc.long()), self.st(pal.warn))),
+                        Some(pc) => tail.push(Span::styled(format!(" · {}", pc.long()), self.st(pal.muted))),
+                        None => {}
+                    }
                 }
+                let al = self.alarm(i, it.value, self.before(i, &it.label).and_then(|b| b.value), tick);
                 if let Some((tc, word)) = tone {
-                    tail.push(Span::styled(format!(" {word}"), self.st(tc)));
+                    tail.push(Span::styled(format!(" {word}"), self.st(tc).add_modifier(al)));
                 }
                 let bar = Line::from(vec![Span::styled(fill, self.st(c)), Span::styled(track, self.st(pal.line))]);
                 if r.height >= 3 {
@@ -1496,12 +1517,14 @@ impl Dash {
         let last = items.last().expect("not empty");
         let newest = last.value.unwrap_or(0.0);
         let tone = self.tone(i, newest);
+        let (now, was) = self.newest(i, items);
+        let al = self.alarm(i, now, was, tick);
         let mut label = vec![Span::styled(
             fmt_num(newest, &p.fmt),
-            Style::default().fg(tone.map_or(color, |t| t.0)).add_modifier(Modifier::BOLD),
+            Style::default().fg(tone.map_or(color, |t| t.0)).add_modifier(Modifier::BOLD | al),
         )];
         if let Some((c, w)) = tone {
-            label.push(Span::styled(format!(" {w}"), self.st(c)));
+            label.push(Span::styled(format!(" {w}"), self.st(c).add_modifier(al)));
         }
         let lw = width(&label) as u16 + 1;
         let cols = r.width.saturating_sub(lw).max(1) as usize;

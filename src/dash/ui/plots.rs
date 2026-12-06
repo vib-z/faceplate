@@ -92,7 +92,7 @@ impl Dash {
         let mut out = vec![];
         let mut used = 0;
         for (k, (name, v, vs)) in list.iter().enumerate() {
-            let item = name.chars().count() + 1 + v.chars().count();
+            let item = super::charts::cells(name) + 1 + super::charts::cells(v);
             let rest = list.len() - k;
             let more = if rest > 1 { format!(" · +{}", rest - 1).len() } else { 0 };
             let sep = if k > 0 { 3 } else { 0 };

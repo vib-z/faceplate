@@ -265,7 +265,7 @@ impl Dash {
         }
         spans.push(Span::styled(format!("  {shown} of {}", a.total), self.st(pal.muted)));
         let hint = if typing { "  Enter keeps · Esc clears" } else { "  Esc clears" };
-        if Line::from(spans.clone()).width() + hint.chars().count() <= r.width as usize {
+        if Line::from(spans.clone()).width() + super::charts::cells(&hint) <= r.width as usize {
             spans.push(Span::styled(hint, self.st(pal.muted)));
         }
         f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, r.bottom() - 1, r.width, 1));
@@ -311,7 +311,7 @@ impl Dash {
             Some((c, d)) if c == j => if d { " ▼" } else { " ▲" },
             _ => "",
         };
-        let chars = |s: &str| s.chars().count();
+        let chars = super::charts::cells;
         let text_w: Vec<usize> = (0..n)
             .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
             .collect();

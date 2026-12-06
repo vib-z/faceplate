@@ -669,17 +669,30 @@ pub fn json_view(d: &Dash) -> Value {
         .enumerate()
         .map(|(i, (p, ps))| {
             let source_error = p.source.and_then(|s| d.sources[s].error.clone());
+            // A picture's load is part of its panel: ready, loading or failed.
+            let picture = match &ps.data {
+                Ok(model::PanelData::Image { src, .. }) => Some(match images::get(&images::resolve(&d.dash.dir, src)) {
+                    Some((images::Loaded::Ready(_), _)) => ("ready", None),
+                    Some((images::Loaded::Failed(e), _)) => ("failed", Some(format!("{}: {e}", charts_model::short_src(src)))),
+                    _ => ("loading", None),
+                }),
+                _ => None,
+            };
             let error = match (&ps.data, source_error.clone()) {
                 (Err(e), Some(s)) if e == "no data yet" => Some(s),
                 (Err(e), _) => Some(e.clone()),
                 (Ok(_), Some(s)) => Some(format!("refresh failed: {s}")),
-                (Ok(_), None) => None,
+                (Ok(_), None) => picture.as_ref().and_then(|p| p.1.clone()),
             };
+            let mut data = ps.data.as_ref().ok().map(|data| data.json(&p.fmt));
+            if let (Some(Value::Object(o)), Some((status, _))) = (&mut data, &picture) {
+                o.insert("status".into(), json!(status));
+            }
             json!({
                 "id": p.id,
                 "title": p.title,
                 "kind": format!("{:?}", p.kind).to_lowercase(),
-                "data": ps.data.as_ref().ok().map(|data| data.json(&p.fmt)),
+                "data": data,
                 "previous": ps.prev_number,
                 "caption": d.caption_text(i),
                 "error": error,

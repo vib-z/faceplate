@@ -63,20 +63,35 @@ pub fn scrolls(k: Kind) -> bool {
     matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples | Kind::Agenda | Kind::Timeline)
 }
 
+/// `s` in at most `w` terminal cells: whole letters, then "…" if cut.
 pub(super) fn trunc(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
+    if cells(s) <= w {
         return s.to_string();
     }
     if w == 0 {
         return String::new();
     }
-    let mut t: String = s.chars().take(w - 1).collect();
+    let mut t = String::new();
+    let mut used = 0;
+    for g in Span::raw(s).styled_graphemes(Style::default()) {
+        let gw = cells(g.symbol);
+        if used + gw > w - 1 {
+            break;
+        }
+        used += gw;
+        t.push_str(g.symbol);
+    }
     t.push('…');
     t
 }
 
+/// Terminal cells `s` takes: a wide letter is two, an accent none.
+pub(super) fn cells(s: &str) -> usize {
+    Span::raw(s).width()
+}
+
 pub(super) fn width(s: &str) -> u16 {
-    s.chars().count() as u16
+    u16::try_from(cells(s)).unwrap_or(u16::MAX)
 }
 
 /// Write `s` at (x, y), no wider than `max` cells.
@@ -1375,7 +1390,7 @@ impl Dash {
                     self.st(pal.muted),
                 ));
             }
-            let room = Line::from(spans.clone()).width() + 3 + summary.chars().count() <= r.width as usize;
+            let room = Line::from(spans.clone()).width() + 3 + cells(&summary) <= r.width as usize;
             if room || rows_left < 3 {
                 spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
             } else {
@@ -1490,7 +1505,7 @@ impl Dash {
                 spans.push(Span::styled(SHADES[lv], self.st(if lv == 0 { pal.line } else { color })));
                 spans.push(Span::raw(" "));
             }
-            if r.height >= 10 && 18 + summary.chars().count() > r.width as usize {
+            if r.height >= 10 && 18 + cells(&summary) > r.width as usize {
                 spans.push(Span::styled("more", self.st(pal.muted)));
                 put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
             } else {
@@ -2556,23 +2571,35 @@ impl Dash {
             None => (None, 0),
         };
         let name = if alt.is_empty() { cm::short_src(src) } else { alt.to_string() };
-        let info = match &state {
-            Some(Loaded::Ready(img)) => format!(
-                "{name} · {}×{} · {}",
-                img.width(),
-                img.height(),
-                match &self.charts.picker {
-                    Some(p) if !self.print => format!("{:?}", p.protocol_type()).to_lowercase(),
-                    _ => "text".into(),
-                }
-            ),
-            Some(Loaded::Loading) | None => format!("{name} · loading image…"),
-            Some(Loaded::Failed(e)) => format!("{name} · ✕ {e}"),
-        };
-        let bad = matches!(state, Some(Loaded::Failed(_)));
         let info_y = r.bottom() - 1;
-        put(f.buffer_mut(), r.x, info_y, &info, r.width, self.st(if bad { pal.bad } else { pal.muted }));
-        let (Some(Loaded::Ready(img)), Some(picker)) = (&state, &self.charts.picker) else {
+        let img = match &state {
+            Some(Loaded::Ready(img)) => img,
+            // Nothing to draw: the status goes first, so a narrow panel still
+            // says it, and the alt gets its own row above when there is one.
+            other => {
+                let (status, st) = match other {
+                    Some(Loaded::Failed(e)) => (format!("✕ {e}"), self.st(pal.bad)),
+                    _ => ("loading image…".to_string(), self.st(pal.muted)),
+                };
+                let buf = f.buffer_mut();
+                put(buf, r.x, info_y, &status, r.width, st);
+                if r.height >= 2 {
+                    put(buf, r.x, info_y - 1, &trunc(&name, r.width as usize), r.width, self.st(pal.text));
+                }
+                return;
+            }
+        };
+        let info = format!(
+            "{name} · {}×{} · {}",
+            img.width(),
+            img.height(),
+            match &self.charts.picker {
+                Some(p) if !self.print => format!("{:?}", p.protocol_type()).to_lowercase(),
+                _ => "text".into(),
+            }
+        );
+        put(f.buffer_mut(), r.x, info_y, &info, r.width, self.st(pal.muted));
+        let Some(picker) = &self.charts.picker else {
             return;
         };
         if self.print || r.height < 2 {
@@ -2593,7 +2620,7 @@ impl Dash {
                     cache.insert(i, (key.clone(), generation, area.width, area.height, p));
                 }
                 Err(e) => {
-                    put(f.buffer_mut(), r.x, info_y, &format!("{name} · ✕ {e}"), r.width, self.st(pal.bad));
+                    put(f.buffer_mut(), r.x, info_y, &format!("✕ {e} · {name}"), r.width, self.st(pal.bad));
                     return;
                 }
             }
@@ -3121,6 +3148,44 @@ mod tests {
         let name = find(&t, "Deploy");
         mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (name.0 + 2, name.1));
         assert!(d.caption_text(0).unwrap().contains("Deploy"), "{:?}", d.caption_text(0));
+    }
+
+    #[test]
+    fn wide_letters_keep_their_cells_and_image_errors_stay_in_sight() {
+        use crate::dash::images;
+        // A wide letter takes two cells, so the value after a name starts
+        // after the whole name.
+        let d = adhoc(
+            "[[panel]]\ntitle = \"l\"\nsource = \"s\"\nkind = \"line\"\nlabel = \"r[].t\"\nseries = [{ path = \"r[].a\", title = \"東京大阪\" }, { path = \"r[].b\", title = \"b\" }]\n",
+            serde_json::json!({"r": [{"t": "1", "a": 1, "b": 2}, {"t": "2", "a": 12, "b": 3}]}),
+        );
+        let s = text(&panel(&d, 0, 60, 12));
+        assert!(s.contains("阪  12"), "{s}");
+        // Cuts fit the cells they are given and never split a letter.
+        assert_eq!(width("東京大阪"), 8);
+        assert_eq!(trunc("東京大阪", 5), "東京…");
+        assert_eq!(trunc("e\u{301}e\u{301}e\u{301}", 2), "e\u{301}…");
+        // A missing picture in a narrow panel: what went wrong comes first,
+        // the long alt on its own line, and agents read the failure.
+        let dir = std::env::temp_dir().join(format!("mcpv-img-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = adhoc(
+            "[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"gone.png\"\nlabel = 'alt ?? \"A long description of a picture that is not there\"'\n",
+            serde_json::json!({}),
+        );
+        d.dash.dir = dir.clone();
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        let s = text(&panel(&d, 0, 30, 6));
+        let rows: Vec<&str> = s.lines().collect();
+        assert!(rows[4].contains("✕"), "{s}");
+        assert!(rows[3].contains("A long description"), "{s}");
+        let s = text(&panel(&d, 0, 30, 3));
+        assert!(s.contains("✕"), "{s}");
+        let v = crate::dash::json_view(&d);
+        assert_eq!(v["panels"][0]["data"]["status"], "failed", "{v}");
+        assert!(v["panels"][0]["error"].as_str().is_some_and(|e| e.contains("gone.png")), "{v}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

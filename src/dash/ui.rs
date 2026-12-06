@@ -348,7 +348,7 @@ impl Dash {
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
                 .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
-            ps.selected = crate::dash::cards::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected);
+            ps.selected = super::model::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected, p.key.as_ref());
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {

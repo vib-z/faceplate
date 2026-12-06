@@ -502,15 +502,6 @@ fn text(v: &Value) -> String {
 }
 
 /// A panel's data with what its previous result showed: see `enrich`.
-/// A card's selection follows its item across a fetch, by the item's key:
-/// a tree's node by path, a leaderboard's row by name.
-pub fn follow(old: Option<&super::model::PanelData>, new: Option<&super::model::PanelData>, sel: usize) -> usize {
-    use super::model::PanelData;
-    let (Some(PanelData::Card(o)), Some(PanelData::Card(n))) = (old, new) else { return sel };
-    let Some(k) = o.key(sel) else { return sel };
-    (0..n.len()).find(|&j| n.key(j).as_ref() == Some(&k)).unwrap_or(sel)
-}
-
 pub fn enrich_data(
     mut d: super::model::PanelData,
     before: Option<&super::model::PanelData>,

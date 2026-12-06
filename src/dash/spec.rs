@@ -414,6 +414,9 @@ pub struct PanelSpec {
     pub facets: Vec<String>,
     /// A data table: space ticks rows, the footer counts them.
     pub select: Option<bool>,
+    /// The field that tells one row from another across refreshes, when
+    /// rows have no `id`: a selection stays on its row by it.
+    pub key: Option<String>,
     /// Order book: bucket prices to this step (0.5 groups 62,874.3 into 62,874.0).
     pub group: Option<f64>,
     /// Routes: draw the land as a lattice of dots.
@@ -595,6 +598,8 @@ pub struct Panel {
     /// A data table's facet columns and whether rows tick.
     pub facets: Vec<usize>,
     pub select: bool,
+    /// What tells rows apart across refreshes, when they have no `id`.
+    pub key: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -1530,6 +1535,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         cards,
         facets,
         select: p.select.unwrap_or(false),
+        key: p.key.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?,
     })
 }
 

@@ -33,6 +33,7 @@ This skill ships in the faceplate Claude Code plugin. To add it to another Claud
 
 ## Start from something that exists
 
+- `faceplate agents`: the user's own Claude Code and Codex sessions on this machine, with no setup. It reads local session files only and sends nothing anywhere.
 - `faceplate dash gallery`: every panel kind on made-up data. `docs/GALLERY.md` has each kind's snippet.
 - `recipes/` (33 boards) and `boards/` (community boards). `docs/RECIPES.md` lists each recipe and the source it was checked against.
 
@@ -56,6 +57,7 @@ faceplate --print --width 100 dash NAME # the board drawn once as plain text
 
 - Read each panel's `summary` first: the panel in one line, with numbers printed. Panels that show work states (`agents`, `status`, `steps`, `flow`, `calls`, `tasks`) write each state as a word, most beside a glyph (`▲ 2 blocked · 4 working · 1 idle`). Use `data` for exact values.
 - Run `--follow` in the background or under a timeout and read lines as they come. Do not poll in a loop of your own.
+- `faceplate --json agents` gives the agents board the same way.
 
 Shapes, events and state words: [references/reading-boards.md](references/reading-boards.md).
 

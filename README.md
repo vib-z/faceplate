@@ -1,10 +1,64 @@
 # faceplate
 
-faceplate: live terminal dashboards that you and your agents both read. Each board is written in TOML and fed by MCP tools, commands and files, and agents read the same board as JSON.
+Lost track of which of your coding agents is working, stuck or waiting on you? faceplate shows you, with no setup.
 
-![The motion gallery opening, then updating live](docs/media/hero.gif)
+Then put any live data beside them, from MCP tools, commands and files, on one board your agents read back as JSON and act on, within the limits you set. It is the live board you and your agents both work from.
 
-`faceplate` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
+<!-- When the agents lane lands, docs/media/agents.gif (recorded from `faceplate agents --demo`) replaces this GIF or sits beside it. -->
+<img src="docs/media/hero.gif" width="640" alt="The motion gallery opening, then updating live">
+
+```sh
+brew install vib-z/tap/faceplate
+```
+
+```sh
+faceplate agents         # your own coding agents, zero config
+faceplate dash gallery   # every panel kind on made-up data
+```
+
+## Install
+
+With Homebrew:
+
+```sh
+brew install vib-z/tap/faceplate
+```
+
+With the shell installer (macOS and Linux):
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/vib-z/faceplate/releases/latest/download/faceplate-installer.sh | sh
+```
+
+Or build it with cargo, Rust 1.90 or newer:
+
+```sh
+cargo install --git https://github.com/vib-z/faceplate --locked
+```
+
+Each installs one binary, `faceplate`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
+
+```sh
+git clone https://github.com/vib-z/faceplate
+cd faceplate
+```
+
+Recipes on simulated data need Python 3 (standard library only).
+
+## Use it from Claude Code
+
+The repo is a Claude Code plugin with one skill that teaches an agent to install faceplate, build and check a board, and read boards as JSON. Inside Claude Code, type these two commands, in this order:
+
+```text
+/plugin marketplace add vib-z/faceplate
+/plugin install faceplate@faceplate
+```
+
+The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, about 20 KB, and that folder is all an install copies. Read the skill there first if you like.
+
+## What it is
+
+faceplate draws live terminal dashboards that you and your agents both read. A dashboard is one TOML file: the sources to read (MCP tools, commands and files), the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
 
 It runs on macOS and Linux. In an interactive terminal it draws live; outside Rex, with its output piped, it prints the board once as text. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
 
@@ -14,24 +68,6 @@ The goal is agents that run a company by themselves: always on, on any machine a
 
 faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.
 
-## Install
-
-Rust 1.90 or newer:
-
-```sh
-cargo install --git https://github.com/vib-z/faceplate --locked
-```
-
-That installs one binary, `faceplate`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
-
-```sh
-git clone https://github.com/vib-z/faceplate
-cd faceplate
-cargo install --path . --locked
-```
-
-Recipes on simulated data need Python 3 (standard library only).
-
 ## Try it in 30 seconds
 
 1. The gallery, every kind on made-up data:
@@ -40,9 +76,10 @@ Recipes on simulated data need Python 3 (standard library only).
    faceplate dash gallery
    ```
 
-2. A recipe, from the clone. It runs a small simulator, so faceplate first shows you the exact command and asks y/N; press `y`:
+2. A recipe. Recipes live in the repo and run a small simulator with Python 3, so clone it first. faceplate shows you the exact command and asks y/N; press `y`:
 
    ```sh
+   git clone https://github.com/vib-z/faceplate && cd faceplate
    faceplate dash recipes/trading-desk.toml
    ```
 
@@ -184,7 +221,8 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - [docs/RECIPES.md](docs/RECIPES.md): the 33 recipes, and checked sources for Vercel, PostHog, Linear, Gmail, Google Calendar and more
 - [docs/AGENTS.md](docs/AGENTS.md): reading boards from an agent
 - [DESIGN.md](DESIGN.md): data flow, the A2UI mapping for tool results, and the safety rules
-- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, and add a kind
+- [boards/](boards/README.md): boards people shared, and how to share yours
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, add a kind, and share a board
 
 ## Credits
 

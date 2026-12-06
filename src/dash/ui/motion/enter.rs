@@ -139,6 +139,46 @@ mod tests {
         frames
     }
 
+    /// A list and the people and agents kinds cascade their rows in on
+    /// first data: top down, one a frame, all there by the eighth frame;
+    /// reduced motion draws them at once.
+    #[test]
+    fn rows_cascade_in_top_down_on_first_data() {
+        for title in ["list · health checks", "agents · the board", "tasks · the plan", "checks · services"] {
+            let at = |f: u64, enter: bool| {
+                let mut d = load("gallery/gallery.toml", f, &[title]);
+                if enter {
+                    d.clock.set(Clock { pinned: Some(100), ..d.clock.get() });
+                    d.enter();
+                    d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                }
+                screen(&d, 80, 20)
+            };
+            // Rows with ink inside the box, top to bottom.
+            let rows = |s: &str| -> Vec<bool> {
+                s.lines().filter(|l| l.starts_with('│')).map(|l| l.trim_matches(|c| c == '│' || c == ' ').chars().any(|c| !c.is_whitespace())).collect()
+            };
+            let frames: Vec<Vec<bool>> = (100..109).map(|f| rows(&at(f, true))).collect();
+            let rest = rows(&at(108, false));
+            let n = |r: &Vec<bool>| r.iter().filter(|x| **x).count();
+            assert!(n(&frames[0]) < n(&rest), "{title}: starts with fewer rows\n{}", at(100, true));
+            assert!(frames.windows(2).all(|p| n(&p[0]) <= n(&p[1])), "{title}: rows only arrive");
+            // Top down: no row is drawn below a row still to come.
+            for r in &frames {
+                let last = r.iter().rposition(|x| *x).unwrap_or(0);
+                let shown: Vec<&bool> = r[..=last].iter().zip(&rest).filter(|(_, want)| **want).map(|(x, _)| x).collect();
+                assert!(shown.iter().all(|x| **x), "{title}: {r:?}");
+            }
+            assert_eq!(at(107, true), at(107, false), "{title}: every row by the eighth frame");
+            let mut still = load("gallery/gallery.toml", 100, &[title]);
+            still.hold_still();
+            still.enter();
+            let mut rest_still = load("gallery/gallery.toml", 100, &[title]);
+            rest_still.hold_still();
+            assert_eq!(screen(&still, 80, 20), screen(&rest_still, 80, 20), "{title}: reduced motion");
+        }
+    }
+
     /// The words and numbers on screen, wherever they sit: a count may ride
     /// on top of a growing column.
     fn words(s: &str) -> Vec<String> {

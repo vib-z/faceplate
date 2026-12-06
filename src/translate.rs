@@ -669,7 +669,8 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
 fn write(data: &mut Value, path: &str, value: Value) -> Result<(), String> {
     let tokens: Vec<String> = match path.strip_prefix('/').unwrap_or(path) {
         "" => vec![],
-        p => p.split('/').map(|t| t.replace("~1", "/").replace("~0", "~")).collect(),
+        // Each segment may become a key: cleaned and cut like any other.
+        p => p.split('/').map(|t| key(&t.replace("~1", "/").replace("~0", "~"))).collect(),
     };
     if tokens.len() > MODEL_DEPTH {
         return Err(format!("a data update's path is deeper than {MODEL_DEPTH}"));
@@ -1108,6 +1109,22 @@ mod tests {
         assert!(!all.contains("\\u001b") && !all.contains("\\u0007") && !all.contains(&long), "{all}");
         let ctx = m[1].pointer("/updateComponents/components/0/action/event/context").unwrap().as_object().unwrap();
         assert!(ctx.keys().all(|k| k.chars().count() <= MAX_KEY && !k.chars().any(char::is_control)), "{ctx:?}");
+    }
+
+    #[test]
+    fn keys_made_from_a_path_are_cleaned_and_cut() {
+        let seg = format!("a\n{}", "p".repeat(500));
+        let m = sanitize_messages(vec![
+            json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "catalogId": "x"}}),
+            json!({"version": "v1.0", "updateDataModel": {"surfaceId": "s", "path": format!("/{seg}/{seg}"), "value": 1}}),
+        ])
+        .unwrap();
+        let all = Value::Array(m.clone()).to_string();
+        assert!(!all.contains("\\n") && !all.contains(&"p".repeat(MAX_KEY)), "{all}");
+        let outer = m[0].pointer("/createSurface/dataModel").unwrap().as_object().unwrap();
+        let (k, inner) = outer.iter().next().unwrap();
+        assert!(k.starts_with("ap") && k.chars().count() == MAX_KEY, "{k}");
+        assert!(inner.as_object().unwrap().keys().all(|k| k.chars().count() == MAX_KEY && !k.contains('\n')));
     }
 
     #[test]

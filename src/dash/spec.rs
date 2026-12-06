@@ -1176,7 +1176,7 @@ pub(crate) fn check_filled(what: &str, via: &Via, spec: &Value, filled: &Value) 
     if *via == Via::Exec {
         let argv = super::exec_argv(filled);
         let raw = spec.as_array().into_iter().flatten().filter_map(Value::as_str);
-        for (r, v) in raw.zip(&argv).filter(|(r, _)| r.contains('{')) {
+        for (_, v) in raw.zip(&argv).filter(|(r, _)| r.contains('{')) {
             if let Some(w) = writer_word(&["value".into(), v.clone()]) {
                 bail!("{what}: {w:?} looks like it writes or changes something, and a value filled in never changes what an action does");
             }

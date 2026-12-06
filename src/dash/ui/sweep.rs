@@ -332,6 +332,86 @@ fn hostile_data_never_panics_or_hangs() {
     assert!(fails.is_empty(), "{}", report(&fails));
 }
 
+#[test]
+fn values_too_far_apart_to_chart_are_said_in_words() {
+    // ratatui's canvas overflows placing a point on a span near f64's limit
+    // and walks a line out to usize::MAX: the draw never ends. The sweep's
+    // inputs turn every number the same; these mix the ends of the line.
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut one = board("kind = \"line\"\nvalue = \"r[].v\"\nlabel = \"r[].k\"");
+        feed(&mut one, 0, json!({"r": [{"k": "a", "v": 0}, {"k": "b", "v": 1e308}]}));
+        let mut two = board("kind = \"line\"\nlabel = \"r[].k\"\nseries = [\"r[].v\", \"r[].w\"]");
+        feed(&mut two, 0, json!({"r": [{"k": "a", "v": 0, "w": 1}, {"k": "b", "v": 1e308, "w": 2}]}));
+        let _ = tx.send((shot(&one, 400, 40, 12), shot(&two, 400, 40, 12)));
+    });
+    let (one, two) = rx.recv_timeout(Duration::from_secs(10)).expect("the line hung");
+    let dots = |s: &str| s.chars().any(|c| ('\u{2801}'..='\u{28FF}').contains(&c));
+    assert!(one.contains("1.0e308") && !dots(&one), "one series: its last value in words, no chart\n{one}");
+    assert!(two.contains("1.0e308") && !dots(&two), "two series: each last value in words, no chart\n{two}");
+}
+
+#[test]
+fn bars_at_the_ends_of_the_number_line_stay_full_and_say_their_values() {
+    // grouped floored its axis at f64::EPSILON, so values of 1e-308 drew
+    // empty bars beside "1.0e-308"; every bar equal to the largest is full.
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let spec = "kind = \"grouped\"\ngroup_by = \"r[].d\"\nsplit_by = \"r[].p\"\nvalue = \"r[].n\"";
+    for n in [1e-308, 1e308] {
+        let mut d = board(spec);
+        let rows: Vec<Value> = ["Mon", "Tue"].iter().flat_map(|day| ["a", "b"].map(|p| json!({"d": day, "p": p, "n": n}))).collect();
+        feed(&mut d, 0, json!({ "r": rows }));
+        let s = shot(&d, 400, 40, 12);
+        let full: Vec<&str> = s.lines().filter(|l| l.contains("████")).collect();
+        assert_eq!(full.len(), 4, "four full bars at {n:e}\n{s}");
+        assert!(full.iter().all(|l| l.contains(&format!("{n:.1e}"))), "each says its value\n{s}");
+    }
+}
+
+#[test]
+fn a_gauge_says_its_share_past_the_bar_and_draws_none_without_one() {
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let gauge = |v: Value, m: Value| {
+        let mut d = board("kind = \"gauge\"\nvalue = \"v\"\nmax = \"m\"");
+        feed(&mut d, 0, json!({"v": v, "m": m}));
+        shot(&d, 400, 30, 7)
+    };
+    let over = gauge(json!(120), json!(100));
+    let bar = over.lines().find(|l| l.contains('━')).unwrap_or_default();
+    assert!(over.contains("120%") && !bar.contains('─'), "a full bar, the true share\n{over}");
+    let none = gauge(json!("inf"), json!("inf"));
+    assert!(none.contains("inf of inf") && none.contains('—') && !none.contains('━') && !none.contains("%"), "no share: no bar, no percent\n{none}");
+}
+
+#[test]
+fn a_level_too_narrow_for_its_decoration_still_says_its_number() {
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let long = "USD ".repeat(15);
+    let mut d = board(&format!("kind = \"level\"\nvalue = \"s[]\"\nprefix = \"{long}\"\nsuffix = \" per second\""));
+    feed(&mut d, 0, json!({"s": [120, 131, 142]}));
+    let s = shot(&d, 400, 40, 8);
+    assert!(s.lines().any(|l| l.contains("██  142│")), "the number alone, at the right\n{s}");
+    let mut d = board("kind = \"level\"\nvalue = \"s[]\"\nsuffix = \" per second\"");
+    feed(&mut d, 0, json!({"s": [120, 131, 142]}));
+    assert!(shot(&d, 400, 40, 8).contains("142 per second"), "a label that fits keeps its suffix");
+}
+
+#[test]
+fn equal_parts_at_either_end_of_f64_get_equal_tiles_and_true_shares() {
+    // squarify scaled by w * h / total: at 1e-308 that overflowed and the
+    // tile edges with it; at 1e308 the total did, and each share read 0%.
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    for (n, share) in [(1e-308, None), (1e308, Some("—")), (5.0, Some("33%"))] {
+        let mut d = board("kind = \"treemap\"\nvalue = \"r[].v\"\nlabel = \"r[].k\"");
+        feed(&mut d, 0, json!({"r": [{"k": "alpha", "v": n}, {"k": "beta", "v": n}, {"k": "gamma", "v": n}]}));
+        let s = shot(&d, 400, 40, 12);
+        let top = s.lines().find(|l| l.contains("╭alpha")).unwrap_or_else(|| panic!("tiles\n{s}"));
+        assert!(top.contains("──╮╭beta") && top.contains("──╮╭gamma"), "three tiles side by side\n{s}");
+        assert!(share.is_none_or(|p| s.matches(&format!(" {p}╯")).count() == 3), "each tile's share reads {share:?}\n{s}");
+    }
+}
+
 /// Known failures, by gallery title and hostile input: the sweep skips
 /// each, and each has an ignored test of its own that its owner turns on
 /// once it passes.
@@ -351,32 +431,12 @@ macro_rules! known {
 
 known! {
     share_area_wide_text: "share_area · visits by channel, share", WideText;
-    grouped_nan_text: "grouped · signups by weekday and plan", NanText;
-    grouped_min: "grouped · signups by weekday and plan", Min;
-    depth_min: "depth · BTC-USD order book", Min;
-    grouped_zero: "grouped · signups by weekday and plan", Zero;
     waterfall_zero: "waterfall · MRR movement this month", Zero;
-    grouped_neg_zero: "grouped · signups by weekday and plan", NegZero;
     waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
-    level_long_decor: "level · requests per second", LongDecor;
     tree_long_decor: "tree · a project by lines", LongDecor;
     diverging_bar_long_decor: "diverging_bar · movers, change %", LongDecor;
     waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;
     radar_long_decor: "radar · product scores, out of 10", LongDecor;
     range_bar_long_decor: "range_bar · 52-week range, last price", LongDecor;
-    bar_tiny: "bar · movers, change %", Tiny;
-    grouped_tiny: "grouped · signups by weekday and plan", Tiny;
-    treemap_tiny: "treemap · pipeline value by stage", Tiny;
-    diverging_bar_tiny: "diverging_bar · movers, change %", Tiny;
     waterfall_tiny: "waterfall · MRR movement this month", Tiny;
-    bar_max: "bar · movers, change %", Max;
-    diffstat_max: "diffstat · this branch", Max;
-    grouped_max: "grouped · signups by weekday and plan", Max;
-    diverging_bar_max: "diverging_bar · movers, change %", Max;
-    gauge_inf_text: "gauge · spend against budget", InfText;
-    diffstat_inf_text: "diffstat · this branch", InfText;
-    grouped_inf_text: "grouped · signups by weekday and plan", InfText;
-    line_max: "line · p50 and p95 latency with a 500 ms threshold", Max;
-    timeline_min: "timeline · one request's trace as a waterfall", Min;
-    timeline_max: "timeline · one request's trace as a waterfall", Max;
 }

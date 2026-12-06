@@ -60,9 +60,14 @@ fn clock_text(t: f64, pattern: &str) -> String {
 }
 
 /// Ticks over `lo..hi` that fit `cols` columns: clock times on round steps,
-/// else numbers on 1-2-5 steps.
+/// else numbers on 1-2-5 steps. At most one a column, and none once a step
+/// is too small to move the time (far out on the number line).
 fn ticks(lo: f64, hi: f64, clock: bool, cols: usize, fmt: &NumFmt) -> Vec<(f64, String)> {
-    let along = |st: f64| (0..).map(move |k| (lo / st).ceil() * st + k as f64 * st).take_while(move |t| *t <= hi + st * 1e-9);
+    let along = |st: f64| {
+        let first = (lo / st).ceil() * st;
+        let n = if first + st > first { cols + 1 } else { 0 };
+        (0..n).map(move |k| first + k as f64 * st).take_while(move |t| *t <= hi + st * 1e-9)
+    };
     if clock {
         const STEPS: [f64; 20] = [
             1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0,

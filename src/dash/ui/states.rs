@@ -53,7 +53,7 @@ pub(super) fn wrap(s: &str, w: usize) -> Vec<String> {
                 continue;
             }
             // Too long for any line: fill this one, after a `/` if one fits.
-            let room = w - used - usize::from(used > 0);
+            let room = w.saturating_sub(used + usize::from(used > 0));
             let head: String = word.chars().take(room).collect();
             let cut = head.rfind(['/', ',']).map(|b| head[..=b].chars().count()).filter(|&c| c > 0).unwrap_or(room);
             if cut == 0 {
@@ -157,6 +157,8 @@ mod tests {
         assert!(lines.iter().take(lines.len() - 1).filter(|l| l.contains('/')).all(|l| l.ends_with('/') || l.ends_with(':')), "{lines:?}");
         assert_eq!(wrap("", 10), Vec::<String>::new());
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        // A full line, then a word longer than any line: a new line for it.
+        assert_eq!(wrap("abcd efghijkl", 4), ["abcd", "efgh", "ijkl"]);
         assert_eq!(home_short("reading x.json: No such file or directory (os error 2)"), "reading x.json: No such file or directory");
     }
 

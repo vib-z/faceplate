@@ -1796,15 +1796,18 @@ impl Dash {
     fn draw_gauge(&self, f: &mut Frame, i: usize, r: Rect, value: f64, max: f64, color: Color) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        let ratio = if max > 0.0 {
-            (value / max).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        // The share says what it is, even past the end of the bar (120%).
+        // With no share to draw (∞ of ∞) there is no bar, and it reads —.
+        let share = if max > 0.0 { value / max * 100.0 } else { 0.0 };
+        let ratio = (!share.is_nan()).then(|| (share / 100.0).clamp(0.0, 1.0));
         let top = r.y + r.height.saturating_sub(3) / 2;
         let v = fmt_num(value, fmt);
         let of = format!(" of {}", fmt_num(max, fmt));
-        let pct = format!("{:.0}%", ratio * 100.0);
+        let pct = match ratio {
+            None => "—".to_string(),
+            Some(_) if share.abs() < 1e15 => format!("{share:.0}%"),
+            Some(_) => format!("{}%", fmt_num(share, &NumFmt::default())),
+        };
         let mut label = vec![Span::styled(
             v.clone(),
             Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -1816,7 +1819,7 @@ impl Dash {
             Paragraph::new(Line::from(label)).alignment(Alignment::Center),
             Rect::new(r.x, top, r.width, 1),
         );
-        if top + 1 < r.bottom() {
+        if let Some(ratio) = ratio.filter(|_| top + 1 < r.bottom()) {
             // Entrance: the bar grows from its baseline; the numbers are final.
             let g = LineGauge::default()
                 .ratio(self.settle_ratio(i, ratio) * motion::enter::grown(self.entrance(i)))
@@ -2078,6 +2081,10 @@ impl Dash {
             .map(|(j, x)| (j as f64, x.value))
             .collect();
         let (lo, hi) = nice_bounds(pts.iter().map(|x| x.value));
+        if !plottable(lo, hi) {
+            let y = r.y + r.height.saturating_sub(1) / 2;
+            return f.render_widget(Paragraph::new(self.compact_line(i, r.width)), Rect::new(r.x, y, r.width, 1.min(r.height)));
+        }
         let n = pts.len();
         let xmax = (n.max(2) - 1) as f64;
         // Entrance: the line traces left to right on its fixed axes.
@@ -2718,6 +2725,14 @@ pub fn nice_bounds(values: impl Iterator<Item = f64>) -> (f64, f64) {
     let step = 10f64.powf((hi - lo).log10().floor());
     let (a, b) = ((lo / step).floor() * step, (hi / step).ceil() * step);
     (if a.is_finite() { a } else { lo }, if b.is_finite() { b } else { hi })
+}
+
+/// Whether ratatui's canvas can place points between `lo` and `hi`. It
+/// multiplies by its resolution before it divides, so a span near f64's
+/// limit overflows: the point lands at usize::MAX and its line is walked out
+/// to it, one dot at a time. A chart past this says its values in words.
+pub fn plottable(lo: f64, hi: f64) -> bool {
+    (hi - lo).abs() < 1e300
 }
 
 /// A number three rows tall in half blocks; other characters sit small in the

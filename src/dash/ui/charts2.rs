@@ -432,7 +432,7 @@ impl Dash {
             Some(Kind::RangeBar) => vec![("↑ ↓", "walk the rows; the edge gives each one's range, where it sits and its move from the mark")],
             Some(Kind::Radar) => vec![("← → / ↑ ↓", "walk the axes, clockwise from the top; the edge gives every series there")],
             Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
-            Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
+            Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, then the nodes; the picked one draws in the accent")],
             _ => vec![],
         }
     }
@@ -2242,6 +2242,33 @@ pub(crate) mod tests {
             assert!(s.contains("a #1 in W1"), "{w}x{h}:\n{s}");
         }
         assert!(draw(&d, 60, 10).contains("leader b"), "{}", draw(&d, 60, 10));
+    }
+
+    #[test]
+    fn a_crowded_sankey_lists_its_flows_and_hits_follow_the_ink() {
+        use crate::dash::ui::Hit;
+        // Review 15: 24 sources into one sink overran the box at 60 wide, ten never shown.
+        let rows: Vec<Value> = (1..=24).map(|k| json!({"from": format!("Source{k:02}"), "to": "Sink", "value": 1})).collect();
+        let d = one("kind = \"sankey\"", Value::Array(rows));
+        d.hold_still();
+        let s = draw(&d, 60, 20);
+        assert!(s.contains("Source01 → Sink") && !s.contains('█'), "a stage that cannot fit lists the flows:\n{s}");
+        // Review 15: hits covered only each band's middle line, and a node picked its first link.
+        let d = one("kind = \"sankey\"", json!([{"from": "A", "to": "B", "value": 30}, {"from": "A", "to": "C", "value": 10}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        let hits = d.hits.borrow();
+        let cells = |k: usize| hits.iter().filter(|(r, h)| *h == Hit::Item(0, k) && r.width == 1 && r.height == 1).count();
+        let ink = s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
+        assert!(cells(0) + cells(1) >= ink, "every painted band cell is a hit: {} + {} of {ink}\n{s}", cells(0), cells(1));
+        assert!(cells(0) > cells(1) && cells(1) > 0, "each band's own cells");
+        // Nodes are items of their own, after the flows: A, B and C.
+        let nodes: Vec<usize> = hits.iter().filter_map(|(_, h)| match h { Hit::Item(0, k) if *k >= 2 => Some(*k), _ => None }).collect();
+        assert!([2, 3, 4].iter().all(|k| nodes.contains(k)), "{nodes:?}");
+        drop(hits);
+        let data = d.panels[0].data.clone().unwrap();
+        assert_eq!(d.data_caption(0, &data, 2).unwrap(), "A · out 40 to 2 flows");
+        assert_eq!(d.data_caption(0, &data, 3).unwrap(), "B · in 30 from A");
     }
 
     #[test]

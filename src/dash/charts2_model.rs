@@ -437,6 +437,26 @@ impl Sankey {
         let (a, b) = (&self.nodes[l.from], &self.nodes[l.to]);
         Some(format!("{} → {} {} · {} of {}", a.name, b.name, fmt_num(l.value, fmt), cm::share_text(l.value, a.outflow), a.name))
     }
+
+    /// "Signup · in 7.9k from 2 flows · out 7.1k to Free": what a node takes
+    /// in and sends out, naming the other end when there is one.
+    pub fn node_words(&self, n: usize, fmt: &NumFmt) -> Option<String> {
+        let x = self.nodes.get(n)?;
+        let ends = |other: Vec<usize>| match other.as_slice() {
+            [one] => self.nodes[*one].name.clone(),
+            many => format!("{} flows", many.len()),
+        };
+        let ins: Vec<usize> = self.links.iter().filter(|l| l.to == n).map(|l| l.from).collect();
+        let outs: Vec<usize> = self.links.iter().filter(|l| l.from == n).map(|l| l.to).collect();
+        let mut parts = vec![x.name.clone()];
+        if !ins.is_empty() {
+            parts.push(format!("in {} from {}", fmt_num(x.inflow, fmt), ends(ins)));
+        }
+        if !outs.is_empty() {
+            parts.push(format!("out {} to {}", fmt_num(x.outflow, fmt), ends(outs)));
+        }
+        Some(parts.join(" · "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -614,7 +634,8 @@ impl Data {
             Data::Combo(c) => c.m.labels.len(),
             Data::Waterfall(w) => w.steps.len(),
             Data::Depth(b) => b.bids.len() + b.asks.len(),
-            Data::Sankey(s) => s.links.len(),
+            // The flows, then the nodes: each can be picked.
+            Data::Sankey(s) => s.links.len() + s.nodes.len(),
             Data::Rings(r) => r.len(),
             Data::Ranges(r) => r.len(),
             // No periods, nothing ranked.
@@ -671,7 +692,7 @@ impl Data {
                 let away = b.mid().map(|m| format!(" · {} from mid", n((l.price - m).abs()))).unwrap_or_default();
                 Some(format!("{side} {} · size {} · {} to here {}{away}", n(l.price), plain(l.size), if bid { "bids" } else { "asks" }, plain(l.cum)))
             }
-            Data::Sankey(s) => s.link_words(i, fmt),
+            Data::Sankey(s) => s.link_words(i, fmt).or_else(|| s.node_words(i.checked_sub(s.links.len())?, fmt)),
             Data::Rings(r) => r.get(i).map(|x| format!("{} {} / {} · {}", x.label, n(x.value), n(x.max), x.pct())),
             Data::Ranges(r) => r.get(i).map(|x| {
                 let mark = x.mark.map(|m| format!(" · prev {}", n(m))).unwrap_or_default();

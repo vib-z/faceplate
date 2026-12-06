@@ -71,6 +71,10 @@ impl Dash {
         for n in 0..s.nodes.len() {
             order[s.nodes[n].stage].push(n);
         }
+        // A stage with more nodes than rows cannot show them all: the list.
+        if order.iter().any(|st| st.len() > usize::from(g.height)) {
+            return self.sankey_list(f, i, r, s, &summary, hovered);
+        }
         for st in &mut order {
             st.sort_by(|a, b| value[*b].total_cmp(&value[*a]));
         }
@@ -212,33 +216,27 @@ impl Dash {
                 let (x, y) = ((cell % usize::from(g.width)) as u16, (cell / usize::from(g.width)) as u16);
                 let c = char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');
                 put(buf, g.x + x, g.y + y, &c.to_string(), 1, self.st(color));
+                // The cell is the band's that owns it: hits follow the ink.
+                self.hit(Rect::new(g.x + x, g.y + y, 1, 1), Hit::Item(i, k));
             }
         }
-        for k in (0..s.links.len()).filter(|k| flow[*k] > 0.0) {
-            let l = &s.links[k];
-            let (a, b) = (placed[l.from], placed[l.to]);
-            let (xa, xb) = (i64::from(a.x - g.x + 1) * 2, i64::from(b.x - g.x) * 2 - 1);
-            let ((ya0, ya1), (yb0, yb1)) = ends[k];
-            // Hits along the band's middle.
-            for cx in (a.x + 1)..b.x {
-                let x = i64::from(cx - g.x) * 2;
-                let t = (x - xa) as f64 / (xb - xa).max(1) as f64;
-                let sm = t * t * (3.0 - 2.0 * t);
-                let mid = ((ya0 + ya1) / 2.0 + ((yb0 + yb1) / 2.0 - (ya0 + ya1) / 2.0) * sm) / 4.0;
-                self.hit(Rect::new(cx, g.y + (mid as u16).min(g.height - 1), 1, 1), Hit::Item(i, k));
-            }
-        }
+        // Nodes are items after the flows, each picked on its own.
+        let picked_node = hov.or(sel).and_then(|k| k.checked_sub(s.links.len()));
         for n in 0..s.nodes.len() {
             let p = placed[n];
             let rows = ((f64::from(p.rows) * grow_nodes).ceil() as u16).min(p.rows);
-            let style = self.st(pal.series(n));
+            let style = self.st(if picked_node == Some(n) { pal.accent } else { pal.series(n) });
             for y in 0..rows {
                 put(buf, p.x, p.y0 + p.rows - 1 - y, "█", 1, style);
             }
             // Its name and value: left of the first stage, right of the others.
             let label = &names[n];
             let y = p.y0 + p.rows / 2 - u16::from(p.rows % 2 == 0 && p.rows > 1);
-            let text_style = self.st(if s.nodes[n].unbalanced { pal.warn } else { pal.text });
+            let text_style = if picked_node == Some(n) {
+                self.label_style(s.links.len() + n, sel, hov)
+            } else {
+                self.st(if s.nodes[n].unbalanced { pal.warn } else { pal.text })
+            };
             if s.nodes[n].stage == 0 {
                 let t = trunc(label, lw_first as usize);
                 put(buf, p.x - 1 - width(&t), y, &t, width(&t), text_style);
@@ -247,9 +245,7 @@ impl Dash {
                 let t = trunc(label, room as usize);
                 put(buf, p.x + 1, y, &t, width(&t), text_style);
             }
-            if let Some(k) = s.links.iter().position(|l| l.from == n || l.to == n) {
-                self.hit(Rect::new(p.x, p.y0, 1, p.rows), Hit::Item(i, k));
-            }
+            self.hit(Rect::new(p.x, p.y0, 1, p.rows), Hit::Item(i, s.links.len() + n));
         }
         if sh > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));

@@ -289,6 +289,12 @@ impl Dash {
         if waiting.is_empty() {
             return Some(f);
         }
+        // A tool that answers with an error (isError) failed: the choice is
+        // not made, as when the transport fails.
+        if let Some(e) = crate::dash::mapping::error_text(&f.result) {
+            self.set_failed(s, e);
+            return None;
+        }
         self.blocks.staged.insert(s, f);
         for fi in waiting {
             let takers = self.dash.filters.takers_of(fi);
@@ -531,6 +537,13 @@ panels = ["B"]
         assert!(waiting.lines().nth(1).unwrap().contains("Choice [Plain choice → Second \"choice\"]"), "{waiting}");
         d.set_failed(0, "exit 1".into());
         kept(&d, "exit 1");
+        // The source answers, but with a tool error (isError): Codex's
+        // "fixture refused south". It is a failure, not data.
+        assert_eq!(choose_second(&mut d), Some(Effect::Refresh(vec![0])));
+        d.start_refresh(&[0]);
+        let refused = json!({"isError": true, "content": [{"type": "text", "text": "fixture refused south"}]});
+        d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result: refused });
+        kept(&d, "the tool returned an error: fixture refused south");
         // Two sources: one lands and waits; the other fails, and the first
         // one's data is dropped too.
         let mut d = echo_board(true);

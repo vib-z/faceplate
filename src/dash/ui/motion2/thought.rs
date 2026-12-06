@@ -28,7 +28,7 @@ const WORD: &str = "Thinking…";
 
 impl Dash {
     fn thought_secs(&self, t: &Thought) -> String {
-        t.elapsed(self.wall()).map(|s| crate::dash::collab::dur_precise(s.round() as i64)).unwrap_or_default()
+        t.elapsed(self.wall()).map(crate::dash::motion2::secs_text).unwrap_or_default()
     }
 
     /// Frames since it finished, while the fold plays; None otherwise.
@@ -241,6 +241,21 @@ mod tests {
         still.hold_still();
         feed(&mut still, 0, streaming("a"));
         assert!(!bold(&draw(&still, 30, 60, 12), 2).contains('T'), "reduced motion: no shimmer");
+    }
+
+    #[test]
+    fn elapsed_time_comes_from_the_whole_times_and_an_end_before_the_start_says_so() {
+        let mut d = board(R);
+        d.hold_still();
+        let t = |end: &str| json!({"text": "x", "started": "2026-12-05T12:00:00.900Z", "ended": end});
+        feed(&mut d, 0, t("2026-12-05T12:00:01.100Z"));
+        let s = shot(&d, 0, 60, 8);
+        assert!(s.contains("Thought for 0.2s"), "{s}");
+        let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!() };
+        assert_eq!(x.json(&Default::default())["secs"], json!(0.2));
+        feed(&mut d, 100, t("2026-12-05T11:59:58.100Z"));
+        let s = shot(&d, 100, 80, 8);
+        assert!(s.contains("ended 2026-12-05T11:59:58.100Z is before started 2026-12-05T12:00:00.900Z") && !s.contains("Thought for"), "{s}");
     }
 
     #[test]

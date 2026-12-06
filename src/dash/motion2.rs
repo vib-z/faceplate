@@ -544,8 +544,9 @@ impl Geo {
 pub struct Thought {
     pub text: String,
     pub streaming: bool,
-    pub started: Option<i64>,
-    pub ended: Option<i64>,
+    /// Unix seconds to the millisecond.
+    pub started: Option<f64>,
+    pub ended: Option<f64>,
     pub secs: Option<f64>,
     pub steps: Vec<Step>,
     pub row: Value,
@@ -565,12 +566,15 @@ impl Thought {
         self.text.lines().count()
     }
 
-    /// Seconds it thought for: as the data says, from its start to its end,
-    /// or (while it streams) from its start to `now`.
+    /// Seconds it took: as the data says, else from its start to its end,
+    /// to the millisecond. The panel, its summary and JSON all read this.
+    pub fn took(&self) -> Option<f64> {
+        self.secs.or_else(|| Some(((self.ended? - self.started?) * 1000.0).round() / 1000.0))
+    }
+
+    /// Seconds it thought for, or (while it streams) from its start to `now`.
     pub fn elapsed(&self, now: i64) -> Option<f64> {
-        self.secs
-            .or_else(|| Some((self.ended? - self.started?) as f64))
-            .or_else(|| self.started.filter(|_| self.streaming).map(|s| (now - s).max(0) as f64))
+        self.took().or_else(|| self.started.filter(|_| self.streaming).map(|s| (now as f64 - s).max(0.0)))
     }
 }
 
@@ -737,6 +741,16 @@ fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
         return (n * t) as f64 / scale;
     }
     if up { (price / g).ceil() * g } else { (price / g).floor() * g }
+}
+
+/// A duration: tenths below a second, so a short one never reads 0s or
+/// 1s; whole seconds, minutes and hours above.
+pub fn secs_text(s: f64) -> String {
+    if s > 0.0 && s < 0.95 {
+        format!("{:.1}s", (s * 10.0).ceil() / 10.0)
+    } else {
+        super::collab::dur_precise(s.round() as i64)
+    }
 }
 
 /// A clock time as Unix seconds to the millisecond: sorts and compares use
@@ -991,7 +1005,12 @@ fn thought(obj: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Thought, St
         return Ok(Thought { text: s.clone(), streaming: false, started: None, ended: None, secs: None, steps: vec![], row: obj.clone() });
     }
     let raw = |role: &str| f(role, obj);
-    let ended = super::collab::epoch(&raw("ended"));
+    let (started, ended) = (moment(&raw("started")), moment(&raw("ended")));
+    if let (Some(s), Some(e)) = (started, ended)
+        && e < s
+    {
+        return Err(format!("ended {} is before started {}", text(&raw("ended")), text(&raw("started"))));
+    }
     let streaming = match (truthy(&raw("done")), super::plots::state_of(&raw("state"))) {
         (Some(done), _) => !done,
         (None, Some(st)) => st == super::collab::State::Working,
@@ -1032,7 +1051,7 @@ fn thought(obj: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Thought, St
     Ok(Thought {
         text: text_keep_lines(&raw("text")),
         streaming,
-        started: super::collab::epoch(&raw("started")),
+        started,
         ended,
         secs,
         steps,
@@ -1331,7 +1350,7 @@ impl Data {
                 "{} · {}{}",
                 if t.streaming { "thinking" } else { "thought" },
                 super::collab::count(t.lines(), "line", "lines"),
-                t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
+                t.took().map(|s| format!(" · {}", secs_text(s))).unwrap_or_default()
             ),
             // "lead · 4 working · 2 blocked · 1 idle · working: core, …".
             Data::Orbit(o) => {
@@ -1433,7 +1452,7 @@ impl Data {
                 "text": t.text,
                 "streaming": t.streaming,
                 "lines": t.lines(),
-                "secs": t.secs.or_else(|| Some((t.ended? - t.started?) as f64)),
+                "secs": t.took(),
                 "started": t.started,
                 "ended": t.ended,
                 "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),

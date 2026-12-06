@@ -7895,6 +7895,103 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### beam
+
+```toml
+[[source]]
+id = "connectors"
+file = "data/connectors.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "beam · connectors into an agent (sim)"
+source = "connectors"
+kind = "beam"
+items = "edges"
+suffix = "/min"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ beam · connectors into an a╮
+│● github → agent 37.3/min   │
+│+5 more                     │
+╰ github → agent 37.3/min… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ beam · connectors into an agent (sim) ───────── just now ╮
+│● github ─ 37.3/min ─╮ ╭───────╮                          │
+│                     ╰─┤       │ ╭─ 44.3/min ── ● slack   │
+│● stripe ── 43.8/min ──┤ agent ├─╯                        │
+│                   ╭───┤       │                          │
+│● linear ──────────╯ ╭─┤       ├─╮                        │
+│                     │ ╰───────╯ ╰─ 91.7/min ── ● postgres│
+│● gmail ─ 17.1/min ──╯                                    │
+╰ github → agent 37.3/min · 22,799 events · last… ─────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ beam · connectors into an agent (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│● github ────────────────────────── 37.3/min ──────────────────────────╮ ╭───────╮                                                                            │
+│                                                                       ╰─┤       │ ╭────────────────────────── 44.3/min ─────────────────────────── ● slack   │
+│● stripe ─────────────────────────── 43.8/min ───────────────────────────┤ agent ├─╯                                                                          │
+│                                                                     ╭───┤       │                                                                            │
+│● linear ───────────────────────── 8.5/min ──────────────────────────╯ ╭─┤       ├─╮                                                                          │
+│                                                                       │ ╰───────╯ ╰────────────────────────── 91.7/min ─────────────────────────── ● postgres│
+│● gmail ────────────────────────── 17.1/min ───────────────────────────╯                                                                                      │
+╰ github → agent 37.3/min · 22,799 events · last 19:46:32 ─────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### radar
 
 ```toml
@@ -7970,6 +8067,104 @@ size = "large"
 │                                                               support                                                                                        │
 │ours best quality 9 · worst cost 3 · rival best speed 8 · worst support 5 · 6 axes                                                                            │
 ╰ quality · ours 9 · rival 7 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### stepper
+
+```toml
+[[source]]
+id = "checkout"
+file = "data/checkout.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "stepper · an order checking out (sim)"
+source = "checkout"
+kind = "stepper"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ stepper · an order checking╮
+│   ✓ ━━━━ ✓ ━━━━ ◑ ━╾── ○   │
+│ Cart  Shipp… Payme… Confi… │
+╰ Cart · 100% · took 20s ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ stepper · an order checking out (sim) ───────── just now ╮
+│✓ Cart ━━━━━━ ✓ Shipping ━━━━━━ ◑ Payment ━━╾─── ○ Confirm│
+│step 3 of 4 · Payment 40%                                 │
+╰ Cart · 100% · took 20s ──────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ stepper · an order checking out (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│✓ Cart ━━━━━━━━━━ ✓ Shipping ━━━━━━━━━━ ◑ Payment ━━━━────── ○ Confirm                                                                                        │
+│step 3 of 4 · Payment 40%                                                                                                                                     │
+╰ Cart · 100% · took 20s ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

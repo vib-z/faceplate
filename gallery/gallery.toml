@@ -972,6 +972,18 @@ series = ["channels[].organic", "channels[].paid", "channels[].social", "channel
 format = "int"
 size = "large"
 
+[[source]]
+id = "connectors"
+file = "data/connectors.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "beam · connectors into an agent (sim)"
+source = "connectors"
+kind = "beam"
+items = "edges"
+suffix = "/min"
+
 [[panel]]
 title = "radar · product scores, out of 10"
 source = "charts2"
@@ -981,6 +993,19 @@ series = ["scores[].ours", "scores[].rival"]
 max = 10
 format = "int"
 size = "large"
+
+[[source]]
+id = "checkout"
+file = "data/checkout.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "stepper · an order checking out (sim)"
+source = "checkout"
+kind = "stepper"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
 
 [[panel]]
 title = "leaderboard · top accounts"

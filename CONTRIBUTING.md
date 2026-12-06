@@ -53,6 +53,16 @@ It runs as part of `cargo test`. A case that fails and cannot be fixed in the sa
 
 The compiler lists every `match` on `Kind` that needs an arm. Many have a `_` arm, so a new kind works at once and gets better with arms of its own.
 
+## Share your board
+
+Made a board others could use? Add it to [`boards/`](boards/README.md).
+
+1. Put the board in `boards/NAME.toml`, named in kebab-case for what it shows, and any made-up data in `boards/data/NAME.json`.
+2. Use public or made-up data only. No secrets, tokens, real IDs or real session text; use `<placeholders>` where a reader puts their own.
+3. Run `faceplate dash check boards/NAME.toml`. Every panel must say `ok`.
+4. Add a row for it to the table in `boards/README.md`.
+5. Open a pull request with the board template (add `?template=board.md` to the pull request URL). It asks for the TOML, one screenshot or `--print` capture, the data source, and that the check passes and nothing private is in it.
+
 ## Style
 
 - Plain words in docs, UI text and commit messages. A commit subject says what is true after it, such as `Sankey: a printed panel shorter than its flow list draws instead of panicking`.

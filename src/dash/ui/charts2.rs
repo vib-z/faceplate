@@ -1001,7 +1001,8 @@ impl Dash {
             self.visible.borrow_mut()[i] = n;
             let ph = usize::from(g.height);
             let span = (hi - lo).max(f64::EPSILON);
-            let e = |v: f64| (((v - lo) / span) * (ph * 8) as f64).round() as usize;
+            // On the plot: a bar settling from a value off the new scale stops at its edge.
+            let e = |v: f64| (((v - lo) / span) * (ph * 8) as f64).round().clamp(0.0, (ph * 8) as f64) as usize;
             let row_y = |eighths: usize| g.y + (ph - 1 - (eighths / 8).min(ph - 1)) as u16;
             let buf = f.buffer_mut();
             for (t, v) in [hi, (hi + lo) / 2.0, lo].iter().enumerate() {
@@ -1016,7 +1017,9 @@ impl Dash {
                 let (style, fill) = style_of(s);
                 let (e0, e1) = (e(a.min(b).max(lo)), e(a.max(b).max(lo)));
                 let buf = f.buffer_mut();
-                for (row, glyph) in vspan(e0, e1, ph, fill) {
+                // A change of nothing draws nothing, not a sliver.
+                let spans = if a == b { vec![] } else { vspan(e0, e1, ph, fill) };
+                for (row, glyph) in spans {
                     // A total that starts below a broken axis says so at its foot.
                     let glyph = if broken && s.total && row == 0 { "≈" } else { glyph };
                     for dx in 0..cw {
@@ -1068,7 +1071,7 @@ impl Dash {
             return self.draw_short(f, i, r, &PanelData::Charts2(Data::Waterfall(w.clone())), &summary);
         }
         let x0 = r.x + lw + 1;
-        let cell = |v: f64| (v - lo) / (hi - lo).max(f64::EPSILON) * f64::from(bw);
+        let cell = |v: f64| ((v - lo) / (hi - lo).max(f64::EPSILON) * f64::from(bw)).clamp(0.0, f64::from(bw));
         for (slot, k) in (offset..offset + view).enumerate() {
             let s = &steps[k];
             let y = r.y + slot as u16;
@@ -1076,7 +1079,7 @@ impl Dash {
             let (style, fill) = style_of(s);
             let buf = f.buffer_mut();
             put(buf, r.x, y, &format!("{:<w$}", trunc(&s.label, lw as usize), w = lw as usize), lw, self.label_style(k, sel, hov));
-            if (b - a).abs() > 0.0 || s.total {
+            if (b - a).abs() > 0.0 {
                 for (c, glyph) in hspan(cell(a.min(b).max(lo)), cell(a.max(b).max(lo)), fill) {
                     let glyph = if broken && s.total && c == 0 { "≈" } else { glyph };
                     put(buf, x0 + c.min(bw.saturating_sub(1)), y, glyph, 1, style);
@@ -2090,6 +2093,33 @@ pub(crate) mod tests {
         for (w, h) in [(20, 3), (30, 6), (60, 20)] {
             let s = draw(&odd, w, h);
             assert!(!s.contains("NaN"), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_waterfall_of_nothing_draws_without_panicking() {
+        // Polish's sweep (waterfall_zero, _neg_zero, _tiny): every number 0,
+        // -0.0 or 1e-308 overflowed an add while drawing.
+        let spec = "kind = \"waterfall\"\nitems = \"mrr\"\nformat = \"compact\"\nprefix = \"$\"";
+        let rows = |x: f64| json!({"mrr": [
+            {"step": "start", "amount": 40000.0f64.min(1.0) * x, "type": "start"}, {"step": "new", "amount": x},
+            {"step": "churn", "amount": x}, {"step": "end", "amount": x, "type": "end"},
+        ]});
+        for x in [0.0, -0.0, 1e-308] {
+            let mut d = one(spec, rows(1.0));
+            at(&d, 200);
+            feed(&mut d, rows(x));
+            for frame in [200, 202, 400] {
+                at(&d, frame);
+                for (w, h) in [(40, 12), (80, 50), (200, 12), (200, 50)] {
+                    let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(&d, w, h)));
+                    assert!(s.is_ok(), "{x} at {w}x{h}@{frame} panicked");
+                    let s = s.unwrap();
+                    assert!(!s.contains("NaN"), "{x} at {w}x{h}@{frame}");
+                    // At rest, steps of nothing draw no sliver of a bar.
+                    assert!(frame < 400 || count(&s, BLOCKS) == 0 || x != 0.0, "{x} at {w}x{h}@{frame}:\n{s}");
+                }
+            }
         }
     }
 

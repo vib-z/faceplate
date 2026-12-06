@@ -39,41 +39,45 @@
  },
  "calls": [
   {
-   "command": [
-    "rg",
-    "-n",
-    "build_rows",
-    "src/reports"
-   ],
-   "exit": 0,
+   "toolName": "bash",
+   "input": {
+    "command": "rg -n build_rows src/reports"
+   },
+   "state": "output-available",
    "duration": 4.4,
    "at": "2026-12-05T19:44:08Z",
    "output": "src/reports/page.rs:41: fn build_rows(filter: &Filter) -> Vec<Row>"
   },
   {
-   "command": [
-    "cargo",
-    "check",
-    "-p",
-    "reports"
-   ],
-   "exit": 0,
+   "toolName": "bash",
+   "input": {
+    "command": "cargo check -p reports"
+   },
+   "state": "output-available",
    "duration": 3.6,
    "at": "2026-12-05T19:44:38Z",
    "output": "    Checking reports v0.3.1\n    Finished `dev` profile in 3.4s"
   },
   {
-   "command": [
-    "cargo",
-    "test",
-    "-p",
-    "reports",
-    "csv"
-   ],
-   "exit": 0,
+   "toolName": "bash",
+   "input": {
+    "command": "cargo test -p reports csv"
+   },
+   "state": "output-available",
    "duration": 0.8,
    "at": "2026-12-05T19:45:08Z",
    "output": "running 6 tests\ntest csv::quotes_commas ... ok\ntest result: ok. 6 passed"
+  },
+  {
+   "toolName": "apply_migration",
+   "input": {
+    "file": "db/schema.sql",
+    "change": "add column exported_at"
+   },
+   "state": "approval-requested",
+   "at": "2026-12-05T19:45:38Z",
+   "duration": null,
+   "output": ""
   }
  ],
  "plan": [
@@ -197,6 +201,14 @@
    "unit": "usd"
   }
  ],
+ "usage": {
+  "input_tokens": 58626,
+  "output_tokens": 9593,
+  "reasoning_tokens": 6395,
+  "cache_read_input_tokens": 31979,
+  "context_window": 200000,
+  "cost_usd": 1.28
+ },
  "needs": [
   {
    "label": "builder",

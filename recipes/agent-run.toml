@@ -22,12 +22,12 @@ height = 7
 priority = 1
 
 [[panel]]
-title = "Tokens"
+title = "Context"
 source = "run"
-kind = "quota"
-items = "meters"
+kind = "token_meter"
+items = "usage"
 size = "medium"
-priority = 1
+priority = 2
 
 [[panel]]
 title = "Thinking"

@@ -837,9 +837,13 @@ def agent_run():
     for j in range(min(k + 1, len(RUN_STEPS))):
         argv, out = RUN_STEPS[j][2], RUN_STEPS[j][3]
         if argv is None:
+            calls.append({"toolName": "apply_migration", "input": {"file": "db/schema.sql", "change": "add column exported_at"},
+                          "state": "output-available" if j < k else "approval-requested", "at": iso(start + 30 * j + 8),
+                          "duration": 0.6 if j < k else None, "output": "ALTER TABLE exports ADD COLUMN exported_at" if j < k else ""})
             continue
         running = j == k and not done and int(NOW) % 30 < 12
-        calls.append({"command": argv, "exit": None if running else 0, "duration": None if running else round(0.4 + 4 * noise("dur", j), 1),
+        calls.append({"toolName": "bash", "input": {"command": " ".join(argv)}, "state": "input-available" if running else "output-available",
+                      "duration": None if running else round(0.4 + 4 * noise("dur", j), 1),
                       "at": iso(start + 30 * j + 8), "output": "" if running else out})
     plan = [{"title": t, "done": j < k, "status": "blocked" if j == k and blocked else "in progress" if j == k else "done" if j < k else "todo",
              "owner": "builder"} for j, (t, *_rest) in enumerate(RUN_STEPS)]
@@ -857,6 +861,9 @@ def agent_run():
     meters = [{"name": "context", "used": context, "limit": 200000, "unit": "tokens"},
               {"name": "output", "used": int(context * 0.09), "limit": 32000, "unit": "tokens"},
               {"name": "cost", "used": round(context / 200000 * 2.4, 2), "limit": 5, "unit": "usd"}]
+    usage = {"input_tokens": int(context * 0.55), "output_tokens": int(context * 0.09), "reasoning_tokens": int(context * 0.06),
+             "cache_read_input_tokens": context - int(context * 0.55) - int(context * 0.09) - int(context * 0.06),
+             "context_window": 200000, "cost_usd": round(context / 200000 * 2.4, 2)}
     needs = [{"label": "builder", "state": "blocked", "since": iso(start + 30 * 3 + 2),
               "question": "The export needs an exported_at column in the shared schema. OK to add it?"}] if blocked else []
     state = "done" if done else "blocked" if blocked else "working"
@@ -867,7 +874,7 @@ def agent_run():
     return {"agent": "builder", "task": "Add CSV export to the reports page", "state": state, "step": RUN_STEPS[step][0],
             "thread": thread, "reasoning": reasoning, "thought": thought, "calls": calls, "plan": plan, "queue": queue, "files": files,
             "added": sum(f["added"] for f in files), "removed": sum(f["removed"] for f in files),
-            "checks": checks, "meters": meters, "needs": needs}
+            "checks": checks, "meters": meters, "usage": usage, "needs": needs}
 
 
 FEEDS.update({f.__name__: f for f in [agent_run]})

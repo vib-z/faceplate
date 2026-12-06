@@ -122,12 +122,29 @@ impl Dash {
             for &c in self.tab_panels(i).unwrap_or(&[i]) {
                 if self.failing(c) {
                     t.failed += 1;
-                } else if self.blocked_mark(c).is_some() {
+                } else if self.blocked_by_rev(c) {
                     t.blocked += 1;
                 }
             }
         }
         t
+    }
+
+    /// A status list's blocked items, kept by its data's rev. A card's mark
+    /// can move with a fold, which keeps the rev, so it is read each time.
+    fn blocked_by_rev(&self, c: usize) -> bool {
+        if !matches!(self.panels[c].data, Ok(crate::dash::model::PanelData::Motion(_))) {
+            return self.blocked_mark(c).is_some();
+        }
+        let rev = self.panels[c].rev;
+        if let Some(&(r, b)) = self.blocks.blocked.borrow().get(&c) {
+            if r == rev {
+                return b;
+            }
+        }
+        let b = self.blocked_mark(c).is_some();
+        self.blocks.blocked.borrow_mut().insert(c, (rev, b));
+        b
     }
 
     /// The rows for a rail `h` high: a gap and a heading where the group

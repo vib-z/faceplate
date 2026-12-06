@@ -199,7 +199,8 @@ mod tests {
     /// status list over 90 days. A refresh parses its result once and reads
     /// no time it has read before (it parsed the result 624 times and each
     /// date once a window: 377 ms in a debug build, 87 now, about 14 in
-    /// release). Its frames, settling and at rest, keep the frame budget.
+    /// release). A cold first result is timed apart. Its frames, settling
+    /// (median and tail) and at rest, keep the frame budget.
     /// `--nocapture` prints the times.
     #[test]
     fn a_large_linked_board_refreshes_once_and_draws_in_under_20_ms() {
@@ -263,19 +264,22 @@ value = "jobs[].state"
             d.set_fetched(0, Fetched { at: crate::views::now(), result });
             start.elapsed()
         };
-        feed(&mut d, &data);
+        let count = || (crate::dash::mapping::PARSED.with(|n| n.get()), crate::dash::collab::READ_TIMES.with(|n| n.get()));
+        // Cold: the first result, every time read for the first time.
+        let was = count();
+        let cold = feed(&mut d, &data);
+        let (cold_parsed, cold_read) = (count().0 - was.0, count().1 - was.1);
         let (mut f, mut t) = (Frames::default(), term(200, 60));
         f.draw(&mut t.0, &d).unwrap();
         // A refresh with a new last sample: every panel changes and settles.
         data["days"][90]["desktop"] = serde_json::json!(999);
-        let count = || (crate::dash::mapping::PARSED.with(|n| n.get()), crate::dash::collab::READ_TIMES.with(|n| n.get()));
         let was = count();
         let refresh = feed(&mut d, &data);
         let (parsed, read) = (count().0 - was.0, count().1 - was.1);
-        // Each settling frame, the fastest of five draws, so a busy machine
-        // running other tests does not move it.
-        let after = (101..104)
-            .map(|frame| {
+        // Five draws of each of three settling frames: their median, and
+        // the tail, the 14th of 15, which a slow frame cannot hide behind.
+        let mut settling: Vec<Duration> = (101..104)
+            .flat_map(|frame| {
                 d.clock.set(Clock { pinned: Some(frame), ..Clock::default() });
                 (0..5)
                     .map(|_| {
@@ -285,16 +289,30 @@ value = "jobs[].state"
                         f.draw(&mut t.0, &d).unwrap();
                         start.elapsed()
                     })
-                    .min()
-                    .unwrap()
+                    .collect::<Vec<_>>()
             })
-            .max()
-            .unwrap();
+            .collect();
+        settling.sort();
+        let (median, tail) = (settling[7], settling[13]);
         let rest = median_frame(&d, 200, 60, false);
-        println!("large linked board ({} panels): refresh {refresh:?}, slowest settling frame {after:?}, frame at rest {rest:?}", d.dash.panels.len());
+        // The rail counts blocked items once a refresh, not every frame: only
+        // the status panel on show classifies its 12 words again, for its
+        // rows and for its border's mark.
+        let classified = || crate::dash::ui::motion::CLASSIFIED.with(|n| n.get());
+        let was = classified();
+        f.touch();
+        f.shown = None;
+        f.draw(&mut t.0, &d).unwrap();
+        assert!(classified() - was <= 24, "a frame at rest classified {} words", classified() - was);
+        println!(
+            "large linked board ({} panels): cold refresh {cold:?} ({cold_read} times read), warm refresh {refresh:?}, settling median {median:?} and tail {tail:?}, frame at rest {rest:?}",
+            d.dash.panels.len()
+        );
+        assert_eq!(cold_parsed, 1, "the cold result parsed once");
+        assert!(cold_read > 0, "the cold refresh reads its times");
         assert!(d.panels[0].before.is_some(), "the refresh changed what the strip shows");
         assert_eq!((parsed, read), (1, 0), "results parsed, times read afresh");
-        for (what, took) in [("settling frame", after), ("frame at rest", rest)] {
+        for (what, took) in [("settling median", median), ("settling tail", tail), ("frame at rest", rest)] {
             assert!(took < Duration::from_millis(20), "{what}: {took:?}");
         }
     }

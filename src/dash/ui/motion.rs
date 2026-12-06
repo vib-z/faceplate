@@ -158,7 +158,15 @@ impl State {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many state words were classified, for the rail's test.
+    pub static CLASSIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn classify(word: &str) -> State {
+    #[cfg(test)]
+    CLASSIFIED.with(|n| n.set(n.get() + 1));
     let w = word.trim().to_ascii_lowercase().replace([' ', '-'], "_");
     match w.as_str() {
         "done" | "ok" | "success" | "succeeded" | "successful" | "complete" | "completed"

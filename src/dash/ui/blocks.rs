@@ -42,6 +42,9 @@ pub struct State {
     traced: HashMap<usize, u64>,
     /// Each metric tabs panel's cards over its data and over its data
     /// before the last change, reduced once a revision of that data.
+    /// Each panel's data rev and whether it has blocked items, so the rail
+    /// counts its pages' trouble once a refresh, not every frame.
+    blocked: std::cell::RefCell<HashMap<usize, (u64, bool)>>,
     cards: std::cell::RefCell<HashMap<usize, (u64, Vec<crate::dash::blocks::Metric>, Vec<crate::dash::blocks::Metric>)>>,
     /// Each metric tabs panel's chosen card: where it is, and its series,
     /// which finds a card made per series again when a refresh reorders

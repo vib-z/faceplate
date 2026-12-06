@@ -1,0 +1,427 @@
+//! A data table: the table kind with `facets` and `select`, after shadcn's
+//! data table and its tasks example. A toolbar of facet chips with counts
+//! (`Status ◐ working 3  ✓ done 5`), `c` for a column checklist, space to
+//! tick rows (`☑`), and a footer with the count ticked and the page.
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::Modifier,
+    text::Span,
+};
+
+use super::super::motion::{State, classify};
+use super::super::table::row_id;
+use super::super::{Dash, Effect, Hit};
+use super::cells as width;
+use crate::dash::model::PanelData;
+
+impl Dash {
+    pub(in crate::dash::ui) fn is_data_table(&self, i: usize) -> bool {
+        self.dash.panels.get(i).is_some_and(|p| !p.facets.is_empty() || p.select)
+    }
+
+    /// Rows a data table adds to a table: the toolbar and the footer.
+    pub(in crate::dash::ui) fn data_rows(&self, i: usize) -> u16 {
+        let p = &self.dash.panels[i];
+        u16::from(!p.facets.is_empty()) + u16::from(p.select)
+    }
+
+    /// A chip as it reads: "◐ working 3" for a state word, "high 4" else.
+    fn chip_text(value: &str, n: usize) -> String {
+        match classify(value) {
+            State::Unknown => format!("{value} {n}"),
+            st => format!("{} {value} {n}", st.glyph()),
+        }
+    }
+
+    /// Every chip in toolbar order: (column, value, count).
+    fn chips(&self, i: usize) -> Vec<(usize, String, usize)> {
+        self.charts.arrange.get(&i).map_or(vec![], |a| {
+            a.counts.iter().flat_map(|(j, vs)| vs.iter().map(move |(v, n)| (*j, v.clone(), *n))).collect()
+        })
+    }
+
+    /// The toolbar above and the footer below a data table; the rest of
+    /// `r` is the table's. An open column checklist takes the whole box.
+    pub(in crate::dash::ui) fn data_frame(&self, f: &mut Frame, i: usize, r: Rect, cells: &[Vec<String>]) -> Rect {
+        if !self.is_data_table(i) || r.height < 3 {
+            return r;
+        }
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let a = self.charts.arrange.get(&i);
+        let buf = f.buffer_mut();
+        let w = r.width as usize;
+        if let Some(cur) = a.and_then(|a| a.checklist) {
+            let hidden = a.map(|a| a.hidden.clone()).unwrap_or_default();
+            buf.set_stringn(r.x, r.y, "Columns · space shows or hides · Esc closes", w, self.st(pal.muted));
+            for (k, c) in p.columns.iter().enumerate().take(r.height as usize - 1) {
+                let tick = if hidden.contains(&k) { "☐" } else { "☑" };
+                let mut st = self.st(pal.text);
+                if k == cur {
+                    st = st.add_modifier(Modifier::REVERSED);
+                }
+                buf.set_stringn(r.x, r.y + 1 + k as u16, format!("{tick} {}", c.title), w, st);
+            }
+            return Rect::new(r.x, r.y, r.width, 0);
+        }
+        let mut body = r;
+        if !p.facets.is_empty() {
+            // Chips by column: "Status ◐ working 3  ✓ done 5 · Priority high 4".
+            let hints = "/ filter  c columns";
+            let room = w.saturating_sub(width(hints) + 2);
+            let active = a.and_then(|a| a.facet.clone());
+            let mut x = r.x;
+            let mut last_col = None;
+            let chips = self.chips(i);
+            let mut shown = 0;
+            // On an update, a chip whose count moved is bold for 300 ms.
+            let moved = |j: usize, v: &str, n: usize| {
+                self.updating(i, self.tick()).is_some()
+                    && a.is_some_and(|a| {
+                        let old = a.was.iter().find(|w| w.0 == j).and_then(|w| w.1.iter().find(|x| x.0 == v));
+                        old.map(|x| x.1) != Some(n)
+                    })
+            };
+            for (k, (j, v, n)) in chips.iter().enumerate() {
+                let head = if last_col != Some(*j) {
+                    let sep = if last_col.is_some() { " · " } else { "" };
+                    format!("{sep}{} ", p.columns[*j].title)
+                } else {
+                    "  ".into()
+                };
+                let text = Self::chip_text(v, *n);
+                if (x - r.x) as usize + width(&head) + width(&text) > room {
+                    break;
+                }
+                x = buf.set_stringn(x, r.y, &head, w, self.st(pal.muted)).0;
+                let on = active.as_ref().is_some_and(|(aj, av)| aj == j && av == v);
+                let mut st = if on { self.st(pal.text).add_modifier(Modifier::REVERSED) } else { self.st(pal.text) };
+                if moved(*j, v, *n) {
+                    st = st.add_modifier(Modifier::BOLD);
+                }
+                let x2 = buf.set_stringn(x, r.y, &text, w, st).0;
+                self.hit(Rect::new(x, r.y, x2 - x, 1), Hit::Chip(i, k));
+                x = x2;
+                last_col = Some(*j);
+                shown += 1;
+            }
+            if shown < chips.len() {
+                buf.set_stringn(x, r.y, format!("  +{}", chips.len() - shown), w, self.st(pal.muted));
+            }
+            let hx = r.right().saturating_sub(width(hints) as u16);
+            buf.set_stringn(hx, r.y, hints, width(hints), self.st(pal.muted));
+            self.hit(Rect::new(hx, r.y, 8, 1), Hit::Press(KeyCode::Char('/')));
+            self.hit(Rect::new(hx + 10, r.y, 9, 1), Hit::Press(KeyCode::Char('c')));
+            body.y += 1;
+            body.height -= 1;
+        }
+        if p.select && body.height >= 3 {
+            let y = body.bottom() - 1;
+            body.height -= 1;
+            // As shadcn counts: ticked rows of the rows the filters keep.
+            let total = cells.len();
+            let ticked = self.ticked_shown(i);
+            let mut parts = vec![format!("{ticked} of {total} selected")];
+            for act in self.dash.actions.iter().filter(|x| x.panel == Some(i)) {
+                parts.push(format!("{} {}", act.key, act.label));
+            }
+            if ticked > 0 {
+                parts.extend(["Y copies them".into(), "Esc clears".into()]);
+            } else {
+                parts.extend(["space selects".into(), "a all".into()]);
+            }
+            // The page: rows shown of all, as the table scrolls a view at a time.
+            let view = (body.height as usize).saturating_sub(1).max(1);
+            let ps = &self.panels[i];
+            let offset = ps.offset.min(cells.len().saturating_sub(view));
+            let right = (cells.len() > view).then(|| {
+                format!(
+                    "{}–{} of {} · page {}/{}",
+                    offset + 1,
+                    (offset + view).min(cells.len()),
+                    cells.len(),
+                    offset / view + 1,
+                    cells.len().div_ceil(view)
+                )
+            });
+            let rw = right.as_deref().map_or(0, width);
+            // Whole hints only: the count first, then actions, then keys.
+            let room = w.saturating_sub(rw + 2);
+            let mut left = super::super::compact::cut_words(&parts[0], room);
+            for p in &parts[1..] {
+                if width(&left) + 3 + width(p) > room {
+                    break;
+                }
+                left = format!("{left} · {p}");
+            }
+            buf.set_stringn(r.x, y, &left, w, self.st(if ticked > 0 { pal.text } else { pal.muted }));
+            if let Some(right) = right {
+                buf.set_stringn(r.right() - rw as u16, y, &right, rw, self.st(pal.muted));
+            }
+        }
+        body
+    }
+
+    /// The tick box before a row in a table that selects.
+    pub(in crate::dash::ui) fn tick_box(&self, i: usize, cells: &[String]) -> Option<&'static str> {
+        if !self.dash.panels[i].select {
+            return None;
+        }
+        let on = self.charts.arrange.get(&i).is_some_and(|a| a.ticked.contains(&row_id(cells)));
+        Some(if on { "☑ " } else { "☐ " })
+    }
+
+    pub(in crate::dash::ui) fn chip_click(&mut self, i: usize, k: usize) {
+        self.set_focus(i);
+        let Some((j, v, _)) = self.chips(i).into_iter().nth(k) else { return };
+        let a = self.charts.arrange.entry(i).or_default();
+        a.facet = if a.facet.as_ref() == Some(&(j, v.clone())) { None } else { Some((j, v)) };
+        self.rearrange(i);
+    }
+
+    /// A data table's own keys, when no spec action takes them.
+    pub(in crate::dash::ui) fn data_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+        let i = self.focus;
+        if !self.is_data_table(i) || self.popup.is_some() || self.charts.typing.is_some() {
+            return None;
+        }
+        let p = &self.dash.panels[i];
+        let (facets, select) = (!p.facets.is_empty(), p.select);
+        let ncols = p.columns.len();
+        let ours = |c: char| !self.dash.actions.iter().any(|a| a.key == c);
+        // The checklist takes every key while it is open.
+        if let Some(cur) = self.charts.arrange.get(&i).and_then(|a| a.checklist) {
+            let a = self.charts.arrange.entry(i).or_default();
+            match k.code {
+                KeyCode::Up | KeyCode::Char('k') => a.checklist = Some(cur.saturating_sub(1)),
+                KeyCode::Down | KeyCode::Char('j') => a.checklist = Some((cur + 1).min(ncols - 1)),
+                KeyCode::Char(' ') => {
+                    // One column always stays.
+                    if !a.hidden.remove(&cur) && a.hidden.len() + 1 < ncols {
+                        a.hidden.insert(cur);
+                    }
+                }
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('c') => a.checklist = None,
+                _ => {}
+            }
+            return Some(None);
+        }
+        let row = match &self.panels[i].data {
+            Ok(PanelData::Table { cells, .. }) => cells.get(self.panels[i].selected).map(|c| row_id(c)),
+            _ => None,
+        };
+        let shown: Vec<String> = match &self.panels[i].data {
+            Ok(PanelData::Table { cells, .. }) => cells.iter().map(|c| row_id(c)).collect(),
+            _ => vec![],
+        };
+        let a = self.charts.arrange.entry(i).or_default();
+        match k.code {
+            KeyCode::Char(' ') if select && ours(' ') => {
+                if let Some(id) = row
+                    && !a.ticked.remove(&id)
+                {
+                    a.ticked.insert(id);
+                }
+            }
+            KeyCode::Char('a') if select && ours('a') => {
+                if shown.iter().all(|id| a.ticked.contains(id)) {
+                    shown.iter().for_each(|id| {
+                        a.ticked.remove(id);
+                    });
+                } else {
+                    a.ticked.extend(shown);
+                }
+            }
+            KeyCode::Char('Y') if select && ours('Y') => {
+                let text = self.ticked_text(i);
+                self.status = Some((format!("copied {} rows", text.lines().count().saturating_sub(1)), false));
+                return Some(Some(Effect::Copy(text)));
+            }
+            KeyCode::Esc if !a.ticked.is_empty() => a.ticked.clear(),
+            KeyCode::Esc if a.facet.is_some() => {
+                a.facet = None;
+                self.rearrange(i);
+            }
+            KeyCode::Char('f') if facets && ours('f') => {
+                let chips = self.chips(i);
+                let a = self.charts.arrange.entry(i).or_default();
+                let at = a.facet.as_ref().and_then(|(j, v)| chips.iter().position(|c| c.0 == *j && c.1 == *v));
+                a.facet = match at {
+                    None => chips.first().map(|c| (c.0, c.1.clone())),
+                    Some(k) => chips.get(k + 1).map(|c| (c.0, c.1.clone())),
+                };
+                self.rearrange(i);
+            }
+            KeyCode::Char('c') if ours('c') => a.checklist = Some(0),
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    /// Ticked rows among the rows shown.
+    fn ticked_shown(&self, i: usize) -> usize {
+        let (Some(a), Ok(PanelData::Table { cells, .. })) = (self.charts.arrange.get(&i), &self.panels[i].data) else {
+            return 0;
+        };
+        cells.iter().filter(|c| a.ticked.contains(&row_id(c))).count()
+    }
+
+    /// The ticked rows as tab-separated text, with a header row.
+    fn ticked_text(&self, i: usize) -> String {
+        let Ok(PanelData::Table { headers, cells, .. }) = &self.panels[i].data else { return String::new() };
+        let ticked = self.charts.arrange.get(&i).map(|a| a.ticked.clone()).unwrap_or_default();
+        std::iter::once(headers.join("\t"))
+            .chain(cells.iter().filter(|c| ticked.contains(&row_id(c))).map(|c| c.join("\t")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The one-line form's additions: " · 3 selected · Status: open".
+    pub(in crate::dash::ui) fn data_line(&self, i: usize) -> Vec<Span<'static>> {
+        let pal = &self.palette;
+        let Some(a) = self.charts.arrange.get(&i) else { return vec![] };
+        let mut out = vec![];
+        let ticked = self.ticked_shown(i);
+        if ticked > 0 {
+            out.push(Span::styled(format!(" · {ticked} selected"), self.st(pal.text)));
+        }
+        if let Some((j, v)) = &a.facet {
+            let title = self.dash.panels[i].columns.get(*j).map_or("", |c| c.title.as_str());
+            out.push(Span::styled(format!(" · {title}: {v}"), self.st(pal.text)));
+        }
+        out
+    }
+
+    /// Whether a column is hidden by the checklist.
+    pub(in crate::dash::ui) fn column_hidden(&self, i: usize, j: usize) -> bool {
+        self.charts.arrange.get(&i).is_some_and(|a| a.hidden.contains(&j))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{at, board, feed, fed, panel, style_at, styled};
+    use crate::dash::ui::Effect;
+    use crossterm::event::{KeyCode, KeyEvent};
+    use ratatui::style::Modifier;
+    use serde_json::{Value, json};
+
+    const SPEC: &str = r#"[[panel]]
+title = "Tasks"
+source = "s"
+kind = "table"
+columns = [{ path = "tasks[].id", title = "Task" }, { path = "tasks[].status", title = "Status" }, { path = "tasks[].priority", title = "Priority" }]
+facets = ["Status", "tasks[].priority"]
+select = true
+"#;
+
+    fn tasks(blocked: usize) -> Value {
+        let st = ["done", "done", "working", "done", "todo", "working", "done", "todo", "done", "working", "todo", "done"];
+        let rows: Vec<Value> = (0..12)
+            .map(|k| {
+                let s = if k < blocked { "blocked" } else { st[k] };
+                let pr = ["low", "high", "medium"][k % 3];
+                json!({"id": format!("T-{}", 100 + k), "status": s, "priority": pr})
+            })
+            .collect();
+        json!({ "tasks": rows })
+    }
+
+    fn press(d: &mut crate::dash::ui::Dash, c: KeyCode) -> Option<Effect> {
+        d.key(KeyEvent::from(c))
+    }
+
+    #[test]
+    fn a_data_table_counts_facets_and_filters_by_a_chip() {
+        let mut d = fed(SPEC, tasks(0), 100);
+        d.hold_still();
+        let s = panel(&d, 100, 18);
+        assert!(s.contains("Status ✓ done 6  ○ todo 3  ◐ working 3 · Priority high 4  low 4  medium 4"), "{s}");
+        assert!(s.contains("/ filter  c columns"), "{s}");
+        assert!(s.contains("☐ T-100") && s.contains("0 of 12 selected · space selects · a all"), "{s}");
+        // `f` steps through the chips: first done, then working.
+        press(&mut d, KeyCode::Char('f'));
+        let s = panel(&d, 100, 18);
+        assert_eq!(s.matches("☐ T-").count(), 6, "{s}");
+        assert!(!s.contains("working  "), "only done rows:\n{s}");
+        assert!(s.contains("0 of 6 selected"), "{s}");
+        assert_eq!(d.compact_line(0, 80).to_string().matches("Status: done").count(), 1);
+        press(&mut d, KeyCode::Char('f'));
+        assert_eq!(panel(&d, 100, 18).matches("☐ T-").count(), 3);
+        // A click on the chip that is on turns it off; Esc does too.
+        d.chip_click(0, 0);
+        assert_eq!(panel(&d, 100, 18).matches("☐ T-").count(), 6);
+        d.chip_click(0, 0);
+        assert_eq!(panel(&d, 100, 18).matches("☐ T-").count(), 12);
+        d.chip_click(0, 3);
+        press(&mut d, KeyCode::Esc);
+        assert_eq!(panel(&d, 100, 18).matches("☐ T-").count(), 12);
+        // Spec errors.
+        let bad = "[[panel]]\ntitle = \"x\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [\"a\"]\nfacets = [\"nope\"]\n";
+        let e = crate::dash::spec::Dashboard::parse(&format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{bad}")).unwrap_err();
+        assert!(format!("{e:#}").contains("\"nope\" is not a column (columns: a)"), "{e:#}");
+        let bar = "[[panel]]\ntitle = \"x\"\nsource = \"s\"\nkind = \"bar\"\nvalue = \"v\"\nselect = true\n";
+        let e = crate::dash::spec::Dashboard::parse(&format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{bar}")).unwrap_err();
+        assert!(format!("{e:#}").contains("facets and select work on table panels"), "{e:#}");
+    }
+
+    #[test]
+    fn a_data_table_ticks_rows_copies_them_and_hides_columns() {
+        let mut d = fed(SPEC, tasks(0), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Char(' '));
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Char(' '));
+        let s = panel(&d, 100, 18);
+        assert!(s.contains("☑ T-100") && s.contains("☐ T-101") && s.contains("☑ T-102"), "{s}");
+        assert!(s.contains("2 of 12 selected · Y copies them · Esc clears"), "{s}");
+        assert!(d.compact_line(0, 80).to_string().contains(" · 2 selected"));
+        let Some(Effect::Copy(text)) = press(&mut d, KeyCode::Char('Y')) else { panic!("Y copies") };
+        assert_eq!(text, "Task\tStatus\tPriority\nT-100\tdone\tlow\nT-102\tworking\tmedium");
+        // A facet hides a ticked row: the footer counts what is shown.
+        d.chip_click(0, 0);
+        assert!(panel(&d, 100, 18).contains("1 of 6 selected"));
+        press(&mut d, KeyCode::Esc);
+        press(&mut d, KeyCode::Esc);
+        assert!(panel(&d, 100, 18).contains("0 of 12 selected"), "Esc clears the ticks");
+        press(&mut d, KeyCode::Char('a'));
+        assert!(panel(&d, 100, 18).contains("12 of 12 selected"));
+        press(&mut d, KeyCode::Char('a'));
+        assert!(panel(&d, 100, 18).contains("0 of 12 selected"));
+        // The column checklist: down to Status, space hides it.
+        press(&mut d, KeyCode::Char('c'));
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Char(' '));
+        let s = panel(&d, 60, 8);
+        assert!(s.contains("☑ Task") && s.contains("☐ Status") && s.contains("Esc closes"), "{s}");
+        press(&mut d, KeyCode::Esc);
+        let s = panel(&d, 100, 18);
+        assert!(s.lines().nth(2).unwrap().contains("Task") && !s.lines().nth(2).unwrap().contains("Status"), "{s}");
+        // Every size, and the one-line forms.
+        for (w, h) in [(30, 6), (60, 20), (160, 40), (40, 12), (20, 3), (60, 3)] {
+            panel(&d, w, h);
+            board(&d, w, h);
+        }
+        assert!(d.compact_line(0, 40).to_string().chars().count() <= 40);
+    }
+
+    #[test]
+    fn a_data_table_bolds_a_moved_count_and_its_cell_on_an_update() {
+        let mut d = fed(SPEC, tasks(0), 100);
+        at(&d, 200);
+        feed(&mut d, tasks(2));
+        at(&d, 201);
+        let t = styled(&d, 100, 18);
+        let moved = style_at(&t, "▲ blocked 2").unwrap();
+        assert!(moved.add_modifier.contains(Modifier::BOLD), "{moved:?}");
+        let still = style_at(&t, "◐ working 3").unwrap();
+        assert!(!still.add_modifier.contains(Modifier::BOLD), "an unchanged count stays plain");
+        at(&d, 230);
+        let t = styled(&d, 100, 18);
+        assert!(!style_at(&t, "▲ blocked 2").unwrap().add_modifier.contains(Modifier::BOLD), "rests plain");
+    }
+}

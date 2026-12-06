@@ -3,6 +3,7 @@
 //! `model` turn results into panel data, `ui` is the screen; this module owns
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
+pub mod cards;
 pub mod charts_model;
 pub mod charts2_model;
 pub mod collab;
@@ -918,6 +919,9 @@ pub fn json_view(d: &Dash) -> Value {
             if let (Some(Value::Object(o)), Some((status, _))) = (&mut data, &picture) {
                 o.insert("status".into(), json!(status));
             }
+            if let (Some(Value::Object(o)), Ok(d)) = (&mut data, &ps.data) {
+                o.extend(cards::table_json(p, d));
+            }
             json!({
                 "id": p.id,
                 "title": p.title,
@@ -1135,6 +1139,7 @@ fn check_to(name: &str, seeds: &[String], out: &mut dyn std::io::Write) -> Resul
                     .collect::<Vec<_>>()
                     .join("; ")
             ),
+            model::PanelData::Card(c) => c.summary(&p.fmt),
         };
         let warnings = empty_paths(p, &now.result);
         say!(

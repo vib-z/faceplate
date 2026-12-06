@@ -519,5 +519,37 @@
       "social": 262,
       "referral": 83
     }
+  ],
+  "scores": [
+    {
+      "axis": "quality",
+      "ours": 9,
+      "rival": 7
+    },
+    {
+      "axis": "speed",
+      "ours": 7,
+      "rival": 8
+    },
+    {
+      "axis": "cost",
+      "ours": 3,
+      "rival": 6
+    },
+    {
+      "axis": "support",
+      "ours": 8,
+      "rival": 5
+    },
+    {
+      "axis": "docs",
+      "ours": 6,
+      "rival": 7
+    },
+    {
+      "axis": "ux",
+      "ours": 8,
+      "rival": 6
+    }
   ]
 }

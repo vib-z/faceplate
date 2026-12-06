@@ -214,6 +214,26 @@ columns = [
         assert!(heads.iter().any(|h| h.contains("10 (no unit) · 20 {\"name\":\"\"} · 30 USD")), "{heads:#?}");
     }
 
+    /// Last check, row 5: 10 with no unit, 20 in unit (no unit), 30 USD
+    /// and 40 in a unit named "(no unit)" with its quotes: the 20 was lost.
+    #[test]
+    fn unit_names_stay_unique_when_a_fallback_meets_a_literal() {
+        let money = SPEC.replace("format = \"int\"", "format = \"money\"");
+        let d = fed(&money, json!({"rows": [
+            {"team": "Ops", "item": "a", "status": "ok", "amount": 10},
+            {"team": "Ops", "item": "b", "status": "ok", "amount": 20, "unit": "(no unit)"},
+            {"team": "Ops", "item": "c", "status": "ok", "amount": 30, "currency": "USD"},
+            {"team": "Ops", "item": "d", "status": "ok", "amount": 40, "unit": "\"(no unit)\""},
+        ]}), 100);
+        d.hold_still();
+        let (p, data) = (&d.dash.panels[0], d.panels[0].data.as_ref().unwrap());
+        let j = crate::dash::cards::table_json(p, data);
+        let sub = j["groups"][0]["subtotals"]["Amount"].clone();
+        assert_eq!(sub, json!({"": 10.0, "\"(no unit)\"": 20.0, "USD": 30.0, "\"(no unit)\" #2": 40.0}));
+        let heads: Vec<String> = cells(&d).into_iter().filter(|c| c.starts_with('▾')).collect();
+        assert!(heads.iter().any(|h| ["10 (no unit)", "20 \"(no unit)\"", "30 USD", "40 \"(no unit)\" #2"].iter().all(|w| h.contains(w))), "{heads:#?}");
+    }
+
     /// Review finding 7: 1 and "1", missing and "(none)", USD and EUR.
     #[test]
     fn groups_are_their_values_as_typed_and_units_never_add_up() {

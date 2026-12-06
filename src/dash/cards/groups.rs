@@ -41,17 +41,32 @@ fn unit(row: &Value) -> Option<Value> {
 /// Each unit's name, for the header and the `--json` key, in the order
 /// given. No unit is "" (read "(no unit)" in the header). A unit reads as
 /// written unless that is empty, reads like another unit (1 and "1") or
-/// like "(no unit)": then it reads as its JSON (`{"name":""}`, `"1"`), so
-/// no two buckets ever share a name.
+/// like "(no unit)": then it reads as its JSON (`{"name":""}`, `"1"`).
+/// A name still taken (a unit literally named `"(no unit)"`, quotes
+/// and all) gets ` #2`, ` #3`, so no two buckets ever share a name.
 fn unit_names(units: &[Option<Value>]) -> Vec<String> {
     let shown: Vec<Option<String>> = units.iter().map(|u| u.as_ref().map(|v| display(v, &NumFmt::default()))).collect();
-    units
+    let first: Vec<String> = units
         .iter()
         .zip(&shown)
         .map(|(u, s)| match (u, s) {
             (Some(v), Some(s)) if s.trim().is_empty() || s == "(no unit)" || shown.iter().filter(|o| o.as_ref() == Some(s)).count() > 1 => v.to_string(),
             (_, Some(s)) => s.clone(),
             _ => String::new(),
+        })
+        .collect();
+    let mut taken: std::collections::HashSet<String> = first.iter().cloned().collect();
+    let mut used = std::collections::HashSet::new();
+    first
+        .into_iter()
+        .map(|n| {
+            if used.insert(n.clone()) {
+                return n;
+            }
+            let free = (2..).map(|k| format!("{n} #{k}")).find(|m| !taken.contains(m)).unwrap_or_default();
+            taken.insert(free.clone());
+            used.insert(free.clone());
+            free
         })
         .collect()
 }

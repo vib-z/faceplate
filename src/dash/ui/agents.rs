@@ -2977,7 +2977,7 @@ fields = { at = "start", what = "title" }
             .unwrap();
             let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
             d.interactive = true;
-            let rows = json!({"rows": [{"name": "delete"}, {"name": "token-fixture-only"}, {"name": "plain"}]}).to_string();
+            let rows = json!({"rows": [{"name": "delete"}, {"name": "token-fixture-only"}, {"name": "plain"}, {"name": "keyed", "meta": {"token-fixture-only": 1}}]}).to_string();
             d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows}]}) });
             d
         };
@@ -3011,6 +3011,14 @@ fields = { at = "start", what = "title" }
             assert!(!open && why.contains("writes"), "{exec}: {why}");
             assert!(opened(&mut d, 2, "GET").0, "{exec}: {:?}", d.status);
         }
+        // Last: in a group of short flags, an option that takes a value
+        // takes the rest of the group, and a value after a space too.
+        let mut d = board(r#"exec = ["/bin/echo", "note", "-s{input}"]"#, "");
+        for typed in ["XPOST", "X POST"] {
+            let (open, why) = opened(&mut d, 2, typed);
+            assert!(!open && why.contains("writes"), "-s{typed}: {why}");
+        }
+        assert!(opened(&mut d, 2, "XGET").0, "{:?}", d.status);
         // A write word the spec says itself is the action's own: it opens.
         let mut d = board(r#"exec = ["/bin/echo", "delete", "{name}"]"#, "");
         assert!(opened(&mut d, 2, "hi").0, "{:?}", d.status);
@@ -3019,6 +3027,11 @@ fields = { at = "start", what = "title" }
         let (open, why) = opened(&mut d, 1, "hi");
         assert!(!open && why.contains("secret"), "{why}");
         assert!(opened(&mut d, 2, "hi").0, "{:?}", d.status);
+        // Last: a secret in a filled object's key is refused without the
+        // footer echoing the key.
+        let mut d = board(r#"command = ["server"]"#, "tool = \"note\"\nargs = { meta = \"{meta}\" }");
+        let (open, why) = opened(&mut d, 3, "hi");
+        assert!(!open && why.contains("secret") && why.contains("meta") && !why.contains("token"), "{why}");
     }
 
     #[test]

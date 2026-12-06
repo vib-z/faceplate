@@ -95,6 +95,14 @@ pub enum Kind {
     Image,
     /// A month calendar beside the upcoming events.
     Agenda,
+    /// Spans on one time axis: a waterfall, swimlanes or a Gantt chart.
+    Timeline,
+    /// Uptime bars: a cell per bucket and the share of time up.
+    Uptime,
+    /// A world map with labelled places.
+    Map,
+    /// A pipeline: steps in boxes, what each needs as routed edges.
+    Flow,
     Agents,
     Tasks,
     JobProgress,
@@ -1058,7 +1066,11 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Scorecard
         | Kind::Multiples
         | Kind::Image
-        | Kind::Agenda => {}
+        | Kind::Agenda
+        | Kind::Timeline
+        | Kind::Uptime
+        | Kind::Map
+        | Kind::Flow => {}
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress
@@ -1166,7 +1178,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
-        Kind::Agenda => Size::Large,
+        Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
         k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,

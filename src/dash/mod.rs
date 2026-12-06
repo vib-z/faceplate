@@ -12,6 +12,7 @@ pub mod layout;
 pub mod library;
 pub mod mapping;
 pub mod model;
+pub mod plots;
 pub mod spec;
 pub mod ui;
 
@@ -852,7 +853,8 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             | model::PanelData::Bullets(_)
             | model::PanelData::Scorecard(_)
             | model::PanelData::Image { .. }
-            | model::PanelData::Agenda { .. }) => charts_model::summary(other, &p.fmt),
+            | model::PanelData::Agenda { .. }
+            | model::PanelData::Plot(_)) => charts_model::summary(other, &p.fmt),
             model::PanelData::Collab(c) => c.summary(views::now()),
             model::PanelData::Motion(items) => format!(
                 "{} {}: {}",

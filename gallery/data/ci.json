@@ -1,0 +1,75 @@
+{
+ "jobs": [
+  {
+   "name": "checkout",
+   "status": "success",
+   "duration": 8
+  },
+  {
+   "name": "lint",
+   "needs": [
+    "checkout"
+   ],
+   "status": "success",
+   "duration": 21
+  },
+  {
+   "name": "build",
+   "needs": [
+    "checkout"
+   ],
+   "status": "success",
+   "duration": 140
+  },
+  {
+   "name": "docs",
+   "needs": [
+    "checkout"
+   ],
+   "status": "success",
+   "duration": 15
+  },
+  {
+   "name": "unit",
+   "needs": [
+    "build"
+   ],
+   "status": "success",
+   "duration": 65
+  },
+  {
+   "name": "api",
+   "needs": [
+    "build"
+   ],
+   "status": "in_progress",
+   "duration": 180
+  },
+  {
+   "name": "e2e",
+   "needs": [
+    "build",
+    "lint"
+   ],
+   "status": "failure",
+   "duration": 252
+  },
+  {
+   "name": "package",
+   "needs": [
+    "unit",
+    "api",
+    "e2e"
+   ],
+   "status": "queued"
+  },
+  {
+   "name": "deploy",
+   "needs": [
+    "package",
+    "docs"
+   ],
+   "status": "queued"
+  }
+ ]
+}

@@ -725,9 +725,9 @@ impl Dash {
         }
         let action = &self.dash.actions[a];
         if let (Some(name), Some(p)) = (action.on.clone(), action.panel)
-            && !self.a2ui_select(p, &name)
+            && let Err(why) = self.a2ui_select(p, &name)
         {
-            self.status = Some((format!("{}: no {name} button on show; nothing was sent", self.dash.actions[a].label), true));
+            self.status = Some((format!("{}: {why}", self.dash.actions[a].label), true));
             return;
         }
         let action = &self.dash.actions[a];

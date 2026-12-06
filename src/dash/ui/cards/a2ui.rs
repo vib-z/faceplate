@@ -263,19 +263,51 @@ impl Dash {
     }
 
     /// Before an action with `on` asks: its button selected, so `{fields}`
-    /// read that button. False when the panel shows no such button.
-    pub(in crate::dash::ui) fn a2ui_select(&mut self, i: usize, name: &str) -> bool {
-        let Some(u) = self.a2ui(i) else { return false };
+    /// read that button. Only an enabled button the last frame drew can be
+    /// pressed; one that is there but out of sight is brought into view
+    /// first, and Err says why nothing was sent.
+    pub(in crate::dash::ui) fn a2ui_select(&mut self, i: usize, name: &str) -> Result<(), String> {
+        let none = || format!("no {name} button on show; nothing was sent");
+        let u = self.a2ui(i).ok_or_else(none)?;
+        let named: Vec<usize> = u.buttons.iter().enumerate().filter(|(_, b)| b.name == name).map(|(k, _)| k).collect();
         let ps = &self.panels[i];
-        let k = match u.buttons.get(ps.selected).filter(|b| !ps.unpicked && b.name == name) {
-            Some(_) => ps.selected,
-            None => match u.buttons.iter().position(|b| b.name == name) {
-                Some(k) => k,
-                None => return false,
-            },
-        };
+        // The selected button if it has the name, else one in sight, else the first.
+        let k = named
+            .iter()
+            .find(|&&k| !ps.unpicked && k == ps.selected)
+            .or_else(|| named.iter().find(|&&k| self.a2ui_shown(i, k)))
+            .or(named.first())
+            .copied()
+            .ok_or_else(none)?;
+        let width = WIDTH.with(|w| w.borrow().get(&i).copied()).unwrap_or(FLOW);
+        let d = drawn(u, width);
+        if d.buttons.get(k).copied().flatten().is_none() {
+            return Err(format!("the {name} button is not drawn (another tab of the panel?); nothing was sent"));
+        }
+        if !self.a2ui_shown(i, k) {
+            // Out of sight: scrolled off, folded, or on another page.
+            self.set_focus(i);
+            if self.hidden().contains(&i) {
+                self.set_zoom(true);
+            }
+            self.a2ui_pick(i, k);
+            return Err(format!("the {name} button is in view now; press again to run"));
+        }
+        if !d.enabled.get(k).copied().unwrap_or(false) {
+            return Err(format!("the {name} button is disabled; nothing was sent"));
+        }
         self.a2ui_pick(i, k);
-        true
+        Ok(())
+    }
+
+    /// Button `k` of panel `i` is in the last frame: a row it drew still
+    /// resolves to that button.
+    fn a2ui_shown(&self, i: usize, k: usize) -> bool {
+        let drawn: Vec<usize> = self.hits.borrow().iter().filter_map(|(_, h)| match *h {
+            Hit::Item(p, j) if p == i => Some(j),
+            _ => None,
+        }).collect();
+        drawn.into_iter().any(|j| self.drawn_row(i, j) == Some(k))
     }
 
     /// Enter on an a2ui panel with buttons presses the selected one.
@@ -526,11 +558,80 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
     }
 
+    /// A new frame of the panel alone: the last frame's hits go, as in a
+    /// full draw.
+    fn frame(d: &Dash, w: u16, h: u16) -> String {
+        d.hits.borrow_mut().clear();
+        d.drawn_rows.borrow_mut().clear();
+        panel(d, w, h)
+    }
+
+    #[test]
+    fn a_key_presses_only_a_button_the_frame_showed() {
+        // Thirty steps: at 40x10 the buttons are below the box.
+        let mut d = fed(&format!("{SPEC}{ACK}"), card(30), 100);
+        d.interactive = true;
+        d.hold_still();
+        let top = frame(&d, 40, 10);
+        assert!(!top.contains("Acknowledge"), "{top}");
+        // Unseen: scrolled to, not run.
+        key(&mut d, KeyCode::Char('a'));
+        assert!(d.popup.is_none());
+        assert!(d.status.as_ref().unwrap().0.contains("press again"), "{:?}", d.status);
+        assert!(d.panels[0].offset > 0, "scrolled to the button");
+        // Drawn now: the same key asks.
+        let shown = frame(&d, 40, 10);
+        assert!(shown.contains("Acknowledge"), "{shown}");
+        key(&mut d, KeyCode::Char('a'));
+        assert!(matches!(d.popup, Some(Popup::Confirm { action: 0, .. })), "{:?}", d.status);
+        // Enter on a selected button scrolled away: the same.
+        d.popup = None;
+        key(&mut d, KeyCode::Char('g'));
+        frame(&d, 40, 10);
+        key(&mut d, KeyCode::Enter);
+        assert!(d.popup.is_none() && d.status.as_ref().unwrap().0.contains("press again"), "{:?}", d.status);
+    }
+
+    #[test]
+    fn a_disabled_or_undrawn_button_is_never_pressed() {
+        let mut c = card(1);
+        let comps = c["card"][1]["updateComponents"]["components"].as_array_mut().unwrap();
+        comps[3]["checks"] = json!([{"condition": false, "message": "not yet"}]);
+        let mut d = fed(&format!("{SPEC}{ACK}"), c, 100);
+        d.interactive = true;
+        frame(&d, 60, 20);
+        key(&mut d, KeyCode::Char('a'));
+        assert!(d.popup.is_none());
+        assert!(d.status.as_ref().unwrap().0.contains("disabled"), "{:?}", d.status);
+        // In a tab the panel does not show: never drawn, never pressed.
+        let tabs = json!({"card": [
+            {"version": "v1.0", "createSurface": {"surfaceId": "x", "catalogId": "basic"}},
+            {"version": "v1.0", "updateComponents": {"surfaceId": "x", "components": [
+                {"id": "root", "component": "Tabs", "tabs": [{"title": "One", "child": "t"}, {"title": "Two", "child": "ack"}]},
+                {"id": "t", "component": "Text", "text": "first tab"},
+                {"id": "ack", "component": "Button", "child": "l", "action": {"event": {"name": "ack"}}},
+                {"id": "l", "component": "Text", "text": "Acknowledge"},
+            ]}},
+        ]});
+        let mut d = fed(&format!("{SPEC}{ACK}"), tabs, 100);
+        d.interactive = true;
+        let text = frame(&d, 60, 20);
+        assert!(text.contains("Two") && !text.contains("Acknowledge"), "{text}");
+        for _ in 0..2 {
+            key(&mut d, KeyCode::Char('a'));
+            assert!(d.popup.is_none());
+            assert!(d.status.as_ref().unwrap().0.contains("not drawn"), "{:?}", d.status);
+            key(&mut d, KeyCode::Enter);
+            assert!(d.popup.is_none());
+        }
+    }
+
     #[test]
     fn typed_input_fills_input_and_value() {
         let spec = format!("{SPEC}[[action]]\nkey = \"n\"\nlabel = \"Note\"\npanel = \"deploy\"\non = \"ack\"\ninput = \"Why?\"\nexec = [\"echo\", \"{{deploy}}\", \"--\", \"{{value}}\"]\n");
         let mut d = fed(&spec, card(1), 100);
         d.interactive = true;
+        panel(&d, 60, 20);
         key(&mut d, KeyCode::Enter);
         assert!(matches!(d.popup, Some(Popup::Input { .. })), "{:?}", d.status);
         for c in "late".chars() {

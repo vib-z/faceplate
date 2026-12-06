@@ -620,6 +620,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
     sorted.sort_by(f64::total_cmp);
     let rank = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1];
     let pcts = Some([rank(0.5), rank(0.9), rank(0.99)]);
+    let (min, max) = (lo, hi);
     let same = lo == hi;
     if same {
         lo -= 0.5;
@@ -647,21 +648,32 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
             (start, step, count)
         }
     };
-    let edges: Vec<f64> = (0..=count).map(|i| start + i as f64 * step).collect();
+    let n = |x: f64| fmt_num(x, &panel.fmt);
+    let along = |start: f64, step: f64, count: usize| (0..=count).map(|i| start + i as f64 * step).collect::<Vec<f64>>();
+    // Edges that do not rise, or that print the same, say nothing: halve the
+    // bins until they read apart, or else put every value in one bucket.
+    let readable = |edges: &[f64]| edges.windows(2).all(|w| w[0] < w[1] && n(w[0]) != n(w[1]));
+    let (mut edges, mut count) = (along(start, step, count), count);
+    while !readable(&edges) && count > 1 {
+        count /= 2;
+        edges = along(min, (max - min) / count as f64, count);
+    }
+    if !readable(&edges) {
+        (edges, count) = (vec![min, max], 1);
+    }
     let mut buckets: Vec<Vec<Value>> = vec![vec![]; count];
     for (v, r) in &vals {
-        let b = (((v - start) / step).floor().max(0.0) as usize).min(count - 1);
+        let b = edges.partition_point(|e| e <= v).saturating_sub(1).min(count - 1);
         buckets[b].push((*r).clone());
     }
     let bins = buckets
         .into_iter()
         .enumerate()
         .map(|(i, rows)| Point {
-            label: format!(
-                "{}–{}",
-                fmt_num(edges[i], &panel.fmt),
-                fmt_num(edges[i + 1], &panel.fmt)
-            ),
+            label: match (n(edges[i]), n(edges[i + 1])) {
+                (a, b) if a == b => a,
+                (a, b) => format!("{a}–{b}"),
+            },
             value: rows.len() as f64,
             rows,
         })
@@ -1392,13 +1404,15 @@ pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
             m.series.len(),
             m.series.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
         ),
-        PanelData::Histogram { bins, edges, .. } => format!(
-            "{} values in {} bins from {} to {}",
-            bins.iter().map(|b| b.value).sum::<f64>(),
-            bins.len(),
-            edges.first().map_or("—".into(), |e| n(*e)),
-            edges.last().map_or("—".into(), |e| n(*e)),
-        ),
+        PanelData::Histogram { bins, edges, .. } => {
+            let count = bins.iter().map(|b| b.value).sum::<f64>();
+            let (a, b) = (edges.first().map_or("—".into(), |e| n(*e)), edges.last().map_or("—".into(), |e| n(*e)));
+            if a == b && bins.len() == 1 {
+                format!("{count} values, all {a}")
+            } else {
+                format!("{count} values in {} bins from {a} to {b}", bins.len())
+            }
+        }
         PanelData::Scatter(d) => format!("{} points", d.len()),
         PanelData::Candles(c) => match c.last() {
             Some(l) => format!("{} candles, last close {} ({})", c.len(), n(l.close), l.label),
@@ -1520,6 +1534,40 @@ mod tests {
         assert!(bad("kind = \"scatter\"\nx = \"r[].a\"\ny = \"q[].b\"").contains("same rows"));
         let p = panel("kind = \"stacked\"\ngroup_by = \"r[].day\"\nsplit_by = \"r[].plan\"\nagg = \"sum\"\nvalue = \"r[].n\"");
         assert!(p.chart.split_by.is_some());
+    }
+
+    #[test]
+    fn histogram_edges_rise_and_read_apart() {
+        let fmt = NumFmt::default();
+        let check = |body: &str, vals: Vec<f64>| -> Vec<String> {
+            let n = vals.len() as f64;
+            let PanelData::Histogram { edges, bins, .. } = eval(body, json!({ "v": vals })) else { panic!() };
+            assert_eq!(edges.len(), bins.len() + 1);
+            assert_eq!(bins.iter().map(|b| b.value).sum::<f64>(), n, "{body}: every value in a bin");
+            let labels: Vec<String> = bins.iter().map(|b| b.label.clone()).collect();
+            if bins.len() > 1 {
+                for w in edges.windows(2) {
+                    assert!(w[0] < w[1] && fmt_num(w[0], &fmt) != fmt_num(w[1], &fmt), "{body}: edges {edges:?} labels {labels:?}");
+                }
+            }
+            for (k, l) in labels.iter().enumerate() {
+                assert!(!labels[..k].contains(l), "{body}: {labels:?}");
+            }
+            labels
+        };
+        let close = vec![1.0, 1.0 + f64::EPSILON];
+        for body in ["kind = \"histogram\"\nvalue = \"v[]\"\nbins = 4", "kind = \"histogram\"\nvalue = \"v[]\""] {
+            // A value too big for half a unit to move it: one bucket, named
+            // by the value alone.
+            let labels = check(body, vec![1e30]);
+            assert_eq!(labels.len(), 1);
+            assert!(!labels[0].contains('–'), "{labels:?}");
+            // Neighbouring floats print the same: one bucket.
+            assert_eq!(check(body, close.clone()), [fmt_num(1.0, &fmt)]);
+        }
+        // Ordinary values keep the bins asked for.
+        assert_eq!(check("kind = \"histogram\"\nvalue = \"v[]\"\nbins = 4", vec![0.0, 1.0, 2.0, 3.0, 4.0]).len(), 4);
+        assert_eq!(check("kind = \"histogram\"\nvalue = \"v[]\"\nbins = 4", vec![5.0, 5.0]).len(), 4);
     }
 
     #[test]

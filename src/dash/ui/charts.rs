@@ -947,8 +947,13 @@ impl Dash {
         }
         let ly = ax + 1;
         let mut next_free = x0;
+        let mut last = None;
         for k in 0..=n {
             let label = axis(edges[k], fmt);
+            // One bucket of values that all read the same names it once.
+            if last.replace(label.clone()).as_ref() == Some(&label) {
+                continue;
+            }
             let at = x0 + (k as u16 * bw).min(total_w);
             let x = if k == n { at.saturating_sub(width(&label)) } else { at };
             if x >= next_free && x + width(&label) <= r.right() {

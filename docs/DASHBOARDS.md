@@ -419,7 +419,7 @@ Series show their own glyph as well as their colour: stacked bars fill with `█
 
 ### histogram
 
-How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it. Each percentile is a value from the data (nearest rank), never one estimated inside a bin. Values too far apart to bin are a panel error.
+How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it. Each percentile is a value from the data (nearest rank), never one estimated inside a bin. Values too far apart to bin are a panel error. Each bin's edges rise and read apart in the panel's format. When the bins asked for would not, there are half as many until they do, and values that all print the same share one bin named by that value: `3 values, all 1.0e30`.
 
 ```toml
 [[panel]]

@@ -28,7 +28,10 @@ mod body;
 mod commands;
 mod compact;
 mod fresh;
+mod inspect;
 mod keys;
+
+pub use inspect::copy;
 mod motion;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -70,6 +73,9 @@ pub enum Popup {
         title: String,
         lines: Vec<String>,
         scroll: usize,
+        /// The panel whose row this is: the inspector. `None` for a plain
+        /// list such as the toast log.
+        panel: Option<usize>,
     },
     Confirm {
         action: usize,
@@ -134,6 +140,8 @@ pub enum Effect {
     Refresh(Vec<usize>),
     Run { action: usize, args: Value },
     ReadOnly(bool),
+    /// Put this text on the clipboard (OSC 52).
+    Copy(String),
     Quit,
 }
 
@@ -486,6 +494,7 @@ impl Dash {
             title,
             lines,
             scroll: 0,
+            panel: Some(panel),
         });
     }
 
@@ -513,6 +522,11 @@ impl Dash {
     }
 
     fn popup_key(&mut self, code: KeyCode) -> Option<Effect> {
+        if let Some(Popup::Detail { panel: Some(i), .. }) = self.popup
+            && let Some(effect) = self.inspector_key(i, code)
+        {
+            return effect;
+        }
         let popup = self.popup.as_mut()?;
         match popup {
             Popup::Commands { .. } => self.commands_key(code),
@@ -1852,6 +1866,15 @@ impl Dash {
         if let Popup::Commands { query, selected } = popup {
             return self.draw_commands(f, area, query, *selected);
         }
+        if let Popup::Detail {
+            panel: Some(i),
+            title,
+            lines,
+            scroll,
+        } = popup
+        {
+            return self.draw_inspector(f, area, *i, title, lines, *scroll);
+        }
         let pal = &self.palette;
         let (title, color, lines, buttons, scroll): PopupParts = match popup {
             Popup::Commands { .. } => unreachable!("drawn by draw_commands above"),
@@ -1859,6 +1882,7 @@ impl Dash {
                 title,
                 lines,
                 scroll,
+                ..
             } => (
                 title.clone(),
                 pal.accent,

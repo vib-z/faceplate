@@ -245,7 +245,7 @@ impl Dash {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::Fetched;
     use super::*;
     use crate::theme::{Palette, Preset};
@@ -255,7 +255,7 @@ mod tests {
     const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
 
     /// The made-up fourteen-panel board, fetched a minute and a half ago.
-    fn board() -> Dash {
+    pub(in crate::dash::ui) fn board() -> Dash {
         board_aged(90)
     }
 
@@ -276,7 +276,7 @@ mod tests {
 
     /// Draws `d` at `w` by `h` and returns the screen as text, as an agent
     /// reads it with `rex capture --trim`.
-    fn screen(d: &Dash, w: u16, h: u16) -> String {
+    pub(in crate::dash::ui) fn screen(d: &Dash, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         let buf = t.backend().buffer();

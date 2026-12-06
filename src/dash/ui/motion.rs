@@ -516,6 +516,7 @@ impl Dash {
             title: format!("notifications · {} · times UTC", self.toasts.len()),
             lines,
             scroll: 0,
+            panel: None,
         });
     }
 

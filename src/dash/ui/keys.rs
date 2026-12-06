@@ -68,7 +68,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     ),
     cmd(
         "Enter",
-        "details of the selected item (or double-click it)",
+        "details of the selected item: [ ] walk the rows, c copies",
         KeyCode::Enter,
     ),
     row("pointer", "hover shows the exact value"),

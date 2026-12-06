@@ -772,7 +772,7 @@ impl Dash {
                 review,
             } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    if let Some(why) = review.get().why_not() {
+                    if let Some(why) = review.get().too_soon().or(review.get().why_not()) {
                         self.status = Some((why.into(), true));
                         return None;
                     }
@@ -789,6 +789,9 @@ impl Dash {
                     }
                     Some(effect)
                 }
+                // An answer waits until the confirm has been seen; Esc and
+                // q always back out.
+                KeyCode::Char('n') | KeyCode::Char('N') if review.get().too_soon().is_some() => None,
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
                     self.popup = None;
                     self.status = Some(("cancelled; nothing was sent".into(), false));
@@ -801,13 +804,14 @@ impl Dash {
             },
             Popup::ReadOnly { scroll, review, .. } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    if let Some(why) = review.get().why_not() {
+                    if let Some(why) = review.get().too_soon().or(review.get().why_not()) {
                         self.status = Some((why.into(), true));
                         return None;
                     }
                     self.popup = None;
                     Some(Effect::ReadOnly(true))
                 }
+                KeyCode::Char('n') | KeyCode::Char('N') if review.get().too_soon().is_some() => None,
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
                     self.popup = None;
                     Some(Effect::ReadOnly(false))
@@ -1075,6 +1079,32 @@ impl Dash {
             _ => {}
         }
         None
+    }
+
+    /// How much of the open confirm has been seen, for the frame writer.
+    pub(crate) fn review(&self) -> Option<super::command::Review> {
+        match &self.popup {
+            Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. }) => Some(review.get()),
+            _ => None,
+        }
+    }
+
+    /// A frame that failed to reach the terminal was never seen: take its
+    /// review back to `before`.
+    pub(crate) fn unsee(&self, before: Option<super::command::Review>) {
+        if let (Some(r), Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. })) = (before, &self.popup) {
+            review.set(r);
+        }
+    }
+
+    /// Tests: the open confirm has been on screen for the guard already.
+    #[cfg(test)]
+    pub(crate) fn a_moment_later(&self) {
+        if let Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. }) = &self.popup {
+            let mut r = review.get();
+            r.shown = r.shown.map(|t| t - super::command::GUARD);
+            review.set(r);
+        }
     }
 
     /// The topmost thing drawn at a cell in the last frame.
@@ -3221,12 +3251,14 @@ mod tests {
             "a click outside does not answer"
         );
         assert!(d.popup.is_some());
+        d.a_moment_later();
         assert_eq!(click(&mut d, find(&t, "n  No")), None);
         assert!(d.popup.is_none());
         assert_eq!(d.status.as_ref().unwrap().0, "cancelled; nothing was sent");
         render(&d, 100, 50);
         click(&mut d, button);
         let t = render(&d, 100, 50);
+        d.a_moment_later();
         assert_eq!(
             click(&mut d, find(&t, "y  Yes, run it")),
             Some(Effect::Run {
@@ -3268,6 +3300,7 @@ mod tests {
         assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
         assert_eq!(d.key(key(KeyCode::Char('y'))), None, "not before it was drawn");
         render(&d, 100, 50);
+        d.a_moment_later();
         let run = d.key(key(KeyCode::Char('y')));
         assert!(matches!(run, Some(Effect::Run { action: 0, .. })));
         d.key(key(KeyCode::Char('e')));

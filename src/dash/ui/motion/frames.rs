@@ -61,6 +61,8 @@ impl Frames {
         c.moving = false;
         d.clock.set(c);
         let mut frame = term.get_frame();
+        // Only a frame written counts as seen: a confirm's review included.
+        let seen = d.review();
         d.draw(&mut frame);
         self.drawn += 1;
         self.moving = d.clock.get().moving;
@@ -74,9 +76,15 @@ impl Frames {
             return Ok(false);
         }
         let next = next.clone();
-        crossterm::queue!(term.backend_mut(), BeginSynchronizedUpdate)?;
-        term.apply_buffer()?;
-        crossterm::execute!(term.backend_mut(), EndSynchronizedUpdate)?;
+        let wrote = (|| -> io::Result<()> {
+            crossterm::queue!(term.backend_mut(), BeginSynchronizedUpdate)?;
+            term.apply_buffer()?;
+            crossterm::execute!(term.backend_mut(), EndSynchronizedUpdate)
+        })();
+        if let Err(e) = wrote {
+            d.unsee(seen);
+            return Err(e);
+        }
         self.shown = Some(next);
         self.written += 1;
         Ok(true)

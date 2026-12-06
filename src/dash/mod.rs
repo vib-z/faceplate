@@ -1573,6 +1573,7 @@ mod tests {
                 .unwrap()
                 .draw(|f| d.draw(f))
                 .unwrap();
+            d.a_moment_later();
             assert_eq!(
                 d.key(y).map(|e| matches!(e, Effect::ReadOnly(true))),
                 answer,
@@ -1758,6 +1759,7 @@ kind = "text"
         for _ in 0..20 {
             key(&mut d, ' ');
             t.draw(|f| d.draw(f)).unwrap();
+            d.a_moment_later();
             yes = key(&mut d, 'y');
             if yes.is_some() {
                 break;

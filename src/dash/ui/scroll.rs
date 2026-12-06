@@ -788,8 +788,9 @@ mod board_tests {
         let mut d = crate::dash::ui::tests::sample();
         d.key(KeyEvent::from(KeyCode::Char('e')));
         assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
-        // Drawn whole, so the confirmation has been read.
+        // Drawn whole, so the confirmation has been read, a while ago.
         screen(&d, 100, 50);
+        d.a_moment_later();
         let mut effects = vec![];
         d.batch_with(
             &[key('y'), key('r')],
@@ -1033,5 +1034,65 @@ columns = [{path = "runs[].id", title = "Id"}]
         }
         d.batch(&[click(at)]);
         assert_eq!(d.selected_row(0), Some(drawn));
+    }
+
+    #[test]
+    fn a_confirm_takes_no_answer_until_it_has_been_on_screen_a_moment() {
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        d.key(KeyEvent::from(KeyCode::Char('e')));
+        screen(&d, 100, 50);
+        assert!(d.review().unwrap().why_not().is_none(), "read whole");
+        // Queued before it could be seen: neither answer counts.
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(effects.is_empty() && d.popup.is_some(), "{effects:?}");
+        d.batch(&[key('n')]);
+        assert!(d.popup.is_some(), "n waits too");
+        let yes = cell_in(&d, Hit::Yes, 100, 50);
+        assert!(d.batch(&[click(yes)]).0.is_empty(), "and so does a click on Yes");
+        d.a_moment_later();
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(matches!(effects[..], [Effect::Run { .. }]), "{effects:?}");
+    }
+
+    fn cell_in(d: &Dash, hit: Hit, w: u16, h: u16) -> (u16, u16) {
+        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(hit)).unwrap()
+    }
+
+    #[test]
+    fn a_failed_draw_cannot_authorize_an_action() {
+        #[derive(Clone, Default)]
+        struct Writer(std::rc::Rc<Cell<bool>>);
+        impl io::Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0.get() {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        let out = Writer::default();
+        let mut term = Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(out.clone()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 100, 50)) },
+        )
+        .unwrap();
+        let mut frames = super::super::Frames::default();
+        frames.draw(&mut term, &d).unwrap();
+        d.batch(&[key('e')]);
+        // The confirm's frame never reaches the terminal.
+        out.0.set(true);
+        frames.touch();
+        let unwritten = frames.draw(&mut term, &d).err();
+        assert_eq!(unwritten.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert!(d.review().unwrap().why_not().is_some(), "nothing of it counts as seen");
+        d.a_moment_later();
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(effects.is_empty(), "an action was authorized after the draw failed");
     }
 }

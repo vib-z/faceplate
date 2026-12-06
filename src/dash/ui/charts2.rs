@@ -2327,6 +2327,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_range_past_its_line_says_warn_or_bad_beside_its_value_at_rest() {
+        // Review 21: Sensor = 70 on 0 to 100 with warn = 50 and bad = 90 printed no word.
+        let spec = "kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"\nwarn = 50\nbad = 90";
+        let d = one(spec, json!({"r": [{"k": "Sensor", "lo": 0, "v": 70, "hi": 100}, {"k": "Probe", "lo": 0, "v": 95, "hi": 100}, {"k": "Fan", "lo": 0, "v": 20, "hi": 100}]}));
+        d.hold_still();
+        let mut t = Terminal::new(TestBackend::new(90, 8)).unwrap();
+        t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+        let buf = t.backend().buffer().clone();
+        let s = crate::dash::print_buffer(&buf);
+        let row = |name: &str| s.lines().position(|l| l.contains(name)).unwrap_or_else(|| panic!("{name}\n{s}"));
+        assert!(s.lines().nth(row("Sensor")).unwrap().contains("70 warn"), "{s}");
+        assert!(s.lines().nth(row("Probe")).unwrap().contains("95 bad"), "{s}");
+        let fan = s.lines().nth(row("Fan")).unwrap();
+        assert!(!fan.contains("warn") && !fan.contains("bad"), "{s}");
+        // The value takes the line's colour, as on every kind.
+        let line = s.lines().nth(row("Sensor")).unwrap();
+        let x = line.chars().take_while(|c| *c != '7').count() as u16;
+        assert_eq!(buf[(x, row("Sensor") as u16)].fg, d.palette.warn, "{s}");
+        // The one-line form says it too.
+        assert!(draw(&d, 30, 1).contains("70 warn"), "{}", draw(&d, 30, 1));
+    }
+
+    #[test]
     fn a_sankey_grows_its_nodes_then_traces_its_bands() {
         let spec = "kind = \"sankey\"";
         let data = |v: f64| json!([{"source": "a", "target": "b", "value": v}, {"source": "a", "target": "c", "value": 4}, {"source": "b", "target": "d", "value": 2}]);

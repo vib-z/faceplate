@@ -76,9 +76,10 @@ faceplate is step one. You write one board in TOML. faceplate draws it for you i
    faceplate dash gallery
    ```
 
-2. A recipe, from the clone. It runs a small simulator, so faceplate first shows you the exact command and asks y/N; press `y`:
+2. A recipe. Recipes live in the repo and run a small simulator with Python 3, so clone it first. faceplate shows you the exact command and asks y/N; press `y`:
 
    ```sh
+   git clone https://github.com/vib-z/faceplate && cd faceplate
    faceplate dash recipes/trading-desk.toml
    ```
 

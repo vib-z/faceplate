@@ -20,10 +20,12 @@ One binary, `mcp-view`:
 - `render [FILE|-]`: a `CallToolResult` (or just its `content`) from a file or stdin.
 - `connect -- CMD ARGS...` / `connect --url URL`: an rmcp client. Lists tools, resources, prompts; marks App tools; calls a tool on Enter.
 - `save NAME ...` / `open NAME`: saved views that refresh (below).
-- Without `--inline`, and when `$REX_BLOCK` is set, the process asks Rex for a floating layer in the window that holds `$REX_BLOCK` (`rex whoami --json` gives session and window; `rex api call session.new_layer`) that runs the same command with `--inline`, prints the layer and block ids, and exits. stdin input is copied to a temp file first, because the layer has no stdin. `--focus` (default true) is passed through; agents pass `--focus=false`.
+- Without `--inline`, and when `$REX_BLOCK` is set, the process asks Rex for a floating layer in the window that holds `$REX_BLOCK` (`rex whoami --json` gives session and window; `rex api call session.new_layer`) that runs the same command with `--inline`, prints the layer and block ids, and exits. stdin input is copied to a temp file first, because the layer has no stdin. `--focus` defaults to `auto`, the rule from rex-tui-kit's agent-board: the layer takes keyboard focus only when `$REX_BLOCK` is the focused block of the session's active window (`session.view`), i.e. the owner launched it from where they type; otherwise it opens without focus. `--focus=true|false` forces it; agents pass `--focus=false`. `rex::auto_focus` is unit-tested.
 - `--print` (or stdout not a TTY): draw once to a plain-text buffer and print it. This is the non-interactive mode.
 
 ## Renderer: `a2ui-tui` 0.3.1 + `a2ui-base` 0.3.1 (Liangdi/a2ui, MIT), pinned `=0.3.1`
+
+`a2ui-base` is the published crate pinned `=0.3.1`. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` (via `[patch.crates-io]`) with one Cargo.toml change: every ratatui-image 11.x release enables `chafa-dyn` by default, which needs system libchafa, so the copy sets `default-features = false, features = ["crossterm","image-defaults"]`. Source files are unchanged; LICENSE and VENDORED.md keep the credit. Drop the copy once upstream makes chafa optional.
 
 | Candidate | Verdict |
 |---|---|

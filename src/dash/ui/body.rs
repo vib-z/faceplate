@@ -378,6 +378,9 @@ impl Dash {
         let mark = self.hits.borrow().len();
         let chrome = self.chrome_mark();
         let mut frame = off.get_frame();
+        // The board's background, not the terminal's, under the page.
+        let all = frame.area();
+        self.clear(&mut frame, all);
         let out = draw(&mut frame, Rect::new(area.x, 0, area.width, h));
         self.chrome_since(&mut frame, chrome);
         let mut hits = self.hits.borrow_mut();

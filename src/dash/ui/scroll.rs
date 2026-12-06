@@ -403,9 +403,13 @@ impl Dash {
         })
     }
 
-    /// The bar on whatever scrolled last, for about a second.
-    pub(super) fn draw_scrollbar(&self, f: &mut Frame) {
+    /// The bar on whatever scrolled last, for about a second: a popup's
+    /// when `popup`, else the board's or a panel's.
+    pub(super) fn draw_scrollbar(&self, f: &mut Frame, popup: bool) {
         let Some((target, axis, at)) = self.wheel.last.get() else { return };
+        if (target == Target::Popup) != popup {
+            return;
+        }
         let tick = self.tick();
         let age = tick.frame.saturating_sub(at);
         if age >= SHOWN || self.print {
@@ -421,8 +425,10 @@ impl Dash {
                 (bar, (total, self.page.get(), r.height as usize), ScrollbarOrientation::VerticalRight)
             }
             (Target::Popup, _) => {
+                // Inside the border, in the column the body leaves free.
                 let Some(r) = rect_of(Hit::Popup) else { return };
-                (inset(r), self.wheel.popup.get(), ScrollbarOrientation::VerticalRight)
+                let bar = Rect::new(r.right().saturating_sub(2), r.y + 1, 1, r.height.saturating_sub(2));
+                (bar, self.wheel.popup.get(), ScrollbarOrientation::VerticalRight)
             }
             (Target::Panel(i), Axis::Rows) => {
                 let (Some(r), Some(e)) = (rect_of(Hit::Panel(i)), self.extent_of(i)) else { return };
@@ -855,5 +861,115 @@ mod board_tests {
         assert!(matches!(d.popup, Some(Popup::Help)));
         d.batch_at(&down((W / 2, H / 2), 1), t + Duration::from_millis(40));
         assert_eq!(d.panels[0].offset, before);
+    }
+
+    #[test]
+    fn board_bar_cannot_cover_a_confirmation() {
+        let spec = r#"[[panel]]
+title = "Left"
+source = "s"
+kind = "table"
+size = "small"
+columns = [{path = "runs[].id", title = "Id"}]
+[[panel]]
+title = "Right"
+source = "s"
+kind = "table"
+size = "small"
+columns = [{path = "runs[].id", title = "Id"}]
+"#;
+        let runs: Vec<_> = (0..100).map(|id| json!({"id": id})).collect();
+        let mut d = fed(spec, json!({"runs": runs}), 100);
+        d.hold_still();
+        screen(&d, W, H);
+        let at = on(&d, 0, 0.5);
+        d.batch(&down(at, 1));
+        assert!(d.panels[0].offset > 0);
+        d.popup = Some(Popup::ReadOnly {
+            tools: vec!["long-tool-name-with-a-long-description".into(); 8],
+            commands: vec![],
+            scroll: 0,
+            review: Default::default(),
+        });
+        let with_bar = screen(&d, W, H);
+        d.wheel.last.set(None);
+        let without_bar = screen(&d, W, H);
+        for y in 0..H {
+            for x in 0..W {
+                if d.hit_at(x, y) == Some(Hit::Popup) {
+                    let cell = |s: &str| s.lines().nth(y as usize).unwrap().chars().nth(x as usize);
+                    assert_eq!(cell(&with_bar), cell(&without_bar), "popup cell {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_popup_bar_stays_inside_its_border() {
+        let mut d = long();
+        let lines: Vec<String> = (0..200).map(|n| format!("line {n}")).collect();
+        d.popup = Some(Popup::Detail { title: "Log".into(), lines, scroll: 0, panel: None });
+        screen(&d, W, H);
+        d.batch(&down(on_popup(&d), 1));
+        let s = screen(&d, W, H);
+        let rows: Vec<Vec<char>> = s.lines().map(|l| l.chars().collect()).collect();
+        let bar: Vec<(usize, usize)> = (0..H as usize)
+            .flat_map(|y| (0..W as usize).map(move |x| (x, y)))
+            .filter(|&(x, y)| rows[y].get(x) == Some(&'┃'))
+            .collect();
+        assert!(!bar.is_empty(), "{s}");
+        for (x, y) in bar {
+            assert_eq!(rows[y].get(x + 1).copied().unwrap_or(' '), '│', "the border at {},{y} stays:\n{s}", x + 1);
+        }
+    }
+
+    fn rewrap(kind: &str) {
+        let spec = format!("[[panel]]\ntitle = \"Notes\"\nsource = \"s\"\nkind = \"{kind}\"\nvalue = \"body\"\n");
+        let body = format!("{}ENDMARKER", "word ".repeat(160));
+        let mut d = fed(&spec, json!({"body": body}), 100);
+        d.hold_still();
+        d.set_zoom(true);
+        assert!(screen(&d, 24, 10).contains("word"));
+        for _ in 0..100 {
+            d.key(KeyEvent::from(KeyCode::Down));
+        }
+        assert!(screen(&d, 24, 10).contains("ENDMARKER"));
+        assert!(screen(&d, 120, 18).contains("ENDMARKER"));
+    }
+
+    #[test]
+    fn text_rewrap_keeps_the_last_lines_visible() {
+        rewrap("text");
+    }
+
+    #[test]
+    fn typewriter_rewrap_keeps_the_last_lines_visible() {
+        rewrap("typewriter");
+    }
+
+    #[test]
+    fn a_page_cut_by_the_wheel_keeps_the_board_background() {
+        use crate::theme::{Palette, Preset};
+        let mut d = long();
+        d.palette = Palette::preset(Preset::TokensLight);
+        let bg = d.palette.background;
+        assert_ne!(bg, ratatui::style::Color::Reset);
+        let bgs = |d: &Dash| {
+            let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+            t.draw(|f| d.draw(f)).unwrap();
+            let buf = t.backend().buffer().clone();
+            move |x: u16, y: u16| buf[(x, y)].bg
+        };
+        let before = bgs(&d);
+        d.batch(&down(on(&d, 2, 0.5), 1));
+        assert_eq!(d.page.get(), 3);
+        // Every body row moved up three, the page cut at the top included;
+        // the last column holds the scrollbar.
+        let after = bgs(&d);
+        for y in 2..H - 1 - 3 {
+            for x in 0..W - 1 {
+                assert_eq!(after(x, y), before(x, y + 3), "{x},{y}");
+            }
+        }
     }
 }

@@ -1168,11 +1168,13 @@ impl Dash {
         self.draw_toasts(f, body);
         self.draw_menu(f, area);
         self.draw_rail_tip(f, area);
+        // Board and panel bars under a popup; a popup's own over it.
+        self.draw_scrollbar(f, false);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
+            self.draw_scrollbar(f, true);
         }
-        self.draw_scrollbar(f);
     }
 
     fn draw_header(&self, f: &mut Frame, r: Rect) {
@@ -2334,9 +2336,11 @@ impl Dash {
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
-        let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
-        let text = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0));
+        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         let all = text.line_count(r.width);
+        // Rewrapped wider, an old offset can pass the end: keep the last lines.
+        let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize)).min(u16::MAX as usize) as u16;
+        let text = text.scroll((scroll, 0));
         self.wheel.lines.borrow_mut().insert(i, all);
         self.visible.borrow_mut()[i] = r.height as usize;
         let used = (all as u16).saturating_sub(scroll).min(r.height);

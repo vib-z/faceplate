@@ -1,0 +1,7 @@
+rex-mcp-view includes code adapted from these projects.
+
+cell-motion (https://github.com/vib-z/cell-motion), MIT License.
+  src/motion/ is a Rust port of its pure generators (src/core) and terminal
+  frames (src/terminal): rotor, comet, scan, bar, level, thinking, breathe,
+  moon, heartbeat, listening, gauge, ping, queue, stepTo and the braille,
+  eighths and shade text renderers. The design rules are kept.

@@ -96,6 +96,121 @@ A KPI's change line (`▲ +12 (+8.1%) since last change`) compares with the last
 
 In `--print` and `--json`, a live source counts as stale once it is older than its interval.
 
+## Motion panels
+
+Eleven more kinds show work in flight. Each one reads as text: a glyph plus the data's own word, a number or a time, never colour alone. `gallery/motion.toml` shows every kind on the frozen sim feeds in `gallery/data`; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move. `docs/GALLERY.md` has captures of each kind at three sizes.
+
+| Kind | Shows | Fields |
+|---|---|---|
+| `progress` | a bar per item; a finished line becomes `✓ name 3.1s` | `value`, `max`, `label`, `elapsed` |
+| `steps` | a checklist: `✓` done, a moon for how far, `○ pending` | `label`, `value` (a 0-1 fraction or a state word), `elapsed` |
+| `meter` | a bar that takes the warn or bad role past `warn` and `bad` and says so | `value`, `max`, `label`, `warn`, `bad` |
+| `heartbeat` | one heartbeat pulses while fresh; rows show a shade that fades with age (`█ ▓ ▒ ░`) and the age; `○ stale 2h` once stale | `value` (a time, or an age in seconds), `label`, `stale` (default 5m) |
+| `status` | Rex's state words: `✓ done`, `◐ working`, `▲ blocked`, `○ idle`, `✕ error`, `· unknown` | `value` (the state word), `label` |
+| `queue` | a row of dots with its count, rate and drain time | `value` (backlog), `rate` (per second), `label` |
+| `transfer` | up fills left to right, down right to left | `up`, `down`, `max` |
+| `level` | the latest samples as columns in eighths, newest on the right | `value` (a series), `warn`, `bad`, `limit` |
+| `tape` | a ticker tape of symbol, value and change | `label`, `value`, `delta` |
+| `countdown` | a ring of twelve dots and the time left; `overdue 3m` after | `value` (a due time, or seconds left), `max` (the span, such as `"25m"`) |
+| `typewriter` | text whose new part types itself in | `value` or `text` |
+
+Without `label`, the panel shows one item for the whole result, larger. `agg` on progress, meter, queue or transfer also makes one item. Times are ISO 8601, Unix seconds or milliseconds; ages and spans are seconds, or text such as `"90s"`, `"4m"` or `"2h"`. A status word that is not one of Rex's maps to the closest (`succeeded` is done, `needs input` is blocked, `queued` is idle) and is still printed as written.
+
+```toml
+[[panel]]
+title = "Build jobs"
+source = "ci"
+kind = "progress"
+label = "jobs[].name"
+value = "jobs[].done"
+max = "jobs[].total"
+elapsed = "jobs[].took"         # seconds; a finished line shows it
+
+[[panel]]
+title = "Cores"
+source = "system"
+kind = "meter"
+label = "cores[].name"
+value = "cores[].usage"
+max = 100
+warn = 70                       # warn above bad means low readings are the bad ones
+bad = 90
+
+[[panel]]
+title = "Services"
+source = "system"
+kind = "heartbeat"
+label = "services[].name"
+value = "services[].seen"       # when it last pinged
+stale = "1h"
+
+[[panel]]
+title = "Agents"
+source = "fleet"
+kind = "status"
+label = "agents[].name"
+value = "agents[].state"
+
+[[panel]]
+title = "Queues"
+source = "system"
+kind = "queue"
+label = "queues[].name"
+value = "queues[].backlog"
+rate = "queues[].per_sec"
+
+[[panel]]
+title = "Sync"
+source = "system"
+kind = "transfer"
+up = "sync.sent"
+down = "sync.received"
+max = "sync.size"
+
+[[panel]]
+title = "Requests a second"
+source = "system"
+kind = "level"
+value = "requests[]"
+warn = 240
+
+[[panel]]
+title = "Markets"
+source = "quotes"
+kind = "tape"
+label = "quotes[].symbol"
+value = "quotes[].price"
+delta = "quotes[].change"       # optional: else the change since the last fetch
+
+[[panel]]
+title = "Focus timer"
+source = "schedule"
+kind = "countdown"
+value = "focus.ends"
+max = "25m"
+
+[[panel]]
+title = "Notes"
+source = "work"
+kind = "typewriter"
+value = "notes"
+```
+
+### How the dashboard moves
+
+Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds stay the terminal's. Rows never loop: a panel has at most one loop, in its title.
+
+- A refresh shows the needle `⠒⠤` in the header and the panel title.
+- A panel whose data changes pings once in its title (`· ∘ ○ ◌`). A feed that changes on every refresh pings once, then stays quiet until ten seconds pass without a change.
+- A KPI, a bar or a meter settles on its new value in eighths within 300 ms.
+- A changed price on a tape goes bold from its first changed digit for 300 ms. Its `▲` or `▼` stays until the next change. When over a quarter of the values change at once, none flash.
+- A step or status that turns done draws its check in once (`⠄ ⢄ ⢤ ⢼ ✓`).
+- A panel with anything blocked breathes in its title: `▓ 1 blocked`. The confirm and read-only prompts breathe the same way while they wait for you.
+- A panel with no data yet shows its shape in shade glyphs with a scan across it, and the word `loading`.
+- Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `@` opens the log of every toast so far.
+
+`motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. Numbers, ages and countdowns stay live. Every `--print` snapshot is drawn still.
+
 ## For agents: `--json`
 
 ```sh
@@ -491,4 +606,4 @@ size = "large"
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one. On a heatmap or calendar, left and right move across the grid.
+Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one. On a heatmap or calendar, left and right move across the grid.

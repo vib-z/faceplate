@@ -1,0 +1,176 @@
+# Every motion kind on the simulated feeds in gallery/data (written by
+# gallery/sim.py, frozen at 2026-12-05 19:46:40 UTC). Open it with
+#   mcp-view dash gallery/motion.toml
+# Make it move: python3 gallery/sim.py --watch gallery/data
+title = "Motion gallery"
+refresh_every = "1s"
+stale_after = "3650d"
+
+[[source]]
+id = "prices"
+file = "data/prices.json"
+
+[[source]]
+id = "jobs"
+file = "data/jobs.json"
+
+[[source]]
+id = "checks"
+file = "data/checks.json"
+
+[[source]]
+id = "metrics"
+file = "data/metrics.json"
+
+[[source]]
+id = "agents"
+file = "data/agents.json"
+
+[[source]]
+id = "deploys"
+file = "data/deploys.json"
+
+[[source]]
+id = "motion"
+file = "data/motion.json"
+
+[[source]]
+id = "logs"
+file = "data/logs.json"
+
+[[panel]]
+title = "Markets"
+source = "prices"
+kind = "tape"
+label = "symbols[].symbol"
+value = "symbols[].last"
+delta = "symbols[].change"
+
+[[panel]]
+title = "Build steps"
+source = "jobs"
+kind = "progress"
+label = "steps[].name"
+value = "steps[].seconds"
+max = "steps[].expected"
+elapsed = "steps[].seconds"
+format = "int"
+suffix = "s"
+
+[[panel]]
+title = "Build"
+source = "jobs"
+kind = "progress"
+value = "done"
+max = "total"
+
+[[panel]]
+title = "Steps"
+source = "jobs"
+kind = "steps"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
+
+[[panel]]
+title = "Latency"
+source = "checks"
+kind = "meter"
+label = "checks[].name"
+value = "checks[].latency_ms"
+max = 1000
+warn = 300
+bad = 600
+format = "int"
+suffix = " ms"
+
+[[panel]]
+title = "CPU"
+source = "metrics"
+kind = "meter"
+value = "now.cpu"
+max = 100
+warn = 70
+bad = 90
+suffix = "%"
+
+[[panel]]
+title = "Last activity"
+source = "agents"
+kind = "heartbeat"
+label = "agents[].label"
+value = "agents[].for_secs"
+stale = "1m"
+
+[[panel]]
+title = "research"
+source = "agents"
+kind = "heartbeat"
+value = "agents[0].for_secs"
+stale = "1m"
+
+[[panel]]
+title = "Agents"
+source = "agents"
+kind = "status"
+label = "agents[].label"
+value = "agents[].state"
+
+[[panel]]
+title = "Last deploy"
+source = "deploys"
+kind = "status"
+value = "deployments[0].state"
+
+[[panel]]
+title = "Queues"
+source = "motion"
+kind = "queue"
+label = "queues[].name"
+value = "queues[].backlog"
+rate = "queues[].per_sec"
+
+[[panel]]
+title = "Email queue"
+source = "motion"
+kind = "queue"
+value = "queues[0].backlog"
+rate = "queues[0].per_sec"
+
+[[panel]]
+title = "Sync"
+source = "motion"
+kind = "transfer"
+up = "sync.sent_gb"
+down = "sync.received_gb"
+max = "sync.size_gb"
+suffix = " GB"
+
+[[panel]]
+title = "Requests a second"
+source = "metrics"
+kind = "level"
+value = "series[].rps"
+warn = 130
+bad = 145
+
+[[panel]]
+title = "Timers"
+source = "motion"
+kind = "countdown"
+label = "timers[].name"
+value = "timers[].left_s"
+max = "timers[].span_s"
+
+[[panel]]
+title = "Focus"
+source = "motion"
+kind = "countdown"
+value = "timers[0].left_s"
+max = "timers[0].span_s"
+
+[[panel]]
+title = "Log tail"
+source = "logs"
+kind = "typewriter"
+value = "text"

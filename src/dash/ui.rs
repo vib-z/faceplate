@@ -25,6 +25,7 @@ use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
 pub mod charts;
+mod motion;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -50,6 +51,13 @@ pub struct PanelState {
     pub prev_number: Option<f64>,
     pub selected: usize,
     pub offset: usize,
+    /// The frame the data last changed in a fetch, for one-shot motion.
+    pub changed: Option<u64>,
+    /// The data shown before that change: what a number settles from.
+    pub before: Option<PanelData>,
+    /// The frame of the last change that came after ten quiet seconds: the
+    /// ping marks only news, not a feed that changes every refresh.
+    pub pinged: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -139,7 +147,10 @@ pub struct Dash {
     pub action_running: bool,
     pub interactive: bool,
     pub print: bool,
-    started: Instant,
+    /// The animation clock (pinned in tests; still under reduced motion).
+    pub clock: Cell<motion::Clock>,
+    /// Every toast so far, newest last; the four-second ones are drawn.
+    pub toasts: Vec<motion::Toast>,
     last_click: Option<(Instant, Hit)>,
     page: Cell<usize>,
     follow_focus: Cell<bool>,
@@ -160,6 +171,9 @@ impl Dash {
                     prev_number: None,
                     selected: 0,
                     offset: 0,
+                    changed: None,
+                    before: None,
+                    pinged: None,
                 })
                 .collect(),
             dash,
@@ -171,7 +185,8 @@ impl Dash {
             action_running: false,
             interactive: true,
             print: false,
-            started: Instant::now(),
+            clock: Cell::new(motion::Clock::default()),
+            toasts: vec![],
             last_click: None,
             page: Cell::new(0),
             follow_focus: Cell::new(false),
@@ -182,11 +197,16 @@ impl Dash {
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
+        if !d.dash.motion || crate::motion::reduced_by_env() {
+            d.hold_still();
+        }
         d.recompute(None);
         d
     }
 
     fn recompute(&mut self, source: Option<usize>) {
+        let frame = self.tick().frame;
+        let mut news = vec![];
         for (i, p) in self.dash.panels.iter().enumerate() {
             if source.is_some() && p.source != source {
                 continue;
@@ -195,13 +215,26 @@ impl Dash {
             let now = st.and_then(|s| s.now.as_ref()).map(|f| &f.result);
             let prev = st.and_then(|s| s.prev.as_ref()).map(|f| &f.result);
             let ps = &mut self.panels[i];
-            ps.data = evaluate(p, now);
+            let old = std::mem::replace(&mut ps.data, evaluate(p, now));
+            // A fetch that changed what the panel shows: motion marks it once.
+            if source.is_some() && old != ps.data && ps.data.is_ok() {
+                // The first data is not news; a change after a quiet spell is.
+                if old.is_ok() && ps.changed.is_none_or(|c| frame.saturating_sub(c) >= 100) {
+                    ps.pinged = Some(frame);
+                }
+                ps.changed = Some(frame);
+                ps.before = old.ok();
+                news.push(i);
+            }
             ps.prev_number = prev
                 .and_then(|r| evaluate(p, Some(r)).ok())
                 .and_then(|d| d.kpi_number());
             let len = ps.data.as_ref().map_or(0, PanelData::len);
             ps.selected = ps.selected.min(len.saturating_sub(1));
             ps.offset = ps.offset.min(len.saturating_sub(1));
+        }
+        for i in news {
+            self.toast_changes(i);
         }
     }
 
@@ -225,7 +258,8 @@ impl Dash {
         st.refreshing = false;
         st.live = false;
         st.done_at = Some(Instant::now());
-        st.error = Some(error);
+        st.error = Some(error.clone());
+        self.toast(motion::State::Error, format!("{} refresh failed: {error}", self.dash.sources[s].id));
     }
 
     pub fn start_refresh(&mut self, sources: &[usize]) {
@@ -344,7 +378,7 @@ impl Dash {
             .dash
             .panels
             .get(p)
-            .is_some_and(|x| x.kind == Kind::Text)
+            .is_some_and(|x| matches!(x.kind, Kind::Text | Kind::Typewriter))
         {
             return self.scroll(p, d);
         }
@@ -355,11 +389,12 @@ impl Dash {
     /// The wheel: move what is shown, not what is selected.
     fn scroll(&mut self, panel: usize, d: i64) {
         let max = match self.dash.panels[panel].kind {
-            Kind::Text => 10_000,
+            Kind::Text | Kind::Typewriter => 10_000,
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
             }
             k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
+            k if motion::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             _ => 0,
         };
         let ps = &mut self.panels[panel];
@@ -522,6 +557,7 @@ impl Dash {
             KeyCode::End | KeyCode::Char('G') => self.select(self.focus, usize::MAX),
             KeyCode::Enter => self.open_detail(self.focus),
             KeyCode::Char('?') => self.popup = Some(Popup::Help),
+            KeyCode::Char('@') => self.open_toasts(),
             KeyCode::Char('r') => return self.refresh_all(),
             KeyCode::Char('R') => {
                 if self.busy() {
@@ -574,8 +610,8 @@ impl Dash {
             Some(Hit::Panel(i) | Hit::Item(i, _))
                 if matches!(
                     self.dash.panels[i].kind,
-                    Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text
-                ) =>
+                    Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
+                ) || motion::scrolls(self.dash.panels[i].kind) =>
             {
                 self.scroll(i, d.signum() * 3)
             }
@@ -653,9 +689,7 @@ impl Dash {
     // -----------------------------------------------------------------------
 
     fn spinner(&self) -> String {
-        let frames = crate::theme::needle_frames();
-        let i = (self.started.elapsed().as_millis() / 100) as usize % frames.len().max(1);
-        frames.get(i).cloned().unwrap_or_else(|| "…".into())
+        self.needle()
     }
 
     /// Blank an area to the palette's background (the terminal's own by default).
@@ -701,6 +735,7 @@ impl Dash {
         self.draw_header(f, head);
         self.draw_panels(f, body);
         self.draw_footer(f, foot);
+        self.draw_toasts(f, body);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
@@ -868,6 +903,17 @@ impl Dash {
             | Kind::Scorecard
             | Kind::Multiples
             | Kind::Image => self.chart_height(i),
+            Kind::Progress
+            | Kind::Steps
+            | Kind::Meter
+            | Kind::Heartbeat
+            | Kind::Status
+            | Kind::Queue
+            | Kind::Transfer
+            | Kind::Level
+            | Kind::Tape
+            | Kind::Countdown
+            | Kind::Typewriter => self.motion_height(i),
         }
     }
 
@@ -992,6 +1038,10 @@ impl Dash {
             );
         } else if src.is_some_and(|s| s.error.is_some()) {
             block = block.title(Line::from(Span::styled(" ✕ ", self.st(pal.bad))).right_aligned());
+        } else if let Some(g) = self.ping(i) {
+            block = block.title(Line::from(Span::styled(format!(" {g} "), self.st(pal.accent))).right_aligned());
+        } else if let Some(b) = self.blocked_mark(i) {
+            block = block.title(Line::from(Span::styled(format!(" {b} "), self.st(pal.warn))).right_aligned());
         }
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
@@ -1010,6 +1060,9 @@ impl Dash {
         let data = match &ps.data {
             Ok(d) => d,
             Err(e) => {
+                if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
+                    return self.draw_loading(f, i, inner);
+                }
                 let (msg, color) = if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
                     ("loading…".to_string(), pal.muted)
                 } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
@@ -1031,7 +1084,7 @@ impl Dash {
         self.visible.borrow_mut()[i] = inner.height as usize;
         let color = self.panel_color(i);
         match data {
-            PanelData::Kpi(v) => self.draw_kpi(f, i, inner, v, color),
+            PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
                 self.draw_waffle_ratio(f, inner, *value, *max, color, &p.fmt)
             }
@@ -1053,6 +1106,9 @@ impl Dash {
                 ..
             } => self.draw_table(f, i, inner, headers, right, cells, hovered),
             PanelData::List(items) => self.draw_list(f, i, inner, items, color, hovered),
+            PanelData::Text(t) if p.kind == Kind::Typewriter => {
+                self.draw_typewriter(f, i, inner, t)
+            }
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
             d @ (PanelData::Matrix(_)
             | PanelData::Histogram { .. }
@@ -1061,6 +1117,7 @@ impl Dash {
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
             | PanelData::Image { .. }) => self.draw_chart(f, i, inner, d, color, hovered),
+            PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
         }
     }
 
@@ -1804,6 +1861,7 @@ impl Dash {
                     "wheel               scroll the panel under the pointer",
                     "r  or  ⟳ refresh    refresh every source",
                     "R                   refresh the focused panel's source",
+                    "@                   messages: every toast so far",
                     "q                   quit",
                     "1-9, legend click   hide or show a chart's series",
                 ]
@@ -1849,7 +1907,7 @@ impl Dash {
                     )));
                 }
                 (
-                    a.label.clone(),
+                    format!("{} {}", self.breathe(), a.label),
                     pal.warn,
                     l,
                     vec![
@@ -1880,7 +1938,7 @@ impl Dash {
                     ])
                 }));
                 (
-                    "check the sources".into(),
+                    format!("{} check the sources", self.breathe()),
                     pal.warn,
                     l,
                     vec![

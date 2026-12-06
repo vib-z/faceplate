@@ -40,6 +40,7 @@ SIM_NOW=1796500000 python3 gallery/sim.py --write gallery/data       # refresh t
 | pipeline | sales deals and stages |
 | thread | a short conversation |
 | diff | files changed with lines added and removed |
+| motion | queues with a backlog and drain rate, a sync up and down, timers in seconds left |
 
 A spec reads a feed in one of two ways. Run it on each refresh with `exec = ["python3", "../gallery/sim.py", "prices"]`, or read the frozen copy with `file = "data/prices.json"`. With `refresh_every` on the source and `--watch` running, a file source goes live too.
 
@@ -2383,6 +2384,1100 @@ size = "medium"
 │                                                                                                                                                              │
 │A sunset, drawn by code · 48×32 · text                                                                                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### progress
+
+```toml
+[[source]]
+id = "jobs"
+file = "data/jobs.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "progress · build steps"
+source = "jobs"
+kind = "progress"
+label = "steps[].name"
+value = "steps[].seconds"
+max = "steps[].expected"
+elapsed = "steps[].seconds"
+format = "int"
+suffix = "s"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ progress · build steps ────╮
+│✓ fetch sources        20.0s│
+│  parse  ░░░░░░░░░░░░░    0%│
+╰ fetch sources · 20s of 2 ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ progress · build steps ──────────────────────────────────╮
+│✓ fetch sources                                      20.0s│
+│  parse           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%│
+│  evaluate panels ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+│  render          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+│  snapshot tests  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+│  publish         ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+╰ fetch sources · 20s of 20s · 100% · took 20s ────────────╯
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ progress · build steps ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│✓ fetch sources                                                                                                                                          20.0s│
+│  parse           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%│
+│  evaluate panels ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+│  render          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+│  snapshot tests  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+│  publish         ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
+╰ fetch sources · 20s of 20s · 100% · took 20s ────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### steps
+
+```toml
+[[source]]
+id = "jobs"
+file = "data/jobs.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "steps · the build"
+source = "jobs"
+kind = "steps"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ steps · the build ─────────╮
+│✓ fetch sources        20.0s│
+│◐ parse              running│
+╰ fetch sources · done · t ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ steps · the build ───────────────────────────────────────╮
+│✓ fetch sources                                      20.0s│
+│◐ parse                                            running│
+│○ evaluate panels                                  pending│
+│○ render                                           pending│
+│○ snapshot tests                                   pending│
+│○ publish                                          pending│
+╰ fetch sources · done · took 20s ─────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ steps · the build ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│✓ fetch sources                                                                                                                                          20.0s│
+│◐ parse                                                                                                                                                running│
+│○ evaluate panels                                                                                                                                      pending│
+│○ render                                                                                                                                               pending│
+│○ snapshot tests                                                                                                                                       pending│
+│○ publish                                                                                                                                              pending│
+╰ fetch sources · done · took 20s ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### meter
+
+```toml
+[[source]]
+id = "checks"
+file = "data/checks.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "meter · check latency"
+source = "checks"
+kind = "meter"
+label = "checks[].name"
+value = "checks[].latency_ms"
+max = 1000
+warn = 300
+bad = 600
+format = "int"
+suffix = " ms"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ meter · check latency ─────╮
+│api ███▋░░░░░░░░░░  26%     │
+│web █▊░░░░░░░░░░░░  13%     │
+╰ api · 262 ms of 1,000 ms ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ meter · check latency ───────────────────────────────────╮
+│api    ██████████▊░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  26%     │
+│web    █████▎░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  13%     │
+│db     █▌░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4%     │
+│queue  █████████▌░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  23%     │
+│auth   ▉░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   2%     │
+│search ████▋░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  11%     │
+│cdn    █████████████▎░░░░░░░░░░░░░░░░░░░░░░░░░░░  32% warn│
+│mail   ▉░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   2%     │
+╰ api · 262 ms of 1,000 ms · 26% ──────────────────────────╯
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ meter · check latency ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│api    █████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  26%     │
+│web    ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  13%     │
+│db     █████▏░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4%     │
+│queue  ████████████████████████████████▉░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  23%     │
+│auth   ██▉░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   2%     │
+│search ███████████████▉░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  11%     │
+│cdn    █████████████████████████████████████████████▋░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  32% warn│
+│mail   ██▉░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   2%     │
+╰ api · 262 ms of 1,000 ms · 26% ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### heartbeat
+
+```toml
+[[source]]
+id = "fleet"
+file = "data/fleet.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "heartbeat · agent activity"
+source = "fleet"
+kind = "heartbeat"
+label = "agents[].label"
+value = "agents[].for_secs"
+stale = "1m"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ heartbeat · agent activity ╮
+│▒ research           32s ago│
+│▒ core               56s ago│
+╰ research · last ping 32s ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ heartbeat · agent activity ──────────────────────────────╮
+│▒ research                                         32s ago│
+│▒ core                                             56s ago│
+│▒ motion                                           48s ago│
+│▓ charts                                           22s ago│
+│░ agents                                        ○ stale 1m│
+│░ recipes                                       ○ stale 1m│
+│░ review                                        ○ stale 1m│
+╰ research · last ping 32s before the fetch ───────────────╯
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ heartbeat · agent activity ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│▒ research                                                                                                                                             32s ago│
+│▒ core                                                                                                                                                 56s ago│
+│▒ motion                                                                                                                                               48s ago│
+│▓ charts                                                                                                                                               22s ago│
+│░ agents                                                                                                                                            ○ stale 1m│
+│░ recipes                                                                                                                                           ○ stale 1m│
+│░ review                                                                                                                                            ○ stale 1m│
+╰ research · last ping 32s before the fetch ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### status
+
+```toml
+[[source]]
+id = "fleet"
+file = "data/fleet.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "status · agents"
+source = "fleet"
+kind = "status"
+label = "agents[].label"
+value = "agents[].state"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ status · agent ▓ 2 blocked ╮
+│▲ research           blocked│
+│◐ core               working│
+╰ research · blocked ────────╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ status · agents ──────────────────────────── ▓ 2 blocked ╮
+│▲ research                                         blocked│
+│◐ core                                             working│
+│▲ motion                                           blocked│
+│◐ charts                                           working│
+│◐ agents                                           working│
+│◐ recipes                                          working│
+│○ review                                              idle│
+╰ research · blocked ──────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ status · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▓ 2 blocked ╮
+│▲ research                                                                                                                                             blocked│
+│◐ core                                                                                                                                                 working│
+│▲ motion                                                                                                                                               blocked│
+│◐ charts                                                                                                                                               working│
+│◐ agents                                                                                                                                               working│
+│◐ recipes                                                                                                                                              working│
+│○ review                                                                                                                                                  idle│
+╰ research · blocked ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### queue
+
+```toml
+[[source]]
+id = "motion"
+file = "data/motion.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "queue · backlogs"
+source = "motion"
+kind = "queue"
+label = "queues[].name"
+value = "queues[].backlog"
+rate = "queues[].per_sec"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ queue · backlogs ──────────╮
+│email ●∙∙∙∙∙∙ +21 28 · 3.5/s│
+│webhooks             ✓ empty│
+╰ email · 28 queued · 3.5/ ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ queue · backlogs ────────────────────────────────────────╮
+│email    ●∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙           28 · 3.5/s│
+│webhooks                                           ✓ empty│
+│exports  ●∙∙∙∙∙∙                               7 · stalled│
+╰ email · 28 queued · 3.5/s ───────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ queue · backlogs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│email    ●∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙                                                                                                               28 · 3.5/s│
+│webhooks                                                                                                                                               ✓ empty│
+│exports  ●∙∙∙∙∙∙                                                                                                                                   7 · stalled│
+╰ email · 28 queued · 3.5/s ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### transfer
+
+```toml
+[[source]]
+id = "motion"
+file = "data/motion.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "transfer · sync"
+source = "motion"
+kind = "transfer"
+up = "sync.sent_gb"
+down = "sync.received_gb"
+max = "sync.size_gb"
+suffix = " GB"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ transfer · sync ───────────╮
+│ ████████▋░░░ ░░░░░░▌██████ │
+│ ↑ 71%                50% ↓ │
+╰ transfer · sync · up 2.5 ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ transfer · sync ─────────────────────────────────────────╮
+│ ███████████████████▎░░░░░░░ ░░░░░░░░░░░░░░██████████████ │
+│ ↑ 71% 2.5 GB of 3.5 GB           1.75 GB of 3.5 GB 50% ↓ │
+│                                                          │
+╰ transfer · sync · up 2.5 GB of 3.5 GB · down 1.75 GB o ──╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ transfer · sync ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ███████████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░███████████████████████████████████████ │
+│ ↑ 71% 2.5 GB of 3.5 GB                                                                                                               1.75 GB of 3.5 GB 50% ↓ │
+│                                                                                                                                                              │
+╰ transfer · sync · up 2.5 GB of 3.5 GB · down 1.75 GB of 3.5 GB ──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### level
+
+```toml
+[[source]]
+id = "metrics"
+file = "data/metrics.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "level · requests per second"
+source = "metrics"
+kind = "level"
+value = "series[].rps"
+warn = 130
+bad = 145
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ level · requests per second╮
+│▅▅▆▇▇▇▇▇▇▇█▇▇▇▇▆▇█          │
+│██████████████████ 150.1 bad│
+╰ 1 · 92.5 ──────────────────╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ level · requests per second ─────────────────────────────╮
+│       ▂   ▁ ▁    ▂ ▃▄▄ ▄▂▁▄▄▁▁▁▂▅▅▄▆▅▆▇▇▆▆▅▆▃▅█          │
+│▂▇▅█▇█▄█▇▅█████▆▆██▆███▇████████████████████████          │
+│████████████████████████████████████████████████          │
+│████████████████████████████████████████████████          │
+│████████████████████████████████████████████████ 150.1 bad│
+╰ 1 · 92.5 ────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ level · requests per second ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                  ▂       ▁   ▁         ▂   ▃ ▄ ▄   ▄ ▂ ▁ ▄ ▄ ▁ ▁ ▁ ▂ ▅ ▅ ▄ ▆ ▅ ▆ ▇ ▇ ▆ ▆ ▅ ▆ ▃ ▅ █           │
+│                            ▁ ▁ ▄ ▂ ▆ ▅ ▆ ▁ ▃ ▄ ▃ ▂ ▂ ▇ ▅ █ ▇ █ ▄ █ ▇ ▅ █ █ █ █ █ ▆ ▆ █ █ ▆ █ █ █ ▇ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
+│                            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
+│                            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
+│                            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █  150.1 bad│
+╰ 1 · 92.5 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### tape
+
+```toml
+[[source]]
+id = "prices"
+file = "data/prices.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "tape · watchlist"
+source = "prices"
+kind = "tape"
+label = "symbols[].symbol"
+value = "symbols[].last"
+delta = "symbols[].change"
+size = "full"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ tape · watchlist ──────────╮
+│ACME 176.83 ▼2.53  ·  GLOBX │
+╰ ACME · 176.83 · -2.53 ─────╯
+
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ tape · watchlist ────────────────────────────────────────╮
+│ACME 176.83 ▼2.53  ·  GLOBX 67.07 ▲6.87  ·  INITC 25.26 ▲3│
+╰ ACME · 176.83 · -2.53 ───────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ tape · watchlist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ACME 176.83 ▼2.53  ·  GLOBX 67.07 ▲6.87  ·  INITC 25.26 ▲3.36  ·  UMBR 415.51 ▲9.95  ·  HOOLI 97.69 ▼4.41  ·  BTC 62,874.87 ▲3,894.72                         │
+╰ ACME · 176.83 · -2.53 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### countdown
+
+```toml
+[[source]]
+id = "motion"
+file = "data/motion.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "countdown · timers"
+source = "motion"
+kind = "countdown"
+label = "timers[].name"
+value = "timers[].left_s"
+max = "timers[].span_s"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ countdown · timers ────────╮
+│⠀⠹ Focus           8:20 left│
+│⣏⣹ Standup          58m left│
+╰ Focus · 500s left at the ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ countdown · timers ──────────────────────────────────────╮
+│⠀⠹ Focus                                         8:20 left│
+│⣏⣹ Standup                                        58m left│
+│⣇⣹ Code freeze                                 3h 23m left│
+│✕  Invoice run                                  overdue 7m│
+╰ Focus · 500s left at the fetch ──────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ countdown · timers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│⠀⠹ Focus                                                                                                                                             8:20 left│
+│⣏⣹ Standup                                                                                                                                            58m left│
+│⣇⣹ Code freeze                                                                                                                                     3h 23m left│
+│✕  Invoice run                                                                                                                                      overdue 7m│
+╰ Focus · 500s left at the fetch ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### typewriter
+
+```toml
+[[source]]
+id = "logs"
+file = "data/logs.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "typewriter · log tail types in"
+source = "logs"
+kind = "typewriter"
+value = "text"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ typewriter · log tail types╮
+│19:43:43 INFO  db     cache │
+│warmed: 281 keys            │
+╰────────────────────────────╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ typewriter · log tail types in ──────────────────────────╮
+│19:43:43 INFO  db     cache warmed: 281 keys              │
+│19:43:45 DEBUG cache  pool size 470                       │
+│19:43:46 INFO  worker job 5918 finished                   │
+│19:43:47 DEBUG worker retrying job 7259                   │
+│19:43:50 INFO  cache  job 9023 finished                   │
+│19:43:58 INFO  auth   job 8088 finished                   │
+╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ typewriter · log tail types in ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│19:43:43 INFO  db     cache warmed: 281 keys                                                                                                                  │
+│19:43:45 DEBUG cache  pool size 470                                                                                                                           │
+│19:43:46 INFO  worker job 5918 finished                                                                                                                       │
+│19:43:47 DEBUG worker retrying job 7259                                                                                                                       │
+│19:43:50 INFO  cache  job 9023 finished                                                                                                                       │
+│19:43:58 INFO  auth   job 8088 finished                                                                                                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
 
 
 

@@ -668,6 +668,8 @@ pub fn json_view(d: &Dash) -> Value {
 
 /// Draw once as plain text, as tall as the dashboard needs.
 pub fn print(d: &Dash, width: u16) -> String {
+    // A snapshot shows every animation at rest, on its most informative frame.
+    d.hold_still();
     let mut term =
         Terminal::new(TestBackend::new(width, d.screen_height(width))).expect("test backend");
     term.draw(|f| d.draw(f)).expect("draw");
@@ -810,6 +812,17 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             | model::PanelData::Bullets(_)
             | model::PanelData::Scorecard(_)
             | model::PanelData::Image { .. }) => charts_model::summary(other, &p.fmt),
+            model::PanelData::Motion(items) => format!(
+                "{} {}: {}",
+                items.len(),
+                if items.len() == 1 { "item" } else { "items" },
+                items
+                    .iter()
+                    .take(4)
+                    .map(|x| x.caption.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
         };
         let warnings = empty_paths(p, &now.result);
         println!(

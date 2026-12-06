@@ -358,6 +358,34 @@ impl Book {
         Some(self.asks.first()?.price - self.bids.first()?.price)
     }
 
+    /// Half the window's width in price: `window` percent of the mid, or
+    /// out to the farthest level. The one window every view and the JSON use.
+    pub fn half(&self) -> Option<f64> {
+        let mid = self.mid()?;
+        let far = self.bids.last().map_or(0.0, |l| mid - l.price).max(self.asks.last().map_or(0.0, |l| l.price - mid));
+        let half = match self.window {
+            Some(w) => mid.abs() * w / 100.0,
+            None => far,
+        };
+        (half > 0.0 && half.is_finite()).then_some(half)
+    }
+
+    /// Size on each side within the window; the whole book without one.
+    pub fn within(&self) -> (f64, f64) {
+        let (Some(mid), Some(half)) = (self.mid(), self.half()) else {
+            return (self.bid_total(), self.ask_total());
+        };
+        let bids = self.bids.iter().filter(|l| l.price >= mid - half).map(|l| l.size).sum();
+        let asks = self.asks.iter().filter(|l| l.price <= mid + half).map(|l| l.size).sum();
+        (bids, asks)
+    }
+
+    /// The window leaves some of the book out.
+    pub fn windowed(&self) -> bool {
+        self.within() != (self.bid_total(), self.ask_total())
+    }
+
+    /// Size on the whole bid side.
     pub fn bid_total(&self) -> f64 {
         self.bids.last().map_or(0.0, |l| l.cum)
     }
@@ -378,12 +406,27 @@ impl Book {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub name: String,
+    /// Its position in the data's `nodes` when links name it by index, so
+    /// two nodes with one name stay two; None when links name it by name.
+    pub index: Option<usize>,
     pub stage: usize,
     pub inflow: f64,
     pub outflow: f64,
+    /// A node flows both in and out, and sends out other than it takes in.
+    pub unbalanced: bool,
 }
 
 impl Node {
+    /// Who the node is: its index when it has one, else its name.
+    pub fn id(&self) -> Value {
+        self.index.map_or_else(|| json!(self.name), |k| json!(k))
+    }
+
+    /// The same node as `other`, in another fetch.
+    pub fn same(&self, other: &Node) -> bool {
+        self.index == other.index && (self.index.is_some() || self.name == other.name)
+    }
+
     pub fn value(&self) -> f64 {
         self.inflow.max(self.outflow)
     }
@@ -422,6 +465,26 @@ impl Sankey {
         let (a, b) = (&self.nodes[l.from], &self.nodes[l.to]);
         Some(format!("{} → {} {} · {} of {}", a.name, b.name, fmt_num(l.value, fmt), cm::share_text(l.value, a.outflow), a.name))
     }
+
+    /// "Signup · in 7.9k from 2 flows · out 7.1k to Free": what a node takes
+    /// in and sends out, naming the other end when there is one.
+    pub fn node_words(&self, n: usize, fmt: &NumFmt) -> Option<String> {
+        let x = self.nodes.get(n)?;
+        let ends = |other: Vec<usize>| match other.as_slice() {
+            [one] => self.nodes[*one].name.clone(),
+            many => format!("{} flows", many.len()),
+        };
+        let ins: Vec<usize> = self.links.iter().filter(|l| l.to == n).map(|l| l.from).collect();
+        let outs: Vec<usize> = self.links.iter().filter(|l| l.from == n).map(|l| l.to).collect();
+        let mut parts = vec![x.name.clone()];
+        if !ins.is_empty() {
+            parts.push(format!("in {} from {}", fmt_num(x.inflow, fmt), ends(ins)));
+        }
+        if !outs.is_empty() {
+            parts.push(format!("out {} to {}", fmt_num(x.outflow, fmt), ends(outs)));
+        }
+        Some(parts.join(" · "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -434,8 +497,14 @@ pub struct Ring {
 
 impl Ring {
     /// The share of the ring filled, 0 to 1 (a value past its max fills it).
+    /// How far round the ring fills: the ratio, stopped at full. Geometry only.
     pub fn frac(&self) -> f64 {
-        if self.max > 0.0 && self.value.is_finite() { (self.value / self.max).clamp(0.0, 1.0) } else { 0.0 }
+        self.ratio().clamp(0.0, 1.0)
+    }
+
+    /// The value against its max, uncapped: what the text and the alarms read.
+    pub fn ratio(&self) -> f64 {
+        if self.max > 0.0 && self.value.is_finite() { self.value / self.max } else { 0.0 }
     }
 
     /// The percent, cut rather than rounded up: 99.6% of the way says 99%.
@@ -453,6 +522,8 @@ pub fn pct_cut(v: f64, max: f64) -> String {
     match v / max * 100.0 {
         p if p <= 0.0 => format!("{:.0}%", p.ceil()),
         p if p < 1.0 => "<1%".into(),
+        // Short of the max is never 100%, however close.
+        p if v < max => format!("{:.0}%", (p + 1e-9).floor().min(99.0)),
         p => format!("{:.0}%", (p + 1e-9).floor()),
     }
 }
@@ -472,7 +543,7 @@ impl Range {
     /// Where the value sits from low (0) to high (1); past either end is
     /// outside 0..1.
     pub fn at(&self) -> f64 {
-        if self.high > self.low { (self.value - self.low) / (self.high - self.low) } else { 0.5 }
+        if self.high > self.low { along(self.value, self.low, self.high) } else { 0.5 }
     }
 
     /// "61% of range", "above range", "below range".
@@ -484,6 +555,16 @@ impl Range {
             a => format!("{}% of range", ((a * 100.0) + 1e-9).floor()),
         }
     }
+}
+
+/// Where `v` sits from `a` (0) to `b` (1). Each is first taken against the
+/// largest of the three, so a span such as -1e308 to 1e308, too wide to
+/// subtract, still places its middle at a half.
+pub fn along(v: f64, a: f64, b: f64) -> f64 {
+    let s = v.abs().max(a.abs()).max(b.abs());
+    let s = if s > 0.0 && s.is_finite() { s } else { 1.0 };
+    let (v, a, b) = (v / s, a / s, b / s);
+    if b > a { (v - a) / (b - a) } else { 0.5 }
 }
 
 /// Items ranked per period: rank 1 is the highest value, or the lowest with
@@ -507,11 +588,18 @@ impl Bump {
         seen.windows(2).rev().find(|w| w[0].1 != w[1].1).map(|w| (w[0].1, w[1].1, w[1].0))
     }
 
-    /// Items in order of their last rank.
+    /// Items as they stand now: those ranked in the latest period, by that
+    /// rank; then those it left out, by when they last ranked, latest first,
+    /// and their rank then.
     pub fn standing(&self) -> Vec<usize> {
         let mut s: Vec<usize> = (0..self.m.series.len()).filter(|&s| self.last(s).is_some()).collect();
-        s.sort_by_key(|&s| self.last(s).map_or(usize::MAX, |x| x.1));
+        s.sort_by_key(|&s| self.last(s).map_or((std::cmp::Reverse(0), usize::MAX), |(l, r)| (std::cmp::Reverse(l), r)));
         s
+    }
+
+    /// The item ranks in the latest period: its standing is current.
+    pub fn current(&self, s: usize) -> bool {
+        self.ranks.last().is_some_and(|r| r[s].is_some())
     }
 }
 
@@ -582,7 +670,8 @@ impl Data {
             Data::Combo(c) => c.m.labels.len(),
             Data::Waterfall(w) => w.steps.len(),
             Data::Depth(b) => b.bids.len() + b.asks.len(),
-            Data::Sankey(s) => s.links.len(),
+            // The flows, then the nodes: each can be picked.
+            Data::Sankey(s) => s.links.len() + s.nodes.len(),
             Data::Rings(r) => r.len(),
             Data::Ranges(r) => r.len(),
             // No periods, nothing ranked.
@@ -639,7 +728,7 @@ impl Data {
                 let away = b.mid().map(|m| format!(" · {} from mid", n((l.price - m).abs()))).unwrap_or_default();
                 Some(format!("{side} {} · size {} · {} to here {}{away}", n(l.price), plain(l.size), if bid { "bids" } else { "asks" }, plain(l.cum)))
             }
-            Data::Sankey(s) => s.link_words(i, fmt),
+            Data::Sankey(s) => s.link_words(i, fmt).or_else(|| s.node_words(i.checked_sub(s.links.len())?, fmt)),
             Data::Rings(r) => r.get(i).map(|x| format!("{} {} / {} · {}", x.label, n(x.value), n(x.max), x.pct())),
             Data::Ranges(r) => r.get(i).map(|x| {
                 let mark = x.mark.map(|m| format!(" · prev {}", n(m))).unwrap_or_default();
@@ -648,7 +737,9 @@ impl Data {
             Data::Bump(b) => {
                 let name = b.m.series.get(i)?;
                 let (l, r) = b.last(i)?;
+                let latest = b.m.labels.last()?;
                 Some(match b.last_move(i) {
+                    _ if !b.current(i) => format!("{name} · #{r} in {}, none in {latest} · {} {}", b.m.labels[l], b.m.labels[l], n(b.m.get(l, i))),
                     Some((from, to, at)) => format!("{name} · #{from} → #{to} in {} · {} {}", b.m.labels[at], b.m.labels[l], n(b.m.get(l, i))),
                     None => format!("{name} · #{r} throughout · {} {}", b.m.labels[l], n(b.m.get(l, i))),
                 })
@@ -707,12 +798,13 @@ impl Data {
                 "mid": b.mid(), "spread": b.spread(),
                 "spread_bp": b.spread().zip(b.mid()).map(|(s, m)| s / m * 1e4),
                 "bids_total": b.bid_total(), "asks_total": b.ask_total(),
+                "window": b.window, "bids_within": b.within().0, "asks_within": b.within().1,
                 "bids": b.bids.iter().map(|l| json!({"price": l.price, "size": l.size, "cum": l.cum})).collect::<Vec<_>>(),
                 "asks": b.asks.iter().map(|l| json!({"price": l.price, "size": l.size, "cum": l.cum})).collect::<Vec<_>>(),
             }),
             Data::Sankey(s) => json!({
-                "nodes": s.nodes.iter().map(|x| json!({"name": x.name, "stage": x.stage, "in": x.inflow, "out": x.outflow})).collect::<Vec<_>>(),
-                "links": s.links.iter().map(|l| json!({"from": s.nodes[l.from].name, "to": s.nodes[l.to].name, "value": l.value})).collect::<Vec<_>>(),
+                "nodes": s.nodes.iter().map(|x| json!({"id": x.id(), "name": x.name, "stage": x.stage, "in": x.inflow, "out": x.outflow, "unbalanced": x.unbalanced})).collect::<Vec<_>>(),
+                "links": s.links.iter().map(|l| json!({"from": s.nodes[l.from].id(), "to": s.nodes[l.to].id(), "value": l.value})).collect::<Vec<_>>(),
                 "left_out": s.cut,
             }),
             Data::Rings(r) => json!({"rings": r.iter().map(|x| json!({
@@ -813,7 +905,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
                 return Err(format!("{} at {} is {v}, not a number a chart can draw", m.series[s], m.labels[l]));
             }
         }
-        Ok(())
+        unreadable(panel, m, skip)
     };
     let no_negatives = |m: &Matrix, why: &str| -> Result<(), String> {
         for (l, row) in m.values.iter().enumerate() {
@@ -867,12 +959,32 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             let mut m = matrix(Pick::Series);
             finite(&m)?;
             time_order(&mut m);
+            // A whole number past 2^53 lands on its float neighbour, where
+            // two values that differ can read equal: a rank on it is a guess.
+            for l in 0..m.labels.len() {
+                let mut lost = vec![];
+                for r in &m.rows[l] {
+                    inexact("", r, &mut lost);
+                }
+                // The series it landed in: the one named for its field, else the first that holds it.
+                let landed = |key: &str, f: f64| {
+                    let holds: Vec<usize> = (0..m.series.len()).filter(|s| m.values[l][*s] == Some(f)).collect();
+                    holds.iter().copied().find(|s| m.series[*s] == key).or(holds.first().copied())
+                };
+                if let Some((given, s)) = lost.iter().find_map(|(key, given, f)| landed(key, *f).map(|s| (given, s))) {
+                    return Err(format!(
+                        "{} at {} is {given}, past the 2^53 a number holds exactly, so it cannot be ranked against values near it",
+                        m.series[s], m.labels[l]
+                    ));
+                }
+            }
             let asc = panel.sort == Some(Sort::Asc);
             let ranks = (0..m.labels.len())
                 .map(|l| {
                     let mut have: Vec<usize> = (0..m.series.len()).filter(|&s| m.values[l][s].is_some()).collect();
                     have.sort_by(|&a, &b| {
-                        let (x, y) = (m.get(l, a), m.get(l, b));
+                        // Adding 0 makes -0 a plain 0, so the two tie.
+                        let (x, y) = (m.get(l, a) + 0.0, m.get(l, b) + 0.0);
                         (if asc { x.total_cmp(&y) } else { y.total_cmp(&x) }).then(m.series[a].cmp(&m.series[b]))
                     });
                     let mut r = vec![None; m.series.len()];
@@ -978,6 +1090,59 @@ fn decimals(v: f64) -> usize {
     s.split_once('.').map_or(0, |(_, frac)| frac.len())
 }
 
+/// What a matrix kind's rows give that it cannot draw, said before the
+/// shared aggregate leaves it as a gap: a value there but not a finite
+/// number, or a cell whose rows add up past what a number holds.
+fn unreadable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
+    let c = &panel.chart;
+    let plain = NumFmt::default();
+    let agg = panel.agg.unwrap_or(super::mapping::Agg::Sum);
+    if agg == super::mapping::Agg::Count {
+        return Ok(());
+    }
+    for (l, rows) in m.rows.iter().enumerate() {
+        for (s, name) in m.series.iter().enumerate() {
+            let e = if c.split_by.is_none() && !c.series.is_empty() { c.series.get(s).map(|x| &x.0) } else { panel.value.as_ref() };
+            let Some(e) = e else { continue };
+            let mut sum = 0.0f64;
+            for r in rows {
+                if c.split_by.as_ref().is_some_and(|k| display(&k.at(r, skip), &plain) != *name) {
+                    continue;
+                }
+                let v = e.at(r, skip);
+                if v.is_null() {
+                    continue;
+                }
+                match to_number(&v).filter(|x| x.is_finite()) {
+                    Some(x) => sum += x,
+                    None => return Err(format!("{name} at {} is {}, not a number a chart can draw", m.labels[l], text(&v))),
+                }
+            }
+            if !sum.is_finite() && matches!(agg, super::mapping::Agg::Sum | super::mapping::Agg::Avg) {
+                return Err(format!("{name} at {} adds up past what a number holds", m.labels[l]));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whole numbers in a row a float cannot hold exactly: the field each sat
+/// in, as the data gave it, and the float it becomes.
+fn inexact(key: &str, v: &Value, out: &mut Vec<(String, String, f64)>) {
+    let whole = match v {
+        Value::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)),
+        Value::String(s) => s.trim().replace(',', "").parse::<i128>().ok(),
+        Value::Array(a) => return a.iter().for_each(|x| inexact(key, x, out)),
+        Value::Object(o) => return o.iter().for_each(|(k, x)| inexact(k, x, out)),
+        _ => None,
+    };
+    if let Some(i) = whole
+        && (i as f64) as i128 != i
+    {
+        out.push((key.to_string(), i.to_string(), i as f64));
+    }
+}
+
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
 fn is_total(v: &Value) -> bool {
     match v {
@@ -1073,11 +1238,14 @@ fn book(cfg: &Config, root: &Value) -> Result<Book, String> {
     let (mut bids, mut asks) = (side("bids")?, side("asks")?);
     bids.sort_by(|a, b| b.price.total_cmp(&a.price));
     asks.sort_by(|a, b| a.price.total_cmp(&b.price));
-    for s in [&mut bids, &mut asks] {
+    for (name, s) in [("bids", &mut bids), ("asks", &mut asks)] {
         let mut cum = 0.0;
         for l in s.iter_mut() {
             cum += l.size;
             l.cum = cum;
+        }
+        if !cum.is_finite() {
+            return Err(format!("the {name}' sizes add up past what a number holds"));
         }
     }
     Ok(Book { bids, asks, window: cfg.window })
@@ -1099,24 +1267,27 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
     }
     // Recharts sends nodes by index: links' source and target are positions in `nodes`.
     let named: Vec<String> = list(role(cfg, "nodes").at(root, 0)).iter().map(|n| text(&role(cfg, "name").at(n, 0))).collect();
-    let node_name = |v: &Value| -> String {
-        match (v.as_u64(), v.as_f64()) {
-            (Some(k), _) if (k as usize) < named.len() && !named[k as usize].is_empty() => named[k as usize].clone(),
-            _ => text(v),
+    // A node is who the link names: a position in `nodes` (shown by its
+    // name there), or a name. Two positions with one name are two nodes.
+    let node_of = |v: &Value| -> (Option<usize>, String) {
+        match v.as_u64().map(|k| k as usize) {
+            Some(k) if k < named.len() && !named[k].is_empty() => (Some(k), named[k].clone()),
+            _ => (None, text(v)),
         }
     };
     let mut nodes: Vec<Node> = vec![];
-    let mut index: HashMap<String, usize> = HashMap::new();
-    let mut id = |name: String, nodes: &mut Vec<Node>| -> usize {
-        *index.entry(name.clone()).or_insert_with(|| {
-            nodes.push(Node { name, stage: 0, inflow: 0.0, outflow: 0.0 });
+    let mut seen: HashMap<(Option<usize>, String), usize> = HashMap::new();
+    let mut id = |(index, name): (Option<usize>, String), nodes: &mut Vec<Node>| -> usize {
+        *seen.entry((index, if index.is_some() { String::new() } else { name.clone() })).or_insert_with(|| {
+            nodes.push(Node { name, index, stage: 0, inflow: 0.0, outflow: 0.0, unbalanced: false });
             nodes.len() - 1
         })
     };
     let mut links = vec![];
     for (k, r) in rows.into_iter().enumerate() {
         let at = format!("flow {}", k + 1);
-        let (a, b) = (node_name(&role(cfg, "from").at(&r, 0)), node_name(&role(cfg, "to").at(&r, 0)));
+        let (na, nb) = (node_of(&role(cfg, "from").at(&r, 0)), node_of(&role(cfg, "to").at(&r, 0)));
+        let (a, b) = (na.1.clone(), nb.1.clone());
         if a.is_empty() || b.is_empty() {
             return Err(format!("{at}: needs a source and a target (fields.from, fields.to)"));
         }
@@ -1124,7 +1295,7 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
         if v < 0.0 {
             return Err(format!("{at}: {a} → {b} is {v}; a flow cannot be negative"));
         }
-        let (from, to) = (id(a, &mut nodes), id(b, &mut nodes));
+        let (from, to) = (id(na, &mut nodes), id(nb, &mut nodes));
         links.push(Link { from, to, value: v, row: r });
     }
     // Stages by the longest chain of flows into each node; a flow that
@@ -1147,9 +1318,18 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
         let stage = links.iter().filter(|l| l.to == n).map(|l| nodes[l.from].stage + 1).max().unwrap_or(0);
         nodes[n].stage = stage;
     }
+    let (mut ins, mut outs) = (vec![false; nodes.len()], vec![false; nodes.len()]);
     for l in &links {
         nodes[l.from].outflow += l.value;
         nodes[l.to].inflow += l.value;
+        (outs[l.from], ins[l.to]) = (true, true);
+    }
+    // In and out differ when they are farther apart than half a unit of the
+    // finest decimal the flows use, past the binary rounding of their sums.
+    let half = links.iter().map(|l| 0.5 * 10f64.powi(-(decimals(l.value) as i32))).fold(0.5, f64::min);
+    for (n, x) in nodes.iter_mut().enumerate() {
+        let noise = f64::EPSILON * links.len() as f64 * x.inflow.max(x.outflow);
+        x.unbalanced = ins[n] && outs[n] && (x.inflow - x.outflow).abs() > half.max(noise);
     }
     Ok(Sankey { nodes, links, cut })
 }
@@ -1270,8 +1450,17 @@ fn boxes(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<Box5>, Strin
                 groups.len() - 1
             }
         };
-        groups[g].1.extend(vals.into_iter().filter(|v| v.is_finite()));
+        groups[g].1.extend(vals);
         groups[g].2.push((*r).clone());
+    }
+    // A word is skipped, but a number that is NaN or infinite is a sample
+    // the box cannot place: dropping it would change n and every quartile.
+    for (label, vals, _) in &groups {
+        match vals.iter().filter(|v| !v.is_finite()).count() {
+            0 => {}
+            1 => return Err(format!("{label}: 1 sample is NaN or infinite, not a number a box can place")),
+            k => return Err(format!("{label}: {k} samples are NaN or infinite, not numbers a box can place")),
+        }
     }
     let mut out: Vec<Box5> = groups
         .into_iter()
@@ -1337,19 +1526,33 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
         by_key.insert(key, k);
         k
     };
+    // Each row's own value, checked before any are summed, so a negative
+    // row cannot hide inside a positive total.
+    let value_of = |r: &Value, at: &str| -> Result<Option<f64>, String> {
+        match number(cfg, "value", r, at)? {
+            Some(v) if v < 0.0 => Err(format!("{at}: {v} is negative; a part of a whole cannot be negative")),
+            v => Ok(v),
+        }
+    };
     let by_path = rows.iter().any(|r| !role(cfg, "path").at(r, 0).is_null());
     if by_path {
         for (k, r) in rows.iter().enumerate() {
             let path = text(&role(cfg, "path").at(r, 0));
             let parts: Vec<&str> = path.split(['/', '>', '›']).map(str::trim).filter(|s| !s.is_empty()).collect();
+            // Rows place themselves one way: a row without a path among rows
+            // with one would be dropped, so it is the panel's error.
             if parts.is_empty() {
-                continue;
+                return Err(format!(
+                    "row {}: {} among rows with paths; give every row a path (fields.path), or every row an id and parent",
+                    k + 1,
+                    if path.trim().is_empty() { "no path".to_string() } else { format!("path {path:?} names nothing") }
+                ));
             }
             let mut at = 0;
             for (d, part) in parts.iter().enumerate() {
                 at = child(&mut nodes, &mut own, at, parts[..=d].join("/"), (*part).to_string());
             }
-            if let Some(v) = number(cfg, "value", r, &format!("row {} ({path})", k + 1))? {
+            if let Some(v) = value_of(r, &format!("row {} ({path})", k + 1))? {
                 *own[at].get_or_insert(0.0) += v;
             }
             nodes[at].row = r.clone();
@@ -1385,7 +1588,7 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
                 let key = if ids[c].is_empty() { format!("#row{c}") } else { format!("#id{}", ids[c]) };
                 let n = child(&mut nodes, &mut own, parent, key, name);
                 nodes[n].row = rows[c].clone();
-                if let Some(v) = number(cfg, "value", &rows[c], &format!("row {}", c + 1))? {
+                if let Some(v) = value_of(&rows[c], &format!("row {}", c + 1))? {
                     *own[n].get_or_insert(0.0) += v;
                 }
                 placed[c] = Some(n);
@@ -1395,9 +1598,6 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
     // Sum up from the leaves: children always come after their parent.
     for k in (0..nodes.len()).rev() {
         let kids: f64 = nodes[k].children.iter().map(|&c| nodes[c].value).sum();
-        if let Some(o) = own[k].filter(|o| *o < 0.0) {
-            return Err(format!("{} is {o}; a part of a whole cannot be negative", nodes[k].name));
-        }
         let v = own[k].map_or(kids, |o| o.max(kids));
         nodes[k].value = v;
     }
@@ -1463,6 +1663,24 @@ mod tests {
     }
 
     #[test]
+    fn matrix_kinds_say_what_they_cannot_read_rather_than_leave_a_gap() {
+        // Review 12: "NaN", "inf" and "oops" became gaps that read as zeros.
+        let spec = "kind = \"column_chart\"\nlabel = \"r[].m\"\nvalue = \"r[].v\"";
+        let e = eval(spec, json!({"r": [{"m": "Jan", "v": "NaN"}, {"m": "Feb", "v": "inf"}, {"m": "Mar", "v": "oops"}]})).unwrap_err();
+        assert!(e.contains("at Jan") && e.contains("NaN") && e.contains("not a number"), "{e}");
+        // Parts that add up past a number, before the aggregate drops them.
+        let spec = "kind = \"column_chart\"\nlabel = \"r[].m\"\nsplit_by = \"r[].k\"\nvalue = \"r[].v\"";
+        let e = eval(spec, json!({"r": [{"m": "Jan", "k": "a", "v": 1e308}, {"m": "Jan", "k": "a", "v": 1e308}]})).unwrap_err();
+        assert!(e.contains("a at Jan") && e.contains("past what a number holds"), "{e}");
+        // The same holds for every matrix kind.
+        for kind in ["share_area", "radar", "bump", "combo"] {
+            let spec = format!("kind = \"{kind}\"\nlabel = \"r[].m\"\nseries = [\"r[].a\", \"r[].b\"]");
+            let e = eval(&spec, json!({"r": [{"m": "Jan", "a": 1, "b": "oops"}, {"m": "Feb", "a": 2, "b": 3}, {"m": "Mar", "a": 2, "b": 3}]})).unwrap_err();
+            assert!(e.contains("b at Jan"), "{kind}: {e}");
+        }
+    }
+
+    #[test]
     fn columns_read_time_labels_in_time_order_and_stacks_refuse_negatives() {
         let data = json!({"m": [{"t": "2026-12-03", "v": 3}, {"t": "2026-12-01", "v": 1}, {"t": "2026-12-02", "v": -2}]});
         let PanelData::Matrix(m) = eval("kind = \"column_chart\"\nlabel = \"m[].t\"\nvalue = \"m[].v\"", data.clone()).unwrap() else { panic!() };
@@ -1519,6 +1737,21 @@ mod tests {
     }
 
     #[test]
+    fn a_book_names_its_window_and_its_whole_and_refuses_depth_past_a_number() {
+        // Review 16: the header said bids 5 and asks 8 in the window; the JSON's totals were the book's 505 and 808.
+        let data = json!({"bids": [[99, 5], [50, 500]], "asks": [[101, 8], [150, 800]]});
+        let d = c2("kind = \"depth\"\nwindow = 2", data);
+        let j = d.json(&NumFmt::default());
+        assert_eq!((j["bids_total"].clone(), j["asks_total"].clone()), (json!(505.0), json!(808.0)));
+        assert_eq!((j["window"].clone(), j["bids_within"].clone(), j["asks_within"].clone()), (json!(2.0), json!(5.0), json!(8.0)));
+        let Data::Depth(b) = d else { panic!() };
+        assert_eq!(b.within(), (5.0, 8.0));
+        // Review 16: two bids of 1e308 printed ∞ and exported a null depth.
+        let e = eval("kind = \"depth\"", json!({"bids": [[99, 1e308], [98, 1e308]], "asks": [[101, 1]]})).unwrap_err();
+        assert!(e.contains("bids") && e.contains("past what a number holds"), "{e}");
+    }
+
+    #[test]
     fn a_book_reads_objects_or_pairs_and_counts_depth_from_the_best_price() {
         let data = json!({"bids": [["99.5", "2"], ["100", "1"]], "asks": [{"price": 101, "size": 3}, {"price": 100.5, "size": 1}]});
         let Data::Depth(b) = c2("kind = \"depth\"", data) else { panic!() };
@@ -1547,6 +1780,34 @@ mod tests {
         let data = json!({"nodes": [{"name": "A"}, {"name": "B"}], "links": [{"source": 0, "target": 1, "value": 3}]});
         let Data::Sankey(s) = c2("kind = \"sankey\"", data) else { panic!() };
         assert_eq!(s.nodes[1].name, "B");
+    }
+
+    #[test]
+    fn a_sankey_keeps_indexed_nodes_apart_when_they_share_a_name() {
+        // Review 8: two nodes named Review merged into one, and their flow was cut as a loop.
+        let data = json!({"nodes": [{"name": "Review"}, {"name": "Review"}, {"name": "Done"}], "links": [
+            {"source": 0, "target": 1, "value": 10}, {"source": 1, "target": 2, "value": 10},
+        ]});
+        let d = c2("kind = \"sankey\"", data);
+        let Data::Sankey(s) = &d else { panic!() };
+        assert_eq!((s.nodes.len(), s.links.len(), s.cut), (3, 2, 0));
+        assert_eq!(s.nodes.iter().map(|n| n.stage).collect::<Vec<_>>(), [0, 1, 2]);
+        let j = d.json(&NumFmt::default());
+        assert_eq!(j["nodes"].as_array().unwrap().iter().map(|n| n["id"].clone()).collect::<Vec<_>>(), [json!(0), json!(1), json!(2)]);
+        assert_eq!(j["links"][0], json!({"from": 0, "to": 1, "value": 10.0}));
+        // Named nodes keep their names as ids.
+        let d = c2("kind = \"sankey\"", json!({"links": [{"source": "A", "target": "B", "value": 3}]}));
+        assert_eq!(d.json(&NumFmt::default())["links"][0], json!({"from": "A", "to": "B", "value": 3.0}));
+    }
+
+    #[test]
+    fn a_ring_short_of_its_max_never_reads_full_and_past_it_reads_past() {
+        // Review 17: 99.999999999999 of 100 read 100%.
+        let ring = |value: f64| Ring { label: "x".into(), value, max: 100.0, row: Value::Null };
+        assert_eq!(ring(99.999999999999).pct(), "99%");
+        assert_eq!(ring(100.0).pct(), "100%");
+        // Past the max: the text and the alarms read the whole ratio; only the fill stops at full.
+        assert_eq!((ring(150.0).pct(), ring(150.0).ratio(), ring(150.0).frac()), ("150%".to_string(), 1.5, 1.0));
     }
 
     #[test]
@@ -1583,12 +1844,54 @@ mod tests {
     }
 
     #[test]
+    fn bump_stands_by_the_latest_period_and_ranks_only_what_it_can_tell_apart() {
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        // Review 10: A led W1 and is missing from W2, which B leads; A's old #1 stood first.
+        let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": 100, "b": 20}, {"t": "W2", "b": 30}]})) else { panic!() };
+        assert_eq!(b.ranks[1], [None, Some(1)]);
+        assert_eq!(b.standing(), [1, 0]);
+        // Review 10: 9007199254740993 reads as …992 in a float, tied with A, and A ranked first.
+        let e = eval(spec, json!({"m": [{"t": "W1", "a": 9007199254740992u64, "b": 9007199254740993u64}]})).unwrap_err();
+        assert!(e.contains("b at W1") && e.contains("9007199254740993") && e.contains("exactly"), "{e}");
+        let e = eval(spec, json!({"m": [{"t": "W1", "a": 1, "b": "9007199254740993"}]})).unwrap_err();
+        assert!(e.contains("b at W1"), "{e}");
+        // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
+        let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
+        assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_box_skips_words_but_says_when_a_sample_is_not_finite() {
+        let spec = "kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].ms\"";
+        // Review 18: [1, "NaN", "inf"] read as n = 1 and a normal box.
+        let e = eval(spec, json!({"r": [{"g": "api", "ms": [1, "NaN", "inf"]}]})).unwrap_err();
+        assert!(e.contains("api") && e.contains("2 samples") && e.contains("NaN or infinite"), "{e}");
+        // A word is still skipped, as documented.
+        let Data::Boxes(b) = c2(spec, json!({"r": [{"g": "api", "ms": [1, "oops", 3]}]})) else { panic!() };
+        assert_eq!(b[0].n, 2);
+    }
+
+    #[test]
     fn boxes_use_values_from_the_sample_and_mark_outliers() {
         let data = json!({"r": [{"g": "api", "ms": [1, 2, 3, 4, 5, 6, 7, 8, 100]}, {"g": "web", "ms": 10}]});
         let Data::Boxes(b) = c2("kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].ms\"", data) else { panic!() };
         assert_eq!((b[0].q1, b[0].median, b[0].q3), (3.0, 5.0, 7.0));
         assert_eq!((b[0].lo, b[0].hi, b[0].outliers.clone()), (1.0, 8.0, vec![100.0]));
         assert_eq!((b[1].n, b[1].median), (1, 10.0));
+    }
+
+    #[test]
+    fn an_icicle_says_when_rows_mix_schemes_or_one_is_negative() {
+        // Review 11: a row with an id among rows with paths was dropped, and the total read 5.
+        let e = eval("kind = \"icicle\"", json!([{"path": "eng/api", "value": 5}, {"id": "finance", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 2") && e.contains("path"), "{e}");
+        let e = eval("kind = \"icicle\"", json!([{"path": "eng/api", "value": 5}, {"path": " / ", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 2"), "{e}");
+        // Review 11: -5 and +6 on one path netted to 1 before the check.
+        let e = eval("kind = \"icicle\"", json!([{"path": "eng/api", "value": -5}, {"path": "eng/api", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 1") && e.contains("negative"), "{e}");
+        let e = eval("kind = \"icicle\"", json!([{"id": "a", "value": -5}, {"id": "a", "value": 6}])).unwrap_err();
+        assert!(e.contains("row 1") && e.contains("negative"), "{e}");
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub(super) fn radial_summary(rings: &[c2::Ring]) -> String {
     let mut parts = vec![format!("{} {}", rings.len(), if rings.len() == 1 { "ring" } else { "rings" })];
     if rings.len() > 1 {
         parts.push(format!("{full} full"));
-        if let Some(lo) = rings.iter().min_by(|a, b| a.frac().total_cmp(&b.frac())) {
+        if let Some(lo) = rings.iter().min_by(|a, b| a.ratio().total_cmp(&b.ratio())) {
             parts.push(format!("lowest {} {}", lo.label, lo.pct()));
         }
     } else if let Some(r) = rings.first() {

@@ -2710,8 +2710,14 @@ pub fn nice_bounds(values: impl Iterator<Item = f64>) -> (f64, f64) {
     if hi == lo {
         return (lo - 1.0, hi + 1.0);
     }
+    // A span too wide to subtract keeps its own ends; so does an end that
+    // rounding out would carry past what a number holds.
+    if !(hi - lo).is_finite() {
+        return (lo, hi);
+    }
     let step = 10f64.powf((hi - lo).log10().floor());
-    ((lo / step).floor() * step, (hi / step).ceil() * step)
+    let (a, b) = ((lo / step).floor() * step, (hi / step).ceil() * step);
+    (if a.is_finite() { a } else { lo }, if b.is_finite() { b } else { hi })
 }
 
 /// A number three rows tall in half blocks; other characters sit small in the

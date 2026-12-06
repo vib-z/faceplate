@@ -81,7 +81,7 @@ impl Dash {
         let show_words = r.width >= lw + 1 + 16 + 1 + ww;
         let tx = r.x + lw + 1;
         let tw = r.width - lw - 1 - if show_words { ww + 1 } else { 0 };
-        let cell = |v: f64| (((v - lo) / (hi - lo)) * f64::from(tw - 1)).round().clamp(0.0, f64::from(tw - 1)) as u16;
+        let cell = |v: f64| (c2::along(v, lo, hi) * f64::from(tw - 1)).round().clamp(0.0, f64::from(tw - 1)) as u16;
         // In: each box grows out from its median, then its whiskers reach out.
         let open = grow::stage(motion.entering(), 0.0, 0.6);
         let reach = grow::stage(motion.entering(), 0.5, 1.0);

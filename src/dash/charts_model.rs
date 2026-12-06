@@ -1252,7 +1252,8 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
                             None => format!("{name} —"),
                         }),
                 );
-                if m.series.len() > 1 {
+                // A total of nothing is no total, not 0.
+                if m.series.len() > 1 && m.values[l].iter().any(Option::is_some) {
                     let t = m.total(l);
                     parts.push(if t.is_finite() { format!("total {}", n(t)) } else { "total too large to add up".into() });
                 }

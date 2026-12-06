@@ -46,6 +46,11 @@ debug = false
 [profile.dev.package."*"]
 debug = false
 
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
+
 # a2ui-tui 0.3.1 with ratatui-image's chafa feature off: see vendor/a2ui-tui/VENDORED.md.
 [patch.crates-io]
 a2ui-tui = { path = "vendor/a2ui-tui" }

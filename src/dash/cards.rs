@@ -279,18 +279,49 @@ impl Tokens {
         self.max.filter(|m| *m > 0.0).map(|m| self.used() / m)
     }
 
-    /// "62% used", never 100% short of full.
+    /// More used than the window holds: past 100%, or any use of a 0 window.
+    pub fn over(&self) -> bool {
+        self.max.is_some_and(|m| self.used() > m)
+    }
+
+    /// The share alone: "62%", never 100% short of full; past the window
+    /// its real size, "120%" (">100%" just past); "0 limit" for a window
+    /// of nothing.
+    pub fn pct(&self) -> String {
+        match self.max {
+            None => "—".into(),
+            Some(m) if m == 0.0 => "0 limit".into(),
+            Some(m) if self.used() > m => match self.used() / m * 100.0 {
+                p if p.round() <= 100.0 => ">100%".into(),
+                p => format!("{}%", super::collab::amount(p.round(), "")),
+            },
+            Some(m) => super::charts_model::share_text(self.used(), m),
+        }
+    }
+
+    /// "62% used", "120% used", "over a 0 limit".
     pub fn share(&self) -> String {
-        self.max.map_or("—".into(), |m| format!("{} used", super::charts_model::share_text(self.used(), m)))
+        match self.max {
+            None => "—".into(),
+            Some(m) if m == 0.0 => if self.used() > 0.0 { "over a 0 limit" } else { "a 0 limit" }.into(),
+            Some(_) => format!("{} used", self.pct()),
+        }
     }
 
-    /// "high" from 80%, "full" from 100%.
+    /// "high" from 80%, "full" at 100%, "over limit" past it.
     pub fn word(&self) -> &'static str {
-        self.ratio().map_or("", super::collab::meter_word)
+        match self.max {
+            Some(m) if m == 0.0 => "",
+            _ if self.over() => "over limit",
+            _ => self.ratio().map_or("", super::collab::meter_word),
+        }
     }
 
-    /// 0 fine, 1 high, 2 full: what a crossing is measured in.
+    /// 0 fine, 1 high, 2 full or over: what a crossing is measured in.
     pub fn level(&self) -> u8 {
+        if self.over() {
+            return 2;
+        }
         match self.word() {
             "full" => 2,
             "high" => 1,
@@ -454,9 +485,13 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         }
         Kind::TokenMeter => {
             let f = |role: &str, r: &Value| cfg.fields.get(role).map_or(Value::Null, |e| e.at(r, 0));
+            // A field that is there but no number ("n/a") is the panel's
+            // error, not a zero.
             let num = |role: &str, r: &Value| -> Result<Option<f64>, String> {
-                match to_number(&f(role, r)) {
-                    None => Ok(None),
+                let v = f(role, r);
+                match to_number(&v) {
+                    None if v.is_null() || v == "" => Ok(None),
+                    None => Err(format!("{role} is not a number: {v}")),
                     Some(n) if !n.is_finite() => Err(format!("{role} is not a number: {n}")),
                     Some(n) if n < 0.0 => Err(format!("{role} is {n}: a count of tokens is not negative")),
                     Some(n) => Ok(Some(n)),
@@ -479,13 +514,23 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
                 if !any {
                     continue;
                 }
+                if !parts.iter().sum::<f64>().is_finite() {
+                    return Err("the token counts add up past what a number holds".into());
+                }
                 let mut costs = [None; 4];
                 for (k, role) in ["input_cost", "output_cost", "reasoning_cost", "cache_cost"].iter().enumerate() {
                     costs[k] = num(role, &r)?;
                 }
-                // Added in tenths of a micro-dollar: a sum has no float noise.
-                let sum = || (costs.iter().flatten().sum::<f64>() * 1e7).round() / 1e7;
+                // Added to twelve significant digits: a sum has no float
+                // noise, and a cost of 0.00000004 stays above nothing.
+                let sum = || {
+                    let s = costs.iter().flatten().sum::<f64>();
+                    format!("{s:.11e}").parse::<f64>().unwrap_or(s)
+                };
                 let cost = num("cost", &r)?.or_else(|| costs.iter().any(Option::is_some).then(sum));
+                if cost.is_some_and(|c| !c.is_finite()) {
+                    return Err("the costs add up past what a number holds".into());
+                }
                 let label = Some(text(&f("label", &r))).filter(|s| !s.is_empty());
                 out.push(Tokens { label, parts, max: num("max", &r)?.or(window), costs, cost, row: r });
             }
@@ -659,7 +704,7 @@ impl Card {
                     })
                     .collect();
                 let head = match (&t.label, t.max) {
-                    (l, Some(m)) => format!("{}{} of {} tokens ({})", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), ""), super::collab::amount(m, ""), super::charts_model::share_text(t.used(), m)),
+                    (l, Some(m)) => format!("{}{} of {} tokens ({})", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), ""), super::collab::amount(m, ""), if m == 0.0 { t.share() } else { [t.pct(), t.word().to_string()].join(" ").trim_end().to_string() }),
                     (l, None) => format!("{}{} tokens", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), "")),
                 };
                 let cost = t.cost.map(|c| format!(" · {} in all", money(c))).unwrap_or_default();
@@ -749,6 +794,7 @@ fn tokens_json(t: &Tokens) -> Value {
         "used": t.used(),
         "max": t.max,
         "share": t.ratio(),
+        "over": t.over(),
         "word": t.word(),
         "parts": by(t.parts.map(Some)),
         "costs": by(t.costs),

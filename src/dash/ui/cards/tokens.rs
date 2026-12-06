@@ -234,7 +234,13 @@ impl Dash {
             let share = self.token_share(i, t, color);
             let pad = share_w - span_w(&share);
             if bar_w >= 4 {
-                spans.extend(self.token_bar(i, t, t.max.unwrap_or(top), bar_w, false));
+                // A window of 0 that holds anything is full: the bar too.
+                let scale = match t.max {
+                    Some(m) if m > 0.0 => m,
+                    Some(_) => t.used(),
+                    None => top,
+                };
+                spans.extend(self.token_bar(i, t, scale, bar_w, false));
                 spans.push(Span::raw("  "));
             }
             spans.extend(share);
@@ -282,7 +288,7 @@ impl Dash {
                 let amounts = Span::styled(format!("{} ", t.amounts()), self.st(pal.text));
                 let cost: Vec<Span<'static>> = t.cost.map_or(vec![], |c| vec![Span::styled(format!(" · {}", money(c)), self.st(pal.text))]);
                 let costs: Vec<Span<'static>> = self.token_costs(i, t, usize::MAX).into_iter().skip(1).collect();
-                let pct = Span::styled(t.max.map_or("—".into(), |m| crate::dash::charts_model::share_text(t.used(), m)), share[0].style);
+                let pct = Span::styled(t.pct(), share[0].style);
                 let cat = |parts: Vec<Vec<Span<'static>>>| parts.concat();
                 first_fit(
                     vec![
@@ -300,7 +306,7 @@ impl Dash {
                 for (k, t) in many.iter().enumerate() {
                     // "opus 85% high": the share and its word, without "used".
                     let share = self.token_share(i, t, color);
-                    let pct = t.max.map_or("—".into(), |m| crate::dash::charts_model::share_text(t.used(), m));
+                    let pct = t.pct();
                     let mut item = vec![
                         Span::styled(format!("{} ", t.label.as_deref().unwrap_or("—")), self.st(pal.text)),
                         Span::styled(pct, share[0].style),
@@ -373,6 +379,37 @@ mod tests {
             Ok(PanelData::Card(Card::Tokens(t))) => t.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Review finding 12: past the window, a window of 0, "n/a", a cost
+    /// under a cent and counts too large to add.
+    #[test]
+    fn a_token_meter_says_over_and_zero_limits_and_keeps_its_numbers_honest() {
+        let d = fed(ONE, json!({"ctx": {"input_tokens": 120, "context_window": 100}}), 100);
+        d.hold_still();
+        let t = &tokens(&d)[0];
+        assert_eq!((t.share(), t.word(), t.level()), ("120% used".to_string(), "over limit", 2));
+        let j = d.panels[0].data.as_ref().unwrap().json(&Default::default());
+        assert_eq!((j["share"].clone(), j["over"].clone()), (json!(1.2), json!(true)));
+        let p = panel(&d, 60, 8);
+        assert!(p.contains("120% used over limit") && !p.contains("100%"), "{p}");
+        let d = fed(ONE, json!({"ctx": {"input_tokens": 5, "context_window": 0}}), 100);
+        d.hold_still();
+        let p = panel(&d, 60, 8);
+        assert!(p.contains("█  over a 0 limit  5/0") && p.contains("(over a 0 limit)"), "the bar is full:\n{p}");
+        assert_eq!(tokens(&d)[0].level(), 2);
+        let err = |v: Value| match fed(ONE, v, 100).panels[0].data.clone() {
+            Err(e) => e,
+            Ok(d) => panic!("{d:?}"),
+        };
+        assert!(err(json!({"ctx": {"input_tokens": "n/a", "output_tokens": 50}})).contains("input is not a number"));
+        assert!(err(json!({"ctx": {"input_tokens": 1e308, "output_tokens": 1e308}})).contains("add up past"));
+        assert!(err(json!({"ctx": {"input_tokens": 10, "costs": {"input": 1e308, "output": 1e308}}})).contains("costs add up past"));
+        let d = fed(ONE, json!({"ctx": {"input_tokens": 10, "costs": {"input": 0.00000004}}}), 100);
+        d.hold_still();
+        assert_eq!(tokens(&d)[0].cost, Some(0.00000004));
+        let p = panel(&d, 60, 8);
+        assert!(p.contains("<$0.01") && !p.contains("$0.00"), "{p}");
     }
 
     #[test]

@@ -1053,7 +1053,7 @@ format = "int"
 
 ### token_meter
 
-After AI Elements' Context and assistant-ui's context breakdown and cost meter. One bar holds the four kinds of token against the context window, each in its own fill as well as its colour: `█` input, `▓` output, `▒` reasoning, `░` cache read, then `·` for the room left. Beside it: `62% used`, with `high` from 80% and `full` from 100% in the warn and bad roles, and the amounts (`124k/200k`). Under it the cost line, `$0.42 · in $0.12 · out $0.27 · reasoning $0.03`, and a legend that names the fills with their counts. Less than a cent reads `<$0.01`, never `$0.00`. With several rows (one per agent, named by `label`) each gets a bar and a cost line, the fullest first, and the bars, shares and amounts line up. Without a window, bars share the largest context's scale. A negative count is the panel's error.
+After AI Elements' Context and assistant-ui's context breakdown and cost meter. One bar holds the four kinds of token against the context window, each in its own fill as well as its colour: `█` input, `▓` output, `▒` reasoning, `░` cache read, then `·` for the room left. Beside it: `62% used`, with `high` from 80% and `full` at 100% in the warn and bad roles, and the amounts (`124k/200k`). Past the window the share is its real size and says so, `120% used over limit`, while the bar stays full; a window of 0 reads `over a 0 limit` with a full bar once anything is used. A count or cost that is there but no number (`"n/a"`) is the panel's error, not a zero, and so are counts or costs that add up past what a number holds. Under it the cost line, `$0.42 · in $0.12 · out $0.27 · reasoning $0.03`, and a legend that names the fills with their counts. Less than a cent reads `<$0.01`, never `$0.00`, the total included: costs add up to twelve significant digits, so 0.00000004 stays above nothing. With several rows (one per agent, named by `label`) each gets a bar and a cost line, the fullest first, and the bars, shares and amounts line up. Without a window, bars share the largest context's scale. A negative count is the panel's error.
 
 It is its own kind rather than a `quota` option: quota draws one plain bar per row, and this one splits a bar into parts and carries a cost. It shares quota's words for 80% and 100%.
 
@@ -1061,7 +1061,7 @@ It is its own kind rather than a `quota` option: quota draws one plain bar per r
 
 - One line: `136k/200k 68% used · $0.42 · in $0.12 · out $0.27`, then `136k/200k 68% used · $0.42`, then `68% · $0.42`. With agents: `opus 85% high · mid 50% · small 10%`.
 - Hover a row: `opus · 170k of 200k tokens (85%) · in 150k · out 20k · $0.50 in all`. ↑↓ pick a row and Enter opens it.
-- `--json`: `{used, max, share, word, parts, costs, cost}`, or `{rows: [...]}` for several.
+- `--json`: `{used, max, share, over, word, parts, costs, cost}` (`share` is the real ratio, 1.2 past the window), or `{rows: [...]}` for several.
 - **Motion**: in, the bar fills left to right in its order, input first, over half a second. Update: each part settles on its new size in eighths, and the cost goes bold from its first changed digit for 300 ms. Attention: crossing 80% or 100% pulses the share reversed twice, then it stays bold beside its word, and a toast says so (`Context: 88% used high`). Rest: the bar, the share with its word, and the cost line.
 
 ```toml

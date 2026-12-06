@@ -130,7 +130,7 @@ What an agent should use: `--json` to read numbers and rows; `rex capture -b BLO
 
 ## Chart kinds
 
-Fifteen more kinds draw charts. `gallery/charts.toml` shows every one on made-up data: run `mcp-view dash gallery/charts.toml`. Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary.
+Fifteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary.
 
 Chart fields, on top of the panel fields above:
 
@@ -335,7 +335,7 @@ value = "samples[].cpu"
 
 ### image
 
-A picture from a file, a URL or a `data:` URI (`src`), or from a path in the result (`value`). `label` gives its alt text. The line under it always gives the alt text, the size and how it was drawn, because a screen capture holds no pictures.
+A picture from a file, a URL or a `data:` URI (`src`), or from a path in the result (`value`). With `src` the panel needs no source. `label` gives its alt text; a literal works too: `label = 'alt ?? "A sunset"'`. The line under it always gives the alt text, the size and how it was drawn, because a screen capture holds no pictures.
 
 The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
 

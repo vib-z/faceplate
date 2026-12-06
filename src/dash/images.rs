@@ -67,8 +67,8 @@ pub fn settle(limit: Duration) {
     }
 }
 
-/// Load `key` now and keep it (tests).
-#[cfg(test)]
+/// Load `key` now and keep it: for `data:` URIs, which read no file and no
+/// network, and for tests.
 pub fn load_now(key: &str) -> Loaded {
     let loaded = load(key);
     if let Ok(mut cache) = CACHE.lock() {

@@ -280,6 +280,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     let Some(result) = result else {
         return match (&panel.text, panel.source) {
             (Some(t), None) => Ok(PanelData::Text(t.clone())),
+            (None, None) if panel.kind == Kind::Image => super::charts_model::evaluate(panel, &[], 0),
             _ => Err("no data yet".into()),
         };
     };

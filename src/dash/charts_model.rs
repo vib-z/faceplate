@@ -358,7 +358,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
             let alt = panel
                 .label
                 .as_ref()
-                .and_then(|l| rows.first().map(|r| l.at(r, skip)))
+                .map(|l| l.at(rows.first().copied().unwrap_or(&Value::Null), skip))
                 .filter(|v| !v.is_null())
                 .map(|v| display(&v, &NumFmt::default()))
                 .unwrap_or_default();
@@ -447,7 +447,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
             let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
             let fd_width = 2.0 * (q(0.75) - q(0.25)) / (sorted.len() as f64).cbrt();
             let fd = if fd_width > 0.0 { ((hi - lo) / fd_width).ceil() as usize } else { 0 };
-            let k = sturges.max(fd).clamp(1, 24);
+            let k = sturges.max(fd).min(sturges * 2).clamp(1, 24);
             let step = nice_step((hi - lo) / k as f64);
             let start = (lo / step).floor() * step;
             let mut count = (((hi - start) / step).ceil() as usize).max(1);

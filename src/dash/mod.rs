@@ -759,6 +759,10 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
     for (i, p) in dash.panels.iter().enumerate() {
         let head = format!("panel {} {:?} ({:?})", i + 1, p.title, p.kind).to_lowercase();
         let Some(s) = p.source else {
+            if let Ok(d @ model::PanelData::Image { .. }) = model::evaluate(p, None) {
+                println!("  ok  {head}: {}", charts_model::summary(&d, &p.fmt));
+                continue;
+            }
             println!("  ok  {head}: static text");
             continue;
         };

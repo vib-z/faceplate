@@ -79,6 +79,13 @@ fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, style: Style) {
     }
 }
 
+/// Put a one-cell marker where nothing is written yet.
+fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
+    if buf.area.contains(ratatui::layout::Position { x, y }) && buf[(x, y)].symbol() == " " {
+        buf.set_string(x, y, s, style);
+    }
+}
+
 /// A horizontal bar `cells` long in eighth blocks.
 fn hbar(cells: f64) -> String {
     let cells = cells.max(0.0);
@@ -105,7 +112,7 @@ fn vcol(buf: &mut Buffer, x: u16, bottom: u16, rows: u16, eighths: usize, style:
 /// One character per value, lowest to highest (the last `w` values).
 fn spark(vals: &[f64], w: usize) -> String {
     let vals = &vals[vals.len().saturating_sub(w)..];
-    let lo = vals.iter().copied().fold(f64::MAX, f64::min).min(0.0);
+    let lo = vals.iter().copied().fold(f64::MAX, f64::min);
     let hi = vals.iter().copied().fold(f64::MIN, f64::max);
     vals.iter()
         .map(|v| {
@@ -230,7 +237,7 @@ impl Dash {
                 Some(PanelData::Matrix(m)) => (m.series.len() as u16 + 4).clamp(6, 20),
                 _ => 8,
             },
-            Kind::Calendar => 11,
+            Kind::Calendar => 12,
             Kind::Scatter | Kind::Candles => 14,
             Kind::Bullet => (n * 3 + 2).clamp(5, 20),
             Kind::Waffle => 12,
@@ -941,7 +948,7 @@ impl Dash {
         put(buf, g.right().saturating_sub(width(&last)), ly, &last, width(&last), self.st(pal.muted));
         if let Some(l) = hov.or(sel).filter(|l| *l < n) {
             let x = g.x + ((l as f64 / (n.max(2) - 1) as f64) * f64::from(g.width - 1)).round() as u16;
-            put(buf, x, ly, "▲", 1, self.st(pal.accent));
+            mark(buf, x, ly, "▲", self.st(pal.accent));
         }
         if m.series.len() > 1 {
             let mut top = 0.0;
@@ -1055,7 +1062,12 @@ impl Dash {
                     self.st(pal.muted),
                 ));
             }
-            spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
+            let room = Line::from(spans.clone()).width() + 3 + summary.chars().count() <= r.width as usize;
+            if room || rows_left < 3 {
+                spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
+            } else {
+                put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
+            }
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
         }
     }
@@ -1165,7 +1177,12 @@ impl Dash {
                 spans.push(Span::styled(SHADES[lv], self.st(if lv == 0 { pal.line } else { color })));
                 spans.push(Span::raw(" "));
             }
-            spans.push(Span::styled(format!("more   {summary}"), self.st(pal.muted)));
+            if r.height >= 10 && 18 + summary.chars().count() > r.width as usize {
+                spans.push(Span::styled("more", self.st(pal.muted)));
+                put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
+            } else {
+                spans.push(Span::styled(format!("more   {summary}"), self.st(pal.muted)));
+            }
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
         }
     }
@@ -1347,7 +1364,7 @@ impl Dash {
         let lx = (r.x + shown.len() as u16 * cw).saturating_sub(width(&ll)).max(r.x);
         put(buf, lx, by, &ll, width(&ll), self.st(pal.muted));
         if let Some(p) = picked.filter(|p| *p >= start && *p < start + shown.len()) {
-            put(buf, r.x + (p - start) as u16 * cw, by, "▲", 1, self.st(pal.accent));
+            mark(buf, r.x + (p - start) as u16 * cw, by, "▲", self.st(pal.accent));
         }
     }
 
@@ -1613,6 +1630,20 @@ impl Dash {
         }
         let total: f64 = order.iter().map(|k| pts[*k].value).sum();
         let (sel, hov) = self.picks(i, hovered);
+        if r.height < 6 {
+            let mut spans = vec![];
+            for (n, k) in order.iter().enumerate() {
+                if n > 0 {
+                    spans.push(Span::styled(" · ", self.st(pal.muted)));
+                }
+                spans.push(Span::styled(pts[*k].label.clone(), self.label_style(*k, sel, hov)));
+                spans.push(Span::styled(
+                    format!(" {} {:.0}%", axis(pts[*k].value, fmt), pts[*k].value / total * 100.0),
+                    self.st(pal.text),
+                ));
+            }
+            return self.text_lines(f, r, vec![Line::from(spans)]);
+        }
         let layout = |area: Rect| -> Vec<Rect> {
             let vals: Vec<f64> = order.iter().map(|k| pts[*k].value).collect();
             // Cells are about twice as tall as wide: lay out in square units.
@@ -1760,13 +1791,19 @@ impl Dash {
             let start = vals.len().saturating_sub(w);
             let shown = &vals[start..];
             let k = (w / shown.len()).clamp(1, 8) as u16;
-            let top_v = shown.iter().copied().fold(0.0, f64::max).max(sc.target.unwrap_or(0.0)).max(f64::EPSILON);
+            // From a little under the lowest point to the highest (target
+            // included), so the shape shows; the lowest bar keeps an eighth.
+            let lo = shown.iter().copied().chain(sc.target).fold(f64::MAX, f64::min);
+            let hi = shown.iter().copied().chain(sc.target).fold(f64::MIN, f64::max);
+            let span = (hi - lo).max(f64::EPSILON);
+            let full = f64::from(spark_h) * 8.0 - 1.0;
+            let eighths = |v: f64| 1 + ((v - lo) / span * full).round() as usize;
             let (sel, hov) = self.picks(i, hovered);
             let picked = hov.or(sel);
             let bottom = y + spark_h - 1;
             let ty = sc.target.filter(|_| spark_h >= 2).map(|t| {
-                let e = (t / top_v * f64::from(spark_h) * 8.0).round() as u16;
-                bottom - (e / 8).min(spark_h - 1)
+                let rows = (eighths(t) as u16).div_ceil(8).clamp(1, spark_h);
+                bottom + 1 - rows
             });
             let buf = f.buffer_mut();
             if let Some(ty) = ty {
@@ -1774,7 +1811,7 @@ impl Dash {
             }
             for (j, v) in shown.iter().enumerate() {
                 let x = r.x + j as u16 * k;
-                let e = (v.max(0.0) / top_v * f64::from(spark_h) * 8.0).round() as usize;
+                let e = eighths(*v);
                 let style = self.st(if picked == Some(start + j) { pal.accent } else { color });
                 for dx in 0..k {
                     vcol(buf, x + dx, bottom, spark_h, e, style);
@@ -1855,7 +1892,10 @@ impl Dash {
         use crate::dash::images::{self, Loaded};
         let pal = &self.palette;
         let key = images::resolve(&self.dash.dir, src);
-        let state = images::get(&key);
+        let state = match images::get(&key) {
+            None if key.starts_with("data:") => Some(images::load_now(&key)),
+            s => s,
+        };
         let name = if alt.is_empty() { cm::short_src(src) } else { alt.to_string() };
         let info = match &state {
             Some(Loaded::Ready(img)) => format!(
@@ -1917,15 +1957,14 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
     use std::path::Path;
 
-    /// The gallery, its files read as the runtime reads them; `keep` picks
-    /// the panels by title (all when empty).
+    /// The shared gallery's chart panels, their files read as the runtime
+    /// reads them; `keep` picks panels by title (all chart panels when empty).
     fn gallery(keep: &[&str]) -> Dash {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("gallery");
-        let mut dash = Dashboard::parse(&std::fs::read_to_string(dir.join("charts.toml")).unwrap()).unwrap();
+        let mut dash = Dashboard::parse(&std::fs::read_to_string(dir.join("gallery.toml")).unwrap()).unwrap();
         dash.dir = dir.clone();
-        if !keep.is_empty() {
-            dash.panels.retain(|p| keep.contains(&p.title.as_str()));
-        }
+        let wanted: Vec<&str> = if keep.is_empty() { NEEDLES.iter().map(|n| n.0).collect() } else { keep.to_vec() };
+        dash.panels.retain(|p| wanted.contains(&p.title.as_str()));
         let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
         for k in 0..d.dash.sources.len() {
             let Fetch::File(p) = &d.dash.sources[k].fetch else { panic!("gallery sources are files") };
@@ -1976,24 +2015,23 @@ mod tests {
     }
 
     /// Text each chart shows at every size, so an agent reading the screen gets it.
-    const NEEDLES: [(&str, &str); 17] = [
-        ("MRR", "$45,805.00"),
-        ("Signups by plan", "Free"),
-        ("Requests per hour", "web"),
-        ("Request latency (ms)", "p50"),
-        ("Requests per hour, stacked", "web"),
-        ("Signups by plan, side by side", "Mon"),
-        ("Tickets opened", "max 13"),
-        ("Commits this year", "1,275 total"),
-        ("Deals: value by days open (size: seats)", "22 points"),
-        ("FERN daily", "$43.08"),
-        ("Quarter goals (% of plan)", "87 / 100"),
-        ("Signup share by plan", "68%"),
-        ("Signup funnel", "Visited"),
-        ("Disk use (GB)", "photos"),
-        ("CPU % by host", "web-1"),
-        ("MRR, share of the year's target", "76%"),
-        ("Photo", "Sunset"),
+    const NEEDLES: [(&str, &str); 16] = [
+        ("histogram · p95 latency over the last minute (ms)", "p50"),
+        ("stacked · signups by day and plan", "Free"),
+        ("grouped · signups by weekday and plan", "Mon"),
+        ("line · p50 and p95 latency with a 500 ms threshold", "p95"),
+        ("area · requests per hour by service", "web"),
+        ("heatmap · activity by hour and weekday", "total"),
+        ("calendar · daily activity", " total"),
+        ("scatter · deals by days open and value (dot size: seats)", "22 points"),
+        ("candles · ACME one-minute bars", "$176.83"),
+        ("bullet · quarter goals, % of plan", "87 / 100"),
+        ("waffle · signup share by plan", "68%"),
+        ("funnel · signup funnel", "Visited"),
+        ("treemap · pipeline value by stage", "Negotia"),
+        ("scorecard · requests per second against a target of 150", "150.1"),
+        ("multiples · CPU % by host", "web-1"),
+        ("image · a picture from a data URI", "A sunset"),
     ];
 
     #[test]
@@ -2028,7 +2066,7 @@ mod tests {
 
     #[test]
     fn legend_clicks_and_digits_hide_and_show_a_series() {
-        let mut d = gallery(&["Signups by plan"]);
+        let mut d = gallery(&["stacked · signups by day and plan"]);
         let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         let pro = find(&t, "Pro");
@@ -2051,7 +2089,7 @@ mod tests {
 
     #[test]
     fn hover_names_the_exact_values_and_arrows_walk_a_heatmap() {
-        let mut d = gallery(&["Signups by plan", "Tickets opened"]);
+        let mut d = gallery(&["stacked · signups by day and plan", "heatmap · activity by hour and weekday"]);
         let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         let row = find(&t, "Sun 22 Nov");
@@ -2069,14 +2107,15 @@ mod tests {
         key(&mut d, KeyCode::Down);
         assert_eq!(d.panels[1].selected, ns + 1, "down is the next weekday");
         let cap = d.caption_text(1).unwrap();
-        assert!(cap.starts_with("01 · Tue · "), "{cap}");
+        assert!(cap.starts_with("1 · Tue · "), "{cap}");
     }
 
     #[test]
     fn helpers_round_and_fit() {
         assert_eq!(hbar(2.5), "██▌");
         assert_eq!(hbar(0.0), "");
-        assert_eq!(spark(&[0.0, 5.0, 10.0], 2), "▅█");
+        assert_eq!(spark(&[0.0, 5.0, 10.0], 2), "▁█");
+        assert_eq!(spark(&[3.0, 3.0], 2), "▁▁");
         assert_eq!(level(0.0, 10.0), 0);
         assert_eq!(level(10.0, 10.0), 4);
         assert_eq!(trunc("photographs", 5), "phot…");

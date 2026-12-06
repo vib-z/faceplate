@@ -738,6 +738,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 .ok_or_else(|| anyhow::anyhow!("{what}: no source {id:?}"))?,
         ),
         None if p.kind == Kind::Text && p.text.is_some() => None,
+        None if p.kind == Kind::Image && p.src.is_some() => None,
         None => bail!("{what}: needs a source"),
     };
     let value = expr(&p.value)?;

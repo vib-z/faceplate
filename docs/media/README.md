@@ -6,7 +6,8 @@ Every image here is recorded with [VHS](https://github.com/charmbracelet/vhs) (M
 |---|---|---|
 | hero.gif | hero.tape | `gallery/motion.toml` opening, then live |
 | board.png, board.gif, confirm.png | board.tape | `recipes/ops.toml`, and the read-only check before it runs its commands |
-| agents.png, agents.gif, action.png | agents.tape | `recipes/agent-fleet.toml`, and the y/N an action opens |
+| agents.png, action.png | agents.tape | `recipes/agent-fleet.toml`, and the y/N an action opens |
+| agents.gif | agents-board.tape | `faceplate agents --demo`: made-up sessions, under 10 s at 1000x600 |
 | market.png, market.gif | market.tape | `recipes/trading-desk.toml` |
 | table.png, table.gif | table.tape | a table with filter chips (`tapes/tasks.toml`) and the inspector |
 | json.png, json.gif | json.tape | a board beside `faceplate --json --follow` (needs tmux and jq) |
@@ -19,7 +20,7 @@ From the repo root, with `vhs` installed (`brew install vhs`) and a release buil
 ```sh
 cargo build --release
 export PATH="$PWD/target/release:$PATH"
-for t in hero board agents market table json; do vhs docs/media/tapes/$t.tape; done
+for t in hero board agents agents-board market table json; do vhs docs/media/tapes/$t.tape; done
 
 # the social preview: a title strip over a board
 vhs docs/media/tapes/social.tape && vhs docs/media/tapes/social-board.tape

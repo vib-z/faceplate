@@ -53,8 +53,13 @@ pub struct Arrange {
     /// The counts before the last arrange: a chip whose count changed on
     /// an update goes bold for a moment.
     pub was: Vec<(usize, Vec<(String, usize)>)>,
-    /// Ticked rows, by their cells.
+    /// Ticked rows, by their record ids (`record_ids`).
     pub ticked: std::collections::BTreeSet<String>,
+    /// A table that selects: each record the filters keep, folded ones
+    /// included, as its id and cells; and each shown row's record id,
+    /// None for a group's header.
+    pub records: Vec<(String, Vec<String>)>,
+    pub ids: Vec<Option<String>>,
     /// Columns the owner hid with the checklist.
     pub hidden: std::collections::BTreeSet<usize>,
     /// The column checklist's cursor while it is open.
@@ -166,6 +171,8 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
     match data {
         PanelData::Table { headers, right, cells, rows } => {
             a.total = rows.len();
+            // Ids before the filter, so a row's id never depends on it.
+            let ids = if p.select { record_ids(&rows) } else { vec![String::new(); rows.len()] };
             let skip = p.rows.as_ref().map_or(0, Vec::len);
             a.tops = p
                 .columns
@@ -174,15 +181,15 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
                     c.meter.then(|| rows.iter().filter_map(|r| to_number(&c.expr.at(r, skip))).fold(0.0, f64::max))
                 })
                 .collect();
-            let mut both: Vec<(Vec<String>, Value)> =
-                cells.into_iter().zip(rows).filter(|(c, _)| c.iter().any(|s| hit(s))).collect();
+            let mut both: Vec<(Vec<String>, Value, String)> =
+                cells.into_iter().zip(rows).zip(ids).map(|((c, r), id)| (c, r, id)).filter(|(c, _, _)| c.iter().any(|s| hit(s))).collect();
             a.was = std::mem::take(&mut a.counts);
             a.counts = p
                 .facets
                 .iter()
                 .map(|&j| {
                     let mut n: Vec<(String, usize)> = vec![];
-                    for (c, _) in &both {
+                    for (c, _, _) in &both {
                         let v = facet_value(c.get(j).map_or("", String::as_str));
                         if v.is_empty() {
                             continue;
@@ -197,17 +204,19 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
                 })
                 .collect();
             if let Some((j, v)) = &a.facet {
-                both.retain(|(c, _)| c.get(*j).is_some_and(|s| facet_value(s) == *v));
+                both.retain(|(c, _, _)| c.get(*j).is_some_and(|s| facet_value(s) == *v));
             }
             if let Some((j, desc)) = a.sort.filter(|(j, _)| *j < headers.len()) {
-                let keys: Vec<_> = both.iter().map(|(c, r)| key(p, j, skip, r, &c[j])).collect();
+                let keys: Vec<_> = both.iter().map(|(c, r, _)| key(p, j, skip, r, &c[j])).collect();
                 let mut order: Vec<usize> = (0..both.len()).collect();
                 order.sort_by(|&x, &y| compare(&keys[x], &keys[y], desc));
-                let mut slots: Vec<Option<(Vec<String>, Value)>> = both.into_iter().map(Some).collect();
+                let mut slots: Vec<Option<(Vec<String>, Value, String)>> = both.into_iter().map(Some).collect();
                 both = order.into_iter().filter_map(|k| slots[k].take()).collect();
             }
-            let (cells, rows) = both.into_iter().unzip();
-            let (cells, rows) = groups::group(p, &right, cells, rows, &a.folded, a.sort);
+            a.records = if p.select { both.iter().map(|(c, _, id)| (id.clone(), c.clone())).collect() } else { vec![] };
+            let (cells, rows): (Vec<_>, Vec<_>) = both.into_iter().map(|(c, r, _)| (c, r)).unzip();
+            let (cells, rows, from) = groups::group(p, &right, cells, rows, &a.folded, a.sort);
+            a.ids = from.into_iter().map(|k| k.and_then(|k| a.records.get(k)).map(|r| r.0.clone())).collect();
             PanelData::Table { headers, right, cells, rows }
         }
         PanelData::List(items) => {

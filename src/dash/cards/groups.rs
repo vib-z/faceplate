@@ -59,7 +59,8 @@ fn summed(p: &Panel, right: &[bool]) -> Vec<usize> {
 
 /// Gather filtered, sorted rows under their groups. Groups go by the sort
 /// column's subtotal when it has one, else by the first subtotal, high to
-/// low, else by their size; ties by name.
+/// low, else by their size; ties by name. With each row out, the index of
+/// the row in it came from, None for a header.
 pub fn group(
     p: &Panel,
     right: &[bool],
@@ -67,8 +68,11 @@ pub fn group(
     rows: Vec<Value>,
     folded: &BTreeSet<String>,
     sort: Option<(usize, bool)>,
-) -> (Vec<Vec<String>>, Vec<Value>) {
-    let Some(by) = &p.group_by else { return (cells, rows) };
+) -> (Vec<Vec<String>>, Vec<Value>, Vec<Option<usize>>) {
+    let Some(by) = &p.group_by else {
+        let from = (0..rows.len()).map(Some).collect();
+        return (cells, rows, from);
+    };
     let skip = p.rows.as_ref().map_or(0, Vec::len);
     // Each group by its value as typed; no value (missing, null or empty)
     // is one group of its own. Its name is the value as shown, with a
@@ -142,6 +146,7 @@ pub fn group(
     }
     let mut out_cells = vec![];
     let mut out_rows = vec![];
+    let mut from = vec![];
     for (g, ks, v) in &groups {
         let shut = folded.contains(&v.to_string());
         let mut head = vec![String::new(); p.columns.len()];
@@ -165,6 +170,7 @@ pub fn group(
         }
         out_cells.push(head);
         out_rows.push(value);
+        from.push(None);
         if !shut {
             for &k in ks {
                 let mut c = cells[k].clone();
@@ -173,10 +179,11 @@ pub fn group(
                 }
                 out_cells.push(c);
                 out_rows.push(rows[k].clone());
+                from.push(Some(k));
             }
         }
     }
-    (out_cells, out_rows)
+    (out_cells, out_rows, from)
 }
 
 /// A header row's count of rows, and how many of them wait on someone.

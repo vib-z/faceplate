@@ -120,8 +120,9 @@ impl Dash {
         if p.select && body.height >= 3 {
             let y = body.bottom() - 1;
             body.height -= 1;
-            // As shadcn counts: ticked rows of the rows the filters keep.
-            let total = cells.len();
+            // As shadcn counts: ticked rows of the rows the filters keep,
+            // folded ones included and group headers not.
+            let total = self.charts.arrange.get(&i).map_or(0, |a| a.records.len());
             let ticked = self.ticked_shown(i);
             let mut parts = vec![format!("{ticked} of {total} selected")];
             for act in self.dash.actions.iter().filter(|x| x.panel == Some(i)) {
@@ -167,8 +168,10 @@ impl Dash {
         if !self.dash.panels[i].select {
             return None;
         }
-        let on = self.charts.arrange.get(&i).is_some_and(|a| self.record_ids(i).get(k).is_some_and(|id| a.ticked.contains(id)));
-        Some(if on { "☑ " } else { "☐ " })
+        // A group's header is no record: no box.
+        let a = self.charts.arrange.get(&i)?;
+        let id = a.ids.get(k)?.as_ref()?;
+        Some(if a.ticked.contains(id) { "☑ " } else { "☐ " })
     }
 
     pub(in crate::dash::ui) fn chip_click(&mut self, i: usize, k: usize) {
@@ -206,10 +209,10 @@ impl Dash {
             }
             return Some(None);
         }
-        let ids = self.record_ids(i);
-        let row = ids.get(self.panels[i].selected).cloned();
-        let shown: Vec<String> = ids.to_vec();
+        let selected = self.panels[i].selected;
         let a = self.charts.arrange.entry(i).or_default();
+        let row = a.ids.get(selected).cloned().flatten();
+        let shown: Vec<String> = a.records.iter().map(|r| r.0.clone()).collect();
         match k.code {
             KeyCode::Char(' ') if select && ours(' ') => {
                 if let Some(id) = row
@@ -253,19 +256,18 @@ impl Dash {
         Some(None)
     }
 
-    /// Ticked rows among the rows shown.
+    /// Ticked rows among the rows the filters keep.
     fn ticked_shown(&self, i: usize) -> usize {
         let Some(a) = self.charts.arrange.get(&i) else { return 0 };
-        self.record_ids(i).iter().filter(|id| a.ticked.contains(*id)).count()
+        a.records.iter().filter(|r| a.ticked.contains(&r.0)).count()
     }
 
     /// The ticked rows as tab-separated text, with a header row.
     fn ticked_text(&self, i: usize) -> String {
-        let Ok(PanelData::Table { headers, cells, .. }) = &self.panels[i].data else { return String::new() };
-        let ticked = self.charts.arrange.get(&i).map(|a| a.ticked.clone()).unwrap_or_default();
-        let ids = self.record_ids(i);
+        let Ok(PanelData::Table { headers, .. }) = &self.panels[i].data else { return String::new() };
+        let Some(a) = self.charts.arrange.get(&i) else { return String::new() };
         std::iter::once(headers.join("\t"))
-            .chain(cells.iter().zip(ids.iter()).filter(|(_, id)| ticked.contains(*id)).map(|(c, _)| c.join("\t")))
+            .chain(a.records.iter().filter(|r| a.ticked.contains(&r.0)).map(|r| r.1.join("\t")))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -377,6 +379,31 @@ select = true
         feed(&mut d, rows(&[("new", 5), ("alpha", 11), ("beta", 25)]));
         let row = d.panels[0].data.as_ref().ok().and_then(|x| x.row(d.panels[0].selected)).unwrap();
         assert_eq!(row["name"], "beta", "{row}");
+    }
+
+    /// Review finding 8: three records in two groups, in a table that selects.
+    #[test]
+    fn group_headers_are_not_records_to_select() {
+        let spec = "[[panel]]\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\ngroup_by = \"r[].team\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].n\", title = \"N\" }]\nselect = true\n";
+        let mut d = fed(spec, json!({"r": [
+            {"team": "A", "name": "one", "n": 1}, {"team": "A", "name": "two", "n": 2}, {"team": "B", "name": "three", "n": 3},
+        ]}), 100);
+        d.hold_still();
+        let p = panel(&d, 60, 12);
+        assert!(p.contains("0 of 3 selected"), "{p}");
+        assert!(!p.lines().any(|l| l.contains("☐ ▾")), "a header has no box:\n{p}");
+        press(&mut d, KeyCode::Char('a'));
+        assert!(panel(&d, 60, 12).contains("3 of 3 selected"), "{}", panel(&d, 60, 12));
+        // Folded, the records are still there and still ticked.
+        press(&mut d, KeyCode::Char('F'));
+        let p = panel(&d, 60, 12);
+        assert!(p.contains("▸ A") && p.contains("3 of 3 selected"), "{p}");
+        match press(&mut d, KeyCode::Char('Y')) {
+            Some(Effect::Copy(t)) => assert_eq!(t, "Name\tN\none\t1\ntwo\t2\nthree\t3"),
+            other => panic!("{other:?}"),
+        }
+        press(&mut d, KeyCode::Esc);
+        assert!(panel(&d, 60, 12).contains("0 of 3 selected"), "{}", panel(&d, 60, 12));
     }
 
     #[test]

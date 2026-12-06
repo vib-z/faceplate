@@ -305,6 +305,8 @@ pub struct Step {
     /// one after; a total from zero.
     pub from: f64,
     pub to: f64,
+    /// The change the data gave: a step's own value, a total's level.
+    pub change: f64,
     pub total: bool,
     /// An end total the data did not give, added so the bridge closes.
     pub computed: bool,
@@ -313,7 +315,7 @@ pub struct Step {
 
 impl Step {
     pub fn delta(&self) -> f64 {
-        self.to - self.from
+        self.change
     }
 }
 
@@ -969,6 +971,13 @@ fn number(cfg: &Config, r: &str, row: &Value, at: &str) -> Result<Option<f64>, S
     }
 }
 
+/// Decimal places in a number as the data wrote it, read from the shortest
+/// form that gives the same number back: 0.25 has 2, 1e16 has none.
+fn decimals(v: f64) -> usize {
+    let s = format!("{v}");
+    s.split_once('.').map_or(0, |(_, frac)| frac.len())
+}
+
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
 fn is_total(v: &Value) -> bool {
     match v {
@@ -987,6 +996,10 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
     let mut steps: Vec<Step> = vec![];
     let mut running = 0.0f64;
     let mut mismatch = None;
+    // Half a unit of the finest decimal place the data uses: two sums closer
+    // than that are the same number to the data, farther apart they differ.
+    let mut half = 0.5f64;
+    let mut peak = 0.0f64;
     for (k, r) in rows.into_iter().enumerate() {
         let label = match text(&role(cfg, "label").at(&r, 0)) {
             s if s.is_empty() => (k + 1).to_string(),
@@ -994,19 +1007,34 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
         };
         let at = format!("row {} ({label})", k + 1);
         let v = number(cfg, "value", &r, &at)?;
+        if let Some(v) = v {
+            half = half.min(0.5 * 10f64.powi(-(decimals(v) as i32)));
+            peak = peak.max(v.abs());
+        }
+        // Binary rounding the sums may carry, so 0.1 + 0.2 still closes on 0.3.
+        let tol = half.max(f64::EPSILON * (steps.len() + 1) as f64 * peak.max(running.abs()));
         if is_total(&role(cfg, "total").at(&r, 0)) {
             if let Some(v) = v {
-                let tol = 1e-9 * v.abs().max(running.abs()).max(1.0);
                 if !steps.is_empty() && (v - running).abs() > tol && mismatch.is_none() {
                     mismatch = Some((steps.len(), running, v));
                 }
                 running = v;
             }
-            steps.push(Step { label, from: 0.0, to: running, total: true, computed: false, row: r });
+            steps.push(Step { label, from: 0.0, to: running, change: running, total: true, computed: false, row: r });
         } else {
             let v = v.ok_or_else(|| format!("{at}: a step needs a value (fields.value)"))?;
-            steps.push(Step { label, from: running, to: running + v, total: false, computed: false, row: r });
-            running += v;
+            let to = running + v;
+            // A step too small to move a total this big would be drawn as no change.
+            if ((to - running) - v).abs() > half {
+                return Err(format!(
+                    "{at}: {} + {} cannot be added exactly at this size, so the bridge would lose the step",
+                    fmt_num(running, fmt),
+                    fmt_num(v, fmt)
+                ));
+            }
+            steps.push(Step { label, from: running, to, change: v, total: false, computed: false, row: r });
+            running = to;
+            peak = peak.max(running.abs());
         }
         if !running.is_finite() {
             return Err(format!("{at}: the running total is {running}, too big to draw"));
@@ -1017,6 +1045,7 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
             label: "end".into(),
             from: 0.0,
             to: running,
+            change: running,
             total: true,
             computed: true,
             row: json!({"label": "end", "value": running, "text": fmt_num(running, fmt)}),
@@ -1470,6 +1499,23 @@ mod tests {
         let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
         assert_eq!(w.steps.last().map(|s| (s.computed, s.to)), Some((true, 3.0)));
         assert_eq!(w.mismatch, None);
+    }
+
+    #[test]
+    fn a_waterfall_keeps_every_step_at_the_input_precision_or_says_it_cannot() {
+        // Review 5: a +1 on an opening of 1e16 vanished, and drew as a step of 0.
+        let data = json!([{"name": "open", "value": 1e16, "total": true}, {"name": "one", "value": 1}]);
+        let e = eval("kind = \"waterfall\"", data).unwrap_err();
+        assert!(e.contains("row 2 (one)") && e.contains("exactly"), "{e}");
+        // Review 5: a close of 1,000,000,000 after +1 was taken as matching.
+        let data = json!([{"name": "open", "value": 1_000_000_000, "total": true}, {"name": "one", "value": 1}, {"name": "close", "value": 1_000_000_000, "total": true}]);
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
+        assert_eq!(w.mismatch, Some((2, 1_000_000_001.0, 1_000_000_000.0)));
+        // Cents that add up in decimal but not in binary still close, and each
+        // step is the change the data gave, not the difference of two sums.
+        let data = json!([{"name": "a", "value": 0.1, "total": true}, {"name": "b", "value": 0.2}, {"name": "c", "value": 0.3, "total": true}]);
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
+        assert_eq!((w.mismatch, w.steps[1].delta()), (None, 0.2));
     }
 
     #[test]

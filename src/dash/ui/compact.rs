@@ -66,17 +66,17 @@ impl Dash {
     /// shrinks panels to this before it collapses or folds any).
     pub(super) fn min_height(&self, i: usize) -> u16 {
         let p = &self.dash.panels[i];
-        if let Some(h) = p.height {
-            return h.max(1);
-        }
-        match p.kind {
+        let min = match p.kind {
             Kind::Kpi | Kind::Gauge => 3,
             Kind::Sparkline => 4,
             Kind::Line => 8,
             Kind::Pie => 7,
             Kind::Table => 6,
             _ => 5,
-        }
+        };
+        // A spec's height is where the box starts, not a floor: it shrinks
+        // like any other box before it folds to a line.
+        p.height.map_or(min, |h| min.min(h.max(1)))
     }
 
     /// The most rows the panel can use when the screen has room to spare.
@@ -89,6 +89,10 @@ impl Dash {
         match p.kind {
             Kind::Sparkline => 8,
             Kind::Line => 30,
+            // A box that scrolls grows while it has more lines to show.
+            Kind::Log | Kind::Diff => (n + 2).clamp(6, 60).max(self.natural_height(i)),
+            Kind::Feed => (n + 4).clamp(6, 60).max(self.natural_height(i)),
+            Kind::Calls => (n * 3 + 2).clamp(6, 60).max(self.natural_height(i)),
             Kind::Bar => (n + 2).clamp(5, 40),
             Kind::Pie => (n + 2).clamp(9, 18),
             Kind::Table => (n + 3).clamp(6, 60),
@@ -481,6 +485,76 @@ mod tests {
     }
 
     use super::*;
+    use crate::dash::ui::Fetched;
+    use crate::dash::ui::body::tests::screen;
+    use crate::theme::{Palette, Preset};
+    use serde_json::json;
+
+    /// A dashboard of `panels` over one file source holding `data`.
+    fn fed(panels: &str, data: serde_json::Value) -> Dash {
+        let spec = format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{panels}");
+        let spec = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        let result = json!({"content": [{"type": "text", "text": data.to_string()}]});
+        d.set_fetched(
+            0,
+            Fetched {
+                at: crate::views::now(),
+                result,
+            },
+        );
+        d
+    }
+
+    fn lines(n: usize) -> serde_json::Value {
+        let lines: Vec<String> = (0..n)
+            .map(|k| format!("04:{:02}:00 INFO  job {k} finished", k % 60))
+            .collect();
+        json!({ "n": 7, "lines": lines })
+    }
+
+    #[test]
+    fn a_spec_height_shrinks_like_any_box_before_it_folds() {
+        let d = fed(
+            "[[panel]]\ntitle = \"Count\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+             [[panel]]\ntitle = \"Newest lines\"\nsource = \"s\"\nkind = \"log\"\nitems = \"lines\"\nsize = \"full\"\nheight = 18\n",
+            lines(40),
+        );
+        let s = screen(&d, 80, 16);
+        assert!(s.contains("╭ Newest lines "), "{s}");
+        assert!(s.contains("job 39 finished"), "{s}");
+    }
+
+    #[test]
+    fn spare_rows_go_to_a_box_with_more_lines_to_show() {
+        let d = fed(
+            "[[panel]]\ntitle = \"Count\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+             [[panel]]\ntitle = \"Newest lines\"\nsource = \"s\"\nkind = \"log\"\nitems = \"lines\"\nsize = \"full\"\n",
+            lines(80),
+        );
+        let s = screen(&d, 200, 50);
+        let rows: Vec<&str> = s.lines().collect();
+        assert!(
+            rows[48].starts_with('╰'),
+            "no blank rows above the footer:\n{s}"
+        );
+    }
+
+    #[test]
+    fn bars_that_do_not_fit_say_how_many_more() {
+        let mut d = fed(
+            "[[panel]]\ntitle = \"Stages\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\n",
+            json!({"r": (1..=7).map(|v| json!({"k": format!("stage{v}"), "v": v})).collect::<Vec<_>>()}),
+        );
+        let s = screen(&d, 60, 8);
+        assert!(
+            s.contains("+4 more") && s.contains("stage3") && !s.contains("stage4"),
+            "{s}"
+        );
+        d.select(0, 6);
+        let s = screen(&d, 60, 8);
+        assert!(s.contains("+4 above") && s.contains("stage7"), "{s}");
+    }
 
     #[test]
     fn sparks_scale_between_the_lowest_and_highest() {

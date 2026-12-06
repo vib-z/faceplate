@@ -274,7 +274,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ bar · log lines by source ─╮
 │worker ██████████████████ 23│
-│cache  ████████▋          11│
+│+4 more                     │
 ╰ worker · 23 (23 rows) ─────╯
   : commands  ? help  q quit
 ```
@@ -1448,6 +1448,10 @@ size = "large"
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
 ╭ log · follows the newest line ─ 57 lines · following ────╮
+│19:45:44 DEBUG retrying job 6280                          │
+│19:45:46 DEBUG pool size 404                              │
+│19:45:48 INFO  user 9197 signed in                        │
+│19:45:51 DEBUG retrying job 6726                          │
 │19:45:52 INFO  GET /api/items 200 in 420ms                │
 │19:45:53 INFO  user 5911 signed in                        │
 │19:45:56 WARN  rate limit at 80% for key 1908             │
@@ -1455,16 +1459,12 @@ size = "large"
 │19:46:00 ERROR job 1286 failed: connection reset          │
 │19:46:10 INFO  cache warmed: 52 keys                      │
 │19:46:11 ERROR timeout calling payments after 656ms       │
-│19:46:18 DEBUG retrying job 2486                          │
-│19:46:25 INFO  user 5359 signed in                        │
+│19:46:18 DEBUG retrying job 2486                          ┃
+│19:46:25 INFO  user 5359 signed in                        ┃
 │19:46:28 INFO  user 9018 signed in                        ┃
 │19:46:32 INFO  GET /api/items 200 in 705ms                ┃
 │19:46:39 INFO  GET /api/items 200 in 467ms                ┃
 ╰ 19:46:39 · INFO · GET /api/items 200 in 467ms ─── 57/57 ─╯
-
-
-
-
                                 : commands  ? help  q quit
 ```
 
@@ -1473,43 +1473,43 @@ size = "large"
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
 ╭ log · follows the newest line ────────────────────────────────────────────────────────────────────────────────────────────── 57 lines · following ─ just now ╮
-│19:45:52 INFO  GET /api/items 200 in 420ms                                                                                                                    │
-│19:45:53 INFO  user 5911 signed in                                                                                                                            │
-│19:45:56 WARN  rate limit at 80% for key 1908                                                                                                                 │
-│19:45:58 INFO  user 3094 signed in                                                                                                                            │
-│19:46:00 ERROR job 1286 failed: connection reset                                                                                                              │
-│19:46:10 INFO  cache warmed: 52 keys                                                                                                                          │
-│19:46:11 ERROR timeout calling payments after 656ms                                                                                                           │
-│19:46:18 DEBUG retrying job 2486                                                                                                                              │
-│19:46:25 INFO  user 5359 signed in                                                                                                                            │
+│19:44:48 INFO  GET /api/items 200 in 62ms                                                                                                                     │
+│19:44:49 ERROR timeout calling payments after 5ms                                                                                                             │
+│19:44:52 INFO  GET /api/items 200 in 111ms                                                                                                                    │
+│19:44:53 INFO  user 4237 signed in                                                                                                                            │
+│19:44:55 ERROR job 9729 failed: connection reset                                                                                                              │
+│19:45:06 DEBUG pool size 228                                                                                                                                  │
+│19:45:07 INFO  job 8984 finished                                                                                                                              │
+│19:45:10 INFO  GET /api/items 200 in 209ms                                                                                                                    │
+│19:45:23 WARN  slow query took 20ms                                                                                                                           │
+│19:45:27 WARN  slow query took 62ms                                                                                                                           │
+│19:45:29 WARN  slow query took 506ms                                                                                                                          │
+│19:45:31 INFO  cache warmed: 66 keys                                                                                                                          │
+│19:45:33 INFO  GET /api/items 200 in 272ms                                                                                                                    │
+│19:45:34 INFO  cache warmed: 8 keys                                                                                                                           ┃
+│19:45:35 INFO  cache warmed: 716 keys                                                                                                                         ┃
+│19:45:36 INFO  job 5549 finished                                                                                                                              ┃
+│19:45:37 INFO  user 8270 signed in                                                                                                                            ┃
+│19:45:38 INFO  user 5515 signed in                                                                                                                            ┃
+│19:45:39 INFO  GET /api/items 200 in 167ms                                                                                                                    ┃
+│19:45:40 INFO  GET /api/items 200 in 6ms                                                                                                                      ┃
+│19:45:44 DEBUG retrying job 6280                                                                                                                              ┃
+│19:45:46 DEBUG pool size 404                                                                                                                                  ┃
+│19:45:48 INFO  user 9197 signed in                                                                                                                            ┃
+│19:45:51 DEBUG retrying job 6726                                                                                                                              ┃
+│19:45:52 INFO  GET /api/items 200 in 420ms                                                                                                                    ┃
+│19:45:53 INFO  user 5911 signed in                                                                                                                            ┃
+│19:45:56 WARN  rate limit at 80% for key 1908                                                                                                                 ┃
+│19:45:58 INFO  user 3094 signed in                                                                                                                            ┃
+│19:46:00 ERROR job 1286 failed: connection reset                                                                                                              ┃
+│19:46:10 INFO  cache warmed: 52 keys                                                                                                                          ┃
+│19:46:11 ERROR timeout calling payments after 656ms                                                                                                           ┃
+│19:46:18 DEBUG retrying job 2486                                                                                                                              ┃
+│19:46:25 INFO  user 5359 signed in                                                                                                                            ┃
 │19:46:28 INFO  user 9018 signed in                                                                                                                            ┃
 │19:46:32 INFO  GET /api/items 200 in 705ms                                                                                                                    ┃
 │19:46:39 INFO  GET /api/items 200 in 467ms                                                                                                                    ┃
 ╰ 19:46:39 · INFO · GET /api/items 200 in 467ms ─────────────────────────────────────────────────────────────────────────────────────────────────────── 57/57 ─╯
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                                                                                                                                     : commands  ? help  q quit
 ```
 
@@ -1552,15 +1552,15 @@ size = "medium"
 │  19:41 raj        approved run #889                      ┃
 │  19:40 deploy-bot opened incident INC-688                ┃
 │  19:39 deploy-bot p95 over 250ms for 2m                  ┃
-│  19:39 sam        p95 over 250ms for 2m                  │
-│  19:38 ana        commented on #445                      │
+│  19:39 sam        p95 over 250ms for 2m                  ┃
+│  19:38 ana        commented on #445                      ┃
 │  19:36 ana        deployed web to production             │
 │  19:34 ana        deployed web to production             │
 │  19:33 deploy-bot approved run #571                      │
 │  19:33 mei        p95 over 250ms for 2m                  │
+│  19:32 ana        opened incident INC-230                │
+│  19:31 mei        merged #889 into main                  │
 ╰ 2026-12-05T19:46:38Z · raj · opened incident INC-463 ────╯
-
-
                                 : commands  ? help  q quit
 ```
 
@@ -1569,34 +1569,34 @@ size = "medium"
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
 ╭ feed · team activity ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 25 events ─ just now ╮
-│Today                                                                                                                                                         ┃
-│  19:46 raj        opened incident INC-463                                                                                                                    ┃
-│  19:46 mei        opened incident INC-432                                                                                                                    ┃
-│  19:44 raj        new signup from the pricing page                                                                                                           ┃
-│  19:42 kai        merged #337 into main                                                                                                                      ┃
-│  19:41 raj        approved run #889                                                                                                                          ┃
-│  19:40 deploy-bot opened incident INC-688                                                                                                                    ┃
-│  19:39 deploy-bot p95 over 250ms for 2m                                                                                                                      ┃
+│Today                                                                                                                                                         │
+│  19:46 raj        opened incident INC-463                                                                                                                    │
+│  19:46 mei        opened incident INC-432                                                                                                                    │
+│  19:44 raj        new signup from the pricing page                                                                                                           │
+│  19:42 kai        merged #337 into main                                                                                                                      │
+│  19:41 raj        approved run #889                                                                                                                          │
+│  19:40 deploy-bot opened incident INC-688                                                                                                                    │
+│  19:39 deploy-bot p95 over 250ms for 2m                                                                                                                      │
 │  19:39 sam        p95 over 250ms for 2m                                                                                                                      │
 │  19:38 ana        commented on #445                                                                                                                          │
 │  19:36 ana        deployed web to production                                                                                                                 │
 │  19:34 ana        deployed web to production                                                                                                                 │
 │  19:33 deploy-bot approved run #571                                                                                                                          │
 │  19:33 mei        p95 over 250ms for 2m                                                                                                                      │
-╰ 2026-12-05T19:46:38Z · raj · opened incident INC-463 ───────────────────────────────────────────────────────────────────────────────────────────────── 1/25 ─╯
-
-
-
-
-
-
-
-
-
-
-
-
-
+│  19:32 ana        opened incident INC-230                                                                                                                    │
+│  19:31 mei        merged #889 into main                                                                                                                      │
+│  19:31 raj        opened incident INC-132                                                                                                                    │
+│  19:30 kai        merged #919 into main                                                                                                                      │
+│  19:28 sam        merged #422 into main                                                                                                                      │
+│  19:28 raj        deployed web to production                                                                                                                 │
+│  19:26 sam        approved run #624                                                                                                                          │
+│  19:24 kai        p95 over 250ms for 2m                                                                                                                      │
+│  19:23 agent:core deployed web to production                                                                                                                 │
+│  19:23 sam        commented on #486                                                                                                                          │
+│  19:22 raj        new signup from the pricing page                                                                                                           │
+│  19:21 deploy-bot commented on #355                                                                                                                          │
+│                                                                                                                                                              │
+╰ 2026-12-05T19:46:38Z · raj · opened incident INC-463 ────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -2211,8 +2211,9 @@ size = "large"
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
 ╭ calls · what the agent ran ──── 5 calls · ✕ 1 failed ────╮
+│✓ Ran rg -n "Via::" src                          ok · 0.1s│
 │  └ … +2 lines                                            │
-│    src/dash/library.rs:49:  via: Via::Connector(c),      │
+│    src/dash/library.rs:49:  via: Via::Connector(c),      ┃
 │    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.vi…┃
 │    src/dash/ui.rs:1990:  Via::Exec => "a command".into(),┃
 │✓ Edited src/dash/ui/agents.rs (+212 -18)        ok · 0.0s┃
@@ -2227,7 +2228,6 @@ size = "large"
 │    test dash::collab::tests::needs_wait_oldest_first ...…┃
 ╰ Ran cargo test agents · running · 12s ───────────── 5/5 ─╯
 
-
                                 : commands  ? help  q quit
 ```
 
@@ -2236,8 +2236,9 @@ size = "large"
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
 ╭ calls · what the agent ran ───────────────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · following ─ just now ╮
+│✓ Ran rg -n "Via::" src                                                                                                                              ok · 0.1s│
 │  └ … +2 lines                                                                                                                                                │
-│    src/dash/library.rs:49:  via: Via::Connector(c),                                                                                                          │
+│    src/dash/library.rs:49:  via: Via::Connector(c),                                                                                                          ┃
 │    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.via {                                                                                                  ┃
 │    src/dash/ui.rs:1990:  Via::Exec => "a command".into(),                                                                                                    ┃
 │✓ Edited src/dash/ui/agents.rs (+212 -18)                                                                                                            ok · 0.0s┃
@@ -2251,7 +2252,6 @@ size = "large"
 │  └ running 12 tests                                                                                                                                          ┃
 │    test dash::collab::tests::needs_wait_oldest_first ... ok                                                                                                  ┃
 ╰ Ran cargo test agents · running · 12s ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── 5/5 ─╯
-
 
 
 

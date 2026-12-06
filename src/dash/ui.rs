@@ -1612,9 +1612,29 @@ impl Dash {
             );
             return;
         }
-        let view = r.height as usize;
+        // Bars that do not all fit give their last row to "+2 more".
+        let view = match r.height as usize {
+            h if h >= 2 && pts.len() > h => h - 1,
+            h => h,
+        };
+        self.visible.borrow_mut()[i] = view.max(1);
         let offset = ps.offset.min(pts.len().saturating_sub(view));
         let shown = &pts[offset..(offset + view).min(pts.len())];
+        let (above, below) = (offset, pts.len() - offset - shown.len());
+        if above + below > 0 && view < r.height as usize {
+            let more = match (above, below) {
+                (0, b) => format!("+{b} more"),
+                (a, 0) => format!("+{a} above"),
+                (a, b) => format!("+{a} above · +{b} more"),
+            };
+            f.buffer_mut().set_stringn(
+                r.x,
+                r.bottom() - 1,
+                more,
+                r.width as usize,
+                self.st(pal.muted),
+            );
+        }
         let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
         let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1) as u16;
         let longest = pts.iter().map(|x| x.label.chars().count()).max().unwrap_or(1);

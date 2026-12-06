@@ -218,10 +218,7 @@ const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
 async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
     let text = match fetch {
         // ponytail: a blocking read on a runtime worker; dashboard files are small.
-        Fetch::File(p) => {
-            let path = dir.join(p);
-            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
-        }
+        Fetch::File(p) => read_file(&dir.join(p))?,
         Fetch::Exec(argv) => {
             let program = match Path::new(&argv[0]) {
                 p if p.is_relative() && argv[0].contains('/') => dir.join(p),
@@ -256,6 +253,42 @@ async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
         Fetch::Tool { .. } => bail!("not a file or command source"),
     };
     Ok(json!({"content": [{"type": "text", "text": text}]}))
+}
+
+/// A file source's text. Links are followed: a source reads what its owner
+/// names. The file a path leads to passes the same no-secrets name check as
+/// the spec's spelling, and only a regular file is read: a pipe or a device
+/// is refused before anything waits on it.
+fn read_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let reading = || format!("reading {}", path.display());
+    let real = std::fs::canonicalize(path).with_context(reading)?;
+    let name = real
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    if views::looks_secret(&name) {
+        bail!(
+            "{} leads to {name:?}, which looks like it holds a secret, and dashboards never read secrets",
+            path.display()
+        );
+    }
+    // The checked path, opened without following a link or waiting on a
+    // pipe; then the opened file itself must be a regular file.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&real)
+        .with_context(reading)?;
+    if !file.metadata().with_context(reading)?.is_file() {
+        bail!(
+            "{} is not a regular file (a pipe or a device), so it is not read",
+            path.display()
+        );
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).with_context(reading)?;
+    Ok(text)
 }
 
 /// Direct sources in parallel through rmcp, files and commands in parallel,
@@ -982,6 +1015,57 @@ mod tests {
         );
         let absent = fetch(Fetch::Exec(vec!["no-such-program-xyz".into()])).unwrap_err();
         assert!(format!("{absent:#}").contains("running no-such-program-xyz"));
+    }
+
+    /// An empty folder of its own for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mcp-view-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_file_source_checks_the_file_it_opens_not_the_name() {
+        let dir = scratch("paths");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let read = |f: &str| {
+            rt.block_on(fetch_local(&Fetch::File(f.into()), &dir))
+                .map_err(|e| format!("{e:#}"))
+        };
+        // A harmless file whose name is excluded, behind an ordinary name.
+        std::fs::write(dir.join("token.txt"), r#"{"n": 1}"#).unwrap();
+        std::os::unix::fs::symlink(dir.join("token.txt"), dir.join("data.json")).unwrap();
+        let err = read("data.json").unwrap_err();
+        assert!(
+            err.contains("data.json leads to \"token.txt\"") && err.contains("secret"),
+            "{err}"
+        );
+        // A link to an ordinary file is read: the owner named it.
+        std::fs::write(dir.join("real.json"), r#"{"n": 2}"#).unwrap();
+        std::os::unix::fs::symlink(dir.join("real.json"), dir.join("link.json")).unwrap();
+        assert_eq!(mapping::data_root(&read("link.json").unwrap())["n"], 2);
+        // A pipe with no writer and a device are refused at once.
+        let fifo = dir.join("pipe.json");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let started = Instant::now();
+        let err = read("pipe.json").unwrap_err();
+        assert!(
+            err.contains("not a regular file") && started.elapsed() < Duration::from_secs(2),
+            "{err}"
+        );
+        assert!(
+            read("/dev/zero")
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

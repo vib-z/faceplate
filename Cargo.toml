@@ -17,6 +17,8 @@ anyhow = "1"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 base64 = "0.22"
 clap = { version = "4.6", features = ["derive"] }
+# Already built for tokio; named for O_NONBLOCK and O_NOFOLLOW on file sources.
+libc = "0.2"
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 crossterm = "0.29"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }

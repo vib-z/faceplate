@@ -2862,6 +2862,7 @@ dependencies = [
  "crossterm",
  "image",
  "jiff",
+ "libc",
  "ratatui",
  "ratatui-image",
  "reqwest",

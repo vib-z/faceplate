@@ -102,6 +102,7 @@ exec = ["gh", "pr", "list", "--json", "number,title,author"]
 ```
 
 - `file` is read again on every refresh. A missing or unreadable file shows its error in the panel, and the last good data stays.
+- `file` reads the file you name, and follows links: the spec is yours. The file a link leads to is checked like the name you wrote, so a link to a name that looks like it holds a secret is refused. Only a regular file is read; a pipe or a device is refused at once, without waiting on it.
 - `exec` runs the program directly, never through a shell, from the spec's folder, with no input. It has 20 seconds; after that it is stopped. Its stdout is the data. When it exits with an error, the panel shows the end of its stderr.
 - `exec` only reads. A command that looks like it writes is refused when the spec loads: programs such as `rm`, `mv`, `cp`, `tee`, `kill` or `sudo`, and any word such as `push`, `delete`, `create`, `apply`, `post` or `run` (`--method=POST` counts too). The spec file is yours: anything it runs, you wrote.
 - A file or command source takes no `connector`, `command`, `url`, `tool` or `args`, and an `[[action]]` cannot reuse it.

@@ -131,6 +131,9 @@ def agent_state(name, t):
     return state, seg * period
 
 
+GLYPHS = {"blocked": "▲", "working": "◐", "done": "✓", "idle": "○", "error": "✕", "unknown": "·"}
+
+
 def agents():
     out = []
     for n, name in enumerate(AGENTS):
@@ -140,6 +143,8 @@ def agents():
             "label": name,
             "window": "night" if n < 6 else "review",
             "state": state,
+            # Rex's state words with their glyphs, so a capture reads without colour.
+            "shown": f"{GLYPHS[state]} {state}",
             "since": iso(since),
             "for_secs": int(NOW - since),
             "last_line": pick(LINES[state], name, int(NOW // 7)),

@@ -4,11 +4,13 @@
 #
 # The file's shape (any agent or script can write it):
 #   { "updated": "...", "budget_usd": 25, "spent_usd": 4.07,
-#     "agents":    [{ "label", "state", "since", "for_secs", "task", "last_line", "tokens", "cost_usd" }],
+#     "agents":    [{ "label", "state", "shown", "since", "for_secs", "task", "last_line", "tokens", "cost_usd" }],
 #     "approvals": [{ "id", "what", "who", "risk", "asked" }],
 #     "tasks":     [{ "title", "done", "owner", "status" }],
 #     "log":       [{ "time", "who", "level", "message" }] }
-# state is one of working, idle, blocked, done, error.
+# state is one of Rex's words: working, idle, blocked, done, error, unknown.
+# shown is the same with its glyph (◐ working, ▲ blocked, ✓ done, ○ idle,
+# ✕ error, · unknown), so the board reads without colour.
 #
 # It reads the gallery's made-up fleet. Make it move with
 #   python3 gallery/sim.py --watch gallery/data
@@ -56,7 +58,7 @@ kind = "table"
 size = "full"
 columns = [
   { path = "agents[].label", title = "Agent" },
-  { path = "agents[].state", title = "State" },
+  { path = "agents[].shown", title = "State" },
   { path = "agents[].for_secs", title = "For (s)", format = "int" },
   { path = "agents[].task", title = "Task" },
   { path = "agents[].last_line", title = "Last line" },
@@ -80,7 +82,7 @@ columns = [
 title = "Agents by state"
 source = "fleet"
 kind = "pie"
-group_by = "agents[].state"
+group_by = "agents[].shown"
 size = "large"
 
 [[panel]]

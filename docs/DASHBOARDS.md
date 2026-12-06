@@ -7,6 +7,7 @@ mcp-view dash NAME           # open it in a pane beside you
 mcp-view dash check NAME     # validate, then dry-run every panel on the cached results
 mcp-view dash check NAME --seed calendar=result.json   # dry-run on a result you already have
 mcp-view dash save NAME FILE # check a spec, then keep it in the library (- reads stdin; --replace overwrites)
+mcp-view dash gallery        # every panel kind on made-up data (docs/GALLERY.md); recipes/ has 28 ready dashboards
 mcp-view dash                # the library: pick one to open, q in it comes back (a plain list when piped)
 mcp-view --json dash NAME    # for agents: every panel's data as JSON, stale sources refreshed first
 ```

@@ -1,0 +1,5 @@
+{"type": "system", "subtype": "init", "session_id": "00000000-0000-0000-0000-000000000000", "tools": ["mcp__claude_ai_Google_Calendar__list_events"], "model": "claude-haiku-5-5"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Calling the calendar."}, {"type": "tool_use", "id": "toolu_01FAKE", "name": "mcp__claude_ai_Google_Calendar__list_events", "input": {"timeMin": "2026-12-06T00:00:00Z"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01FAKE", "content": [{"type": "text", "text": "{\"events\": [{\"summary\": \"Team standup\", \"start\": \"2026-12-06T09:30:00+05:30\", \"location\": \"Room 4\"}, {\"summary\": \"Design review\", \"start\": \"2026-12-06T14:00:00+05:30\"}]}"}], "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done. You have two events today."}]}}
+{"type": "result", "subtype": "success", "is_error": false, "result": "done. You have two events today.", "total_cost_usd": 0.0042}

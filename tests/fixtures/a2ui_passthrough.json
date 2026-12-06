@@ -1,0 +1,12 @@
+{
+  "content": [
+    {
+      "type": "resource",
+      "resource": {
+        "uri": "a2ui://surface/greeting",
+        "mimeType": "application/json+a2ui",
+        "text": "[{\"version\":\"v1.0\",\"createSurface\":{\"surfaceId\":\"greet\",\"catalogId\":\"https://a2ui.org/specification/v1_0/catalogs/mcp/catalog.json\"}},{\"version\":\"v1.0\",\"updateComponents\":{\"surfaceId\":\"greet\",\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"hi\",\"pic\",\"app\"]},{\"id\":\"hi\",\"component\":\"Text\",\"text\":\"Hello from A2UI\",\"variant\":\"h2\"},{\"id\":\"pic\",\"component\":\"Image\",\"url\":\"/etc/hosts\"},{\"id\":\"app\",\"component\":\"McpApp\",\"title\":\"Viewer\",\"htmlContent\":\"<script>alert(1)</script>\"}]}}]"
+      }
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+//! Rex glue: open in a floating layer, decide focus, report OSC 7501 status.
+
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::Command;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Focus {
+    /// Focus only when launched from the block the owner is typing in.
+    #[default]
+    Auto,
+    True,
+    False,
+}
+
+/// OSC 7501 program status report for the root record.
+pub fn osc7501(state: &str, progress: Option<u8>, msg: Option<&str>) -> String {
+    let mut pairs = vec![format!("state={state}"), "app=mcp-view".to_string()];
+    if let Some(p) = progress.filter(|_| matches!(state, "working" | "blocked")) {
+        pairs.push(format!("progress={}", p.min(100)));
+    }
+    if let Some(m) = msg {
+        // One line, no control characters, at most 2048 bytes decoded.
+        let mut line: String = m.chars().filter(|c| !c.is_control()).collect();
+        while line.len() > 2048 {
+            line.pop();
+        }
+        pairs.push(format!(
+            "msg={}",
+            base64::engine::general_purpose::STANDARD.encode(line)
+        ));
+    }
+    format!("\x1b]7501;{}\x1b\\", pairs.join(":"))
+}
+
+pub fn report(state: &str, progress: Option<u8>, msg: Option<&str>) {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(osc7501(state, progress, msg).as_bytes());
+    let _ = out.flush();
+}
+
+/// "auto" focus, the rule rex-tui-kit's agent-board uses: take the keyboard
+/// only when `block_id` is the focused block of the session's active window,
+/// which means the owner launched us from where they are typing.
+pub fn auto_focus(session_view: &Value, block_id: &str) -> bool {
+    let active = &session_view["active_window_id"];
+    !active.is_null()
+        && session_view["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|w| &w["window_id"] == active)
+            .is_some_and(|w| w["focused_block_id"] == block_id)
+}
+
+fn rex_json(args: &[&str]) -> Result<Value> {
+    let out = Command::new("rex")
+        .args(args)
+        .output()
+        .context("running rex")?;
+    if !out.status.success() {
+        bail!(
+            "rex {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    serde_json::from_slice(&out.stdout).context("rex returned non-JSON")
+}
+
+/// Open `command` in a new floating layer of the window that holds
+/// `$REX_BLOCK`. Returns Rex's `{layer_id, block_ids}` plus the focus used.
+pub fn float(command: Vec<String>, focus: Focus) -> Result<Value> {
+    let block = std::env::var("REX_BLOCK").context("REX_BLOCK is not set")?;
+    // Rex 1.0.2 sets no REX_SESSION in a pane: whoami resolves it from REX_BLOCK.
+    let me = rex_json(&["whoami", "--json"])?;
+    let window_id = me["window_id"]
+        .as_str()
+        .context("rex whoami: no window_id")?
+        .to_string();
+    let block_id = me["block_id"].as_str().unwrap_or(&block).to_string();
+    let focus = match focus {
+        Focus::True => true,
+        Focus::False => false,
+        Focus::Auto => auto_focus(
+            &rex_json(&["api", "call", "-s", &block, "session.view", "{}"])?,
+            &block_id,
+        ),
+    };
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let mut options = json!({"command": command, "cwd": cwd});
+    if let Ok(path) = std::env::var("PATH") {
+        options["env"] = json!({"PATH": path});
+    }
+    let args = json!({
+        "window_id": window_id,
+        "bounds": [0.06, 0.06, 0.88, 0.88],
+        "layout": {"block": {"flavor": "com.superlogical.terminal.shell", "label": "mcp-view", "options": options}},
+        "focus": focus,
+    });
+    let mut out = rex_json(&[
+        "api",
+        "call",
+        "-s",
+        &block,
+        "session.new_layer",
+        &args.to_string(),
+    ])?;
+    out["focus"] = json!(focus);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn osc_format() {
+        assert_eq!(
+            osc7501("idle", None, None),
+            "\x1b]7501;state=idle:app=mcp-view\x1b\\"
+        );
+        assert_eq!(
+            osc7501("working", Some(150), None),
+            "\x1b]7501;state=working:app=mcp-view:progress=100\x1b\\"
+        );
+        assert_eq!(
+            osc7501("error", Some(5), Some("a\nb")),
+            "\x1b]7501;state=error:app=mcp-view:msg=YWI=\x1b\\"
+        );
+    }
+
+    #[test]
+    fn auto_focus_only_from_where_the_owner_types() {
+        let view = json!({"active_window_id": "window:main", "windows": [
+            {"window_id": "window:main", "focused_block_id": "block:owner"},
+            {"window_id": "window:side", "focused_block_id": "block:agent-alone"}
+        ]});
+        assert!(
+            auto_focus(&view, "block:owner"),
+            "focused pane of the active window"
+        );
+        assert!(
+            !auto_focus(&view, "block:agent"),
+            "agent pane beside the owner"
+        );
+        assert!(
+            !auto_focus(&view, "block:agent-alone"),
+            "focused, but its window is not active"
+        );
+        let no_active =
+            json!({"windows": [{"window_id": "window:main", "focused_block_id": "block:owner"}]});
+        assert!(!auto_focus(&no_active, "block:owner"));
+    }
+}

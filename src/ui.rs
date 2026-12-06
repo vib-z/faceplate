@@ -1,0 +1,571 @@
+//! The terminal UI: an A2UI surface drawn by a2ui-tui inside our chrome
+//! (header, optional item list, footer, confirm box), in the owner's palette.
+
+use a2ui_base::catalog::Catalog;
+use a2ui_base::message_processor::MessageProcessor;
+use a2ui_tui::catalogs::basic::{build_basic_catalog, build_basic_registry};
+use a2ui_tui::component_impl::ComponentRegistry;
+use a2ui_tui::surface::SurfaceRenderer;
+use anyhow::{Context, Result};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::{
+    Frame, Terminal,
+    backend::TestBackend,
+    layout::{Constraint, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+};
+use serde_json::Value;
+use std::cell::Cell;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use crate::{rex, theme::Palette, translate::SURFACE};
+
+/// An A2UI surface ready to draw.
+pub struct Surface {
+    processor: MessageProcessor,
+    registry: ComponentRegistry,
+    catalog: Catalog,
+}
+
+impl Surface {
+    pub fn new(messages: &[Value]) -> Result<Surface> {
+        let mut processor = MessageProcessor::new(vec![build_basic_catalog()]);
+        for m in messages {
+            let msg =
+                MessageProcessor::parse_message(&m.to_string()).context("bad A2UI message")?;
+            processor
+                .process_message(msg)
+                .context("A2UI message rejected")?;
+        }
+        Ok(Surface {
+            processor,
+            registry: build_basic_registry(),
+            catalog: build_basic_catalog(),
+        })
+    }
+
+    fn renderer(&self) -> Option<SurfaceRenderer<'_>> {
+        let surface = self
+            .processor
+            .model
+            .get_surface(SURFACE)
+            .or_else(|| self.processor.model.surfaces().next())?;
+        Some(SurfaceRenderer::new(surface, &self.registry, &self.catalog))
+    }
+
+    /// Natural height at `width`; None when the renderer cannot measure it.
+    pub fn height(&self, width: u16) -> Option<u16> {
+        self.renderer().and_then(|r| r.measure(width))
+    }
+
+    pub fn render(&self, frame: &mut Frame, area: Rect, scroll: usize) {
+        if let Some(r) = self.renderer() {
+            r.render_scrolled(frame, area, scroll, None);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Idle(String),
+    Working { msg: String, progress: Option<u8> },
+    Error(String),
+}
+
+impl Status {
+    pub fn idle(msg: impl Into<String>) -> Status {
+        Status::Idle(msg.into())
+    }
+    pub fn working(msg: impl Into<String>) -> Status {
+        Status::Working {
+            msg: msg.into(),
+            progress: None,
+        }
+    }
+    fn report(&self) {
+        match self {
+            Status::Idle(m) => rex::report("idle", None, Some(m)),
+            Status::Working { msg, progress } => rex::report("working", *progress, Some(msg)),
+            Status::Error(m) => rex::report("error", None, Some(m)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemKind {
+    Heading,
+    Tool { read_only: bool, app: bool },
+    Resource,
+    Prompt,
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub label: String,
+    pub kind: ItemKind,
+}
+
+pub enum Action {
+    Select(usize),
+    Call(usize),
+    Confirmed(usize),
+    Refresh,
+}
+
+pub enum Update {
+    Show(Vec<Value>),
+    Status(Status),
+    Fetched(i64),
+    Progress(u8),
+}
+
+pub struct App {
+    pub palette: Palette,
+    pub title: String,
+    pub info: String,
+    /// When the shown data was fetched (saved views): the header says how fresh it is.
+    pub fetched_at: Option<i64>,
+    pub surface: Surface,
+    pub scroll: usize,
+    pub items: Vec<Item>,
+    pub selected: usize,
+    pub status: Status,
+    /// Item awaiting a y/N confirm, with the question.
+    pub confirm: Option<(usize, String)>,
+    pub keys: &'static str,
+    pub quit: bool,
+    started: Instant,
+    view_h: Cell<u16>,
+    content_h: Cell<u16>,
+}
+
+impl App {
+    pub fn new(palette: Palette, title: impl Into<String>, messages: &[Value]) -> Result<App> {
+        Ok(App {
+            palette,
+            title: title.into(),
+            info: String::new(),
+            fetched_at: None,
+            surface: Surface::new(messages)?,
+            scroll: 0,
+            items: vec![],
+            selected: 0,
+            status: Status::idle("ready"),
+            confirm: None,
+            keys: "↑↓ scroll · q quit",
+            quit: false,
+            started: Instant::now(),
+            view_h: Cell::new(0),
+            content_h: Cell::new(0),
+        })
+    }
+
+    pub fn show(&mut self, messages: &[Value]) {
+        match Surface::new(messages) {
+            Ok(s) => {
+                self.surface = s;
+                self.scroll = 0;
+            }
+            Err(e) => self.status = Status::Error(format!("{e:#}")),
+        }
+    }
+
+    pub fn apply(&mut self, u: Update) {
+        match u {
+            Update::Show(m) => self.show(&m),
+            Update::Status(s) => self.status = s,
+            Update::Fetched(t) => self.fetched_at = Some(t),
+            Update::Progress(p) => {
+                if let Status::Working { progress, .. } = &mut self.status {
+                    *progress = Some(p);
+                }
+            }
+        }
+    }
+
+    fn step(&mut self, down: bool) -> Option<Action> {
+        if self.items.is_empty() {
+            self.scroll_by(if down { 1 } else { -1 });
+            return None;
+        }
+        let n = self.items.len();
+        let mut i = self.selected;
+        for _ in 0..n {
+            i = if down {
+                (i + 1).min(n - 1)
+            } else {
+                i.saturating_sub(1)
+            };
+            if self.items[i].kind != ItemKind::Heading {
+                break;
+            }
+        }
+        (self.items[i].kind != ItemKind::Heading && i != self.selected).then(|| {
+            self.selected = i;
+            Action::Select(i)
+        })
+    }
+
+    fn scroll_by(&mut self, d: i64) {
+        let max = self.content_h.get().saturating_sub(self.view_h.get()) as i64;
+        self.scroll = (self.scroll as i64 + d).clamp(0, max.max(0)) as usize;
+    }
+
+    pub fn key(&mut self, code: KeyCode) -> Option<Action> {
+        if let Some((i, _)) = &self.confirm {
+            let i = *i;
+            match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.confirm = None;
+                    return Some(Action::Confirmed(i));
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                    self.confirm = None;
+                    self.status = Status::idle("cancelled");
+                }
+                _ => {}
+            }
+            return None;
+        }
+        match code {
+            KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
+            KeyCode::Up | KeyCode::Char('k') => return self.step(false),
+            KeyCode::Down | KeyCode::Char('j') => return self.step(true),
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.scroll_by(i64::from(self.view_h.get().max(2) - 1))
+            }
+            KeyCode::PageUp => self.scroll_by(-i64::from(self.view_h.get().max(2) - 1)),
+            KeyCode::Char('J') => self.scroll_by(1),
+            KeyCode::Char('K') => self.scroll_by(-1),
+            KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
+            KeyCode::Char('G') | KeyCode::End => self.scroll_by(i64::MAX / 2),
+            KeyCode::Enter if !self.items.is_empty() => return Some(Action::Call(self.selected)),
+            KeyCode::Char('r') => return Some(Action::Refresh),
+            _ => {}
+        }
+        None
+    }
+}
+
+fn status_glyph(app: &App) -> (String, ratatui::style::Color) {
+    let p = &app.palette;
+    match &app.status {
+        Status::Idle(_) => ("○".into(), p.idle),
+        Status::Working { .. } => {
+            let frames = crate::theme::needle_frames();
+            let i = (app.started.elapsed().as_millis() / 100) as usize % frames.len().max(1);
+            (
+                frames.get(i).cloned().unwrap_or_else(|| "…".into()),
+                p.working,
+            )
+        }
+        Status::Error(_) => ("✕".into(), p.error),
+    }
+}
+
+pub fn draw(frame: &mut Frame, app: &App) {
+    let p = app.palette;
+    let area = frame.area();
+    let [head, body, foot] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    let (glyph, glyph_color) = status_glyph(app);
+    let left = Line::from(vec![
+        Span::styled(format!(" {glyph} "), Style::default().fg(glyph_color)),
+        Span::styled("mcp-view", Style::default().fg(p.muted)),
+        Span::styled(" · ", Style::default().fg(p.line)),
+        Span::styled(
+            app.title.clone(),
+            Style::default().fg(p.ink).add_modifier(Modifier::BOLD),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(left), head);
+    let fresh = app
+        .fetched_at
+        .map(|t| format!("updated {}", crate::views::ago(crate::views::now() - t)));
+    let info = [fresh.unwrap_or_default(), app.info.clone()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let right = Line::from(Span::styled(
+        format!("{info} "),
+        Style::default().fg(p.muted),
+    ))
+    .right_aligned();
+    frame.render_widget(Paragraph::new(right), head);
+
+    let content = if app.items.is_empty() {
+        body
+    } else {
+        let [list, rest] =
+            Layout::horizontal([Constraint::Length(34), Constraint::Min(10)]).areas(body);
+        draw_items(frame, app, list);
+        rest
+    };
+    let width = content.width;
+    app.view_h.set(content.height);
+    app.content_h
+        .set(app.surface.height(width).unwrap_or(content.height));
+    let scroll = app
+        .scroll
+        .min(app.content_h.get().saturating_sub(content.height) as usize);
+    app.surface.render(frame, content, scroll);
+
+    let (msg, color) = match &app.status {
+        Status::Idle(m) => (m.clone(), p.muted),
+        Status::Working { msg, progress } => (
+            progress.map_or_else(|| msg.clone(), |n| format!("{msg} {n}%")),
+            p.working,
+        ),
+        Status::Error(m) => (m.clone(), p.error),
+    };
+    let footer = Line::from(vec![
+        Span::styled(format!(" {msg}"), Style::default().fg(color)),
+        Span::styled("  ", Style::default()),
+        Span::styled(app.keys, Style::default().fg(p.line)),
+    ]);
+    frame.render_widget(Paragraph::new(footer), foot);
+
+    if let Some((_, question)) = &app.confirm {
+        let w = 60.min(area.width.saturating_sub(4));
+        let h = 7.min(area.height);
+        let r = Rect::new(
+            area.x + (area.width - w) / 2,
+            area.y + (area.height.saturating_sub(h)) / 2,
+            w,
+            h,
+        );
+        frame.render_widget(Clear, r);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(p.blocked))
+            .title(Span::styled(" confirm ", Style::default().fg(p.blocked)));
+        let text = vec![
+            Line::from(Span::styled(question.clone(), Style::default().fg(p.ink))),
+            Line::from(""),
+            Line::from(Span::styled(
+                "y run it · n cancel",
+                Style::default().fg(p.muted),
+            )),
+        ];
+        frame.render_widget(
+            Paragraph::new(text).block(block).wrap(Wrap { trim: true }),
+            r,
+        );
+    }
+    p.apply(frame.buffer_mut());
+}
+
+fn draw_items(frame: &mut Frame, app: &App, area: Rect) {
+    let p = app.palette;
+    let items: Vec<ListItem> = app
+        .items
+        .iter()
+        .map(|it| match &it.kind {
+            ItemKind::Heading => ListItem::new(Line::from(Span::styled(
+                it.label.clone(),
+                Style::default().fg(p.muted).add_modifier(Modifier::BOLD),
+            ))),
+            ItemKind::Tool { read_only, app } => {
+                let mut spans = vec![Span::styled(
+                    format!("  {}", it.label),
+                    Style::default().fg(p.ink),
+                )];
+                if *app {
+                    spans.push(Span::styled(" ◆app", Style::default().fg(p.blocked)));
+                }
+                if *read_only {
+                    spans.push(Span::styled(" ro", Style::default().fg(p.done)));
+                }
+                ListItem::new(Line::from(spans))
+            }
+            ItemKind::Resource | ItemKind::Prompt => ListItem::new(Line::from(Span::styled(
+                format!("  {}", it.label),
+                Style::default().fg(p.ink),
+            ))),
+        })
+        .collect();
+    let mut state = ListState::default().with_selected(Some(app.selected));
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .borders(Borders::RIGHT)
+                .border_style(Style::default().fg(p.line)),
+        )
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+/// Draw once at full height and return the screen as plain text (non-interactive mode).
+pub fn print(app: &App, width: u16) -> String {
+    a2ui_tui::components::image::set_image_protocol(
+        a2ui_tui::components::image::ImageProtocol::None,
+    );
+    let h = (app.surface.height(width).unwrap_or(40) + 2).clamp(3, 2000);
+    let mut term = Terminal::new(TestBackend::new(width, h)).expect("test backend");
+    term.draw(|f| draw(f, app)).expect("draw");
+    let buf = term.backend().buffer();
+    (0..buf.area.height)
+        .map(|y| {
+            let line: String = (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect();
+            line.trim_end().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Run the interactive loop until the owner quits.
+pub fn run(
+    mut app: App,
+    rx: Receiver<Update>,
+    mut on_action: impl FnMut(Action, &mut App),
+) -> Result<()> {
+    let mut term = ratatui::init();
+    let mut last = None;
+    let result = (|| -> Result<()> {
+        while !app.quit {
+            while let Ok(u) = rx.try_recv() {
+                app.apply(u);
+            }
+            if last.as_ref() != Some(&app.status) {
+                app.status.report();
+                last = Some(app.status.clone());
+            }
+            term.draw(|f| draw(f, &app))?;
+            if event::poll(Duration::from_millis(100))?
+                && let Event::Key(k) = event::read()?
+                && k.kind == KeyEventKind::Press
+                && let Some(a) = app.key(k.code)
+            {
+                on_action(a, &mut app);
+            }
+        }
+        Ok(())
+    })();
+    ratatui::restore();
+    rex::report("idle", None, None);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Mode;
+    use crate::translate::translate;
+    use serde_json::json;
+
+    fn snapshot(name: &str, text: &str) {
+        let path = format!("{}/tests/snapshots/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() || !std::path::Path::new(&path).exists() {
+            std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        }
+        assert_eq!(
+            text,
+            std::fs::read_to_string(&path).unwrap(),
+            "snapshot {name} changed (UPDATE_SNAPSHOTS=1 to accept)"
+        );
+    }
+
+    fn fixture(name: &str) -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(format!(
+                "{}/tests/fixtures/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn renders_calendar_fixture() {
+        let msgs = translate(&fixture("calendar_events.json"), "list_events", None);
+        let app = App::new(Palette::load(Mode::Dark), "list_events", &msgs).unwrap();
+        let text = print(&app, 72);
+        assert!(text.contains("Team standup"));
+        assert!(text.contains("location: Room 4"));
+        snapshot("calendar_events", &text);
+    }
+
+    #[test]
+    fn renders_app_card_and_passthrough() {
+        let tool = json!({"_meta": {"ui": {"resourceUri": "ui://weather/app.html"}}});
+        let app_link = crate::translate::AppLink::from_tool(&tool);
+        let msgs = translate(
+            &json!({"content": [{"type": "text", "text": "Sunny, 21°C"}]}),
+            "weather",
+            app_link.as_ref(),
+        );
+        let app = App::new(Palette::load(Mode::Dark), "weather", &msgs).unwrap();
+        let text = print(&app, 72);
+        assert!(text.contains("ui://weather/app.html"));
+        assert!(text.contains("Open App (not in v1)"));
+        snapshot("app_card", &text);
+
+        let msgs = translate(&fixture("a2ui_passthrough.json"), "x", None);
+        let text = print(
+            &App::new(Palette::load(Mode::Dark), "a2ui", &msgs).unwrap(),
+            72,
+        );
+        assert!(text.contains("Hello from A2UI"));
+        assert!(!text.contains("alert(1)"));
+    }
+
+    #[test]
+    fn whole_screen_is_in_the_palette() {
+        let p = Palette::load(Mode::Light);
+        let msgs = translate(&fixture("calendar_events.json"), "t", None);
+        let app = App::new(p, "t", &msgs).unwrap();
+        let mut term = Terminal::new(TestBackend::new(60, 30)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        let buf = term.backend().buffer();
+        let allowed = [
+            p.ink, p.muted, p.line, p.paper, p.idle, p.working, p.done, p.blocked, p.error,
+        ];
+        for cell in buf.content.iter() {
+            assert!(
+                allowed.contains(&cell.fg),
+                "fg {:?} not in palette",
+                cell.fg
+            );
+            assert!(
+                allowed.contains(&cell.bg),
+                "bg {:?} not in palette",
+                cell.bg
+            );
+        }
+    }
+
+    #[test]
+    fn confirm_keys() {
+        let msgs = translate(&json!("x"), "t", None);
+        let mut app = App::new(Palette::load(Mode::Dark), "t", &msgs).unwrap();
+        app.items = vec![Item {
+            label: "delete_note".into(),
+            kind: ItemKind::Tool {
+                read_only: false,
+                app: false,
+            },
+        }];
+        assert!(matches!(app.key(KeyCode::Enter), Some(Action::Call(0))));
+        app.confirm = Some((0, "Run delete_note?".into()));
+        assert!(app.key(KeyCode::Char('q')).is_none());
+        assert!(!app.quit, "q in the confirm box cancels, it does not quit");
+        app.confirm = Some((0, "Run delete_note?".into()));
+        assert!(matches!(
+            app.key(KeyCode::Char('y')),
+            Some(Action::Confirmed(0))
+        ));
+    }
+}

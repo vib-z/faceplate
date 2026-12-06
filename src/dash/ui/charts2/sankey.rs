@@ -178,8 +178,8 @@ impl Dash {
     pub(super) fn draw_sankey(&self, f: &mut Frame, i: usize, r: Rect, s: &c2::Sankey, hovered: Option<usize>) {
         let summary = sankey_summary(s, &self.dash.panels[i].fmt);
         let rows = print_rows(self.print, s.links.len());
-        let plot = Rect { height: r.height - rows, ..r };
-        if rows > 0 && plot.height >= 8 {
+        if rows > 0 && r.height >= rows + 8 {
+            let plot = Rect { height: r.height - rows, ..r };
             if self.sankey_plot(f, i, plot, s, &summary, hovered) {
                 return self.sankey_list(f, i, Rect { y: plot.bottom(), height: rows, ..r }, s, &summary, hovered);
             }

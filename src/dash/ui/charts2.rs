@@ -2360,6 +2360,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_printed_sankey_shorter_than_its_flow_list_still_draws() {
+        // QA: the gallery printed at 160 wide panicked: print asks for a row per flow, and a short panel has fewer.
+        let flows: Vec<_> = (0..12).map(|k| json!({"from": format!("S{k}"), "to": "Signup", "value": 10 + k})).collect();
+        let mut d = one("kind = \"sankey\"", json!(flows));
+        d.print = true;
+        for h in [4, 6, 9, 12, 19] {
+            let s = draw(&d, 160, h);
+            assert!(s.contains("S11"), "height {h}\n{s}");
+        }
+    }
+
+    #[test]
     fn print_lists_a_sankeys_flows_and_a_bumps_ranks_by_period() {
         // Review 20: at 90 wide, print gave node totals and one flow, not the 46% and 54% shares.
         let flows = json!([

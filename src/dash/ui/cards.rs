@@ -4,6 +4,8 @@
 //! parts as it narrows, and motion in four states (entrance, update,
 //! attention, rest) built on `ui/motion`.
 
+mod tokens;
+
 use crossterm::event::KeyEvent;
 use ratatui::{
     Frame,
@@ -21,8 +23,8 @@ use crate::dash::spec::Kind;
 use crate::motion as m;
 
 /// Card kinds whose items scroll with the wheel.
-pub fn scrolls(_k: Kind) -> bool {
-    false
+pub fn scrolls(k: Kind) -> bool {
+    matches!(k, Kind::TokenMeter)
 }
 
 /// Terminal cells a string takes.
@@ -62,9 +64,10 @@ impl Dash {
     pub(super) fn card_height(&self, i: usize) -> u16 {
         match self.card(i) {
             Some(Card::Stat(s)) => 2 + 3 + 1 + 1 + 1 + u16::from(s.note.is_some()),
+            Some(Card::Tokens(_)) => self.tokens_height(i),
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
-                _ => 8,
+                _ => 6,
             },
         }
     }
@@ -72,6 +75,7 @@ impl Dash {
     pub(super) fn card_min(&self, i: usize) -> u16 {
         match self.dash.panels[i].kind {
             Kind::StatCard => 4,
+            Kind::TokenMeter => 3,
             _ => 5,
         }
     }
@@ -95,6 +99,7 @@ impl Dash {
     pub(super) fn draw_card(&self, f: &mut Frame, i: usize, r: Rect, c: &Card, color: Color, hovered: Option<usize>) {
         match c {
             Card::Stat(s) => self.draw_stat(f, i, r, s, color, hovered),
+            Card::Tokens(t) => self.draw_tokens(f, i, r, t, color, hovered),
         }
     }
 
@@ -277,6 +282,7 @@ impl Dash {
     pub(super) fn card_line(&self, i: usize, c: &Card, w: usize) -> Vec<Span<'static>> {
         match c {
             Card::Stat(s) => self.stat_line(i, s, w),
+            Card::Tokens(t) => self.tokens_line(i, t, w),
         }
     }
 
@@ -328,6 +334,7 @@ impl Dash {
                 let n = forms.len();
                 forms.into_iter().nth(n.saturating_sub(2)).unwrap_or_default()
             }
+            Card::Tokens(t) => self.tokens_line(i, t, 24),
         }
     }
 
@@ -363,6 +370,7 @@ impl Dash {
     pub(super) fn card_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
+            Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
             _ => vec![],
         }
     }
@@ -379,7 +387,12 @@ impl Dash {
     }
 
     /// Toasts for what changed in a card panel with its last fetch.
-    pub(super) fn card_toasts(&mut self, _i: usize) {}
+    pub(super) fn card_toasts(&mut self, i: usize) {
+        match self.dash.panels[i].kind {
+            Kind::TokenMeter => self.tokens_toasts(i),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

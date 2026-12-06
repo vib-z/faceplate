@@ -143,6 +143,10 @@ pub enum Kind {
     /// A KPI as a card: the value, its change as a badge, a trend and a note.
     #[serde(rename = "stat_card", alias = "statcard")]
     StatCard,
+    /// A context window as one bar of input, output, reasoning and cache
+    /// tokens, with the cost under it; a row per agent with `label`.
+    #[serde(rename = "token_meter", alias = "tokenmeter")]
+    TokenMeter,
 }
 
 impl Kind {
@@ -1160,6 +1164,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
+        Kind::TokenMeter => {}
     }
     let cards = super::cards::compile(p).map_err(|e| e.context(what.clone()))?;
     let collab = if p.kind.is_collab() {

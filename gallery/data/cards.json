@@ -21,5 +21,66 @@
    "now": 341.84,
    "before": 298
   }
- }
+ },
+ "context": {
+  "input": 87303,
+  "output": 47620,
+  "reasoning": 7936,
+  "cache_read": 15873,
+  "context_window": 200000,
+  "costs": {
+   "input": 0.2619,
+   "output": 0.7143,
+   "reasoning": 0.119,
+   "cache_read": 0.0048
+  },
+  "cost": 1.1
+ },
+ "agents": [
+  {
+   "input": 97973,
+   "output": 53440,
+   "reasoning": 8906,
+   "cache_read": 17813,
+   "context_window": 200000,
+   "costs": {
+    "input": 0.2939,
+    "output": 0.8016,
+    "reasoning": 0.1336,
+    "cache_read": 0.0053
+   },
+   "cost": 1.2344,
+   "label": "research"
+  },
+  {
+   "input": 73400,
+   "output": 40036,
+   "reasoning": 6672,
+   "cache_read": 13345,
+   "context_window": 200000,
+   "costs": {
+    "input": 0.2202,
+    "output": 0.6005,
+    "reasoning": 0.1001,
+    "cache_read": 0.004
+   },
+   "cost": 0.9248,
+   "label": "charts"
+  },
+  {
+   "input": 67057,
+   "output": 36576,
+   "reasoning": 6096,
+   "cache_read": 12192,
+   "context_window": 200000,
+   "costs": {
+    "input": 0.2012,
+    "output": 0.5486,
+    "reasoning": 0.0914,
+    "cache_read": 0.0037
+   },
+   "cost": 0.8449,
+   "label": "review"
+  }
+ ]
 }

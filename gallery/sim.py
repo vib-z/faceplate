@@ -543,7 +543,23 @@ def cards():
         "growth": {"now": round(4.5 + 0.3 * math.sin(tick / 5), 1), "before": 0},
         "spend": {"now": round(342.5 + 12 * math.sin(tick / 6), 2), "before": 298},
     }
-    return {"updated": iso(NOW), "stats": stats}
+    # A context window that fills over twenty minutes and starts again, and
+    # three agents' contexts. Prices per million tokens: in 3, out 15,
+    # reasoning 15, cache read 0.3.
+    def context(label, start, span, window):
+        t = ((s + start) % span) / span
+        used = 0.05 + 0.97 * t
+        parts = {"input": used * 0.55, "output": used * 0.3, "reasoning": used * 0.05, "cache_read": used * 0.1}
+        tokens = {k: int(v * window) for k, v in parts.items()}
+        price = {"input": 3, "output": 15, "reasoning": 15, "cache_read": 0.3}
+        costs = {k: round(tokens[k] * price[k] / 1e6, 4) for k in tokens}
+        row = dict(tokens, context_window=window, costs=costs, cost=round(sum(costs.values()), 4))
+        if label:
+            row["label"] = label
+        return row
+    agents = [context(name, off, span, 200000) for name, off, span in
+              [("research", 300, 1500), ("charts", 900, 1100), ("review", 100, 2600)]]
+    return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents}
 
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,

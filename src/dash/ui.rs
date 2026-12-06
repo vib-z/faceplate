@@ -1353,7 +1353,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
-            Kind::StatCard => self.card_height(i),
+            Kind::StatCard | Kind::TokenMeter => self.card_height(i),
         }
     }
 

@@ -6012,4 +6012,101 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### token_meter
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "token_meter · one context window"
+source = "cards"
+kind = "token_meter"
+items = "context"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ token_meter · one context w╮
+│████████▓▓▓▓▒░····  79% used│
+│$1.10 · in $0.26 · out $0.71│
+╰ 159k of 200k tokens… ──────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ token_meter · one context window ────────────── just now ╮
+│████████████████▓▓▓▓▓▓▓▓▓▒░░░········  79% used  159k/200k│
+│$1.10 · in $0.26 · out $0.71 · reasoning $0.12            │
+│█ in 87k  ▓ out 48k  ▒ reasoning 7.9k  ░ cache 16k        │
+╰ 159k of 200k tokens (79%) · in 87k $0.26 · out 48k… ─────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ token_meter · one context window ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│█████████████████████▓▓▓▓▓▓▓▓▓▓▓▒▒░░░░··········  79% used  159k/200k                                                                                         │
+│$1.10 · in $0.26 · out $0.71 · reasoning $0.12 · cache <$0.01                                                                                                 │
+│█ in 87k  ▓ out 48k  ▒ reasoning 7.9k  ░ cache 16k                                                                                                            │
+╰ 159k of 200k tokens (79%) · in 87k $0.26 · out 48k $0.71 · reasoning 7.9k $0.12 · cache 16k <$0.01 · $1.10 in all ───────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

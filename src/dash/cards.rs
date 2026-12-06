@@ -15,13 +15,14 @@ use super::spec::{Kind, Max, Panel, PanelSpec, Size};
 impl Kind {
     /// The kinds this module evaluates and `ui::cards` draws.
     pub fn is_card(self) -> bool {
-        matches!(self, Kind::StatCard)
+        matches!(self, Kind::StatCard | Kind::TokenMeter)
     }
 }
 
 pub fn default_size(kind: Kind) -> Size {
     match kind {
         Kind::StatCard => Size::Small,
+        Kind::TokenMeter => Size::Medium,
         _ => Size::Large,
     }
 }
@@ -29,7 +30,37 @@ pub fn default_size(kind: Kind) -> Size {
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
 fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
     match kind {
+        Kind::TokenMeter => &[
+            ("label", "label ?? name ?? agent ?? model"),
+            ("input", "input ?? input_tokens ?? prompt_tokens ?? usage.input_tokens"),
+            ("output", "output ?? output_tokens ?? completion_tokens ?? usage.output_tokens"),
+            ("reasoning", "reasoning ?? reasoning_tokens ?? usage.reasoning_tokens"),
+            ("cache", "cache_read ?? cache_read_tokens ?? cached_tokens ?? cache_read_input_tokens ?? usage.cache_read_input_tokens"),
+            ("max", "max ?? context_window ?? context ?? window ?? limit"),
+            ("cost", "cost ?? cost_usd ?? total_cost"),
+            ("input_cost", "input_cost ?? costs.input"),
+            ("output_cost", "output_cost ?? costs.output"),
+            ("reasoning_cost", "reasoning_cost ?? costs.reasoning"),
+            ("cache_cost", "cache_cost ?? costs.cache_read ?? costs.cache"),
+        ],
         _ => &[],
+    }
+}
+
+/// The rows `items` names, or the first list in the result, or the result
+/// itself as one row.
+fn items(e: Option<&Expr>, root: &Value) -> Vec<Value> {
+    let v = match e {
+        Some(e) => e.at(root, 0),
+        None => match root {
+            Value::Object(o) => o.values().find(|v| v.is_array()).cloned().unwrap_or_else(|| root.clone()),
+            other => other.clone(),
+        },
+    };
+    match v {
+        Value::Array(a) => a,
+        Value::Null => vec![],
+        other => vec![other],
     }
 }
 
@@ -97,6 +128,68 @@ fn clean(s: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Card {
     Stat(Stat),
+    Tokens(Vec<Tokens>),
+}
+
+/// The four kinds of token a context holds, in the bar's order.
+pub const PARTS: [&str; 4] = ["input", "output", "reasoning", "cache read"];
+/// Their short names, for the cost line.
+pub const SHORT: [&str; 4] = ["in", "out", "reasoning", "cache"];
+
+/// One context window: its tokens by part, its size and its cost.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tokens {
+    pub label: Option<String>,
+    pub parts: [f64; 4],
+    pub max: Option<f64>,
+    pub costs: [Option<f64>; 4],
+    /// The total: given, else the parts' costs added.
+    pub cost: Option<f64>,
+    pub row: Value,
+}
+
+impl Tokens {
+    pub fn used(&self) -> f64 {
+        self.parts.iter().sum()
+    }
+
+    pub fn ratio(&self) -> Option<f64> {
+        self.max.filter(|m| *m > 0.0).map(|m| self.used() / m)
+    }
+
+    /// "62% used", never 100% short of full.
+    pub fn share(&self) -> String {
+        self.max.map_or("—".into(), |m| format!("{} used", super::charts_model::share_text(self.used(), m)))
+    }
+
+    /// "high" from 80%, "full" from 100%.
+    pub fn word(&self) -> &'static str {
+        self.ratio().map_or("", super::collab::meter_word)
+    }
+
+    /// 0 fine, 1 high, 2 full: what a crossing is measured in.
+    pub fn level(&self) -> u8 {
+        match self.word() {
+            "full" => 2,
+            "high" => 1,
+            _ => 0,
+        }
+    }
+
+    /// "124k/200k", or "124k" without a window.
+    pub fn amounts(&self) -> String {
+        let t = |n: f64| super::collab::amount(n, "");
+        match self.max {
+            Some(m) => format!("{}/{}", t(self.used()), t(m)),
+            None => t(self.used()),
+        }
+    }
+}
+
+/// Money as a cost line says it: "$0.42", and "<$0.01" for less than a cent
+/// rather than a false "$0.00".
+pub fn money(c: f64) -> String {
+    if c > 0.0 && c < 0.005 { "<$0.01".into() } else { format!("${c:.2}") }
 }
 
 /// A stat card: a KPI with its change against a period, as dashboard-01's
@@ -231,7 +324,61 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
                 good_down: cfg.good_down,
             }))
         }
+        Kind::TokenMeter => {
+            let f = |role: &str, r: &Value| cfg.fields.get(role).map_or(Value::Null, |e| e.at(r, 0));
+            let num = |role: &str, r: &Value| -> Result<Option<f64>, String> {
+                match to_number(&f(role, r)) {
+                    None => Ok(None),
+                    Some(n) if !n.is_finite() => Err(format!("{role} is not a number: {n}")),
+                    Some(n) if n < 0.0 => Err(format!("{role} is {n}: a count of tokens is not negative")),
+                    Some(n) => Ok(Some(n)),
+                }
+            };
+            let window = match &panel.max {
+                Some(Max::Number(n)) => Some(*n),
+                _ => None,
+            };
+            let mut out = vec![];
+            for r in items(cfg.items.as_ref(), root) {
+                let mut parts = [0.0; 4];
+                let mut any = false;
+                for (k, role) in ["input", "output", "reasoning", "cache"].iter().enumerate() {
+                    if let Some(n) = num(role, &r)? {
+                        parts[k] = n;
+                        any = true;
+                    }
+                }
+                if !any {
+                    continue;
+                }
+                let mut costs = [None; 4];
+                for (k, role) in ["input_cost", "output_cost", "reasoning_cost", "cache_cost"].iter().enumerate() {
+                    costs[k] = num(role, &r)?;
+                }
+                // Added in tenths of a micro-dollar: a sum has no float noise.
+                let sum = || (costs.iter().flatten().sum::<f64>() * 1e7).round() / 1e7;
+                let cost = num("cost", &r)?.or_else(|| costs.iter().any(Option::is_some).then(sum));
+                let label = Some(text(&f("label", &r))).filter(|s| !s.is_empty());
+                out.push(Tokens { label, parts, max: num("max", &r)?.or(window), costs, cost, row: r });
+            }
+            // A row per agent, the fullest first.
+            if out.len() > 1 {
+                out.sort_by(|a, b| {
+                    let key = |t: &Tokens| t.ratio().unwrap_or(t.used());
+                    key(b).total_cmp(&key(a))
+                });
+            }
+            Ok(Card::Tokens(out))
+        }
         k => Err(format!("{} is not a card", k.name())),
+    }
+}
+
+/// A value as one line of text, empty for nothing.
+fn text(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        other => clean(&display(other, &NumFmt::default())),
     }
 }
 
@@ -265,6 +412,7 @@ impl Card {
     pub fn len(&self) -> usize {
         match self {
             Card::Stat(_) => 1,
+            Card::Tokens(t) => t.len(),
         }
     }
 
@@ -272,6 +420,7 @@ impl Card {
     pub fn number(&self) -> Option<f64> {
         match self {
             Card::Stat(s) => s.number(),
+            Card::Tokens(t) => t.first().map(Tokens::used),
         }
     }
 
@@ -280,13 +429,15 @@ impl Card {
         match self {
             Card::Stat(_) if i == 0 => Some(self.json(fmt)),
             Card::Stat(_) => None,
+            Card::Tokens(t) => t.get(i).map(tokens_json),
         }
     }
 
     /// A row's identity, so new rows cascade in and old ones keep their place.
-    pub fn key(&self, _k: usize) -> Option<String> {
+    pub fn key(&self, k: usize) -> Option<String> {
         match self {
             Card::Stat(_) => None,
+            Card::Tokens(t) => t.get(k).map(|t| t.label.clone().unwrap_or_default()),
         }
     }
 
@@ -307,6 +458,21 @@ impl Card {
                 })
             }
             Card::Stat(_) => None,
+            Card::Tokens(t) => t.get(i).map(|t| {
+                let parts: Vec<String> = (0..4)
+                    .filter(|&k| t.parts[k] > 0.0)
+                    .map(|k| {
+                        let c = t.costs[k].map(|c| format!(" {}", money(c))).unwrap_or_default();
+                        format!("{} {}{c}", SHORT[k], super::collab::amount(t.parts[k], ""))
+                    })
+                    .collect();
+                let head = match (&t.label, t.max) {
+                    (l, Some(m)) => format!("{}{} of {} tokens ({})", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), ""), super::collab::amount(m, ""), super::charts_model::share_text(t.used(), m)),
+                    (l, None) => format!("{}{} tokens", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), "")),
+                };
+                let cost = t.cost.map(|c| format!(" · {} in all", money(c))).unwrap_or_default();
+                format!("{head} · {}{cost}", parts.join(" · "))
+            }),
         }
     }
 
@@ -317,6 +483,10 @@ impl Card {
                 let d = s.delta().map(|d| d.1);
                 format!("shows {} {}", stat_text(s, fmt), badge(d))
             }
+            Card::Tokens(t) => match t.as_slice() {
+                [one] => format!("{} {}{}", one.amounts(), one.share(), one.cost.map(|c| format!(" · {}", money(c))).unwrap_or_default()),
+                many => format!("{} contexts, the fullest {}", many.len(), many.first().map_or(String::new(), |t| t.share())),
+            },
         }
     }
 
@@ -342,8 +512,29 @@ impl Card {
                     "note": s.note,
                 })
             }
+            Card::Tokens(t) => match t.as_slice() {
+                [one] => tokens_json(one),
+                many => json!({"rows": many.iter().map(tokens_json).collect::<Vec<_>>()}),
+            },
         }
     }
+}
+
+/// A context as `--json` gives it: `{used, max, parts, cost}` and the rest.
+fn tokens_json(t: &Tokens) -> Value {
+    let by = |xs: [Option<f64>; 4]| -> serde_json::Map<String, Value> {
+        ["input", "output", "reasoning", "cache_read"].iter().zip(xs).map(|(k, v)| (k.to_string(), json!(v))).collect()
+    };
+    json!({
+        "label": t.label,
+        "used": t.used(),
+        "max": t.max,
+        "share": t.ratio(),
+        "word": t.word(),
+        "parts": by(t.parts.map(Some)),
+        "costs": by(t.costs),
+        "cost": t.cost,
+    })
 }
 
 /// The value as a person reads it: the number in the panel's format, a
@@ -392,6 +583,9 @@ pub fn series(v: &Value) -> Vec<f64> {
 pub fn table_json(p: &Panel, d: &super::model::PanelData) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let super::model::PanelData::Table { rows, .. } = d else { return out };
+    if let Some(v) = variant(p) {
+        out.insert("variant".into(), json!(v));
+    }
     let skip = p.rows.as_ref().map_or(0, Vec::len);
     let by: serde_json::Map<String, Value> = p
         .columns

@@ -29,12 +29,17 @@ impl Dash {
     /// bold while it stays past the line. Reduced motion goes straight to
     /// bold.
     pub(super) fn alarm(&self, i: usize, now: Option<f64>, was: Option<f64>, tick: Tick) -> Modifier {
-        let r = self.rank(i, now);
-        if r == 0 {
+        self.crossing(i, self.rank(i, now), self.rank(i, was), tick)
+    }
+
+    /// The same for any ranked level (0 fine, 1 warn, 2 bad): reversed for
+    /// two pulses after a rise, then bold while it stays up.
+    pub(in crate::dash::ui) fn crossing(&self, i: usize, now: u8, was: u8, tick: Tick) -> Modifier {
+        if now == 0 {
             return Modifier::empty();
         }
         match self.since(i, tick) {
-            Some(s) if self.rank(i, was) < r && s < 3 * PULSE && (s / PULSE) % 2 == 0 => Modifier::REVERSED,
+            Some(s) if was < now && s < 3 * PULSE && (s / PULSE) % 2 == 0 => Modifier::REVERSED,
             _ => Modifier::BOLD,
         }
     }

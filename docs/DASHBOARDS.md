@@ -753,6 +753,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 |---|---|---|
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
+| `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
 ### stat_card
 
@@ -783,6 +784,35 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### token_meter
+
+After AI Elements' Context and assistant-ui's context breakdown and cost meter. One bar holds the four kinds of token against the context window, each in its own fill as well as its colour: `█` input, `▓` output, `▒` reasoning, `░` cache read, then `·` for the room left. Beside it: `62% used`, with `high` from 80% and `full` from 100% in the warn and bad roles, and the amounts (`124k/200k`). Under it the cost line, `$0.42 · in $0.12 · out $0.27 · reasoning $0.03`, and a legend that names the fills with their counts. Less than a cent reads `<$0.01`, never `$0.00`. With several rows (one per agent, named by `label`) each gets a bar and a cost line, the fullest first, and the bars, shares and amounts line up. Without a window, bars share the largest context's scale. A negative count is the panel's error.
+
+It is its own kind rather than a `quota` option: quota draws one plain bar per row, and this one splits a bar into parts and carries a cost. It shares quota's words for 80% and 100%.
+
+`items` names the rows (default: the first list in the result, else the result as one row), and `fields` maps a role to a path when the default names do not match: `input` (`input_tokens`, `prompt_tokens`), `output` (`output_tokens`, `completion_tokens`), `reasoning`, `cache` (`cache_read_input_tokens`, `cached_tokens`), `max` (`context_window`), `cost` (`cost_usd`; without it the parts' costs are added), and `input_cost` and the rest (`costs.input`). A panel `max = 200000` sets the window for every row.
+
+- One line: `136k/200k 68% used · $0.42 · in $0.12 · out $0.27`, then `136k/200k 68% used · $0.42`, then `68% · $0.42`. With agents: `opus 85% high · mid 50% · small 10%`.
+- Hover a row: `opus · 170k of 200k tokens (85%) · in 150k · out 20k · $0.50 in all`. ↑↓ pick a row and Enter opens it.
+- `--json`: `{used, max, share, word, parts, costs, cost}`, or `{rows: [...]}` for several.
+- **Motion**: in, the bar fills left to right in its order, input first, over half a second. Update: each part settles on its new size in eighths, and the cost goes bold from its first changed digit for 300 ms. Attention: crossing 80% or 100% pulses the share reversed twice, then it stays bold beside its word, and a toast says so (`Context: 88% used high`). Rest: the bar, the share with its word, and the cost line.
+
+```toml
+[[panel]]
+title = "Context"
+source = "session"
+kind = "token_meter"
+items = "usage"                 # input_tokens, output_tokens, context_window, costs.input ...
+
+[[panel]]
+title = "Agents' context"
+source = "fleet"
+kind = "token_meter"
+items = "agents"
+max = 200000
+fields = { label = "name", cost = "spend.usd" }
 ```
 
 ## Mapping language

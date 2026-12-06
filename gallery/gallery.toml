@@ -745,3 +745,16 @@ columns = [
   { path = "symbols[].change_percent", title = "Change", format = "percent", delta = true },
 ]
 size = "large"
+
+[[panel]]
+title = "token_meter · agents' context windows"
+source = "cards"
+kind = "token_meter"
+items = "agents"
+
+[[panel]]
+title = "token_meter · one context window"
+source = "cards"
+kind = "token_meter"
+items = "context"
+size = "large"

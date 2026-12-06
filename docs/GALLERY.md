@@ -5554,17 +5554,17 @@ size = "large"
 │19:43:47 DEBUG worker retrying job 7259                   │
 │19:43:50 INFO  cache  job 9023 finished                   │
 │19:43:58 INFO  auth   job 8088 finished                   │
+│19:43:59 INFO  worker cache warmed: 77 keys               │
+│19:44:00 INFO  auth   user 4128 signed in                 │
+│19:44:05 DEBUG cache  pool size 101                       │
+│19:44:07 INFO  worker job 5668 finished                   │
+│19:44:13 DEBUG worker retrying job 1522                   │
+│19:44:14 INFO  worker GET /api/items 200 in 393ms         │
+│19:44:16 INFO  cache  GET /api/items 200 in 5ms           │
+│19:44:17 INFO  cache  user 6552 signed in                 │
+│19:44:21 INFO  cache  user 9043 signed in                 │
+│19:44:25 DEBUG api    pool size 5                         │
 ╰──────────────────────────────────────────────────────────╯
-
-
-
-
-
-
-
-
-
-
                                 : commands  ? help  q quit
 ```
 
@@ -5579,37 +5579,37 @@ size = "large"
 │19:43:47 DEBUG worker retrying job 7259                                                                                                                       │
 │19:43:50 INFO  cache  job 9023 finished                                                                                                                       │
 │19:43:58 INFO  auth   job 8088 finished                                                                                                                       │
+│19:43:59 INFO  worker cache warmed: 77 keys                                                                                                                   │
+│19:44:00 INFO  auth   user 4128 signed in                                                                                                                     │
+│19:44:05 DEBUG cache  pool size 101                                                                                                                           │
+│19:44:07 INFO  worker job 5668 finished                                                                                                                       │
+│19:44:13 DEBUG worker retrying job 1522                                                                                                                       │
+│19:44:14 INFO  worker GET /api/items 200 in 393ms                                                                                                             │
+│19:44:16 INFO  cache  GET /api/items 200 in 5ms                                                                                                               │
+│19:44:17 INFO  cache  user 6552 signed in                                                                                                                     │
+│19:44:21 INFO  cache  user 9043 signed in                                                                                                                     │
+│19:44:25 DEBUG api    pool size 5                                                                                                                             │
+│19:44:26 WARN  cache  slow query took 176ms                                                                                                                   │
+│19:44:27 DEBUG worker retrying job 7014                                                                                                                       │
+│19:44:29 ERROR auth   timeout calling payments after 145ms                                                                                                    │
+│19:44:31 DEBUG worker pool size 37                                                                                                                            │
+│19:44:41 INFO  db     GET /api/items 200 in 154ms                                                                                                             │
+│19:44:48 INFO  cache  GET /api/items 200 in 62ms                                                                                                              │
+│19:44:49 ERROR worker timeout calling payments after 5ms                                                                                                      │
+│19:44:52 INFO  db     GET /api/items 200 in 111ms                                                                                                             │
+│19:44:53 INFO  db     user 4237 signed in                                                                                                                     │
+│19:44:55 ERROR db     job 9729 failed: connection reset                                                                                                       │
+│19:45:06 DEBUG worker pool size 228                                                                                                                           │
+│19:45:07 INFO  worker job 8984 finished                                                                                                                       │
+│19:45:10 INFO  db     GET /api/items 200 in 209ms                                                                                                             │
+│19:45:23 WARN  worker slow query took 20ms                                                                                                                    │
+│19:45:27 WARN  api    slow query took 62ms                                                                                                                    │
+│19:45:29 WARN  auth   slow query took 506ms                                                                                                                   │
+│19:45:31 INFO  db     cache warmed: 66 keys                                                                                                                   │
+│19:45:33 INFO  worker GET /api/items 200 in 272ms                                                                                                             │
+│19:45:34 INFO  worker cache warmed: 8 keys                                                                                                                    │
+│19:45:35 INFO  worker cache warmed: 716 keys                                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                                                                                                                                     : commands  ? help  q quit
 ```
 

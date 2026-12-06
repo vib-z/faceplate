@@ -97,9 +97,12 @@ impl Dash {
             Kind::Pie => (n + 2).clamp(9, 18),
             Kind::Table => (n + 3).clamp(6, 60),
             Kind::List => (n + 2).clamp(5, 60),
-            Kind::Text => match &self.panels[i].data {
-                Ok(PanelData::Text(t)) => (t.lines().count() as u16 + 2).clamp(5, 40),
-                _ => 8,
+            // Text grows like a log: a line a row, while it has more to show.
+            Kind::Text | Kind::Typewriter => match &self.panels[i].data {
+                Ok(PanelData::Text(t)) => (t.lines().count() as u16 + 2)
+                    .clamp(5, 60)
+                    .max(self.natural_height(i)),
+                _ => self.natural_height(i),
             },
             _ => self.natural_height(i),
         }
@@ -543,6 +546,29 @@ mod tests {
             rows[48].starts_with('╰'),
             "no blank rows above the footer:\n{s}"
         );
+    }
+
+    #[test]
+    fn spare_rows_go_to_a_text_box_with_more_lines_to_show() {
+        let note: Vec<String> = (0..80)
+            .map(|k| format!("note {k}: called the printer"))
+            .collect();
+        for kind in ["text", "typewriter"] {
+            let d = fed(
+                &format!(
+                    "[[panel]]\ntitle = \"Count\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+                     [[panel]]\ntitle = \"Notes\"\nsource = \"s\"\nkind = \"{kind}\"\nvalue = \"note\"\nsize = \"large\"\n"
+                ),
+                json!({"n": 7, "note": note.join("\n")}),
+            );
+            d.hold_still();
+            let s = screen(&d, 200, 50);
+            let rows: Vec<&str> = s.lines().collect();
+            assert!(
+                rows[48].starts_with('╰'),
+                "{kind}: no blank rows above the footer:\n{s}"
+            );
+        }
     }
 
     #[test]

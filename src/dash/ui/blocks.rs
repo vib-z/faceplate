@@ -39,8 +39,9 @@ pub struct State {
     switched: HashMap<usize, (u64, usize)>,
     /// When a panel's chart began to retrace after what it shows changed.
     traced: HashMap<usize, u64>,
-    /// Each metric tabs panel's chosen card.
-    tab: HashMap<usize, usize>,
+    /// Each metric tabs panel's chosen card: where it is, and its title,
+    /// which finds it again when a refresh reorders the cards.
+    tab: HashMap<usize, (usize, String)>,
     /// The board filter whose options are open, and the option the keys
     /// are on.
     menu: Option<(usize, usize)>,

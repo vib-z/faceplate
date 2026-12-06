@@ -64,15 +64,31 @@ impl Dash {
     }
 
     fn card_of(&self, i: usize) -> usize {
-        self.blocks.tab.get(&i).copied().unwrap_or(0)
+        self.blocks.tab.get(&i).map_or(0, |t| t.0)
     }
 
     /// Show only the chosen card's series on the chart it drives: a
     /// column chart evaluates that series alone, the others hide the rest.
+    /// The card is found by its title, so new data that reorders the cards
+    /// keeps it; if it is gone, the first card shows and the footer says so.
     pub(super) fn drive(&mut self, i: usize) {
         let Some(d) = self.driven(i) else { return };
         let metrics = self.metrics_of(i);
-        let Some(card) = metrics.get(self.card_of(i)) else { return };
+        let k = match self.blocks.tab.get(&i) {
+            Some((_, title)) => match metrics.iter().position(|c| &c.title == title) {
+                Some(k) => k,
+                None => {
+                    if let Some(first) = metrics.first() {
+                        let note = format!("{}: {title} is no longer in the data, so {} shows", self.dash.panels[i].title, first.title);
+                        self.status = Some((note, false));
+                    }
+                    0
+                }
+            },
+            None => 0,
+        };
+        let Some(card) = metrics.get(k) else { return };
+        self.blocks.tab.insert(i, (k, card.title.clone()));
         let all = self.dash.panels[i].blocks.tabs.as_ref().map_or(vec![], |t| t.all.clone());
         if !all.is_empty() {
             let shown: Vec<_> = all.into_iter().filter(|(_, n)| *n == card.series).collect();
@@ -94,7 +110,8 @@ impl Dash {
         if k >= self.metrics_of(i).len() || k == from {
             return;
         }
-        self.blocks.tab.insert(i, k);
+        let title = self.metrics_of(i)[k].title.clone();
+        self.blocks.tab.insert(i, (k, title));
         self.drive(i);
         let chart = self.driven(i);
         self.switched(i, from, chart);
@@ -405,6 +422,45 @@ range = "30d"
         let mut h: Vec<String> = d.charts.hidden.get(&1).into_iter().flatten().cloned().collect();
         h.sort();
         h
+    }
+
+    /// Review finding 9: the chosen card is kept by its title, so a refresh
+    /// that reorders the cards keeps it; one that drops it falls back to
+    /// the first card and says so.
+    #[test]
+    fn a_refresh_that_reorders_the_cards_keeps_the_chosen_one() {
+        let spec = r#"
+[[panel]]
+title = "Tabs"
+kind = "metric_tabs"
+drives = "chart"
+
+[[panel]]
+id = "chart"
+title = "Chart"
+source = "s"
+kind = "line"
+group_by = "rows[].day"
+split_by = "rows[].name"
+value = "rows[].n"
+agg = "sum"
+"#;
+        let alpha = json!({"day": "a", "name": "Alpha", "n": 2});
+        let beta = json!({"day": "a", "name": "Beta", "n": 7});
+        let mut d = fed(spec, json!({"rows": [alpha, beta]}), 100);
+        key(&mut d, KeyCode::Right);
+        let chosen = |d: &Dash| d.metrics_of(0)[d.card_of(0)].title.clone();
+        assert_eq!((chosen(&d), hidden(&d)), ("Beta".to_string(), vec!["Alpha".to_string()]));
+        let refresh = |d: &mut Dash, rows: Value| {
+            let result = json!({"content": [{"type": "text", "text": json!({"rows": rows}).to_string()}]});
+            d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result });
+        };
+        refresh(&mut d, json!([beta, alpha]));
+        assert_eq!((chosen(&d), hidden(&d)), ("Beta".to_string(), vec!["Alpha".to_string()]));
+        assert_eq!(d.status, None);
+        refresh(&mut d, json!([alpha]));
+        assert_eq!(chosen(&d), "Alpha");
+        assert_eq!(d.status, Some(("Tabs: Beta is no longer in the data, so Alpha shows".to_string(), false)));
     }
 
     /// Review finding 8: the chosen card's series is the only one its chart

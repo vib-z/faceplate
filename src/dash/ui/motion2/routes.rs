@@ -79,15 +79,20 @@ impl Dash {
         let cfg_dots = self.dash.panels[i].motion2.as_ref().is_some_and(|c| c.dots);
         let (dw, dh) = (2.0 * f64::from(mr.width), 4.0 * f64::from(mr.height));
         let to_dot = |lon: f64, lat: f64| ((lon + 180.0) / 360.0 * (dw - 1.0), (LAT.1 - lat.clamp(LAT.0, LAT.1)) / (LAT.1 - LAT.0) * (dh - 1.0));
-        let mut dots = Dots::new(mr.width as usize, mr.height as usize);
-        for &(lon, lat) in coast_deg().iter().filter(|p| (LAT.0..=LAT.1).contains(&p.1)) {
-            let (x, y) = to_dot(lon, lat);
-            // The lattice: one dot in every other column and row.
-            if cfg_dots && ((x as usize) % 2 == 1 || (y as usize) % 2 == 1) {
-                continue;
+        // The land: thousands of coast points, drawn once per size.
+        let land = self.memo(i, mr, || {
+            let mut land = Dots::new(mr.width as usize, mr.height as usize);
+            for &(lon, lat) in coast_deg().iter().filter(|p| (LAT.0..=LAT.1).contains(&p.1)) {
+                let (x, y) = to_dot(lon, lat);
+                // The lattice: one dot in every other column and row.
+                if cfg_dots && ((x as usize) % 2 == 1 || (y as usize) % 2 == 1) {
+                    continue;
+                }
+                land.set(x, y, LAND);
             }
-            dots.set(x, y, LAND);
-        }
+            land
+        });
+        let mut dots = (*land).clone();
         let entrance = self.entry(i);
         let since = self.since(i, self.tick());
         // The frame of the entrance each endpoint arrives on.

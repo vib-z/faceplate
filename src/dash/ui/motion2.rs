@@ -41,6 +41,9 @@ pub(super) struct Memory {
     /// A globe's aim (a place's name) and its turn toward it.
     pub aim: Option<String>,
     pub turn: Option<Turn>,
+    /// A globe's land in dots and what it was drawn for: the size, the
+    /// facing and the entrance's sweep.
+    pub land: Option<((u16, u16, (f64, f64), f64), globe::Dots)>,
 }
 
 /// A turn from one facing (longitude, latitude) to another, from a frame.

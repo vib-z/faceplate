@@ -612,8 +612,18 @@ def cards():
              ("Support", "Help desk seats", "approved", 4800), ("Support", "Phone line", "approved", 1100)]
     spend = [{"team": t, "item": n, "status": st, "amount": v + (s // 5 % 12) * 25 * (n == "Cloud hosting")}
              for t, n, st, v in lines]
+    # Made-up weekly retention, long form: nine cohorts, the newest with
+    # one week behind it. Each cohort's latest week is still filling in.
+    curve = [100, 62, 48, 41, 36, 31, 27, 22, 18]
+    retention = []
+    for k in range(9):
+        size = 900 + int(noise("cohort", k) * 400)
+        for w in range(9 - k):
+            share = curve[w] + (0 if w == 0 else int(noise("ret", k, w) * 7) - 3)
+            active = round(size * share / 100) + (s // 5 % 6) * 2 * (w == 8 - k and w > 0)
+            retention.append({"cohort": f"W{44 + k}", "week": f"W{w}", "active": active})
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend}
+            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention}
 
 
 def markets():

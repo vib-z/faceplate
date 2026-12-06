@@ -764,6 +764,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `heatmap` with `cohort = true` | a cohort table: a row per cohort with its size, a column per period, each cell a shade and a percent, a weighted average at the foot (see [cohort](#cohort)) | `cohort` |
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
@@ -798,6 +799,39 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### cohort
+
+After the retention tables of product analytics tools and shadcn's table blocks. A `heatmap` with `cohort = true` reads its rows (`group_by`) as cohorts and its columns (`split_by`) as periods since each cohort started:
+
+```text
+cohort         W0    W1    W2    W3
+W48 · 1,204  █100  ▓ 62  ▒ 41  ░ 18
+W49 ·   980  █100  ▓ 60  ▒ 39
+W50 · 1,110  █100  ▓ 58
+avg          █100  ▓ 60  ▒ 40  ░ 18
+```
+
+Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. A cohort's size is its first period's value. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
+
+It is a heatmap option rather than a kind of its own: it reads its data the way a heatmap does, long (`group_by`, `split_by`, `value`) or wide (`series`).
+
+- Keys: `↑↓` move by cohort, `←→` by period inside the row; Enter opens the cell.
+- One line: `W1 62% · W4 41% · W8 18% avg`, the averages at the second period, the middle one and the last, dropping from the right.
+- Hover a cell: `W48 · W3 · 41% · 494 of 1,204`, or `not reached yet`.
+- `--json`: `cohorts` (each with its `size`), `periods`, `cells` as percents with `null` for a period not reached, the raw `values` and the `average` row.
+- **Motion**: in, the periods reveal a column at a time, each cell's shade first and its number a step later. Update: a changed cell goes bold from its first changed digit; a new cohort's row arrives a cell a frame. Attention: none. Rest: the triangle and its average.
+
+```toml
+[[panel]]
+title = "Weekly retention"
+source = "product"
+kind = "heatmap"
+group_by = "retention[].cohort"
+split_by = "retention[].week"
+value = "retention[].active"
+cohort = true
 ```
 
 ### grouped_table

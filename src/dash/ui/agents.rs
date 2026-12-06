@@ -3363,8 +3363,12 @@ fields = { at = "start", what = "title" }
         assert!(s.contains("› use stepped, it's calmer▏"), "{s}");
         key(&mut d, KeyCode::Enter);
         let (_, s) = render(&d, 100, 14);
+        // The folder and the program as the action resolves them on this machine.
+        let here = std::env::current_dir().expect("current dir");
+        let want = crate::dash::command::Command::resolve(&["echo".into()], &here).expect("echo on PATH").lines();
         assert!(
-            s.contains("program  \"/bin/echo\"")
+            s.contains(&want[0])
+                && s.contains(&want[1])
                 && s.contains("1        \"would send to motion:\"")
                 && s.contains("2        \"use stepped, it's calmer\""),
             "the confirm shows the exact command, each argument quoted:\n{s}"

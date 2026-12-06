@@ -220,11 +220,18 @@ mod tests {
         let want = format!("{head}{START}\n\n{}{END}{tail}", captures());
         if std::env::var_os("UPDATE_GALLERY").is_some() {
             std::fs::write(&path, want).expect("write docs/GALLERY.md");
-        } else {
-            assert!(
-                doc == want,
-                "docs/GALLERY.md is out of date: run UPDATE_GALLERY=1 cargo test gallery"
-            );
+        } else if doc != want {
+            // The first differing lines, so a run elsewhere shows the cause.
+            let diff: Vec<String> = doc
+                .lines()
+                .zip(want.lines())
+                .enumerate()
+                .filter(|(_, (d, w))| d != w)
+                .take(13)
+                .map(|(i, (d, w))| format!("line {}:\n  want {d}\n  got  {w}", i + 1))
+                .collect();
+            let (n, m) = (doc.lines().count(), want.lines().count());
+            panic!("docs/GALLERY.md is out of date: run UPDATE_GALLERY=1 cargo test gallery\nthe doc has {n} lines, the captures {m}\n{}", diff.join("\n"));
         }
     }
 

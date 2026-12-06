@@ -1013,6 +1013,13 @@ impl Dash {
     }
 
     /// Blank an area to the palette's background (the terminal's own by default).
+    /// Clears a popup's box and one cell around it, so no sliver of a
+    /// panel border runs along its edge.
+    fn float(&self, f: &mut Frame, r: Rect) {
+        let m = Rect::new(r.x.saturating_sub(1), r.y.saturating_sub(1), r.width + 2, r.height + 2);
+        self.clear(f, m.intersection(f.area()));
+    }
+
     fn clear(&self, f: &mut Frame, r: Rect) {
         f.render_widget(Clear, r);
         if self.palette.background != Color::Reset {
@@ -2198,11 +2205,22 @@ impl Dash {
                 *scroll,
             ),
             Popup::Help => {
-                let row = |k: &str, what: &str| {
-                    Line::from(vec![
-                        Span::styled(format!("{k:<20}"), self.st(pal.accent)),
-                        Span::styled(what.to_string(), self.st(pal.text)),
-                    ])
+                // A description wraps under its own column, not back under
+                // the keys.
+                let room = (area.width.saturating_sub(2).min(90) as usize).saturating_sub(4 + 20);
+                let row = |k: &str, what: &str| -> Vec<Line<'static>> {
+                    let parts = if room >= 12 { states::wrap(what, room) } else { vec![what.to_string()] };
+                    parts
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, part)| {
+                            let key = if n == 0 { format!("{k:<20}") } else { " ".repeat(20) };
+                            Line::from(vec![
+                                Span::styled(key, self.st(pal.accent)),
+                                Span::styled(part, self.st(pal.text)),
+                            ])
+                        })
+                        .collect()
                 };
                 let head = |t: String| {
                     Line::from(Span::styled(
@@ -2210,12 +2228,12 @@ impl Dash {
                         Style::default().fg(pal.muted).add_modifier(Modifier::BOLD),
                     ))
                 };
-                let mut l: Vec<Line> = keys::BINDINGS.iter().map(|b| row(b.keys, b.what)).collect();
+                let mut l: Vec<Line> = keys::BINDINGS.iter().flat_map(|b| row(b.keys, b.what)).collect();
                 let local = self.local_keys(self.focus);
                 if !local.is_empty() {
                     let title = &self.dash.panels[self.focus].title;
                     l.extend([Line::from(""), head(format!("In {title}"))]);
-                    l.extend(local.iter().map(|(k, what)| row(k, what)));
+                    l.extend(local.iter().flat_map(|(k, what)| row(k, what)));
                 }
                 let own = self.collab_help();
                 if !own.is_empty() {
@@ -2225,7 +2243,7 @@ impl Dash {
                 if !self.dash.actions.is_empty() {
                     l.extend([Line::from(""), head("Actions (each asks first)".into())]);
                     for a in &self.dash.actions {
-                        l.push(row(&a.key.to_string(), &a.label));
+                        l.extend(row(&a.key.to_string(), &a.label));
                     }
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
@@ -2467,7 +2485,7 @@ impl Dash {
             w,
             h,
         );
-        self.clear(f, r);
+        self.float(f, r);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(self.st(color))

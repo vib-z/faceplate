@@ -59,6 +59,21 @@ pub enum Kind {
     Text,
     Gauge,
     Pie,
+    Histogram,
+    Stacked,
+    Grouped,
+    Area,
+    Heatmap,
+    Calendar,
+    Scatter,
+    Candles,
+    Bullet,
+    Waffle,
+    Funnel,
+    Treemap,
+    Scorecard,
+    Multiples,
+    Image,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -133,6 +148,29 @@ pub struct PanelSpec {
     pub size: Option<Size>,
     pub height: Option<u16>,
     pub color: Option<String>,
+    // Chart fields, compiled by charts_model::compile.
+    /// Several numbers per row or label: paths, or `{ path, title }`.
+    #[serde(default)]
+    pub series: Vec<ColumnSpec>,
+    /// With `group_by`: one series per distinct value of this path.
+    pub split_by: Option<String>,
+    /// Histogram bins (default: Sturges' rule).
+    pub bins: Option<usize>,
+    pub x: Option<String>,
+    pub y: Option<String>,
+    pub open: Option<String>,
+    pub high: Option<String>,
+    pub low: Option<String>,
+    pub close: Option<String>,
+    /// A number or a path (bullet, scorecard).
+    pub target: Option<MaxSpec>,
+    /// A number or a path the value is compared with (scorecard).
+    pub compare: Option<MaxSpec>,
+    /// Qualitative band edges, ascending (bullet).
+    #[serde(default)]
+    pub bands: Vec<f64>,
+    /// A picture: a file path, an http(s) URL or a data: URI (image).
+    pub src: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -217,6 +255,7 @@ pub struct Panel {
     pub color: Option<Color>,
     /// The rows every path of this panel walks (up to the first `[]`).
     pub rows: Option<Vec<Step>>,
+    pub chart: super::charts_model::Chart,
 }
 
 #[derive(Debug, Clone)]
@@ -561,6 +600,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             Expr::parse(s).map_err(|e| e.context(what.clone()))?,
         )),
     };
+    let chart = super::charts_model::compile(&what, p, &fmt)?;
 
     let need = |ok: bool, msg: &str| {
         if ok {
@@ -585,18 +625,36 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             p.text.is_some() || value.is_some(),
             "a text panel needs text or value",
         )?,
+        // Checked by charts_model::compile.
+        Kind::Histogram
+        | Kind::Stacked
+        | Kind::Grouped
+        | Kind::Area
+        | Kind::Heatmap
+        | Kind::Calendar
+        | Kind::Scatter
+        | Kind::Candles
+        | Kind::Bullet
+        | Kind::Waffle
+        | Kind::Funnel
+        | Kind::Treemap
+        | Kind::Scorecard
+        | Kind::Multiples
+        | Kind::Image => {}
     }
     if p.agg.is_some()
         && !matches!(
             p.kind,
             Kind::Kpi | Kind::Gauge | Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie
         )
+        && !super::charts_model::takes_agg(p.kind)
     {
         bail!("{what}: agg works on kpi, gauge, bar, line, sparkline and pie panels");
     }
 
     let mut all: Vec<&Expr> = [&value, &label, &group_by].into_iter().flatten().collect();
     all.extend(columns.iter().map(|c| &c.expr));
+    all.extend(chart.exprs());
     if let Some(Max::Expr(e)) = &max {
         all.push(e);
     }
@@ -611,6 +669,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     if (group_by.is_some() || p.kind == Kind::Table || p.kind == Kind::List) && rows.is_none() {
         bail!("{what}: needs rows: put [] in the paths, e.g. issues[].status");
     }
+    if super::charts_model::needs_rows(p.kind, &chart) && rows.is_none() {
+        bail!("{what}: needs rows: put [] in the paths, e.g. prices[].close");
+    }
     let color = p
         .color
         .as_deref()
@@ -620,6 +681,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
+        Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         _ => Size::Large,
     });
     Ok(Panel {
@@ -642,6 +704,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         height: p.height,
         color,
         rows,
+        chart,
     })
 }
 

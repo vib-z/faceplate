@@ -1,0 +1,1285 @@
+//! The chart kinds beyond kpi, bar, line, sparkline, pie and gauge: the panel
+//! fields they add, which fields each kind needs, and how a tool result becomes
+//! the data they draw. Pure.
+
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+
+use super::mapping::{Agg, Expr, NumFmt, Step, aggregate, display, fmt_num, to_number};
+use super::model::{PanelData, Point, reduce, series};
+use super::spec::{ColumnSpec, Kind, Max, MaxSpec, Panel, PanelSpec, Sort};
+
+/// A panel's chart fields, compiled.
+#[derive(Debug, Clone, Default)]
+pub struct Chart {
+    /// Paths and their legend names.
+    pub series: Vec<(Expr, String)>,
+    pub split_by: Option<Expr>,
+    pub bins: Option<usize>,
+    pub x: Option<Expr>,
+    pub y: Option<Expr>,
+    /// Open, high, low, close: empty or all four.
+    pub ohlc: Vec<Expr>,
+    pub target: Option<Max>,
+    pub compare: Option<Max>,
+    pub bands: Vec<f64>,
+    pub src: Option<String>,
+}
+
+impl Chart {
+    /// Every path of the chart fields, for the panel's same-rows check.
+    pub fn exprs(&self) -> Vec<&Expr> {
+        let mut out: Vec<&Expr> = self.series.iter().map(|(e, _)| e).collect();
+        out.extend([&self.split_by, &self.x, &self.y].into_iter().flatten());
+        out.extend(&self.ohlc);
+        for m in [&self.target, &self.compare].into_iter().flatten() {
+            if let Max::Expr(e) = m {
+                out.push(e);
+            }
+        }
+        out
+    }
+}
+
+fn last_key(e: &Expr) -> String {
+    match e.alts[0].steps.iter().rev().find_map(|s| match s {
+        Step::Key(k) => Some(k.clone()),
+        _ => None,
+    }) {
+        Some(k) => k,
+        None => e.src.clone(),
+    }
+}
+
+/// Compile the chart fields and check that the kind has what it needs and
+/// nothing it ignores.
+pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
+    let ctx = |e: anyhow::Error| e.context(what.to_string());
+    let expr = |s: &Option<String>| s.as_deref().map(Expr::parse).transpose().map_err(ctx);
+    let max = |m: &Option<MaxSpec>| -> Result<Option<Max>> {
+        Ok(match m {
+            None => None,
+            Some(MaxSpec::Number(n)) => Some(Max::Number(*n)),
+            Some(MaxSpec::Path(s)) => Some(Max::Expr(Expr::parse(s).map_err(ctx)?)),
+        })
+    };
+    let series = p
+        .series
+        .iter()
+        .map(|c| {
+            let (path, title) = match c {
+                ColumnSpec::Path(path) => (path, None),
+                ColumnSpec::Full { path, title, .. } => (path, title.clone()),
+            };
+            let e = Expr::parse(path).map_err(ctx)?;
+            let name = title.unwrap_or_else(|| last_key(&e));
+            Ok((e, name))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let ohlc = [&p.open, &p.high, &p.low, &p.close]
+        .into_iter()
+        .map(|s| expr(s))
+        .collect::<Result<Vec<_>>>()?;
+    let given = ohlc.iter().filter(|e| e.is_some()).count();
+    let chart = Chart {
+        series,
+        split_by: expr(&p.split_by)?,
+        bins: p.bins,
+        x: expr(&p.x)?,
+        y: expr(&p.y)?,
+        ohlc: if given == 4 {
+            ohlc.into_iter().flatten().collect()
+        } else {
+            vec![]
+        },
+        target: max(&p.target)?,
+        compare: max(&p.compare)?,
+        bands: p.bands.clone(),
+        src: p.src.clone(),
+    };
+
+    let k = p.kind;
+    let need = |ok: bool, msg: &str| {
+        if ok {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("{what}: {msg}"))
+        }
+    };
+    let only = |set: bool, field: &str, kinds: &[Kind], names: &str| {
+        need(
+            !set || kinds.contains(&k),
+            &format!("{field} works on {names} panels"),
+        )
+    };
+    use Kind::*;
+    let multi = [Line, Stacked, Grouped, Area, Heatmap, Multiples];
+    let multi_names = "line, stacked, grouped, area, heatmap and multiples";
+    only(!chart.series.is_empty(), "series", &multi, multi_names)?;
+    only(chart.split_by.is_some(), "split_by", &multi, multi_names)?;
+    only(chart.bins.is_some(), "bins", &[Histogram], "histogram")?;
+    only(chart.x.is_some() || chart.y.is_some(), "x and y", &[Scatter], "scatter")?;
+    only(given > 0, "open, high, low and close", &[Candles], "candles")?;
+    only(chart.target.is_some(), "target", &[Bullet, Scorecard], "bullet and scorecard")?;
+    only(chart.compare.is_some(), "compare", &[Scorecard], "scorecard")?;
+    only(!chart.bands.is_empty(), "bands", &[Bullet], "bullet")?;
+    only(chart.src.is_some(), "src", &[Image], "image")?;
+    if chart.split_by.is_some() {
+        need(
+            p.group_by.is_some() || p.label.is_some(),
+            "split_by needs group_by (or label) for the other axis",
+        )?;
+        need(
+            chart.series.is_empty(),
+            "give series or split_by, not both",
+        )?;
+    }
+    if chart.bins == Some(0) {
+        bail!("{what}: bins must be at least 1");
+    }
+    if chart.bands.windows(2).any(|w| w[0] > w[1]) {
+        bail!("{what}: bands must go up, e.g. bands = [50, 80]");
+    }
+    let one = p.value.is_some() || p.group_by.is_some();
+    match k {
+        Histogram => need(p.value.is_some(), "a histogram needs value: the numbers to count")?,
+        Stacked | Grouped | Area | Multiples => need(
+            !chart.series.is_empty() || chart.split_by.is_some() || one,
+            "needs series = [paths], or group_by and split_by",
+        )?,
+        Heatmap => need(
+            !chart.series.is_empty() || chart.split_by.is_some(),
+            "a heatmap needs group_by and split_by (the two axes), or series",
+        )?,
+        Calendar => need(
+            p.group_by.is_some() || (p.label.is_some() && p.value.is_some()),
+            "a calendar needs group_by = \"...date path... | date\", or label (the date) and value",
+        )?,
+        Scatter => need(
+            chart.x.is_some() && chart.y.is_some(),
+            "a scatter needs x and y",
+        )?,
+        Candles => need(given == 4, "candles need open, high, low and close")?,
+        Bullet | Scorecard => need(p.value.is_some(), "needs value")?,
+        Waffle | Funnel | Treemap => need(one, "needs value or group_by")?,
+        Image => need(
+            chart.src.is_some() || p.value.is_some(),
+            "an image needs src (a file, URL or data: URI) or value (a path to one)",
+        )?,
+        _ => {}
+    }
+    Ok(chart)
+}
+
+/// Kinds that read `agg`.
+pub fn takes_agg(k: Kind) -> bool {
+    use Kind::*;
+    matches!(
+        k,
+        Stacked
+            | Grouped
+            | Area
+            | Heatmap
+            | Calendar
+            | Multiples
+            | Funnel
+            | Treemap
+            | Waffle
+            | Scorecard
+            | Bullet
+    )
+}
+
+/// Kinds whose paths must walk rows (`prices[].close`, not `close`).
+pub fn needs_rows(k: Kind, c: &Chart) -> bool {
+    use Kind::*;
+    matches!(k, Scatter | Candles | Calendar | Heatmap | Multiples) || c.split_by.is_some()
+}
+
+/// A line, area, stacked, grouped or multiples chart with several series.
+pub fn is_multi(p: &Panel) -> bool {
+    !p.chart.series.is_empty() || p.chart.split_by.is_some()
+}
+
+// ---------------------------------------------------------------------------
+// Data
+// ---------------------------------------------------------------------------
+
+/// What a click or arrow selects in a matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// A label (an x position): stacked, grouped, line, area.
+    Label,
+    /// A cell, numbered label by label: heatmap.
+    Cell,
+    /// A series: multiples.
+    Series,
+}
+
+/// Several series over shared labels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matrix {
+    pub labels: Vec<String>,
+    pub series: Vec<String>,
+    /// `values[label][series]`; None where no row gave one.
+    pub values: Vec<Vec<Option<f64>>>,
+    /// Rows behind each cell, counted: `counts[label][series]`.
+    pub counts: Vec<Vec<usize>>,
+    /// Rows behind each label.
+    pub rows: Vec<Vec<Value>>,
+    pub pick: Pick,
+}
+
+impl Matrix {
+    pub fn get(&self, label: usize, series: usize) -> f64 {
+        self.values
+            .get(label)
+            .and_then(|r| r.get(series).copied().flatten())
+            .unwrap_or(0.0)
+    }
+
+    pub fn total(&self, label: usize) -> f64 {
+        (0..self.series.len()).map(|s| self.get(label, s)).sum()
+    }
+
+    /// One series over the labels.
+    pub fn column(&self, series: usize) -> Vec<f64> {
+        (0..self.labels.len()).map(|l| self.get(l, series)).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        match self.pick {
+            Pick::Label => self.labels.len(),
+            Pick::Cell => self.labels.len() * self.series.len(),
+            Pick::Series => self.series.len(),
+        }
+    }
+
+    /// The last label with a value in this series, and that value.
+    pub fn last(&self, series: usize) -> Option<(usize, f64)> {
+        (0..self.labels.len())
+            .rev()
+            .find_map(|l| self.values[l][series].map(|v| (l, v)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dot {
+    pub x: f64,
+    pub y: f64,
+    pub size: Option<f64>,
+    pub label: String,
+    pub row: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candle {
+    pub label: String,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub row: Value,
+}
+
+impl Candle {
+    pub fn up(&self) -> bool {
+        self.close >= self.open
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BulletRow {
+    pub label: String,
+    pub value: f64,
+    pub target: Option<f64>,
+    /// The scale's end.
+    pub max: f64,
+    /// Qualitative band edges, ascending.
+    pub bands: Vec<f64>,
+    pub row: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scorecard {
+    pub value: f64,
+    /// Recent values, oldest first, with their labels.
+    pub history: Vec<(String, f64)>,
+    /// What the value is compared with, and its name.
+    pub compare: Option<(f64, String)>,
+    pub target: Option<f64>,
+}
+
+// ---------------------------------------------------------------------------
+// Evaluation
+// ---------------------------------------------------------------------------
+
+/// Evaluate a chart kind against the panel's rows.
+pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
+    Ok(match panel.kind {
+        Kind::Histogram => histogram(panel, rows, skip),
+        Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line => {
+            PanelData::Matrix(matrix(panel, rows, skip, Pick::Label))
+        }
+        Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
+        Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),
+        Kind::Calendar => PanelData::Series(calendar(series(panel, rows, skip))),
+        Kind::Funnel | Kind::Treemap => PanelData::Series(series(panel, rows, skip)),
+        Kind::Waffle if panel.group_by.is_some() || panel.label.is_some() => {
+            let mut pts = series(panel, rows, skip);
+            if panel.sort.is_none() {
+                pts.sort_by(|a, b| b.value.total_cmp(&a.value));
+            }
+            PanelData::Series(pts)
+        }
+        Kind::Waffle => {
+            let value = number(reduce(panel, value(panel), rows, skip))?;
+            let max = match &panel.max {
+                Some(m) => max_of(panel, m, rows, skip).ok_or("the max is not a number")?,
+                None => 100.0,
+            };
+            PanelData::Gauge { value, max }
+        }
+        Kind::Scatter => PanelData::Scatter(scatter(panel, rows, skip)),
+        Kind::Candles => PanelData::Candles(candles(panel, rows, skip)),
+        Kind::Bullet => PanelData::Bullets(bullets(panel, rows, skip)?),
+        Kind::Scorecard => PanelData::Scorecard(scorecard(panel, rows, skip)?),
+        Kind::Image => {
+            let src = match &panel.chart.src {
+                Some(s) => s.clone(),
+                None => match value(panel).at(rows.first().copied().unwrap_or(&Value::Null), skip)
+                {
+                    Value::String(s) => s,
+                    Value::Null => return Err(format!("{} matched nothing", value(panel).src)),
+                    other => return Err(format!("{} is not a string: {other}", value(panel).src)),
+                },
+            };
+            let alt = panel
+                .label
+                .as_ref()
+                .and_then(|l| rows.first().map(|r| l.at(r, skip)))
+                .filter(|v| !v.is_null())
+                .map(|v| display(&v, &NumFmt::default()))
+                .unwrap_or_default();
+            PanelData::Image { src, alt }
+        }
+        other => return Err(format!("{other:?} is not a chart kind")),
+    })
+}
+
+fn value(panel: &Panel) -> &Expr {
+    panel.value.as_ref().expect("validated")
+}
+
+fn number(v: Value) -> Result<f64, String> {
+    to_number(&v).ok_or_else(|| "the value is not a number".to_string())
+}
+
+/// A max, target or compare: a number, a path read once, or a path per row.
+fn max_of(panel: &Panel, m: &Max, rows: &[&Value], skip: usize) -> Option<f64> {
+    match m {
+        Max::Number(n) => Some(*n),
+        Max::Expr(e) => to_number(&reduce(panel, e, rows, skip)),
+    }
+}
+
+fn max_at(m: &Max, row: &Value, skip: usize) -> Option<f64> {
+    match m {
+        Max::Number(n) => Some(*n),
+        Max::Expr(e) => to_number(&e.at(row, skip)),
+    }
+}
+
+/// A step of 1, 2, 2.5 or 5 times a power of ten, at least `raw`.
+pub fn nice_step(raw: f64) -> f64 {
+    if !(raw > 0.0) || !raw.is_finite() {
+        return 1.0;
+    }
+    let p = 10f64.powf(raw.log10().floor());
+    [1.0, 2.0, 2.5, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * p)
+        .find(|s| *s >= raw * (1.0 - 1e-9))
+        .unwrap_or(10.0 * p)
+}
+
+/// The smallest round number at or above `x` (for a scale's end).
+pub fn nice_ceil(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 1.0;
+    }
+    let s = nice_step(x / 5.0);
+    (x / s).ceil() * s
+}
+
+fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
+    let e = value(panel);
+    let mut vals: Vec<(f64, &Value)> = vec![];
+    for r in rows {
+        match e.at(r, skip) {
+            Value::Array(a) => vals.extend(a.iter().filter_map(to_number).map(|n| (n, *r))),
+            v => vals.extend(to_number(&v).map(|n| (n, *r))),
+        }
+    }
+    vals.retain(|(n, _)| n.is_finite());
+    if vals.is_empty() {
+        return PanelData::Histogram {
+            edges: vec![],
+            bins: vec![],
+        };
+    }
+    let (mut lo, mut hi) = vals
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), (v, _)| (a.min(*v), b.max(*v)));
+    if lo == hi {
+        lo -= 0.5;
+        hi += 0.5;
+    }
+    let (start, step, count) = match panel.chart.bins {
+        Some(k) => (lo, (hi - lo) / k as f64, k),
+        None => {
+            let k = ((vals.len() as f64).log2().ceil() as usize + 1).clamp(1, 40);
+            let step = nice_step((hi - lo) / k as f64);
+            let start = (lo / step).floor() * step;
+            let mut count = (((hi - start) / step).ceil() as usize).max(1);
+            if start + count as f64 * step < hi {
+                count += 1;
+            }
+            (start, step, count)
+        }
+    };
+    let edges: Vec<f64> = (0..=count).map(|i| start + i as f64 * step).collect();
+    let mut buckets: Vec<Vec<Value>> = vec![vec![]; count];
+    for (v, r) in &vals {
+        let b = (((v - start) / step).floor().max(0.0) as usize).min(count - 1);
+        buckets[b].push((*r).clone());
+    }
+    let bins = buckets
+        .into_iter()
+        .enumerate()
+        .map(|(i, rows)| Point {
+            label: format!(
+                "{}–{}",
+                fmt_num(edges[i], &panel.fmt),
+                fmt_num(edges[i + 1], &panel.fmt)
+            ),
+            value: rows.len() as f64,
+            rows,
+        })
+        .collect();
+    PanelData::Histogram { edges, bins }
+}
+
+const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+/// An order for labels that are all numbers, weekdays or month names.
+fn natural_order(labels: &[String]) -> Option<Vec<usize>> {
+    let rank = |f: &dyn Fn(&str) -> Option<f64>| -> Option<Vec<f64>> {
+        labels.iter().map(|l| f(l)).collect()
+    };
+    let named = |names: &'static [&'static str]| {
+        move |l: &str| -> Option<f64> {
+            let l = l.trim().to_lowercase();
+            names
+                .iter()
+                .position(|n| l.starts_with(n))
+                .map(|i| i as f64)
+        }
+    };
+    let keys = rank(&|l| l.trim().parse::<f64>().ok())
+        .or_else(|| rank(&named(&WEEKDAYS)))
+        .or_else(|| rank(&named(&MONTHS)))?;
+    let mut idx: Vec<usize> = (0..labels.len()).collect();
+    idx.sort_by(|a, b| keys[*a].total_cmp(&keys[*b]));
+    Some(idx)
+}
+
+fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
+    let plain = NumFmt::default();
+    let c = &panel.chart;
+    let xkey = panel.group_by.as_ref().or(panel.label.as_ref());
+    let merge = panel.group_by.is_some() || c.split_by.is_some();
+    let mut labels: Vec<String> = vec![];
+    let mut groups: Vec<Vec<&Value>> = vec![];
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (n, r) in rows.iter().enumerate() {
+        let k = match xkey {
+            Some(e) => display(&e.at(r, skip), &plain),
+            None => (n + 1).to_string(),
+        };
+        match seen.get(&k).filter(|_| merge) {
+            Some(&g) => groups[g].push(r),
+            None => {
+                seen.insert(k.clone(), labels.len());
+                labels.push(k);
+                groups.push(vec![r]);
+            }
+        }
+    }
+    let agg = panel.agg.unwrap_or(Agg::Sum);
+    let cell = |rs: &[&Value], e: Option<&Expr>| -> Option<f64> {
+        match e {
+            Some(e) => {
+                let vals: Vec<Value> = rs
+                    .iter()
+                    .map(|r| e.at(r, skip))
+                    .filter(|v| !v.is_null())
+                    .collect();
+                if vals.is_empty() {
+                    return None;
+                }
+                aggregate(agg, &vals).and_then(|v| to_number(&v))
+            }
+            None => (!rs.is_empty()).then_some(rs.len() as f64),
+        }
+    };
+    let (mut names, mut values, mut counts): (Vec<String>, Vec<Vec<Option<f64>>>, Vec<Vec<usize>>);
+    if let Some(split) = &c.split_by {
+        names = vec![];
+        let mut sidx: HashMap<String, usize> = HashMap::new();
+        let mut keyed: Vec<Vec<(usize, &Value)>> = vec![];
+        for g in &groups {
+            let mut out = vec![];
+            for r in g {
+                let k = display(&split.at(r, skip), &plain);
+                let s = *sidx.entry(k.clone()).or_insert_with(|| {
+                    names.push(k);
+                    names.len() - 1
+                });
+                out.push((s, *r));
+            }
+            keyed.push(out);
+        }
+        values = vec![];
+        counts = vec![];
+        for g in &keyed {
+            let mut vrow = vec![];
+            let mut crow = vec![];
+            for s in 0..names.len() {
+                let rs: Vec<&Value> = g.iter().filter(|(k, _)| *k == s).map(|(_, r)| *r).collect();
+                vrow.push(cell(&rs, panel.value.as_ref()));
+                crow.push(rs.len());
+            }
+            values.push(vrow);
+            counts.push(crow);
+        }
+    } else if !c.series.is_empty() {
+        names = c.series.iter().map(|(_, n)| n.clone()).collect();
+        values = groups
+            .iter()
+            .map(|g| c.series.iter().map(|(e, _)| cell(g, Some(e))).collect())
+            .collect();
+        counts = groups.iter().map(|g| vec![g.len(); names.len()]).collect();
+    } else {
+        names = vec![panel.title.clone()];
+        values = groups
+            .iter()
+            .map(|g| vec![cell(g, panel.value.as_ref())])
+            .collect();
+        counts = groups.iter().map(|g| vec![g.len()]).collect();
+    }
+
+    // Order: the spec's sort, else (heatmaps) numbers, weekdays and months in their own order.
+    let total = |l: usize| values[l].iter().flatten().sum::<f64>();
+    let mut order: Vec<usize> = (0..labels.len()).collect();
+    match panel.sort {
+        Some(Sort::Desc) => order.sort_by(|a, b| total(*b).total_cmp(&total(*a))),
+        Some(Sort::Asc) => order.sort_by(|a, b| total(*a).total_cmp(&total(*b))),
+        Some(Sort::Label) => {
+            order = natural_order(&labels).unwrap_or_else(|| {
+                let mut o = order.clone();
+                o.sort_by(|a, b| labels[*a].cmp(&labels[*b]));
+                o
+            })
+        }
+        None if pick == Pick::Cell => order = natural_order(&labels).unwrap_or(order),
+        None => {}
+    }
+    if let Some(l) = panel.limit {
+        order.truncate(l);
+    }
+    let mut srt: Vec<usize> = (0..names.len()).collect();
+    if pick == Pick::Cell {
+        srt = natural_order(&names).unwrap_or(srt);
+    }
+    let reorder = |row: &Vec<Option<f64>>| srt.iter().map(|s| row[*s]).collect::<Vec<_>>();
+    labels = order.iter().map(|l| labels[*l].clone()).collect();
+    values = order.iter().map(|l| reorder(&values[*l])).collect();
+    counts = order
+        .iter()
+        .map(|l| srt.iter().map(|s| counts[*l][*s]).collect())
+        .collect();
+    let rows = order
+        .iter()
+        .map(|l| groups[*l].iter().map(|r| (*r).clone()).collect())
+        .collect();
+    names = srt.iter().map(|s| names[*s].clone()).collect();
+    Matrix {
+        labels,
+        series: names,
+        values,
+        counts,
+        rows,
+        pick,
+    }
+}
+
+// Days since 1970-01-01 and back (Howard Hinnant's algorithms).
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Monday is 0.
+pub fn weekday(days: i64) -> usize {
+    (days + 3).rem_euclid(7) as usize
+}
+
+/// The day of a label that starts with YYYY-MM-DD.
+pub fn parse_day(s: &str) -> Option<i64> {
+    let d = s.get(..10)?;
+    let b = d.as_bytes();
+    if b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let (y, m, dd) = (
+        d[..4].parse().ok()?,
+        d[5..7].parse().ok()?,
+        d[8..10].parse().ok()?,
+    );
+    ((1..=12).contains(&m) && (1..=31).contains(&dd)).then(|| days_from_civil(y, m, dd))
+}
+
+pub const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const MONTH_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// "2026-12-07 Mon"
+pub fn day_label(days: i64) -> String {
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02} {}", DAY_NAMES[weekday(days)])
+}
+
+/// Every day from the first to the last dated point (at most three years,
+/// the newest kept), with days that had nothing at zero.
+fn calendar(pts: Vec<Point>) -> Vec<Point> {
+    let mut by_day: BTreeMap<i64, (f64, Vec<Value>)> = BTreeMap::new();
+    for p in pts {
+        if let Some(d) = parse_day(&p.label) {
+            let e = by_day.entry(d).or_default();
+            e.0 += p.value;
+            e.1.extend(p.rows);
+        }
+    }
+    let (Some(&first), Some(&last)) = (by_day.keys().next(), by_day.keys().next_back()) else {
+        return vec![];
+    };
+    let first = first.max(last - 3 * 366);
+    (first..=last)
+        .map(|d| {
+            let (value, rows) = by_day.remove(&d).unwrap_or_default();
+            Point {
+                label: day_label(d),
+                value,
+                rows,
+            }
+        })
+        .collect()
+}
+
+fn scatter(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Dot> {
+    let c = &panel.chart;
+    let (Some(xe), Some(ye)) = (&c.x, &c.y) else {
+        return vec![];
+    };
+    rows.iter()
+        .filter_map(|r| {
+            let x = to_number(&xe.at(r, skip))?;
+            let y = to_number(&ye.at(r, skip))?;
+            Some(Dot {
+                x,
+                y,
+                size: panel.value.as_ref().and_then(|e| to_number(&e.at(r, skip))),
+                label: panel
+                    .label
+                    .as_ref()
+                    .map(|l| display(&l.at(r, skip), &NumFmt::default()))
+                    .unwrap_or_default(),
+                row: (*r).clone(),
+            })
+        })
+        .filter(|d| d.x.is_finite() && d.y.is_finite())
+        .collect()
+}
+
+fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Candle> {
+    let e = &panel.chart.ohlc;
+    let mut out: Vec<Candle> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let n = |k: usize| to_number(&e[k].at(r, skip));
+            let (open, high, low, close) = (n(0)?, n(1)?, n(2)?, n(3)?);
+            Some(Candle {
+                label: panel
+                    .label
+                    .as_ref()
+                    .map_or_else(|| (i + 1).to_string(), |l| display(&l.at(r, skip), &NumFmt::default())),
+                open,
+                high: high.max(open).max(close),
+                low: low.min(open).min(close),
+                close,
+                row: (*r).clone(),
+            })
+        })
+        .collect();
+    // Price APIs often send the newest bar first: draw oldest to newest.
+    if out.len() > 1
+        && out.iter().all(|c| parse_day(&c.label).is_some())
+        && out[0].label > out[out.len() - 1].label
+    {
+        out.reverse();
+    }
+    out
+}
+
+fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>, String> {
+    let c = &panel.chart;
+    let finish = |label: String, value: f64, target: Option<f64>, max: Option<f64>, row: Value| {
+        let top = [Some(value), target, c.bands.last().copied()]
+            .into_iter()
+            .flatten()
+            .fold(0.0, f64::max);
+        BulletRow {
+            label,
+            value,
+            target,
+            max: max.filter(|m| *m > 0.0).unwrap_or_else(|| nice_ceil(top)),
+            bands: c.bands.clone(),
+            row,
+        }
+    };
+    match (&panel.label, &panel.rows) {
+        (Some(l), Some(_)) => Ok(rows
+            .iter()
+            .filter_map(|r| {
+                let v = to_number(&value(panel).at(r, skip))?;
+                Some(finish(
+                    display(&l.at(r, skip), &NumFmt::default()),
+                    v,
+                    c.target.as_ref().and_then(|t| max_at(t, r, skip)),
+                    panel.max.as_ref().and_then(|m| max_at(m, r, skip)),
+                    (*r).clone(),
+                ))
+            })
+            .collect()),
+        _ => {
+            let v = number(reduce(panel, value(panel), rows, skip))?;
+            Ok(vec![finish(
+                panel.title.clone(),
+                v,
+                c.target.as_ref().and_then(|t| max_of(panel, t, rows, skip)),
+                panel.max.as_ref().and_then(|m| max_of(panel, m, rows, skip)),
+                json!({"value": v}),
+            )])
+        }
+    }
+}
+
+fn scorecard(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Scorecard, String> {
+    let c = &panel.chart;
+    let e = value(panel);
+    let plain = NumFmt::default();
+    let history: Vec<(String, f64)> = if panel.rows.is_some() {
+        rows.iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let v = to_number(&e.at(r, skip))?;
+                let label = panel
+                    .label
+                    .as_ref()
+                    .map_or_else(|| (i + 1).to_string(), |l| display(&l.at(r, skip), &plain));
+                Some((label, v))
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    let value = match (panel.agg, history.last()) {
+        (None, Some((_, v))) => *v,
+        _ => number(reduce(panel, e, rows, skip))?,
+    };
+    let last_row = rows.last().copied().filter(|_| panel.rows.is_some());
+    let read = |m: &Max| match (m, last_row) {
+        (Max::Expr(e), Some(r)) => to_number(&e.at(r, skip)),
+        (m, _) => max_of(panel, m, rows, skip),
+    };
+    let compare = match &c.compare {
+        Some(m) => read(m).map(|n| {
+            let name = match m {
+                Max::Number(_) => fmt_num(n, &panel.fmt),
+                Max::Expr(e) => last_key(e),
+            };
+            (n, name)
+        }),
+        None if history.len() >= 2 && panel.agg.is_none() => {
+            let (l, v) = &history[history.len() - 2];
+            Some((*v, l.clone()))
+        }
+        None => None,
+    };
+    Ok(Scorecard {
+        value,
+        compare,
+        target: c.target.as_ref().and_then(read),
+        history,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Items: what a click selects, its caption and its row
+// ---------------------------------------------------------------------------
+
+pub fn len(d: &PanelData) -> usize {
+    match d {
+        PanelData::Matrix(m) => m.len(),
+        PanelData::Histogram { bins, .. } => bins.len(),
+        PanelData::Scatter(d) => d.len(),
+        PanelData::Candles(c) => c.len(),
+        PanelData::Bullets(b) => b.len(),
+        PanelData::Scorecard(s) => s.history.len(),
+        _ => 0,
+    }
+}
+
+pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
+    let n = |v: f64| fmt_num(v, fmt);
+    match d {
+        PanelData::Matrix(m) => match m.pick {
+            Pick::Label => {
+                let l = i.min(m.labels.len().checked_sub(1)?);
+                let mut parts = vec![m.labels[l].clone()];
+                parts.extend(
+                    m.series
+                        .iter()
+                        .enumerate()
+                        .map(|(s, name)| match m.values[l][s] {
+                            Some(v) => format!("{name} {}", n(v)),
+                            None => format!("{name} —"),
+                        }),
+                );
+                if m.series.len() > 1 {
+                    parts.push(format!("total {}", n(m.total(l))));
+                }
+                Some(parts.join(" · "))
+            }
+            Pick::Cell => {
+                let ns = m.series.len().max(1);
+                let (l, s) = (i / ns, i % ns);
+                let v = m.values.get(l)?.get(s)?;
+                let count = m.counts[l][s];
+                Some(format!(
+                    "{} · {} · {}{}",
+                    m.labels[l],
+                    m.series[s],
+                    v.map_or("—".into(), n),
+                    if count > 1 && v.is_some_and(|v| v != count as f64) {
+                        format!(" ({count} rows)")
+                    } else {
+                        String::new()
+                    }
+                ))
+            }
+            Pick::Series => {
+                let col = m.column(i.min(m.series.len().checked_sub(1)?));
+                let s = i.min(m.series.len() - 1);
+                let (lo, hi) = col.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                let last = m.last(s).map_or("—".into(), |(l, v)| format!("{} {}", m.labels[l], n(v)));
+                Some(format!(
+                    "{} · last {last} · low {} · high {}",
+                    m.series[s],
+                    n(lo),
+                    n(hi)
+                ))
+            }
+        },
+        PanelData::Histogram { bins, .. } => {
+            let total: f64 = bins.iter().map(|b| b.value).sum();
+            bins.get(i).map(|b| {
+                format!(
+                    "{} · {} of {} ({:.0}%)",
+                    b.label,
+                    b.value,
+                    total,
+                    if total > 0.0 { b.value / total * 100.0 } else { 0.0 }
+                )
+            })
+        }
+        PanelData::Scatter(dots) => dots.get(i).map(|d| {
+            let mut s = if d.label.is_empty() {
+                String::new()
+            } else {
+                format!("{} · ", d.label)
+            };
+            s.push_str(&format!("x {} · y {}", n(d.x), n(d.y)));
+            if let Some(z) = d.size {
+                s.push_str(&format!(" · size {}", n(z)));
+            }
+            s
+        }),
+        PanelData::Candles(cs) => cs.get(i).map(|c| {
+            let prev = i.checked_sub(1).and_then(|p| cs.get(p)).map_or(c.open, |p| p.close);
+            let ch = if prev.abs() > f64::EPSILON {
+                format!(" ({:+.2}%)", (c.close - prev) / prev.abs() * 100.0)
+            } else {
+                String::new()
+            };
+            format!(
+                "{} · O {} H {} L {} C {}{ch}",
+                c.label,
+                n(c.open),
+                n(c.high),
+                n(c.low),
+                n(c.close)
+            )
+        }),
+        PanelData::Bullets(bs) => bs.get(i).map(|b| {
+            let mut s = format!("{} · {}", b.label, n(b.value));
+            if let Some(t) = b.target {
+                s.push_str(&format!(" of target {}", n(t)));
+                if t.abs() > f64::EPSILON {
+                    s.push_str(&format!(" ({:.0}%)", b.value / t * 100.0));
+                }
+            }
+            s
+        }),
+        PanelData::Scorecard(sc) => sc.history.get(i).map(|(l, v)| format!("{l} · {}", n(*v))),
+        _ => None,
+    }
+}
+
+pub fn row(d: &PanelData, i: usize) -> Option<Value> {
+    match d {
+        PanelData::Matrix(m) => match m.pick {
+            Pick::Label => {
+                let rows = m.rows.get(i)?;
+                Some(match rows.as_slice() {
+                    [one] => one.clone(),
+                    many => {
+                        let mut o = serde_json::Map::new();
+                        o.insert("key".into(), json!(m.labels[i]));
+                        for (s, name) in m.series.iter().enumerate() {
+                            o.insert(name.clone(), json!(m.values[i][s]));
+                        }
+                        o.insert("count".into(), json!(many.len()));
+                        Value::Object(o)
+                    }
+                })
+            }
+            Pick::Cell => {
+                let ns = m.series.len().max(1);
+                let (l, s) = (i / ns, i % ns);
+                Some(json!({
+                    "x": m.labels.get(l)?, "y": m.series.get(s)?,
+                    "value": m.values[l][s], "count": m.counts[l][s],
+                }))
+            }
+            Pick::Series => {
+                let s = m.series.get(i)?;
+                Some(json!({
+                    "series": s,
+                    "last": m.last(i).map(|(_, v)| v),
+                    "values": m.column(i),
+                }))
+            }
+        },
+        PanelData::Histogram { bins, .. } => bins.get(i).map(|b| {
+            json!({"bin": b.label, "count": b.rows.len(), "rows": b.rows.iter().take(50).collect::<Vec<_>>()})
+        }),
+        PanelData::Scatter(dots) => dots.get(i).map(|d| d.row.clone()),
+        PanelData::Candles(cs) => cs.get(i).map(|c| c.row.clone()),
+        PanelData::Bullets(bs) => bs.get(i).map(|b| b.row.clone()),
+        PanelData::Scorecard(sc) => sc
+            .history
+            .get(i)
+            .map(|(l, v)| json!({"label": l, "value": v})),
+        _ => None,
+    }
+}
+
+/// One line for `dash check`.
+pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
+    let n = |v: f64| fmt_num(v, fmt);
+    match d {
+        PanelData::Matrix(m) => format!(
+            "{} labels × {} series ({})",
+            m.labels.len(),
+            m.series.len(),
+            m.series.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+        ),
+        PanelData::Histogram { bins, edges } => format!(
+            "{} values in {} bins from {} to {}",
+            bins.iter().map(|b| b.value).sum::<f64>(),
+            bins.len(),
+            edges.first().map_or("—".into(), |e| n(*e)),
+            edges.last().map_or("—".into(), |e| n(*e)),
+        ),
+        PanelData::Scatter(d) => format!("{} points", d.len()),
+        PanelData::Candles(c) => match c.last() {
+            Some(l) => format!("{} candles, last close {} ({})", c.len(), n(l.close), l.label),
+            None => "no candles".into(),
+        },
+        PanelData::Bullets(b) => b
+            .iter()
+            .map(|b| format!("{} {}", b.label, n(b.value)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        PanelData::Scorecard(s) => format!("shows {} over {} points", n(s.value), s.history.len()),
+        PanelData::Image { src, .. } => format!("shows {}", short_src(src)),
+        _ => String::new(),
+    }
+}
+
+/// A source for display: data: URIs by their type and size, paths and URLs as given.
+pub fn short_src(src: &str) -> String {
+    match src.strip_prefix("data:") {
+        Some(rest) => format!(
+            "data:{} ({} bytes)",
+            rest.split([';', ',']).next().unwrap_or(""),
+            rest.len()
+        ),
+        None => src.chars().take(80).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dash::model::evaluate;
+    use crate::dash::spec::Dashboard;
+
+    fn panel(body: &str) -> Panel {
+        let text = format!(
+            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"x\"]\ntool = \"list\"\n[[panel]]\ntitle = \"p\"\nsource = \"s\"\n{body}"
+        );
+        Dashboard::parse(&text).unwrap().panels.remove(0)
+    }
+
+    fn eval(body: &str, data: Value) -> PanelData {
+        evaluate(&panel(body), Some(&json!({"structuredContent": data}))).unwrap()
+    }
+
+    fn bad(body: &str) -> String {
+        let text = format!(
+            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"x\"]\ntool = \"list\"\n[[panel]]\ntitle = \"p\"\nsource = \"s\"\n{body}"
+        );
+        Dashboard::parse(&text).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn specs_name_what_each_kind_needs() {
+        assert!(bad("kind = \"scatter\"\nx = \"r[].a\"").contains("needs x and y"));
+        assert!(bad("kind = \"candles\"\nopen = \"r[].o\"").contains("open, high, low and close"));
+        assert!(bad("kind = \"bar\"\nvalue = \"r[].v\"\nbins = 4").contains("bins works on histogram"));
+        assert!(bad("kind = \"bullet\"\nvalue = \"v\"\nbands = [9, 3]").contains("bands must go up"));
+        assert!(bad("kind = \"heatmap\"\ngroup_by = \"r[].a\"").contains("heatmap needs"));
+        assert!(bad("kind = \"stacked\"\nsplit_by = \"r[].a\"").contains("needs group_by"));
+        assert!(bad("kind = \"candles\"\nopen = \"o\"\nhigh = \"h\"\nlow = \"l\"\nclose = \"c\"").contains("needs rows"));
+        assert!(bad("kind = \"scatter\"\nx = \"r[].a\"\ny = \"q[].b\"").contains("same rows"));
+        let p = panel("kind = \"stacked\"\ngroup_by = \"r[].day\"\nsplit_by = \"r[].plan\"\nagg = \"sum\"\nvalue = \"r[].n\"");
+        assert!(p.chart.split_by.is_some());
+    }
+
+    #[test]
+    fn histograms_bin_on_round_edges() {
+        let vals: Vec<Value> = [1, 3, 4, 7, 8, 9, 12, 15, 19, 22, 40].iter().map(|v| json!({"ms": v})).collect();
+        let PanelData::Histogram { edges, bins } = eval("kind = \"histogram\"\nvalue = \"r[].ms\"", json!({"r": vals})) else {
+            panic!()
+        };
+        assert_eq!(edges.first(), Some(&0.0));
+        assert_eq!(edges.last(), Some(&40.0));
+        assert_eq!(bins.iter().map(|b| b.value).sum::<f64>(), 11.0);
+        assert_eq!(bins[0].label, "0–10");
+        assert_eq!(bins[0].value, 6.0, "1 3 4 7 8 9");
+        assert_eq!(bins.last().unwrap().value, 1.0, "the last edge is in the last bin");
+        let PanelData::Histogram { bins, .. } = eval("kind = \"histogram\"\nvalue = \"xs\"\nbins = 2", json!({"xs": [0, 1, 2, 3]})) else {
+            panic!()
+        };
+        assert_eq!(bins.iter().map(|b| b.value).collect::<Vec<_>>(), [2.0, 2.0], "an array without []");
+        let d = eval("kind = \"histogram\"\nvalue = \"xs\"", json!({"xs": [5, 5]}));
+        assert_eq!(len(&d), 1, "one value still makes a bin");
+    }
+
+    #[test]
+    fn matrices_from_series_columns_and_from_split_by() {
+        let rows = json!({"r": [
+            {"day": "Mon", "plan": "Pro", "n": 3, "a": 1, "b": 2},
+            {"day": "Mon", "plan": "Team", "n": 5, "a": 4, "b": 1},
+            {"day": "Tue", "plan": "Pro", "n": 2, "a": 0, "b": 9},
+        ]});
+        let PanelData::Matrix(m) = eval("kind = \"stacked\"\ngroup_by = \"r[].day\"\nsplit_by = \"r[].plan\"\nvalue = \"r[].n\"", rows.clone()) else {
+            panic!()
+        };
+        assert_eq!(m.labels, ["Mon", "Tue"]);
+        assert_eq!(m.series, ["Pro", "Team"]);
+        assert_eq!(m.values, [[Some(3.0), Some(5.0)], [Some(2.0), None]]);
+        assert_eq!(m.total(0), 8.0);
+        let d = PanelData::Matrix(m);
+        assert_eq!(caption(&d, 0, &NumFmt::default()).unwrap(), "Mon · Pro 3 · Team 5 · total 8");
+        assert_eq!(row(&d, 0).unwrap()["count"], 2);
+
+        let PanelData::Matrix(m) = eval("kind = \"line\"\nlabel = \"r[].day\"\nseries = [\"r[].a\", { path = \"r[].b\", title = \"Bravo\" }]", rows.clone()) else {
+            panic!()
+        };
+        assert_eq!(m.labels, ["Mon", "Mon", "Tue"], "without group_by every row is a point");
+        assert_eq!(m.series, ["a", "Bravo"]);
+        assert_eq!(m.column(1), [2.0, 1.0, 9.0]);
+        assert_eq!(m.last(0), Some((2, 0.0)));
+
+        let PanelData::Matrix(m) = eval("kind = \"grouped\"\ngroup_by = \"r[].day\"\nseries = [\"r[].a\", \"r[].b\"]\nsort = \"desc\"", rows.clone()) else {
+            panic!()
+        };
+        assert_eq!(m.labels, ["Tue", "Mon"], "Tue 9, Mon 8");
+        assert_eq!(m.values[1], [Some(5.0), Some(3.0)]);
+
+        let one = eval("kind = \"area\"\nvalue = \"r[].n\"\nlabel = \"r[].day\"", rows);
+        let PanelData::Matrix(m) = one else { panic!() };
+        assert_eq!((m.series.len(), m.labels.len()), (1, 3));
+    }
+
+    #[test]
+    fn heatmaps_count_cells_and_order_weekdays_and_hours() {
+        let ev = |d: &str, h: &str| json!({"start": format!("{d}T{h}:00:00Z")});
+        let data = json!({"events": [
+            ev("2026-12-09", "14"), ev("2026-12-07", "09"), ev("2026-12-07", "09"), ev("2026-12-08", "14"),
+        ]});
+        let d = eval(
+            "kind = \"heatmap\"\ngroup_by = \"events[].start | weekday\"\nsplit_by = \"events[].start | hour\"",
+            data,
+        );
+        let PanelData::Matrix(m) = &d else { panic!() };
+        assert_eq!(m.labels, ["Mon", "Tue", "Wed"], "weekdays in week order");
+        assert_eq!(m.series, ["09", "14"], "hours in numeric order");
+        assert_eq!(m.values[0], [Some(2.0), None]);
+        assert_eq!(len(&d), 6);
+        assert_eq!(caption(&d, 0, &NumFmt::default()).unwrap(), "Mon · 09 · 2");
+        assert_eq!(row(&d, 3).unwrap()["y"], "14");
+    }
+
+    #[test]
+    fn calendars_fill_every_day() {
+        let d = eval(
+            "kind = \"calendar\"\ngroup_by = \"c[].at | date\"",
+            json!({"c": [{"at": "2026-12-01T10:00:00Z"}, {"at": "2026-12-04"}, {"at": "2026-12-04"}]}),
+        );
+        let PanelData::Series(p) = d else { panic!() };
+        assert_eq!(p.len(), 4);
+        assert_eq!(p[0].label, "2026-12-01 Tue");
+        assert_eq!(p.iter().map(|x| x.value).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 2.0]);
+        assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
+        assert_eq!(weekday(days_from_civil(2026, 12, 7)), 0, "a Monday");
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+    }
+
+    #[test]
+    fn scatter_candles_bullets_and_scorecards() {
+        let d = eval(
+            "kind = \"scatter\"\nx = \"r[].a\"\ny = \"r[].b\"\nvalue = \"r[].n\"\nlabel = \"r[].day\"",
+            json!({"r": [{"a": 1, "b": 2, "n": 5, "day": "Mon"}, {"a": "x", "b": 1}]}),
+        );
+        assert_eq!(caption(&d, 0, &NumFmt::default()).unwrap(), "Mon · x 1 · y 2 · size 5");
+        assert_eq!(len(&d), 1, "rows without numbers are skipped");
+
+        let d = eval(
+            "kind = \"candles\"\nlabel = \"q[].t\"\nopen = \"q[].o\"\nhigh = \"q[].h\"\nlow = \"q[].l\"\nclose = \"q[].c\"",
+            json!({"q": [
+                {"t": "2026-12-04", "o": 10, "h": 12, "l": 9, "c": 11},
+                {"t": "2026-12-03", "o": 11, "h": 11.5, "l": 9.5, "c": 10},
+            ]}),
+        );
+        let PanelData::Candles(c) = &d else { panic!() };
+        assert_eq!(c[0].label, "2026-12-03", "newest-first prices are drawn oldest first");
+        assert!(!c[0].up() && c[1].up());
+        assert_eq!(caption(&d, 1, &NumFmt::default()).unwrap(), "2026-12-04 · O 10 H 12 L 9 C 11 (+10.00%)");
+
+        let d = eval(
+            "kind = \"bullet\"\nlabel = \"r[].name\"\nvalue = \"r[].v\"\ntarget = \"r[].t\"\nbands = [50, 80]",
+            json!({"r": [{"name": "Revenue", "v": 70, "t": 90}]}),
+        );
+        let PanelData::Bullets(b) = &d else { panic!() };
+        assert_eq!((b[0].target, b[0].max), (Some(90.0), 100.0));
+        assert_eq!(caption(&d, 0, &NumFmt::default()).unwrap(), "Revenue · 70 of target 90 (78%)");
+        let PanelData::Bullets(b) = eval("kind = \"bullet\"\nvalue = \"v\"\ntarget = 10\nmax = 20", json!({"v": 7})) else {
+            panic!()
+        };
+        assert_eq!((b[0].label.as_str(), b[0].value, b[0].max), ("p", 7.0, 20.0));
+
+        let d = eval(
+            "kind = \"scorecard\"\nvalue = \"d[].n\"\nlabel = \"d[].day\"\ntarget = 50",
+            json!({"d": [{"day": "Mon", "n": 30}, {"day": "Tue", "n": 40}]}),
+        );
+        let PanelData::Scorecard(s) = &d else { panic!() };
+        assert_eq!(s.value, 40.0);
+        assert_eq!(s.compare, Some((30.0, "Mon".into())));
+        assert_eq!(s.target, Some(50.0));
+        assert_eq!(d.kpi_number(), Some(40.0));
+        let PanelData::Scorecard(s) = eval("kind = \"scorecard\"\nvalue = \"now\"\ncompare = \"last_week\"", json!({"now": 12, "last_week": 10})) else {
+            panic!()
+        };
+        assert_eq!((s.value, s.compare), (12.0, Some((10.0, "last_week".into()))));
+    }
+
+    #[test]
+    fn waffles_images_funnels_and_treemaps() {
+        assert_eq!(
+            eval("kind = \"waffle\"\nvalue = \"done\"\nmax = \"all\"", json!({"done": 42, "all": 120})),
+            PanelData::Gauge { value: 42.0, max: 120.0 }
+        );
+        assert_eq!(
+            eval("kind = \"waffle\"\nvalue = \"pct\"", json!({"pct": 64})),
+            PanelData::Gauge { value: 64.0, max: 100.0 }
+        );
+        let PanelData::Series(p) = eval("kind = \"waffle\"\ngroup_by = \"r[].k\"", json!({"r": [{"k": "a"}, {"k": "b"}, {"k": "b"}]})) else {
+            panic!()
+        };
+        assert_eq!(p[0].label, "b", "largest first");
+        assert_eq!(
+            eval("kind = \"image\"\nvalue = \"img.url\"\nlabel = \"img.alt\"", json!({"img": {"url": "https://x/y.png", "alt": "chart"}})),
+            PanelData::Image { src: "https://x/y.png".into(), alt: "chart".into() }
+        );
+        assert_eq!(
+            eval("kind = \"image\"\nsrc = \"logo.png\"", json!({})),
+            PanelData::Image { src: "logo.png".into(), alt: String::new() }
+        );
+        let PanelData::Series(p) = eval("kind = \"funnel\"\nlabel = \"s[].step\"\nvalue = \"s[].n\"", json!({"s": [{"step": "Visit", "n": 100}, {"step": "Buy", "n": 9}]})) else {
+            panic!()
+        };
+        assert_eq!(p[1].label, "Buy", "a funnel keeps the data's order");
+        assert_eq!(nice_step(7.0), 10.0);
+        assert_eq!(nice_step(2.2), 2.5);
+        assert_eq!(nice_ceil(87.0), 90.0);
+        assert_eq!(short_src("data:image/png;base64,AAAA"), "data:image/png (18 bytes)");
+    }
+}

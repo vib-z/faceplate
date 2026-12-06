@@ -113,7 +113,7 @@ pub(crate) fn facing(p: &Spot) -> (f64, f64) {
 /// Braille dots, `w` × `h` cells; each dot is in a layer and the highest
 /// layer in a cell gives it its colour.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Dots {
+pub(in crate::dash::ui) struct Dots {
     pub w: usize,
     pub h: usize,
     pub bits: Vec<u8>,

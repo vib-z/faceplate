@@ -38,6 +38,7 @@ mod motion;
 mod table;
 mod pages;
 mod plots;
+pub(crate) mod states;
 
 pub use inspect::copy;
 pub use motion::Frames;
@@ -1013,6 +1014,13 @@ impl Dash {
     }
 
     /// Blank an area to the palette's background (the terminal's own by default).
+    /// Clears a popup's box and one cell around it, so no sliver of a
+    /// panel border runs along its edge.
+    fn float(&self, f: &mut Frame, r: Rect) {
+        let m = Rect::new(r.x.saturating_sub(1), r.y.saturating_sub(1), r.width + 2, r.height + 2);
+        self.clear(f, m.intersection(f.area()));
+    }
+
     fn clear(&self, f: &mut Frame, r: Rect) {
         f.render_widget(Clear, r);
         if self.palette.background != Color::Reset {
@@ -1429,24 +1437,14 @@ impl Dash {
                 if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
                     return self.draw_loading(f, i, inner);
                 }
-                let (msg, color) = if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
-                    ("loading…".to_string(), pal.muted)
-                } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
-                    (
-                        format!("✕ {err}\n\nR retries this source, r every source."),
-                        pal.bad,
-                    )
+                // A crafted state: what happened, why, and the key that helps.
+                if let Some(err) = src.and_then(|s| s.error.as_ref()) {
+                    self.draw_state(f, inner, "✕ refresh failed", pal.bad, Some(err), &[("R", "retry"), ("r", "all")]);
                 } else if e == "no data yet" {
-                    ("no data yet: press r".to_string(), pal.muted)
+                    self.draw_state(f, inner, "○ no data yet", pal.muted, None, &[("r", "refresh")]);
                 } else {
-                    (format!("✕ {e}"), pal.bad)
-                };
-                f.render_widget(
-                    Paragraph::new(msg)
-                        .style(self.st(color))
-                        .wrap(Wrap { trim: true }),
-                    inner,
-                );
+                    self.draw_state(f, inner, "✕ can't draw this panel", pal.bad, Some(e), &[]);
+                }
                 return;
             }
         };
@@ -1461,7 +1459,7 @@ impl Dash {
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
-                self.draw_waffle_ratio(f, inner, *value, *max, color, &p.fmt)
+                self.draw_waffle_ratio(f, i, inner, *value, *max, color)
             }
             PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
             PanelData::Series(pts) => match p.kind {
@@ -1700,11 +1698,13 @@ impl Dash {
             Rect::new(r.x, top, r.width, 1),
         );
         if top + 1 < r.bottom() {
+            // Entrance: the bar grows from its baseline; the numbers are final.
             let g = LineGauge::default()
-                .ratio(ratio)
+                .ratio(self.settle_ratio(i, ratio) * motion::enter::grown(self.entrance(i)))
                 .label("")
+                // Thick fill on a thin track: the fill reads without colour.
                 .filled_symbol(symbols::line::THICK.horizontal)
-                .unfilled_symbol(symbols::line::THICK.horizontal)
+                .unfilled_symbol(symbols::line::NORMAL.horizontal)
                 .filled_style(self.st(color))
                 .unfilled_style(self.st(pal.line));
             f.render_widget(g, Rect::new(r.x + 1, top + 1, r.width.saturating_sub(2), 1));
@@ -1730,11 +1730,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
         if pts.is_empty() {
-            f.render_widget(
-                Paragraph::new("nothing to show").style(self.st(pal.muted)),
-                r,
-            );
-            return;
+            return self.draw_empty(f, r);
         }
         let (offset, view) = self.cut_items(f, i, r, pts.len());
         let shown = &pts[offset..(offset + view).min(pts.len())];
@@ -1800,11 +1796,7 @@ impl Dash {
         let ps = &self.panels[i];
         let total: f64 = pts.iter().map(|x| x.value.max(0.0)).sum();
         if pts.is_empty() || total <= 0.0 {
-            f.render_widget(
-                Paragraph::new("nothing to show").style(self.st(pal.muted)),
-                r,
-            );
-            return;
+            return self.draw_empty(f, r);
         }
         let focused = i == self.focus;
         let picked = hovered.or(focused.then_some(ps.selected));
@@ -1815,9 +1807,12 @@ impl Dash {
                 pal.series(j)
             }
         };
+        // Update: the slices settle from their shares before the change.
+        let shape: Vec<f64> = pts.iter().map(|x| self.settle_point(i, &x.label, x.value).max(0.0)).collect();
+        let shape_total = shape.iter().sum::<f64>().max(f64::EPSILON);
         let mut ends = vec![0.0];
-        for x in pts {
-            ends.push(ends.last().copied().unwrap_or(0.0) + x.value.max(0.0) / total);
+        for v in &shape {
+            ends.push(ends.last().copied().unwrap_or(0.0) + v / shape_total);
         }
 
         // A cell is about twice as tall as wide: two columns per row is round.
@@ -1841,6 +1836,8 @@ impl Dash {
         let (cx, cy) = (w / 2.0, h / 2.0);
         let rad = cx.min(cy) - 0.5;
         let hole = rad * 0.55;
+        // Entrance: the slices sweep clockwise from twelve o'clock.
+        let sweep = motion::enter::swept(self.entrance(i));
         let canvas = Canvas::default()
             .marker(symbols::Marker::Braille)
             .x_bounds([0.0, w])
@@ -1859,7 +1856,7 @@ impl Dash {
                             }
                             // Clockwise from twelve o'clock, 0..1.
                             let t = (dx.atan2(dy) / std::f64::consts::TAU).rem_euclid(1.0);
-                            if t >= ends[j] && t < ends[j + 1] {
+                            if t >= ends[j] && t < ends[j + 1] && t < sweep {
                                 coords.push((x, y));
                             }
                         }
@@ -1944,11 +1941,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
         if pts.is_empty() {
-            f.render_widget(
-                Paragraph::new("nothing to show").style(self.st(pal.muted)),
-                r,
-            );
-            return;
+            return self.draw_empty(f, r);
         }
         let data: Vec<(f64, f64)> = pts
             .iter()
@@ -1956,14 +1949,19 @@ impl Dash {
             .map(|(j, x)| (j as f64, x.value))
             .collect();
         let (lo, hi) = nice_bounds(pts.iter().map(|x| x.value));
+        let n = pts.len();
+        let xmax = (n.max(2) - 1) as f64;
+        // Entrance: the line traces left to right on its fixed axes.
+        let data = match self.entrance(i) {
+            Some(u) => motion::enter::traced(&data, u * xmax),
+            None => data,
+        };
         let ylabels = [
             fmt_num(lo, &p.fmt),
             fmt_num((lo + hi) / 2.0, &p.fmt),
             fmt_num(hi, &p.fmt),
         ];
         let yw = ylabels.iter().map(|l| l.chars().count()).max().unwrap_or(1) as u16;
-        let n = pts.len();
-        let xmax = (n.max(2) - 1) as f64;
         let sel = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ if i == self.focus => Some(ps.selected),
@@ -2077,6 +2075,9 @@ impl Dash {
             })
             .collect();
         f.render_widget(Sparkline::default().data(bars).style(self.st(color)), r);
+        // Entrance: the bars arrive left to right, oldest first.
+        let used = ((shown.len() * k) as u16).min(r.width);
+        self.unveil(f, i, Rect::new(r.x, r.y, used, r.height));
         for j in 0..shown.len() {
             let x = r.x + (j * k) as u16;
             self.hit(
@@ -2222,11 +2223,22 @@ impl Dash {
                 *scroll,
             ),
             Popup::Help => {
-                let row = |k: &str, what: &str| {
-                    Line::from(vec![
-                        Span::styled(format!("{k:<20}"), self.st(pal.accent)),
-                        Span::styled(what.to_string(), self.st(pal.text)),
-                    ])
+                // A description wraps under its own column, not back under
+                // the keys.
+                let room = (area.width.saturating_sub(2).min(90) as usize).saturating_sub(4 + 20);
+                let row = |k: &str, what: &str| -> Vec<Line<'static>> {
+                    let parts = if room >= 12 { states::wrap(what, room) } else { vec![what.to_string()] };
+                    parts
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, part)| {
+                            let key = if n == 0 { format!("{k:<20}") } else { " ".repeat(20) };
+                            Line::from(vec![
+                                Span::styled(key, self.st(pal.accent)),
+                                Span::styled(part, self.st(pal.text)),
+                            ])
+                        })
+                        .collect()
                 };
                 let head = |t: String| {
                     Line::from(Span::styled(
@@ -2234,12 +2246,12 @@ impl Dash {
                         Style::default().fg(pal.muted).add_modifier(Modifier::BOLD),
                     ))
                 };
-                let mut l: Vec<Line> = keys::BINDINGS.iter().map(|b| row(b.keys, b.what)).collect();
+                let mut l: Vec<Line> = keys::BINDINGS.iter().flat_map(|b| row(b.keys, b.what)).collect();
                 let local = self.local_keys(self.focus);
                 if !local.is_empty() {
                     let title = &self.dash.panels[self.focus].title;
                     l.extend([Line::from(""), head(format!("In {title}"))]);
-                    l.extend(local.iter().map(|(k, what)| row(k, what)));
+                    l.extend(local.iter().flat_map(|(k, what)| row(k, what)));
                 }
                 let own = self.collab_help();
                 if !own.is_empty() {
@@ -2249,7 +2261,7 @@ impl Dash {
                 if !self.dash.actions.is_empty() {
                     l.extend([Line::from(""), head("Actions (each asks first)".into())]);
                     for a in &self.dash.actions {
-                        l.push(row(&a.key.to_string(), &a.label));
+                        l.extend(row(&a.key.to_string(), &a.label));
                     }
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
@@ -2491,7 +2503,7 @@ impl Dash {
             w,
             h,
         );
-        self.clear(f, r);
+        self.float(f, r);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(self.st(color))

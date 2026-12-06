@@ -176,7 +176,7 @@ impl Dash {
             w,
             h,
         );
-        self.clear(f, r);
+        self.float(f, r);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(self.st(pal.accent))

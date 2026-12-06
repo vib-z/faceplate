@@ -1063,6 +1063,21 @@ high = "stocks[].high52"
 close = "stocks[].prev"
 ```
 
+### bump
+
+Rank over time: top pages by visits each week, a league table, which product leads each month. Ranks are worked out per period from the values, highest first (`sort = "asc"` ranks the lowest first, for times and costs); a tie goes to the name first in order. #1 is the top row and the ranks run down the left (`#1` to `#5`). Each item is a braille line joining its ranks, with its own mark at every period (`● ▲ ◆ ■ ○ ◇`), so lines read apart without colour. At the right, by its last rank, each item gives its name and its last move in places: `■ signup ▲1`, `○ changelog ▲2`, `◆ blog ▼1`, or `=` when it never moved. The first and last periods sit under the plot. Picking an item draws it in the accent and mutes the rest. A box too small for a row per rank and two columns per period lists the standings: `#1 signup ▲1 · was #4 in W1`. The last line reads `leader signup since W6 · biggest climb changelog ▲2 in W8 · 5 items over 8 periods`. It reads data as `column_chart` does, with `label` for the periods and `series` (or `split_by`) for the items; an item with no value in a period is left out of that period's ranks and its line skips it. In one row: the standings as far as they fit, `#1 signup ▲1 · #2 changelog ▲2 · #3 pricing ▼1`. Arrows walk the items; hovering a line or a name gives `docs · #3 → #4 in W8 · W8 780`.
+
+Motion: while the first data loads, a skeleton of lines in shades with the scan. Then the lines trace in period by period, left to right, on the board's entrance clock, within 500 ms. On a change an item whose rank moved slides to its new row in dot steps within 300 ms, and the rest stay still. At rest every line and name reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Top pages"
+source = "analytics"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup"]
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

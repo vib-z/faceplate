@@ -24,6 +24,7 @@ use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 use crate::motion::EIGHTHS_V as VB;
 
+mod bump;
 mod radar;
 mod radial;
 mod range_bar;
@@ -44,7 +45,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar | Kind::RangeBar)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar | Kind::RangeBar | Kind::Bump)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -77,6 +78,7 @@ impl Dash {
             Kind::Radial => 12,
             Kind::ShareArea => 12,
             Kind::Radar => 16,
+            Kind::Bump => 14,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -101,6 +103,7 @@ impl Dash {
             PanelData::Charts2(Data::Sankey(s)) => self.draw_sankey(f, i, r, s, hovered),
             PanelData::Charts2(Data::Rings(rings)) => self.draw_radial(f, i, r, rings, hovered),
             PanelData::Charts2(Data::Ranges(rows)) => self.draw_range_bars(f, i, r, rows, hovered),
+            PanelData::Charts2(Data::Bump(b)) => self.draw_bump(f, i, r, b, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -245,6 +248,7 @@ impl Dash {
             }
             PanelData::Matrix(m) if p.kind == Kind::Radar => self.radar_line(i, m, w),
             PanelData::Charts2(Data::Ranges(rows)) => self.range_line(i, rows, w),
+            PanelData::Charts2(Data::Bump(b)) => self.bump_line(b, w),
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
                 let first = self.share_legend(i, m, false, true).into_iter().take(4).collect();
                 ladder(vec![self.share_legend(i, m, false, true), self.share_legend(i, m, false, false), first])
@@ -360,6 +364,7 @@ impl Dash {
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
             Some(Kind::ShareArea) => vec![("← →", "walk the points; the edge gives every series' share there and the whole")],
+            Some(Kind::Bump) => vec![("↑ ↓", "walk the items; the picked one draws in the accent and the rest go quiet")],
             Some(Kind::RangeBar) => vec![("↑ ↓", "walk the rows; the edge gives each one's range, where it sits and its move from the mark")],
             Some(Kind::Radar) => vec![("← → / ↑ ↓", "walk the axes, clockwise from the top; the edge gives every series there")],
             Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
@@ -2211,6 +2216,60 @@ pub(crate) mod tests {
         let still = one(spec, data(6.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 6)), body(&rest));
+    }
+
+    #[test]
+    fn a_bump_chart_draws_ranks_over_periods_with_names_and_moves_at_the_right() {
+        let d = gallery("bump · top pages by visits, rank by week");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("signup ▲1"), "{w}x{h}:\n{s}");
+        }
+        let wide = draw(&d, 80, 15);
+        for needle in ["#1 ●", "#5 ○", "■ signup ▲1", "○ changelog ▲2", "◆ blog ▼1", "W1", "W8", "leader signup since W6 · biggest climb changelog ▲2 in W8"] {
+            assert!(wide.contains(needle), "{needle}:\n{wide}");
+        }
+        assert!(braille(&wide) > 60, "{wide}");
+        let list = draw(&d, 30, 9);
+        assert!(list.contains("#1 signup ▲1 · was #4 in W1"), "{list}");
+        assert!(draw(&d, 80, 3).contains("#1 signup ▲1 · #2 changelog ▲2 · #3 pricing ▼1"), "{}", draw(&d, 80, 3));
+        // Odd data: one period, ties (by name), gaps, empty, negatives.
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\", \"m[].c\"]";
+        let one_period = one(spec, json!({"m": [{"t": "x", "a": 1, "b": 2, "c": 3}]}));
+        assert!(draw(&one_period, 60, 10).contains("#1 c ="), "{}", draw(&one_period, 60, 10));
+        let odd = one(spec, json!({"m": [{"t": "x", "a": 5, "b": 5, "c": -1}, {"t": "y", "a": 2, "c": 9}, {"t": "z", "a": 1e300, "b": 0, "c": 0}]}));
+        odd.hold_still();
+        let s = draw(&odd, 70, 12);
+        assert!(s.contains("a ") && s.contains("#3"), "{s}");
+        assert!(draw(&one(spec, json!({"m": []})), 40, 8).contains("nothing to show"));
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            assert!(!draw(&odd, w, h).contains("NaN"));
+        }
+    }
+
+    #[test]
+    fn bump_lines_trace_period_by_period_and_a_swap_settles() {
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        let data = |b: f64| json!({"m": [{"t": "x", "a": 2, "b": 1}, {"t": "y", "a": 2, "b": 1}, {"t": "z", "a": 2, "b": b}]});
+        let mut d = one(spec, data(1.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 10);
+        let ink: Vec<usize> = (100..=104).map(|f| { at(&d, f); braille(&draw(&d, 60, 10)) }).collect();
+        assert!(ink.windows(2).all(|w| w[0] <= w[1]) && ink[0] < ink[3], "{ink:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 60, 10), rest);
+        at(&d, 200);
+        feed(&mut d, data(3.0));
+        at(&d, 1200);
+        let after = draw(&d, 60, 10);
+        assert!(after.contains("b ▲1") && after.contains("a ▼1"), "{after}");
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 10)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 10)), body(&after));
+        let still = one(spec, data(1.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 10)), body(&rest));
     }
 
     #[test]

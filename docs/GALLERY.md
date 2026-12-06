@@ -7490,4 +7490,103 @@ format = "number"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### bump
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "bump · top pages by visits, rank by week"
+source = "charts2"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup", "pages[].changelog"]
+format = "int"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ bump · top pages by visits,╮
+│#1 signup ▲1                │
+│leader signup since W6 · …  │
+╰ docs · #3 → #4 in W8… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ bump · top pages by visits, rank by week ────── just now ╮
+│#1 ●⠤⠤⠤⠤●⡀   ⢀▲⠤⠤⠤⠤▲⠤⠤⠤⠤▲⡀   ⢀■⠤⠤⠤⠤■⠤⠤⠤⠤⠤■ ■ signup ▲1    │
+│         ⠈⠑⣤⠊⠁           ⠈⠑⣤⠊⠁                            │
+│#2 ▲⣀⣀⣀⣀▲⠔⠊ ⠑⠢●⣀⣀⣀⣀●    ■⠔⠊ ⠑⠢▲⣀⣀⣀⣀▲     ○ ○ changelog ▲2 │
+│                    ⠑⢄⣀⠔⠁           ⠑⠢⡀ ⡜                 │
+│                    ⡠⠊⠉⠢⡀             ⢈⠮⢄                 │
+│#3 ◆⠉⠉⠉⠉◆⠉⠉⠉⠉⠉◆⠤⡀⢀⠤■    ●⠉⠉⠉⠉⠉●⠉⠉⠉⠉●⠢⢤⠊  ▲ ▲ pricing ▼1   │
+│               ⣀⠜⠣⣀                 ⡰⠁⠑⢄⡀                 │
+│#4 ■⠒⠒⠒⠒■⠒⠒⠒⠒⠒■    ◆⠒⠒⠒⠒◆⢄⡀ ⢀⡠○⠒⠒⠒⠒○⠁   ⠈● ● docs ▼1      │
+│                          ⢈⠶⡁                             │
+│#5 ○⠤⠤⠤⠤○⠤⠤⠤⠤⠤○⠤⠤⠤⠤○⠤⠤⠤⠤○⠊⠁ ⠈⠑◆⠤⠤⠤⠤◆⠤⠤⠤⠤⠤◆ ◆ blog ▼1      │
+│   W1                                   W8                │
+│leader signup since W6 · …                                │
+╰ docs · #3 → #4 in W8 · W8 780 ───────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ bump · top pages by visits, rank by week ────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│#1 ●⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤●⠤⣀⣀             ⢀⣀⡠▲⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤▲⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤▲⢄⣀⡀            ⢀⣀⡠■⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤■⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤■ ■ signup ▲1    │
+│                          ⠉⠉⠑⠒⢢⣤⣤⣤⣤⠒⠒⠉⠉⠁                                             ⠈⠉⠑⠒⠒⣤⣤⣤⣤⠒⠒⠊⠉⠁                                                           │
+│#2 ▲⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀▲⣀⠤⠤⠒⠒⠊⠉⠁    ⠉⠉⠒⠒⠢⠤⢄●⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀●⡀                 ⣀■⡠⠤⠔⠒⠊⠉⠉    ⠉⠉⠑⠒⠢⠤⢄▲⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀▲⣀                 ⢀○ ○ changelog ▲2 │
+│                                                               ⠈⠉⠑⠒⠒⠤⠤⣀⣀⣀⣀⡠⠤⠔⠒⠒⠉⠉                                          ⠉⠉⠒⠒⠤⠤⢄⣀⡀    ⢀⡠⠔⠊⠁                 │
+│                                                               ⢀⣀⡠⠤⠤⠒⠒⠉⠉⠉⠉⠑⠒⠢⠤⠤⣀⣀                                                  ⠈⣉⠵⠒⠚⠥⠤⣀⣀                  │
+│#3 ◆⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉◆⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉◆⠉⠒⠒⠤⠤⣀⣀⡀   ⢀⣀⣀⠤⠤⠒⠒⠉■⠁                 ⠉●⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉●⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉●⠉⠒⠒⠤⠤⣀⣀⡤⠒⠉        ⠉▲ ▲ pricing ▼1   │
+│                                              ⣀⣀⠤⠤⠜⠛⠛⠛⠣⠤⠤⣀⣀                                                                ⢀⡠⠔⠊⠁ ⠈⠉⠑⠒⠢⠤⠤⣀⣀                    │
+│#4 ■⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒■⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒■⠒⠉⠉             ⠉⠉⠒◆⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒◆⠢⠤⢄⣀⡀        ⢀⣀⡠⠤⠔○⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒○⠊⠁              ⠉⠉⠒● ● docs ▼1      │
+│                                                                                       ⢈⣉⣉⠶⠶⠶⠶⣉⣉⡁                                                             │
+│#5 ○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠔⠒⠊⠉⠁        ⠈⠉⠑⠒⠢◆⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤◆⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤◆ ◆ blog ▼1      │
+│   W1                                                                                                                                       W8                │
+│leader signup since W6 · biggest climb changelog ▲2 in W8 · 5 items over 8 periods                                                                            │
+╰ docs · #3 → #4 in W8 · W8 780 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

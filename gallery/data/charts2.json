@@ -595,5 +595,71 @@
       "high52": 96.3,
       "prev": 60.1
     }
+  ],
+  "pages": [
+    {
+      "week": "W1",
+      "docs": 900,
+      "pricing": 800,
+      "blog": 700,
+      "signup": 500,
+      "changelog": 300
+    },
+    {
+      "week": "W2",
+      "docs": 880,
+      "pricing": 820,
+      "blog": 650,
+      "signup": 560,
+      "changelog": 320
+    },
+    {
+      "week": "W3",
+      "docs": 860,
+      "pricing": 900,
+      "blog": 640,
+      "signup": 600,
+      "changelog": 350
+    },
+    {
+      "week": "W4",
+      "docs": 840,
+      "pricing": 950,
+      "blog": 620,
+      "signup": 700,
+      "changelog": 380
+    },
+    {
+      "week": "W5",
+      "docs": 820,
+      "pricing": 960,
+      "blog": 600,
+      "signup": 880,
+      "changelog": 420
+    },
+    {
+      "week": "W6",
+      "docs": 800,
+      "pricing": 940,
+      "blog": 590,
+      "signup": 990,
+      "changelog": 610
+    },
+    {
+      "week": "W7",
+      "docs": 790,
+      "pricing": 930,
+      "blog": 560,
+      "signup": 1010,
+      "changelog": 650
+    },
+    {
+      "week": "W8",
+      "docs": 780,
+      "pricing": 920,
+      "blog": 540,
+      "signup": 1050,
+      "changelog": 940
+    }
   ]
 }

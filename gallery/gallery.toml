@@ -891,3 +891,12 @@ low = "stocks[].low52"
 high = "stocks[].high52"
 close = "stocks[].prev"
 format = "number"
+
+[[panel]]
+title = "bump · top pages by visits, rank by week"
+source = "charts2"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup", "pages[].changelog"]
+format = "int"
+size = "large"

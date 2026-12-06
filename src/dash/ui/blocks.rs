@@ -34,7 +34,8 @@ use crate::dash::model::{PanelData, evaluate};
 pub struct State {
     /// A ranged panel's data in each of its ranges, then in the window
     /// before the one on show; evaluated once per refresh.
-    ranges: HashMap<usize, (Vec<Option<PanelData>>, Option<PanelData>)>,
+    /// And whether the data covers the window before.
+    ranges: HashMap<usize, (Vec<Option<PanelData>>, Option<PanelData>, bool)>,
     /// The last switch of a panel's choice: its frame and the choice left.
     switched: HashMap<usize, (u64, usize)>,
     /// When a panel's chart began to retrace after what it shows changed.

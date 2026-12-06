@@ -405,31 +405,36 @@ pub struct At {
 }
 
 /// The rows inside a range window. Rows without a readable time cannot be
-/// placed, so a window leaves them out; `all` keeps every row and has
-/// nothing before it. A window before with fewer rows than the window on
-/// show is partial (the data starts inside it): it is left empty, so no
-/// change is measured against part of a window.
-pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> Vec<&'a Value> {
-    let Some(r) = &cfg.range else { return rows };
+/// placed, so a window leaves them out; `all` keeps every row. None for
+/// the window before `all`, and for a window before that the data does not
+/// cover (its oldest time is inside the window or after it), so no change
+/// is measured against part of a window; a covered one counts, however
+/// few rows it holds.
+pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> Option<Vec<&'a Value>> {
+    let Some(r) = &cfg.range else { return Some(rows) };
     let back = at.back;
     let span = at.span.and_then(|k| r.spans.get(k)).unwrap_or(r.span());
     let Some(secs) = span.secs else {
-        return if back == 0 { rows } else { vec![] };
+        return (back == 0).then_some(rows);
     };
     // To the millisecond: a whole second would move a time across the edge.
     let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch_ms(&r.by.at(row, skip))).collect();
-    let Some(newest) = at.iter().flatten().max().copied() else { return vec![] };
+    let Some(newest) = at.iter().flatten().max().copied() else { return Some(vec![]) };
     let span = secs as i64 * 1000;
     // Edges past the clock's range clamp: no time lies beyond them.
     let inside = |back: u32, t: &Option<i64>| {
         let end = newest.saturating_sub(span.saturating_mul(i64::from(back)));
         t.is_some_and(|t| t > end.saturating_sub(span) && t <= end)
     };
-    if back > 0 && at.iter().filter(|t| inside(back, t)).count() < at.iter().filter(|t| inside(0, t)).count() {
-        return vec![];
+    let start = newest.saturating_sub(span.saturating_mul(i64::from(back) + 1));
+    if back > 0 && at.iter().flatten().min().is_some_and(|&oldest| oldest > start) {
+        return None;
     }
-    rows.into_iter().zip(at).filter(|(_, t)| inside(back, t)).map(|(row, _)| row).collect()
+    Some(rows.into_iter().zip(at).filter(|(_, t)| inside(back, t)).map(|(row, _)| row).collect())
 }
+
+/// Why a window before has no data: the data starts inside it.
+pub const NOT_COVERED: &str = "the data starts inside the window before";
 
 /// The sum a range caption reports: a number's value, a series' points,
 /// every shown cell of a chart with several series, a combo's bars, each
@@ -466,7 +471,11 @@ pub fn delta(now: f64, before: Option<f64>) -> Option<(String, std::cmp::Orderin
         return None;
     }
     if b == 0.0 {
-        return (now != 0.0).then(|| ("▲ new".to_string(), Ordering::Greater));
+        return match now.total_cmp(&0.0) {
+            Ordering::Greater => Some(("▲ new".to_string(), Ordering::Greater)),
+            Ordering::Less => Some(("▼ new".to_string(), Ordering::Less)),
+            Ordering::Equal => None,
+        };
     }
     let pct = (now - b) / b.abs() * 100.0;
     Some(match pct {
@@ -939,24 +948,24 @@ kind = "text"
     fn a_window_ends_at_the_newest_row_and_the_one_before_follows_it() {
         let days: Vec<Value> = (1..=20).map(|d| json!({"date": format!("2026-06-{d:02}"), "n": d})).collect();
         let rows: Vec<&Value> = days.iter().collect();
-        let n = |c: &PanelCfg, back| -> Vec<i64> {
-            window(c, rows.clone(), 2, At { span: None, back }).iter().map(|r| r["n"].as_i64().unwrap()).collect()
+        let n = |c: &PanelCfg, back| -> Option<Vec<i64>> {
+            window(c, rows.clone(), 2, At { span: None, back }).map(|w| w.iter().map(|r| r["n"].as_i64().unwrap()).collect())
         };
-        assert_eq!(n(&cfg(&["7d", "all"], 0), 0), (14..=20).collect::<Vec<_>>());
-        assert_eq!(n(&cfg(&["7d", "all"], 0), 1), (7..=13).collect::<Vec<_>>());
-        assert_eq!(n(&cfg(&["7d", "all"], 0), 3), Vec::<i64>::new(), "before the data starts");
-        assert_eq!(n(&cfg(&["14d"], 0), 1), Vec::<i64>::new(), "6 rows before 14: partial, no change");
-        assert_eq!(n(&cfg(&["7d", "all"], 1), 0).len(), 20, "all keeps every row");
-        assert!(n(&cfg(&["7d", "all"], 1), 1).is_empty(), "all has nothing before it");
+        assert_eq!(n(&cfg(&["7d", "all"], 0), 0), Some((14..=20).collect()));
+        assert_eq!(n(&cfg(&["7d", "all"], 0), 1), Some((7..=13).collect()));
+        assert_eq!(n(&cfg(&["7d", "all"], 0), 3), None, "before the data starts");
+        assert_eq!(n(&cfg(&["14d"], 0), 1), None, "the data starts inside it: partial, no change");
+        assert_eq!(n(&cfg(&["7d", "all"], 1), 0).unwrap().len(), 20, "all keeps every row");
+        assert_eq!(n(&cfg(&["7d", "all"], 1), 1), None, "all has nothing before it");
         // Newest-first data and rows with no time: the window is by time.
         let mut mixed = days.clone();
         mixed.reverse();
         mixed.push(json!({"date": "not a date", "n": 99}));
         let rows: Vec<&Value> = mixed.iter().collect();
-        let got: Vec<i64> = window(&cfg(&["3d"], 0), rows.clone(), 2, At::default()).iter().map(|r| r["n"].as_i64().unwrap()).collect();
+        let got: Vec<i64> = window(&cfg(&["3d"], 0), rows.clone(), 2, At::default()).unwrap().iter().map(|r| r["n"].as_i64().unwrap()).collect();
         assert_eq!(got, [20, 19, 18]);
         // Another range than the one on show, for its total.
-        let other = window(&cfg(&["3d", "7d"], 0), rows, 2, At { span: Some(1), back: 0 });
+        let other = window(&cfg(&["3d", "7d"], 0), rows, 2, At { span: Some(1), back: 0 }).unwrap();
         assert_eq!(other.len(), 7);
     }
 

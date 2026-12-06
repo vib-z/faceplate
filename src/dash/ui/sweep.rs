@@ -370,8 +370,6 @@ macro_rules! known {
 }
 
 known! {
-    timeline_min: "timeline · one request's trace as a waterfall", Min;
-    timeline_max: "timeline · one request's trace as a waterfall", Max;
     share_area_wide_text: "share_area · visits by channel, share", WideText;
     grouped_nan_text: "grouped · signups by weekday and plan", NanText;
     grouped_min: "grouped · signups by weekday and plan", Min;

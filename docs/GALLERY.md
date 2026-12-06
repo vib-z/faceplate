@@ -8588,4 +8588,102 @@ format = "int"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### icicle
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "icicle · cloud spend by team, $ a month"
+source = "charts2"
+kind = "icicle"
+items = "spend"
+format = "int"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ icicle · cloud spend by tea╮
+│eng 75% › infra 55%         │
+│12,380 in all · 3 levels · …│
+╰ all · 12,380 ──────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ icicle · cloud spend by team, $ a month ─────── just now ╮
+│all                                                 12,380│
+│███████████████████████████████████████████ ███████ ████ ▌│
+│eng 75%                                     sales   ops   │
+│███████████████████████ ██████████ ████████ ███ ██ ▌██ █ ▌│
+│infra 42%               web 18%    data 16% crm           │
+│██████████████ █████ ██ █████ ████ ██████ █               │
+│compute 25%    stor…    api   fro… wareh…                 │
+│12,380 in all · 3 levels · 20 parts · biggest eng 75%     │
+╰ all · 12,380 ────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ icicle · cloud spend by team, $ a month ─────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│all                                                                                                                                                     12,380│
+│██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████ ██████████████████████ ███████████ ███ │
+│eng 75%                                                                                                                sales 14%              ops 8%          │
+│█████████████████████████████████████████████████████████████████ ███████████████████████████ ████████████████████████ ██████████ ███████ ███ ████████ ██ ███ │
+│infra 42%                                                         web 18%                     data 16%                 crm 7%     outrea…     support         │
+│███████████████████████████████████████ █████████████████ ███████ ███████████████ ███████████ ███████████████████ ████                                        │
+│compute 25%                             storage 12%       network api 10%         frontend 8% warehouse 12%       pip…                                        │
+│12,380 in all · 3 levels · 20 parts · biggest eng 75%                                                                                                         │
+╰ all · 12,380 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

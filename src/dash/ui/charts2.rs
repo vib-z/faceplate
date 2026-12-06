@@ -26,11 +26,14 @@ use crate::motion::EIGHTHS_V as VB;
 
 mod boxplot;
 mod bump;
+mod icicle;
 mod radar;
 mod radial;
 mod range_bar;
 mod sankey;
 mod share_area;
+
+pub(super) use icicle::Zoom;
 
 /// One texture per series, so columns read without colour.
 const FILLS: [&str; 4] = ["█", "▓", "▒", "░"];
@@ -81,6 +84,10 @@ impl Dash {
             Kind::Radar => 16,
             Kind::Bump => 14,
             Kind::Boxplot => (n + 4).clamp(6, 16),
+            Kind::Icicle => match &self.panels[i].data {
+                Ok(PanelData::Charts2(Data::Icicle(t))) => (2 * t.depth() as u16 + 4).clamp(6, 16),
+                _ => 10,
+            },
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -107,6 +114,7 @@ impl Dash {
             PanelData::Charts2(Data::Ranges(rows)) => self.draw_range_bars(f, i, r, rows, hovered),
             PanelData::Charts2(Data::Bump(b)) => self.draw_bump(f, i, r, b, hovered),
             PanelData::Charts2(Data::Boxes(b)) => self.draw_boxes(f, i, r, b, hovered),
+            PanelData::Charts2(Data::Icicle(t)) => self.draw_icicle(f, i, r, t, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -253,6 +261,7 @@ impl Dash {
             PanelData::Charts2(Data::Ranges(rows)) => self.range_bar_line(i, rows, w),
             PanelData::Charts2(Data::Bump(b)) => self.bump_line(b, w),
             PanelData::Charts2(Data::Boxes(b)) => self.box_line(i, b, w),
+            PanelData::Charts2(Data::Icicle(t)) => self.icicle_line(i, t, w),
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
                 let first = self.share_legend(i, m, false, true).into_iter().take(4).collect();
                 ladder(vec![self.share_legend(i, m, false, true), self.share_legend(i, m, false, false), first])
@@ -368,6 +377,11 @@ impl Dash {
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
             Some(Kind::ShareArea) => vec![("← →", "walk the points; the edge gives every series' share there and the whole")],
+            Some(Kind::Icicle) => vec![
+                ("← →", "the tiles along a row"),
+                ("↑ ↓", "up to the parent, down to the biggest part"),
+                ("Enter", "zoom into the tile; Esc goes back up"),
+            ],
             Some(Kind::Boxplot) => vec![("↑ ↓", "walk the groups; the edge gives each one's count, median, quartiles, whiskers and mean")],
             Some(Kind::Bump) => vec![("↑ ↓", "walk the items; the picked one draws in the accent and the rest go quiet")],
             Some(Kind::RangeBar) => vec![("↑ ↓", "walk the rows; the edge gives each one's range, where it sits and its move from the mark")],
@@ -2330,6 +2344,91 @@ pub(crate) mod tests {
         let still = one(spec, data(70.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 6)), body(&rest));
+    }
+
+    #[test]
+    fn icicles_stack_levels_by_share_and_zoom_in_and_out() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut d = gallery("icicle · cloud spend by team, $ a month");
+        for (w, h) in [(20, 3), (30, 6), (60, 12), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("eng") && !s.contains("NaN"), "{w}x{h}:\n{s}");
+        }
+        let s = draw(&d, 100, 11);
+        for needle in ["all", "12,380", "eng 75%", "sales 14%", "infra 42%", "compute 25%", "12,380 in all · 3 levels · 20 parts · biggest eng 75%"] {
+            assert!(s.contains(needle), "{needle}:\n{s}");
+        }
+        assert!(s.contains('█'), "{s}");
+        // Short of a bar row per level: one row each, `▏` between tiles.
+        let one_row = draw(&d, 100, 7);
+        assert!(one_row.contains('▏') && !one_row.contains('█') && one_row.contains("compute"), "{one_row}");
+        assert!(draw(&d, 60, 3).contains("eng 75% › infra 55% · +3 more"), "{}", draw(&d, 60, 3));
+        // ↓ to eng, Enter zooms, Esc goes up; arrows walk a row.
+        let key = |d: &mut Dash, c: KeyCode| d.key(KeyEvent::from(c));
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Right);
+        assert!(draw(&d, 100, 11).lines().last().unwrap().contains("sales"), "the caption names the pick");
+        key(&mut d, KeyCode::Left);
+        key(&mut d, KeyCode::Enter);
+        at(&d, 1000);
+        let zoomed = draw(&d, 100, 11);
+        assert!(zoomed.contains("all › eng") && zoomed.contains("9,330 · 75% of all") && zoomed.contains("infra 55%"), "{zoomed}");
+        assert!(!zoomed.contains("sales") || zoomed.lines().last().unwrap().contains("sales"), "{zoomed}");
+        assert!(zoomed.contains("Esc goes up"), "{zoomed}");
+        key(&mut d, KeyCode::Esc);
+        at(&d, 1100);
+        let back = draw(&d, 100, 11);
+        assert!(back.contains("sales 14%") && back.lines().nth(1).unwrap().starts_with("│all "), "{back}");
+        // The zoom slides: the tile widens to the full width in four steps.
+        at(&d, 2000);
+        key(&mut d, KeyCode::Enter);
+        let ink: Vec<usize> = (2000..2005).map(|f| { at(&d, f); count(&draw(&d, 100, 11), "█") }).collect();
+        assert!(ink.windows(2).all(|w| w[0] <= w[1]) && ink[0] < ink[4], "{ink:?}");
+        at(&d, 3000);
+        assert_eq!(count(&draw(&d, 100, 11), "█"), ink[4]);
+    }
+
+    #[test]
+    fn icicles_draw_in_level_by_level_and_settle_on_a_change() {
+        let spec = "kind = \"icicle\"";
+        let data = |web: u32| json!([{"path": "eng/infra", "value": 50}, {"path": "eng/web", "value": web}, {"path": "sales/crm", "value": 30}, {"path": "sales/ads", "value": 10}]);
+        let mut d = one(spec, data(20));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 8);
+        assert!(rest.contains("eng 64%") && rest.contains("infra 45%"), "{rest}");
+        at(&d, 100);
+        let first = draw(&d, 60, 8);
+        let rows = |s: &str| s.lines().map(|l| count(l, "█▏▎▍▌▋▊▉")).collect::<Vec<_>>();
+        let (r0, r1) = (rows(&first), rows(&rest));
+        assert!(r0[2] < r1[2] && r0[4] == 0, "the top level first, the next after: {r0:?} {r1:?}");
+        let ink: Vec<usize> = (100..=104).map(|f| { at(&d, f); count(&draw(&d, 60, 8), "█") }).collect();
+        assert!(ink.windows(2).all(|w| w[0] <= w[1]), "{ink:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 60, 8), rest);
+        at(&d, 200);
+        feed(&mut d, data(60));
+        at(&d, 1200);
+        let after = draw(&d, 60, 8);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 8)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 8)), body(&after));
+        let still = one(spec, data(20));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 8)), body(&rest));
+        // Odd data: nothing, a negative part, too big to add, all zero, very deep, wide names.
+        assert!(draw(&one(spec, json!([])), 40, 8).contains("nothing to show"));
+        assert!(draw(&one(spec, json!([{"path": "a", "value": -1}])), 40, 8).contains("✕"));
+        assert!(draw(&one(spec, json!([{"path": "a", "value": 1e308}, {"path": "b", "value": 1e308}])), 40, 8).contains("✕"));
+        assert!(draw(&one(spec, json!([{"path": "a/b", "value": 0}])), 40, 8).contains("0 in all"));
+        let deep = one(spec, json!([{"path": (0..20).map(|k| format!("n{k}")).collect::<Vec<_>>().join("/"), "value": 1}]));
+        deep.hold_still();
+        assert!(draw(&deep, 60, 12).contains("levels below"), "{}", draw(&deep, 60, 12));
+        let wide = one(spec, json!([{"path": "東京/大阪", "value": 3}, {"path": "b", "value": 1}]));
+        wide.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 12)] {
+            assert!(!draw(&wide, w, h).contains("NaN"));
+        }
     }
 
     #[test]

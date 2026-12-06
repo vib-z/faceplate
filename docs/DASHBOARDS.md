@@ -1293,6 +1293,21 @@ label = "latency[].svc"
 value = "latency[].ms"          # a list of samples per service
 ```
 
+### icicle
+
+A hierarchy as stacked rows, the way a terminal reads a sunburst: spend by team and service, disk use by folder, headcount by org. The top row names where you are (`all`, or `all › eng` once zoomed) and what it is worth. Under it is a band per level: a bar of tiles, each as wide as its share of the tile above it with a gap between tiles, and a row of names with shares (`eng 75%`, `infra 42%`) where they fit. A part's tiles take its colour all the way down, so a group reads as one. When the box has no room for a bar per level, each level is one row of names with `▏` between tiles; levels that still don't fit, and tiles too thin for a cell, are counted in the last line. A parent worth more than its parts leaves the rest of its span blank. The last line reads `12,380 in all · 3 levels · 20 parts · biggest eng 75%`. Rows come from `items`, each with a `path` (`eng/infra/compute`, split on `/`, `>` or `›`) or an `id` and `parent`, a `value` and an optional `label`; parents may come after their children and a loop falls back to the top. A negative part, or values too big to add, is a panel error. In one row: `eng 75% › infra 55% · +3 more`, then shorter. Arrows walk the tiles: ← → along a row, ↑ to the parent, ↓ to the biggest part. Enter zooms into a tile that has parts, so it fills the width with its own shares, and Esc goes back up; Enter on a part with nothing under it opens the inspector. Hovering a tile gives `all › eng › infra · 5,170 · 55% of eng · 42% of all`. `--json` lists every node with its path, depth, value and share of all.
+
+Motion: while the first data loads, a skeleton of bands in shades with the scan. Then the levels draw in from the top, one after another, each tile widening from its left edge in eighths, on the board's entrance clock, within 500 ms; names land once their band is whole. A zoom slides: the chosen tile widens to the full width in four steps (Esc slides it back). On a change the tile edges settle to their new places within 300 ms, and a share that changed goes bold from its first changed digit, unless most tiles changed at once. At rest the tiles hold their names, shares and the way down. `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Cloud spend by team"
+source = "billing"
+kind = "icicle"
+items = "spend"                 # rows of {path = "eng/infra/compute", value = 3100}
+format = "int"
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

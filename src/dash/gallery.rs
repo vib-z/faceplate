@@ -228,7 +228,7 @@ mod tests {
         let body = &src[src.find("pub enum Kind {").expect("enum Kind")..];
         let body = &body[..body.find("\n}").expect("end of enum Kind")];
         // Declared ahead of their lane's work; remove each as its panel lands.
-        const PENDING: &[&str] = &["Icicle"];
+        const PENDING: &[&str] = &[];
         let missing: Vec<&str> = body
             .lines()
             .filter_map(|l| l.trim().strip_suffix(','))

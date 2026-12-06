@@ -264,6 +264,8 @@ pub struct Dash {
     pub blocks: blocks::State,
     /// What the motion2 kinds remember between frames, by panel.
     m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
+    /// Where each icicle is zoomed.
+    icicle: std::collections::HashMap<usize, charts2::Zoom>,
 }
 
 impl Dash {
@@ -311,6 +313,7 @@ impl Dash {
             last_mode: Cell::new(None),
             blocks: Default::default(),
             m2: RefCell::new(Default::default()),
+            icicle: Default::default(),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -831,6 +834,9 @@ impl Dash {
             return effect;
         }
         if let Some(effect) = self.card_key(k) {
+            return effect;
+        }
+        if let Some(effect) = self.icicle_key(k) {
             return effect;
         }
         match k.code {

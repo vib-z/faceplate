@@ -491,27 +491,6 @@ fn text(v: &Value) -> String {
 }
 
 /// A panel's data with what its previous result showed: see `enrich`.
-/// A selection follows its item across a fetch, by the item's key: a tree's
-/// node by path, a leaderboard's row by name, a motion2 item by its `id` or
-/// identity. When the item left, it falls to the nearest one after it that
-/// stayed, else the nearest before; with none, the same index.
-pub fn follow(old: Option<&super::model::PanelData>, new: Option<&super::model::PanelData>, sel: usize) -> usize {
-    use super::model::PanelData;
-    let key = |d: &PanelData, k: usize| match d {
-        PanelData::Card(c) => c.key(k),
-        PanelData::Motion2(m) => m.key(k),
-        _ => None,
-    };
-    let (Some(o), Some(n)) = (old, new) else { return sel };
-    let mut at = std::collections::HashMap::new();
-    for j in (0..n.len()).rev() {
-        if let Some(k) = key(n, j) {
-            at.insert(k, j);
-        }
-    }
-    (sel..o.len()).chain((0..sel.min(o.len())).rev()).find_map(|j| at.get(&key(o, j)?).copied()).unwrap_or(sel)
-}
-
 pub fn enrich_data(
     mut d: super::model::PanelData,
     before: Option<&super::model::PanelData>,

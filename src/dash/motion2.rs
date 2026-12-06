@@ -1161,13 +1161,9 @@ impl Data {
         }
     }
 
-    /// What tells item `i` from the others across refreshes, so a selection
-    /// stays on it: the row's own `id` when it has one, else what the kind
-    /// tells its items by.
+    /// What the kind tells item `i` from the others by, across refreshes
+    /// (`PanelData::identity` asks the row's `id` first).
     pub fn key(&self, i: usize) -> Option<String> {
-        if let Some(id) = self.row(i).and_then(|r| r.get("id").filter(|v| !v.is_null()).map(Value::to_string)) {
-            return Some(id);
-        }
         match self {
             Data::Book(b) => b.level(i).map(|(side, l)| format!("{side:?} {}", l.price)),
             Data::Notes(n) => n.get(i).map(Note::key),

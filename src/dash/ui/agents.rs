@@ -3019,7 +3019,9 @@ fields = { at = "start", what = "title" }
                 key(&mut d, KeyCode::Char(c));
             }
             feed(&mut d, after);
-            assert_eq!(d.selected_row(0).unwrap()["block_id"], "block:b7", "a refresh moved the selection onto core");
+            // The selection follows lead; with lead gone it falls to core.
+            let now = if kept { "block:a3" } else { "block:b7" };
+            assert_eq!(d.selected_row(0).unwrap()["block_id"], now);
             key(&mut d, KeyCode::Enter);
             match &d.popup {
                 Some(Popup::Confirm { command: Some(c), .. }) => {

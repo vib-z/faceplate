@@ -19,6 +19,8 @@ const MAX_TREE: usize = 32;
 /// At most this many components drawn, shared children and templates counted
 /// each time they draw.
 const MAX_DRAWN: usize = 50_000;
+/// An object key from a server is cut to this many characters.
+const MAX_KEY: usize = 100;
 /// The most a server's `minHeight` or `weight` asks of a component.
 const MAX_SIZE: f64 = 100.0;
 /// A surface's data model holds at most this many values in all, nested at
@@ -738,7 +740,14 @@ pub fn check_tree(messages: &[Value]) -> Result<(), String> {
     tree_problem(&comps).map_or(Ok(()), Err)
 }
 
-/// Cap a value from a server: strings cleaned and cut, lists and objects
+/// An object key from a server: no control characters, at most `MAX_KEY`
+/// characters.
+fn key(k: &str) -> String {
+    let k: String = k.chars().filter(|c| !c.is_control()).collect();
+    if k.chars().count() <= MAX_KEY { k } else { k.chars().take(MAX_KEY - 1).chain(['…']).collect() }
+}
+
+/// Cap a value from a server: strings and keys cleaned and cut, lists and objects
 /// at `MAX_ITEMS`, nesting at `MAX_DEPTH` below a message's envelope.
 fn limit(v: &mut Value, depth: usize) {
     if depth > MAX_DEPTH + ENVELOPE {
@@ -752,10 +761,9 @@ fn limit(v: &mut Value, depth: usize) {
             a.iter_mut().for_each(|x| limit(x, depth + 1));
         }
         Value::Object(o) => {
-            if o.len() > MAX_ITEMS {
-                let keep: Map<String, Value> = std::mem::take(o).into_iter().take(MAX_ITEMS).collect();
-                *o = keep;
-            }
+            // Keys too: cleaned and cut, as `--json` gives them out.
+            let keep: Map<String, Value> = std::mem::take(o).into_iter().take(MAX_ITEMS).map(|(k, v)| (key(&k), v)).collect();
+            *o = keep;
             o.values_mut().for_each(|x| limit(x, depth + 1));
         }
         _ => {}
@@ -1063,6 +1071,21 @@ mod tests {
         for msgs in [m] {
             crate::ui::Surface::new(&msgs).unwrap().height(40);
         }
+    }
+
+    #[test]
+    fn keys_are_cleaned_and_cut_too() {
+        let long = "k".repeat(MAX_KEY + 50);
+        let comps = json!([{"id": "root", "component": "Button", "child": "t", "action": {"event": {"name": "go", "context": {"a\u{1b}[31mb": 1, long.clone(): 2}}}}, {"id": "t", "component": "Text", "text": "Go"}]);
+        let m = sanitize_messages(vec![
+            json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "catalogId": "x", "dataModel": {"x\u{7}y": 1}}}),
+            json!({"version": "v1.0", "updateComponents": {"surfaceId": "s", "components": comps}}),
+        ])
+        .unwrap();
+        let all = Value::Array(m.clone()).to_string();
+        assert!(!all.contains("\\u001b") && !all.contains("\\u0007") && !all.contains(&long), "{all}");
+        let ctx = m[1].pointer("/updateComponents/components/0/action/event/context").unwrap().as_object().unwrap();
+        assert!(ctx.keys().all(|k| k.chars().count() <= MAX_KEY && !k.chars().any(char::is_control)), "{ctx:?}");
     }
 
     #[test]

@@ -351,7 +351,9 @@ bad = -100
         // bold in the bad role; a loss in the bad role with its sign.
         let t = styled(&d, 60, 16);
         let pal = &d.palette;
-        assert!(style_at(&t, "5").unwrap().add_modifier.contains(Modifier::REVERSED), "today");
+        // The day's own cell: a bare "5" would first match the title's
+        // freshness age ("stale 15h"), which reads the real clock.
+        assert!(style_at(&t, "5      6").unwrap().add_modifier.contains(Modifier::REVERSED), "today");
         assert!(style_at(&t, "+$621").unwrap().add_modifier.contains(Modifier::REVERSED), "the selection");
         let past = style_at(&t, "−$177").unwrap();
         assert_eq!((past.fg, past.add_modifier.contains(Modifier::BOLD)), (d.st(pal.bad).fg, true));

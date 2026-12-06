@@ -2790,6 +2790,40 @@ mod tests {
     }
 
     #[test]
+    fn a_confirm_runs_only_what_the_owner_has_seen() {
+        let (mut d, _) = every_popup();
+        let a = d.dash.actions.iter().position(|a| a.via == Via::Exec && a.input.is_some()).unwrap();
+        d.request_action(a);
+        let typed = format!("a\tb {}END", "x".repeat(511));
+        for c in typed.chars() {
+            key(&mut d, if c == '\t' { KeyCode::Tab } else { KeyCode::Char(c) });
+        }
+        if let Some(Popup::Input { text, .. }) = &mut d.popup {
+            *text = typed.clone();
+        }
+        key(&mut d, KeyCode::Enter);
+        let Some(Popup::Confirm { command: Some(shown), .. }) = d.popup.clone() else { panic!("{:?}", d.popup) };
+        assert_eq!(shown.args.last(), Some(&typed), "the argument as typed, tab and all");
+        assert!(std::path::Path::new(&shown.program).is_absolute());
+        for (w, h) in [(20, 3), (40, 6), (1, 1)] {
+            render(&d, w, h);
+            assert_eq!(key(&mut d, KeyCode::Char('y')), None, "{w}x{h} cannot show it all");
+            assert!(d.popup.is_some(), "the confirm stays open");
+        }
+        let (_, mut all) = render(&d, 60, 12);
+        assert!(!all.contains("xEND\"") && all.contains("read to the end"), "the end is below:\n{all}");
+        assert_eq!(key(&mut d, KeyCode::Char('y')), None);
+        for _ in 0..40 {
+            key(&mut d, KeyCode::Down);
+            all += &render(&d, 60, 12).1;
+        }
+        assert!(all.contains("xEND\""), "scrolling reaches the end");
+        assert!(all.contains("\"a\\tb xxxx"), "a tab shows as \\t, not as a space:\n{all}");
+        let Some(Effect::Run { command, .. }) = key(&mut d, KeyCode::Char('y')) else { panic!("{:?}", d.status) };
+        assert_eq!(command, Some(shown), "what runs is what was shown");
+    }
+
+    #[test]
     fn no_popup_panics_however_small_the_terminal() {
         let (mut d, popups) = every_popup();
         for p in popups {
@@ -2997,16 +3031,15 @@ mod tests {
         key(&mut d, KeyCode::Enter);
         let (_, s) = render(&d, 100, 14);
         assert!(
-            s.contains("echo 'would send to motion:' 'use stepped, it'\\''s calmer'"),
-            "the confirm shows the exact command, quoted:\n{s}"
+            s.contains("program  \"/bin/echo\"")
+                && s.contains("1        \"would send to motion:\"")
+                && s.contains("2        \"use stepped, it's calmer\""),
+            "the confirm shows the exact command, each argument quoted:\n{s}"
         );
-        let Some(Effect::Run { args, .. }) = key(&mut d, KeyCode::Char('y')) else {
+        let Some(Effect::Run { command: Some(c), .. }) = key(&mut d, KeyCode::Char('y')) else {
             panic!("y runs it")
         };
-        assert_eq!(
-            crate::dash::exec_argv(&args),
-            ["echo", "would send to motion:", "use stepped, it's calmer"]
-        );
+        assert_eq!(c.args, ["would send to motion:", "use stepped, it's calmer"]);
         key(&mut d, KeyCode::Char('m'));
         key(&mut d, KeyCode::Char('x'));
         key(&mut d, KeyCode::Esc);

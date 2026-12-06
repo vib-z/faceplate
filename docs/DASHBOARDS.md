@@ -348,7 +348,7 @@ MCP_VIEW_JOB=~/code/herdr-jobs/<job> mcp-view dash gallery/job.toml
 
 ### Actions that run a command
 
-An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The y/N confirm shows the exact command, quoted, before anything runs. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it.
+An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The y/N confirm shows the folder, the program's full path and every argument as a quoted literal, with tabs, newlines and invisible characters escaped. That is exactly what runs: a bare program name is found on PATH when the confirm opens, not again later. `y` works only once every line of the confirm has been on screen. Scroll with ↓ or PgDn; a window too small to show it says so. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it.
 
 ### Keys in these panels
 

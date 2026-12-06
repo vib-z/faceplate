@@ -431,6 +431,50 @@ pub struct Scorecard {
 // Evaluation
 // ---------------------------------------------------------------------------
 
+/// Points that are parts of a whole, or steps that narrow: none can be
+/// negative, or its share would be drawn as nothing.
+fn parts(panel: &Panel, pts: Vec<Point>) -> Result<Vec<Point>, String> {
+    match pts.iter().find(|p| p.value < 0.0) {
+        Some(p) => Err(format!(
+            "a {} counts parts of a whole, so none can be negative: {} is {}",
+            format!("{:?}", panel.kind).to_lowercase(),
+            p.label,
+            fmt_num(p.value, &panel.fmt)
+        )),
+        None => Ok(pts),
+    }
+}
+
+/// A part's share of a whole: rounded, but a part above nothing never says
+/// 0% and a part short of the whole never says 100%. "—" without a whole.
+pub fn share_text(v: f64, total: f64) -> String {
+    if !(total > 0.0) || !v.is_finite() {
+        return "—".into();
+    }
+    match v.max(0.0) / total * 100.0 {
+        p if p <= 0.0 => "0%".into(),
+        p if p < 1.0 => "<1%".into(),
+        p if p >= 100.0 => "100%".into(),
+        p if p > 99.0 => ">99%".into(),
+        p => format!("{p:.0}%"),
+    }
+}
+
+/// What share of `from` reached `to`, as a funnel says it: "—" from zero,
+/// a decimal under 10% (0.9%, not 1%), and never 0% or 100% unless exact.
+pub fn conversion_text(from: f64, to: f64) -> String {
+    if !(from > 0.0) || !to.is_finite() {
+        return "—".into();
+    }
+    match to / from * 100.0 {
+        p if p <= 0.0 => "0%".into(),
+        p if p < 0.1 => "<0.1%".into(),
+        p if p < 10.0 => format!("{p:.1}%"),
+        p if (99.5..100.0).contains(&p) => ">99%".into(),
+        p => format!("{p:.0}%"),
+    }
+}
+
 /// Evaluate a chart kind against the panel's rows.
 pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
     Ok(match panel.kind {
@@ -456,9 +500,9 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
         Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),
         Kind::Calendar => PanelData::Series(calendar(series(panel, rows, skip))),
-        Kind::Funnel | Kind::Treemap => PanelData::Series(series(panel, rows, skip)),
+        Kind::Funnel | Kind::Treemap => PanelData::Series(parts(panel, series(panel, rows, skip))?),
         Kind::Waffle if panel.group_by.is_some() || panel.label.is_some() => {
-            let mut pts = series(panel, rows, skip);
+            let mut pts = parts(panel, series(panel, rows, skip))?;
             if panel.sort.is_none() {
                 pts.sort_by(|a, b| b.value.total_cmp(&a.value));
             }
@@ -1152,13 +1196,7 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
         PanelData::Histogram { bins, .. } => {
             let total: f64 = bins.iter().map(|b| b.value).sum();
             bins.get(i).map(|b| {
-                format!(
-                    "{} · {} of {} ({:.0}%)",
-                    b.label,
-                    b.value,
-                    total,
-                    if total > 0.0 { b.value / total * 100.0 } else { 0.0 }
-                )
+                format!("{} · {} of {} ({})", b.label, b.value, total, share_text(b.value, total))
             })
         }
         PanelData::Scatter(dots) => dots.get(i).map(|d| {

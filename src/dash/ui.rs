@@ -1852,7 +1852,7 @@ impl Dash {
         }
         // The hole holds the total, or the picked slice's share.
         let centre = match picked {
-            Some(j) if j < pts.len() => format!("{:.0}%", pts[j].value.max(0.0) / total * 100.0),
+            Some(j) if j < pts.len() => super::charts_model::share_text(pts[j].value, total),
             _ => fmt_num(total, &p.fmt),
         };
         let cw = centre.chars().count() as u16;
@@ -1875,7 +1875,7 @@ impl Dash {
         let top = legend.y + (legend.height.saturating_sub(pts.len() as u16)) / 2;
         for (k, x) in pts.iter().enumerate().skip(offset).take(view) {
             let y = top + (k - offset) as u16;
-            let pct = if show_pct { format!(" {:>3.0}%", x.value.max(0.0) / total * 100.0) } else { String::new() };
+            let pct = if show_pct { format!(" {:>4}", super::charts_model::share_text(x.value, total)) } else { String::new() };
             let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 3);
             let label = charts::trunc(if x.label.is_empty() { "(none)" } else { &x.label }, label_w);
             let mut ls = self.st(pal.text);

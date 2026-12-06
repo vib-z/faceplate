@@ -196,7 +196,7 @@ impl Dash {
                 let mut used = 0;
                 for (k, x) in pts.iter().enumerate() {
                     let v = if p.kind == Kind::Pie && total > 0.0 {
-                        format!("{:.0}%", x.value.max(0.0) / total * 100.0)
+                        crate::dash::charts_model::share_text(x.value, total)
                     } else {
                         fmt_num(x.value, &p.fmt)
                     };

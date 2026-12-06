@@ -554,7 +554,7 @@ impl Dash {
             }
             s
         };
-        let share = |v: f64, total: f64| format!("{:.0}%", v.max(0.0) / total.max(f64::EPSILON) * 100.0);
+        let share = cm::share_text;
         let nothing = || vec![Span::styled("nothing to show", muted)];
         // The first form that fits, longest first, so words drop whole.
         let ladder = |forms: Vec<Vec<Span<'static>>>| {
@@ -703,9 +703,7 @@ impl Dash {
             }
             PanelData::Series(pts) if p.kind == Kind::Funnel => {
                 let (first, last) = (&pts[0], &pts[pts.len() - 1]);
-                // A small conversion keeps a decimal: 0.9%, not 1%.
-                let pct = last.value.max(0.0) / first.value.max(f64::EPSILON) * 100.0;
-                let pct = if pct < 10.0 { format!("{pct:.1}%") } else { format!("{pct:.0}%") };
+                let pct = cm::conversion_text(first.value, last.value);
                 let ends = vec![
                     Span::styled(format!("{} {}", first.label, n(first.value)), text),
                     Span::styled(" → ", muted),
@@ -1884,7 +1882,7 @@ impl Dash {
                 pal.series(k)
             })
         };
-        let pct = |k: usize| format!("{:.0}%", pts[k].value.max(0.0) / total * 100.0);
+        let pct = |k: usize| cm::share_text(pts[k].value, total);
         let entry = |k: usize| format!("{} {} {}", fill(k), trunc(&pts[k].label, 24), pct(k));
         // One row: a short bar and the largest part in words.
         let (bar_w, words) = if r.height == 1 {
@@ -2192,7 +2190,7 @@ impl Dash {
         let offset = self.panels[i].offset.min(pts.len().saturating_sub(view));
         for (row, k) in (offset..pts.len()).take(view).enumerate() {
             let y = legend.y + row as u16;
-            let pct = format!("{:>3.0}%", pts[k].value.max(0.0) / total * 100.0);
+            let pct = format!("{:>4}", cm::share_text(pts[k].value, total));
             let v = axis(pts[k].value, fmt);
             let name_w = legend.width.saturating_sub(width(&pct) + width(&v) + 4);
             let buf = f.buffer_mut();
@@ -2218,16 +2216,14 @@ impl Dash {
             return self.nothing(f, r);
         };
         let n = pts.len();
-        let conv = |k: usize| {
-            let prev = if k == 0 { first } else { pts[k - 1].value };
-            if prev.abs() > f64::EPSILON { pts[k].value / prev * 100.0 } else { 0.0 }
-        };
+        // One rule for every conversion the funnel shows.
+        let conv = |k: usize| cm::conversion_text(if k == 0 { first } else { pts[k - 1].value }, pts[k].value);
         let (sel, hov) = self.picks(i, hovered);
         if (r.height as usize) < n {
             let mut spans = vec![];
             for (k, p) in pts.iter().enumerate() {
                 if k > 0 {
-                    spans.push(Span::styled(format!(" → {:.0}% → ", conv(k)), self.st(pal.muted)));
+                    spans.push(Span::styled(format!(" → {} → ", conv(k)), self.st(pal.muted)));
                 }
                 spans.push(Span::styled(format!("{} {}", p.label, axis(p.value, fmt)), self.st(pal.text)));
             }
@@ -2249,11 +2245,10 @@ impl Dash {
             let buf = f.buffer_mut();
             put(buf, r.x, y, &format!("{:<w$}", trunc(&p.label, label_w as usize), w = label_w as usize), label_w, self.label_style(k, sel, hov));
             put(buf, x0, y, &"█".repeat(cells as usize), cells, self.st(if picked { pal.accent } else { color }));
-            let share = if first.abs() > f64::EPSILON { p.value / first * 100.0 } else { 0.0 };
-            let tail = format!("{:>w$} {:>4.0}%", vals[k], share, w = vw as usize);
+            let tail = format!("{:>w$} {:>5}", vals[k], cm::conversion_text(first, p.value), w = vw as usize);
             put(buf, r.right().saturating_sub(width(&tail)), y, &tail, width(&tail), self.st(pal.text));
             if gaps && k + 1 < n {
-                let note = format!("↓ {:.0}%", conv(k + 1));
+                let note = format!("↓ {}", conv(k + 1));
                 let cx = r.x + label_w + 1 + bw.saturating_sub(width(&note)) / 2;
                 put(buf, cx, y + 1, &note, width(&note), self.st(pal.muted));
             }
@@ -2286,7 +2281,7 @@ impl Dash {
                 }
                 spans.push(Span::styled(pts[*k].label.clone(), self.label_style(*k, sel, hov)));
                 spans.push(Span::styled(
-                    format!(" {} {:.0}%", axis(pts[*k].value, fmt), pts[*k].value / total * 100.0),
+                    format!(" {} {}", axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)),
                     self.st(pal.text),
                 ));
             }
@@ -2317,12 +2312,12 @@ impl Dash {
         let mut missing: Vec<String> = vec![];
         for (rank, (k, t)) in order.iter().zip(&tiles).enumerate() {
             if t.width == 0 || t.height == 0 {
-                missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                missing.push(format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
                 continue;
             }
             let picked = hov == Some(*k) || sel == Some(*k);
             let c = if picked { pal.accent } else { pal.series(rank) };
-            let pct = format!("{:.0}%", pts[*k].value / total * 100.0);
+            let pct = cm::share_text(pts[*k].value, total);
             if labelled(t) {
                 let title = Span::styled(
                     trunc(&pts[*k].label, t.width.saturating_sub(2) as usize),
@@ -2336,7 +2331,7 @@ impl Dash {
                 if width(&foot) + 2 <= t.width {
                     block = block.title_bottom(Line::from(Span::styled(foot, self.st(pal.muted))).right_aligned());
                 } else {
-                    missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                    missing.push(format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
                 }
                 f.render_widget(block, *t);
             } else {
@@ -2344,7 +2339,7 @@ impl Dash {
                 for y in t.y..t.bottom() {
                     put(buf, t.x, y, &"▒".repeat(t.width as usize), t.width, self.st(c));
                 }
-                missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                missing.push(format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
             }
             self.hit(*t, Hit::Item(i, *k));
         }
@@ -2980,6 +2975,31 @@ mod tests {
         d.panels[0].selected = 0;
         let s = text(&panel(&d, 0, 40, 10));
         assert!(!s.contains('◀'), "{s}");
+    }
+
+    #[test]
+    fn shares_and_conversions_never_round_to_a_lie() {
+        let line = |d: &Dash, i: usize, w: u16| d.compact_line(i, w).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        let panels = |kind: &str| format!("[[panel]]\ntitle = \"{kind}\"\nsource = \"s\"\nkind = \"{kind}\"\nlabel = \"r[].s\"\nvalue = \"r[].n\"\n");
+        // Nothing converts from nothing: the conversion is undefined, not 0%.
+        let d = adhoc(&panels("funnel"), serde_json::json!({"r": [{"s": "Before", "n": 0}, {"s": "After", "n": 3}]}));
+        let s = text(&panel(&d, 0, 40, 6));
+        assert!(s.contains("↓ —") && !s.contains("0%"), "{s}");
+        assert!(line(&d, 0, 40).contains("After 3 · —"), "{}", line(&d, 0, 40));
+        let d = adhoc(&panels("funnel"), serde_json::json!({"r": [{"s": "In", "n": 5}, {"s": "Out", "n": -2}]}));
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("Out") && e.contains("-2"), "{e}");
+        // A sliver is not 0% and nearly all is not 100%, at every size.
+        let all = ["pie", "waffle", "treemap"].map(|k| panels(k)).concat();
+        let d = adhoc(&all, serde_json::json!({"r": [{"s": "Big", "n": 999}, {"s": "Tiny", "n": 1}]}));
+        for (i, (w, h)) in [(0, (40, 4)), (0, (40, 10)), (1, (40, 14)), (2, (40, 10))] {
+            let s = text(&panel(&d, i, w, h));
+            assert!(s.contains(">99%") && s.contains("<1%") && !s.contains("100%") && !s.contains(" 0%"), "{i} at {w}x{h}: {s}");
+        }
+        for i in 0..3 {
+            let l = line(&d, i, 40);
+            assert!(l.contains(">99%") && !l.contains("100%"), "{i}: {l}");
+        }
     }
 
     #[test]

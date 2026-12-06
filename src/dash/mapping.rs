@@ -275,19 +275,19 @@ pub fn to_number(v: &Value) -> Option<f64> {
 /// A string's number as plain digits, its separators checked and gone.
 pub fn number_text(s: &str) -> Option<String> {
     let t = s.trim().trim_end_matches('%');
-    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
-    let digits = whole.trim_start_matches(['-', '+']);
-    if frac.contains(',') {
-        return None;
+    if !t.contains(',') {
+        return Some(t.to_string());
     }
-    if digits.contains(',') {
-        let mut groups = digits.split(',');
-        let first = groups.next().unwrap_or("");
-        if !(1..=3).contains(&first.len()) || groups.any(|g| g.len() != 3) {
-            return None;
-        }
-    }
-    Some(t.replace(',', ""))
+    // Grouped: the mantissa's whole part is digits in threes after a lead
+    // of one to three; the fraction and the exponent have no commas.
+    let mantissa = t.split(['e', 'E']).next().unwrap_or(t);
+    let rest = &t[mantissa.len()..];
+    let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let mut groups = whole.trim_start_matches(['-', '+']).split(',');
+    let first = groups.next().unwrap_or("");
+    let digits = |g: &str| g.bytes().all(|b| b.is_ascii_digit());
+    let ok = (1..=3).contains(&first.len()) && digits(first) && groups.all(|g| g.len() == 3 && digits(g));
+    (ok && !frac.contains(',') && !rest.contains(',')).then(|| t.replace(',', ""))
 }
 
 fn ymd(s: &str) -> Option<(i32, u32, u32)> {
@@ -699,6 +699,23 @@ pub fn error_text(result: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Verify round, new finding 4: "1,2e3" read as 12,000.
+    #[test]
+    fn grouped_text_is_digits_in_threes_and_the_exponent_stands_apart() {
+        let n = |s: &str| to_number(&json!(s));
+        assert_eq!(n("1,2e3"), None);
+        assert_eq!(n("1,2E3"), None);
+        assert_eq!(n("1,23e"), None);
+        assert_eq!(n("1,234e3"), Some(1_234_000.0));
+        assert_eq!(n("-1,234.5e-1"), Some(-123.45));
+        assert_eq!(n("1,234,567"), Some(1_234_567.0));
+        assert_eq!(n("1,234.56%"), Some(1234.56));
+        assert_eq!(n("1e3"), Some(1000.0));
+        assert_eq!(n("2,5"), None);
+        assert_eq!(n("1,234e1,000"), None);
+        assert_eq!(n("1,234.5,6"), None);
+    }
 
     fn fixture() -> Value {
         json!({"data": [

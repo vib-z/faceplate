@@ -310,6 +310,33 @@ range = "30d"
     }
 
     #[test]
+    fn a_changed_total_settles_through_whole_visitors() {
+        let mut d = fed(RANGED, visitors(), 100);
+        let mut v = visitors();
+        // 1,234 more: its eighths are a quarter off whole.
+        let newest = v["days"][90]["desktop"].as_i64().unwrap();
+        v["days"][90]["desktop"] = json!(newest + 1234);
+        let pin = |d: &Dash, frame| d.clock.set(crate::dash::ui::motion::Clock { pinned: Some(frame), ..Default::default() });
+        pin(&d, 200);
+        let result = json!({"content": [{"type": "text", "text": v.to_string()}]});
+        d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result });
+        let total = |d: &Dash| -> String {
+            let s = screen(d, 80, 24);
+            let line = s.lines().find(|l| l.contains("total ")).unwrap_or_else(|| panic!("{s}")).to_string();
+            line.split("total ").nth(1).unwrap().split(' ').next().unwrap().to_string()
+        };
+        let mut seen = vec![];
+        for frame in 200..204 {
+            pin(&d, frame);
+            let t = total(&d);
+            assert!(!t.contains('.'), "frame {frame}: {t}, a count with a fraction");
+            seen.push(t);
+        }
+        assert_eq!(seen[3], "15,144", "{seen:?}");
+        assert!(seen[..3].iter().any(|t| t != "13,910" && t != "15,144"), "it settles on the way: {seen:?}");
+    }
+
+    #[test]
     fn the_toggle_sits_in_the_top_border_at_every_size() {
         let mut d = fed(RANGED, visitors(), 100);
         d.hold_still();

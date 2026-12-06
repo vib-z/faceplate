@@ -476,8 +476,21 @@ pub fn caret(t: f64) -> bool {
 pub const SETTLE: u64 = 3;
 
 /// A number settling on a new value in eased eighths, there within `SETTLE`.
+/// It never shows more decimals than its ends hold: between two whole
+/// counts it stays whole, between two prices it keeps the cents.
 pub fn settle(from: f64, to: f64, frames: u64) -> f64 {
-    step_to(from, to, frames as f64 / SETTLE as f64, 8)
+    let v = step_to(from, to, frames as f64 / SETTLE as f64, 8);
+    let scale = 10f64.powi(places(from).max(places(to)));
+    (v * scale).round() / scale
+}
+
+/// The decimal places `v` is written with, up to six.
+fn places(v: f64) -> i32 {
+    (0..6).find(|&d| {
+        let x = v * 10f64.powi(d);
+        (x.round() - x).abs() < 1e-6
+    })
+    .unwrap_or(6)
 }
 
 #[cfg(test)]

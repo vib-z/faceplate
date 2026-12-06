@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -137,7 +138,6 @@ pub fn assemble(
                 "since": rec["updated_at"],
                 "title": title["title"],
                 "program": program,
-                "cwd": fg["cwd"],
                 "self": me.is_some() && b["block_id"].as_str() == me,
             })
         })
@@ -150,11 +150,13 @@ pub fn assemble(
 }
 
 pub fn collect(others: bool) -> Result<Value> {
-    collect_by("rex", others, Instant::now() + Duration::from_secs(30))
+    Ok(collect_by("rex", others, Instant::now() + Duration::from_secs(30))?.0)
 }
 
-/// `collect` with every `rex` call stopped at `until`.
-pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<Value> {
+/// `collect` with every `rex` call stopped at `until`, and each pane's
+/// foreground folder by block id. The folders are for matching agent
+/// sessions only: they stay out of the document, so no cache keeps them.
+pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<(Value, HashMap<String, String>)> {
     let blocks = rex(prog, &["block", "ls", "--json"], until)?;
     let windows = rex(prog, &["window", "ls", "--json"], until)?;
     let ids: Vec<String> = blocks["blocks"]
@@ -171,7 +173,12 @@ pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<Value> {
     });
     let me = std::env::var("REX_BLOCK").ok();
     let at = jiff::Timestamp::now().to_string();
-    Ok(assemble(&blocks, &windows, &probes, me.as_deref(), others, &at))
+    let cwds = ids
+        .iter()
+        .zip(&probes)
+        .filter_map(|(id, [_, _, process])| Some((id.clone(), process["foreground"]["cwd"].as_str()?.to_string())))
+        .collect();
+    Ok((assemble(&blocks, &windows, &probes, me.as_deref(), others, &at), cwds))
 }
 
 /// A plain table: one pane per line, the state as a word.
@@ -240,7 +247,7 @@ mod tests {
         let agent = [
             json!({"records": [{"state": "working", "app": "claude-code", "msg": "editing ui.rs", "updated_at": "2026-12-06T02:36:31Z"}]}),
             json!({"title": "Lane A"}),
-            json!({"foreground": {"argv0": "claude", "name": "2.1"}}),
+            json!({"foreground": {"argv0": "claude", "name": "2.1", "cwd": "/work/a"}}),
         ];
         let shell = [
             json!({"records": []}),
@@ -263,6 +270,7 @@ mod tests {
         assert_eq!(rows[0]["since"], "2026-12-06T02:36:31Z");
         assert_eq!(rows[0]["window"], "Main");
         assert_eq!(rows[0]["title"], "Lane A");
+        assert!(rows.iter().all(|r| r.get("cwd").is_none()), "a pane's folder stays out of rex-status");
         assert_eq!(rows[1]["state"], "idle", "a plain shell is idle");
         assert_eq!(rows[2]["state"], "working", "a foreground program works");
         assert_eq!(rows[2]["app"], "cargo");

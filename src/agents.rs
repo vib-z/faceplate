@@ -90,7 +90,7 @@ fn rex_panes() -> Option<Vec<Pane>> {
     static LAST: Mutex<Option<(Instant, Option<Vec<Pane>>)>> = Mutex::new(None);
     static ASKING: AtomicBool = AtomicBool::new(false);
     const REX_EVERY: Duration = Duration::from_secs(5);
-    let ask = || crate::fleet::collect_by("rex", true, Instant::now() + REX_DEADLINE).ok().map(|d| panes(&d));
+    let ask = || crate::fleet::collect_by("rex", true, Instant::now() + REX_DEADLINE).ok().map(|(d, cwds)| panes(&d, &cwds));
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     match &*last {
         None => {
@@ -629,8 +629,9 @@ pub struct Pane {
     state: String,
 }
 
-/// The agent panes in `faceplate rex-status --json`.
-fn panes(doc: &Value) -> Vec<Pane> {
+/// The agent panes in `faceplate rex-status --json`, each with its folder
+/// from `cwds` (by block id), which the document itself leaves out.
+fn panes(doc: &Value, cwds: &HashMap<String, String>) -> Vec<Pane> {
     doc["blocks"]
         .as_array()
         .into_iter()
@@ -638,7 +639,8 @@ fn panes(doc: &Value) -> Vec<Pane> {
         .filter_map(|b| {
             let what = format!("{} {}", s(&b["app"]), s(&b["program"])).to_lowercase();
             let tool = if what.contains("claude") { Tool::Claude } else if what.contains("codex") { Tool::Codex } else { return None };
-            Some(Pane { tool, cwd: s(&b["cwd"]).to_string(), state: s(&b["state"]).to_string() })
+            let cwd = cwds.get(s(&b["block_id"])).cloned().unwrap_or_default();
+            Some(Pane { tool, cwd, state: s(&b["state"]).to_string() })
         })
         .filter(|p| !p.cwd.is_empty())
         .collect()
@@ -1110,8 +1112,10 @@ mod tests {
         let doc = collect(&f.roots(), SINCE, SystemTime::now(), Some(&[pane]));
         assert_eq!((session(&doc, "alpha")["state"].as_str(), session(&doc, "alpha")["signal"].as_str()), (Some("needs you"), Some("rex")));
         assert_eq!((session(&doc, "beta")["state"].as_str(), session(&doc, "beta")["signal"].as_str()), (Some("waiting for you"), Some("file")));
-        let doc = json!({"blocks": [{"app": "claude-code", "program": "claude", "cwd": "/w", "state": "working"}, {"app": "", "program": "zsh", "cwd": "/w", "state": "idle"}]});
-        assert_eq!(panes(&doc).len(), 1);
+        let doc = json!({"blocks": [{"block_id": "b1", "app": "claude-code", "program": "claude", "state": "working"}, {"block_id": "b2", "app": "", "program": "zsh", "state": "idle"}]});
+        let cwds = HashMap::from([("b1".to_string(), "/w".to_string()), ("b2".to_string(), "/w".to_string())]);
+        let found = panes(&doc, &cwds);
+        assert_eq!((found.len(), found[0].cwd.as_str()), (1, "/w"));
     }
 
     #[test]

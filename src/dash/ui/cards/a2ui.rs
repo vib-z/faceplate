@@ -560,7 +560,7 @@ mod tests {
             {"version": "v1.0", "updateComponents": {"surfaceId": "main", "components": [{"id": "root", "component": "Column", "children": ["t"], "minHeight": 65535}, {"id": "t", "component": "Text", "text": "x"}]}},
         ]);
         let s = crate::ui::Surface::new(raw.as_array().unwrap()).unwrap();
-        assert_eq!(s.height(300), Some(65535));
+        assert_eq!(s.height(300), Some(a2ui_tui::surface::MAX_SCRATCH_ROWS));
         let start = std::time::Instant::now();
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(300, 10)).unwrap();
         t.draw(|f| s.draw(f, f.area(), None)).unwrap();

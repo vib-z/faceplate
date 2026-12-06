@@ -56,9 +56,13 @@ impl Surface {
         Some(SurfaceRenderer::new(surface, &self.registry, &self.catalog))
     }
 
-    /// Natural height at `width`; None when the renderer cannot measure it.
+    /// Height drawn at `width`: the natural height, cut at the render cap
+    /// (`a2ui_tui::surface::MAX_SCRATCH_ROWS`) so allocation, drawing and
+    /// scrolling all agree. None when the renderer cannot measure it.
     pub fn height(&self, width: u16) -> Option<u16> {
-        self.renderer().and_then(|r| r.measure(width))
+        self.renderer()
+            .and_then(|r| r.measure(width))
+            .map(|h| h.min(a2ui_tui::surface::MAX_SCRATCH_ROWS))
     }
 
     pub fn render(&self, frame: &mut Frame, area: Rect, scroll: usize) {
@@ -430,7 +434,7 @@ pub fn print(app: &App, width: u16) -> String {
     a2ui_tui::components::image::set_image_protocol(
         a2ui_tui::components::image::ImageProtocol::None,
     );
-    let h = (app.surface.height(width).unwrap_or(40) + 2).clamp(3, 2000);
+    let h = app.surface.height(width).unwrap_or(40).saturating_add(2).clamp(3, 2000);
     let mut term = Terminal::new(TestBackend::new(width, h)).expect("test backend");
     term.draw(|f| draw(f, app)).expect("draw");
     let buf = term.backend().buffer();
@@ -622,6 +626,30 @@ mod tests {
             assert_eq!(cell.bg, ratatui::style::Color::Reset, "{:?}", cell.symbol());
             assert!(!matches!(cell.fg, ratatui::style::Color::Rgb(..)));
         }
+    }
+
+    #[test]
+    fn a_column_that_sums_to_the_u16_limit_prints_bounded() {
+        let raw = json!([
+            {"version": "v1.0", "createSurface": {"surfaceId": "main", "catalogId": crate::translate::BASIC_CATALOG}},
+            {"version": "v1.0", "updateComponents": {"surfaceId": "main", "components": [
+                {"id": "root", "component": "Column", "children": ["a", "b"]},
+                {"id": "a", "component": "Text", "text": "top", "minHeight": 40000},
+                {"id": "b", "component": "Text", "text": "end", "minHeight": 40000}]}},
+        ]);
+        let app = App::new(Palette::preset(Preset::Terminal), "t", raw.as_array().unwrap()).unwrap();
+        let cap = a2ui_tui::surface::MAX_SCRATCH_ROWS;
+        assert_eq!(app.surface.height(80), Some(cap));
+        let text = print(&app, 80);
+        assert_eq!(text.lines().count(), usize::from(cap) + 2);
+        assert!(text.contains("top"));
+        // The scroll range is the drawn height, never past it.
+        let mut app = app;
+        let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        assert_eq!(app.content_h.get(), cap);
+        app.key(KeyCode::Char('G'));
+        assert_eq!(app.scroll, usize::from(cap - app.view_h.get()));
     }
 
     #[test]

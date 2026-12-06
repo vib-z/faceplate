@@ -12,7 +12,6 @@ use ratatui::{
 };
 
 use super::super::motion::{State, classify};
-use super::super::table::row_id;
 use super::super::{Dash, Effect, Hit};
 use super::cells as width;
 use crate::dash::model::PanelData;
@@ -164,11 +163,11 @@ impl Dash {
     }
 
     /// The tick box before a row in a table that selects.
-    pub(in crate::dash::ui) fn tick_box(&self, i: usize, cells: &[String]) -> Option<&'static str> {
+    pub(in crate::dash::ui) fn tick_box(&self, i: usize, k: usize) -> Option<&'static str> {
         if !self.dash.panels[i].select {
             return None;
         }
-        let on = self.charts.arrange.get(&i).is_some_and(|a| a.ticked.contains(&row_id(cells)));
+        let on = self.charts.arrange.get(&i).is_some_and(|a| self.record_ids(i).get(k).is_some_and(|id| a.ticked.contains(id)));
         Some(if on { "☑ " } else { "☐ " })
     }
 
@@ -207,14 +206,9 @@ impl Dash {
             }
             return Some(None);
         }
-        let row = match &self.panels[i].data {
-            Ok(PanelData::Table { cells, .. }) => cells.get(self.panels[i].selected).map(|c| row_id(c)),
-            _ => None,
-        };
-        let shown: Vec<String> = match &self.panels[i].data {
-            Ok(PanelData::Table { cells, .. }) => cells.iter().map(|c| row_id(c)).collect(),
-            _ => vec![],
-        };
+        let ids = self.record_ids(i);
+        let row = ids.get(self.panels[i].selected).cloned();
+        let shown: Vec<String> = ids.to_vec();
         let a = self.charts.arrange.entry(i).or_default();
         match k.code {
             KeyCode::Char(' ') if select && ours(' ') => {
@@ -261,18 +255,17 @@ impl Dash {
 
     /// Ticked rows among the rows shown.
     fn ticked_shown(&self, i: usize) -> usize {
-        let (Some(a), Ok(PanelData::Table { cells, .. })) = (self.charts.arrange.get(&i), &self.panels[i].data) else {
-            return 0;
-        };
-        cells.iter().filter(|c| a.ticked.contains(&row_id(c))).count()
+        let Some(a) = self.charts.arrange.get(&i) else { return 0 };
+        self.record_ids(i).iter().filter(|id| a.ticked.contains(*id)).count()
     }
 
     /// The ticked rows as tab-separated text, with a header row.
     fn ticked_text(&self, i: usize) -> String {
         let Ok(PanelData::Table { headers, cells, .. }) = &self.panels[i].data else { return String::new() };
         let ticked = self.charts.arrange.get(&i).map(|a| a.ticked.clone()).unwrap_or_default();
+        let ids = self.record_ids(i);
         std::iter::once(headers.join("\t"))
-            .chain(cells.iter().filter(|c| ticked.contains(&row_id(c))).map(|c| c.join("\t")))
+            .chain(cells.iter().zip(ids.iter()).filter(|(_, id)| ticked.contains(*id)).map(|(c, _)| c.join("\t")))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -330,6 +323,32 @@ select = true
 
     fn press(d: &mut crate::dash::ui::Dash, c: KeyCode) -> Option<Effect> {
         d.key(KeyEvent::from(c))
+    }
+
+    /// Review finding 5: two records that draw the same, and an edit.
+    #[test]
+    fn a_tick_belongs_to_its_record_not_to_what_it_draws() {
+        let spec = "[[panel]]\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].state\", title = \"State\" }]\nselect = true\n";
+        let mut d = fed(spec, json!({"r": [{"id": "a", "name": "Same", "state": "open"}, {"id": "b", "name": "Same", "state": "open"}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Char(' '));
+        assert!(panel(&d, 60, 8).contains("1 of 2 selected"), "{}", panel(&d, 60, 8));
+        // An edit keeps the tick with the id.
+        let mut d = fed(spec, json!({"r": [{"id": "a", "name": "Alpha", "state": "open"}, {"id": "b", "name": "Beta", "state": "open"}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Char(' '));
+        feed(&mut d, json!({"r": [{"id": "a", "name": "Alpha", "state": "open"}, {"id": "b", "name": "Beta", "state": "closed"}]}));
+        let p = panel(&d, 60, 8);
+        assert!(p.contains("☑ Beta") && p.contains("1 of 2 selected"), "{p}");
+        // Without ids, equal rows are still two, and 1 and "1" differ.
+        let mut d = fed(spec, json!({"r": [{"name": "Same", "state": "open"}, {"name": "Same", "state": "open"}, {"id": 1, "name": "One"}, {"id": "1", "name": "One"}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Char(' '));
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Char(' '));
+        assert!(panel(&d, 60, 8).contains("2 of 4 selected"), "{}", panel(&d, 60, 8));
     }
 
     #[test]

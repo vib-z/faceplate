@@ -65,9 +65,25 @@ pub struct Arrange {
     pub opened: Option<(String, u64)>,
 }
 
-/// A row's identity for ticks: its cells.
-pub fn row_id(cells: &[String]) -> String {
-    cells.join("\u{1f}")
+/// Each row's identity for ticks: its `id` (or `key`, `uuid`) as typed, so
+/// 1 and "1" differ, else the whole row; with how many rows before it share
+/// that, so equal rows stay apart. Rows that draw the same are still two.
+/// A row with an id keeps its tick when its other fields change; one
+/// without is known by all of them, so a change makes it a new row and
+/// its tick goes.
+pub fn record_ids(rows: &[Value]) -> Vec<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    rows.iter()
+        .map(|r| {
+            let base = match ["id", "key", "uuid"].iter().find_map(|f| r.get(*f).filter(|v| !v.is_null())) {
+                Some(id) => format!("id {id}"),
+                None => format!("row {r}"),
+            };
+            let n = seen.entry(base.clone()).or_default();
+            *n += 1;
+            format!("{base} #{n}")
+        })
+        .collect()
 }
 
 /// A cell's facet value: its text without a leading glyph.
@@ -594,7 +610,7 @@ impl Dash {
                 continue;
             }
             let y = top + (k - offset) as u16;
-            if ticks && let Some(b) = self.tick_box(i, c) {
+            if ticks && let Some(b) = self.tick_box(i, k) {
                 let on = b.starts_with('☑');
                 buf.set_stringn(gutter.x, y, b, 2, self.st(if on { pal.text } else { pal.muted }));
                 self.hit(Rect::new(gutter.x, y, 2, 1), Hit::Item(i, k));

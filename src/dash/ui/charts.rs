@@ -66,6 +66,9 @@ pub struct ChartsState {
     memo: RefCell<HashMap<usize, (u64, Rect, Rc<dyn Any>)>>,
     /// Layouts `memo` has made, so a test counts work instead of timing it.
     made: Cell<usize>,
+    /// Each table row's identity for ticks, by panel, with the data
+    /// revision it was made for.
+    ids: RefCell<HashMap<usize, (u64, Rc<Vec<String>>)>>,
 }
 
 impl Dash {
@@ -82,6 +85,22 @@ impl Dash {
         self.charts.made.set(self.charts.made.get() + 1);
         let v = Rc::new(make());
         self.charts.memo.borrow_mut().insert(i, (rev, r, v.clone()));
+        v
+    }
+
+    /// Each row's identity for ticks in table panel `i`, once per revision.
+    pub(super) fn record_ids(&self, i: usize) -> Rc<Vec<String>> {
+        let rev = self.panels[i].rev;
+        if let Some((k, v)) = self.charts.ids.borrow().get(&i)
+            && *k == rev
+        {
+            return v.clone();
+        }
+        let v = Rc::new(match &self.panels[i].data {
+            Ok(PanelData::Table { rows, .. }) => super::table::record_ids(rows),
+            _ => vec![],
+        });
+        self.charts.ids.borrow_mut().insert(i, (rev, v.clone()));
         v
     }
 }

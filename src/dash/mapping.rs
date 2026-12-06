@@ -433,8 +433,8 @@ pub struct NumFmt {
     pub suffix: Option<String>,
 }
 
-fn group(int: u64) -> String {
-    let s = int.to_string();
+/// "1234567" -> "1,234,567", on the digits as written: no integer to overflow.
+fn group(s: &str) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
@@ -448,7 +448,7 @@ fn group(int: u64) -> String {
 fn fixed(n: f64, decimals: usize, trim: bool) -> String {
     let s = format!("{:.*}", decimals, n.abs());
     let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
-    let mut out = group(int.parse().unwrap_or(0));
+    let mut out = group(int);
     let frac = if trim {
         frac.trim_end_matches('0')
     } else {
@@ -462,19 +462,28 @@ fn fixed(n: f64, decimals: usize, trim: bool) -> String {
 }
 
 pub fn fmt_num(n: f64, f: &NumFmt) -> String {
-    let body = match f.format {
-        Format::Number => fixed(n, 2, true),
-        Format::Int => fixed(n.round(), 0, true),
-        Format::Money => fixed(n, 2, false),
-        Format::Percent => format!("{}%", fixed(n, 1, true)),
-        Format::Compact => {
-            let a = n.abs();
-            match [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "k")]
-                .iter()
-                .find(|(t, _)| a >= *t)
-            {
-                Some((t, unit)) => format!("{}{unit}", fixed(a / t, 1, true)),
-                None => fixed(a, 1, true),
+    if n.is_nan() {
+        return "—".into();
+    }
+    let a = n.abs();
+    // Past 1e15 an f64 has no exact digits left to group: 1e30 reads 1.0e30.
+    let body = if a >= 1e15 {
+        let s = if a.is_infinite() { "∞".to_string() } else { format!("{a:.1e}") };
+        if f.format == Format::Percent { format!("{s}%") } else { s }
+    } else {
+        match f.format {
+            Format::Number => fixed(n, 2, true),
+            Format::Int => fixed(n.round(), 0, true),
+            Format::Money => fixed(n, 2, false),
+            Format::Percent => format!("{}%", fixed(n, 1, true)),
+            Format::Compact => {
+                match [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "k")]
+                    .iter()
+                    .find(|(t, _)| a >= *t)
+                {
+                    Some((t, unit)) => format!("{}{unit}", fixed(a / t, 1, true)),
+                    None => fixed(a, 1, true),
+                }
             }
         }
     };
@@ -485,7 +494,7 @@ pub fn fmt_num(n: f64, f: &NumFmt) -> String {
             String::new()
         }
     });
-    let sign = if n < 0.0 && body.chars().any(|c| c.is_ascii_digit() && c != '0') {
+    let sign = if n < 0.0 && (a.is_infinite() || body.chars().any(|c| c.is_ascii_digit() && c != '0')) {
         "-"
     } else {
         ""
@@ -824,6 +833,34 @@ mod tests {
         assert_eq!(t(json!(1_796_500_000_000_i64)), json!("19:46"));
         assert_eq!(t(json!("2026-12-07")), json!("2026-12-07"));
         assert!(Expr::parse("a[].b | time").is_ok());
+    }
+
+    /// Review finding 11: a KPI of 1e30 printed "0" (the digits overflowed a
+    /// u64). Text and value must agree at every size, in every format.
+    #[test]
+    fn large_and_odd_numbers_print_what_they_are() {
+        let f = |format, n| fmt_num(n, &NumFmt { format, ..Default::default() });
+        assert_eq!(f(Format::Number, 1e30), "1.0e30");
+        assert_eq!(f(Format::Money, -2.5e20), "-$2.5e20");
+        assert_eq!(f(Format::Number, 999_999_999_999_999.0), "999,999,999,999,999");
+        assert_eq!(f(Format::Number, f64::NAN), "—");
+        assert_eq!(f(Format::Int, f64::INFINITY), "∞");
+        assert_eq!(f(Format::Int, f64::NEG_INFINITY), "-∞");
+        let back = |s: &str| s.trim_start_matches('-').trim_start_matches('$').trim_end_matches(['%', 'k', 'M', 'B', 'T']).replace(',', "").parse::<f64>().unwrap();
+        let unit = |s: &str| match s.chars().last() {
+            Some('k') => 1e3, Some('M') => 1e6, Some('B') => 1e9, Some('T') => 1e12, _ => 1.0,
+        };
+        let mut n = 1.0_f64;
+        while n.is_finite() {
+            for x in [n, -n, n * 3.7, -n * 3.7].into_iter().filter(|x| x.is_finite()) {
+                for format in [Format::Number, Format::Int, Format::Compact, Format::Money, Format::Percent] {
+                    let s = f(format, x);
+                    let got = back(&s) * unit(&s) * if s.starts_with('-') { -1.0 } else { 1.0 };
+                    assert!((got - x).abs() <= x.abs() * 0.05 + 0.5, "{format:?} {x:e} printed {s}");
+                }
+            }
+            n *= 10.0;
+        }
     }
 
     const ALL: [Transform; 7] = [

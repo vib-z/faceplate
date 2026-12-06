@@ -2168,12 +2168,11 @@ impl Dash {
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
         let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
-        f.render_widget(
-            Paragraph::new(lines)
-                .wrap(Wrap { trim: false })
-                .scroll((scroll, 0)),
-            r,
-        );
+        let text = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0));
+        let used = (text.line_count(r.width) as u16).saturating_sub(scroll).min(r.height);
+        f.render_widget(text, r);
+        // On first data the lines arrive top down.
+        self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
     }
 
     fn draw_popup(&self, f: &mut Frame, area: Rect, popup: &Popup) {

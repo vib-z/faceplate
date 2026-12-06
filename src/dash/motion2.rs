@@ -714,6 +714,21 @@ pub fn tab(v: f64, dp: usize, fmt: &NumFmt) -> String {
 
 /// Decimals a number is written with in the data (at most `cap`): "0.500"
 /// has three, as an exchange writes it; the number 62874.5 has one.
+/// The bucket a price falls in when levels group by `g`: up for an ask,
+/// down for a bid, so grouping never crosses or locks the spread. It works
+/// in whole ticks of the written decimals, so 1.4999999999 stays under 1.5;
+/// past what a float holds exactly it divides as floats.
+fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
+    let scale = 10f64.powi(decimals(written, 18).max(decimals(&json!(g), 18)) as i32);
+    let (p, t) = ((price * scale).round(), (g * scale).round());
+    if p.abs() < 9e15 && t >= 1.0 {
+        let (p, t) = (p as i64, t as i64);
+        let n = if up { -(-p).div_euclid(t) } else { p.div_euclid(t) };
+        return (n * t) as f64 / scale;
+    }
+    if up { (price / g).ceil() * g } else { (price / g).floor() * g }
+}
+
 fn decimals(v: &Value, cap: usize) -> usize {
     let frac = |s: &str| {
         s.split_once('.')
@@ -1065,11 +1080,10 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
                 continue;
             }
             let price = match cfg.group {
-                Some(g) if ask => (price / g - 1e-9).ceil() * g,
-                Some(g) => (price / g + 1e-9).floor() * g,
+                Some(g) => bucket(&p, price, g, ask),
                 None => price,
             };
-            match out.iter_mut().find(|l| (l.price - price).abs() < 1e-9) {
+            match out.iter_mut().find(|l| l.price == price) {
                 Some(l) => l.size += size,
                 None => out.push(Level {
                     price,

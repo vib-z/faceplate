@@ -606,6 +606,37 @@ mod tests {
         assert!(!style_at(&t, "800").unwrap().add_modifier.contains(Modifier::REVERSED));
     }
 
+    /// Every kind this lane built, from the gallery, drawn at every small
+    /// size and printed: no size panics.
+    #[test]
+    fn the_card_kinds_draw_at_every_small_size_without_a_panic() {
+        let titles = [
+            "stat_card · revenue against last month",
+            "token_meter · agents' context windows",
+            "data_table · tasks",
+            "grouped_table · spend by team",
+            "cohort · weekly retention",
+            "tree · a project by lines",
+            "month_grid · net sales by day",
+            "tool_calls · an assistant's tools",
+            "leaderboard · top accounts",
+            "table · spark table: watchlist with trends",
+        ];
+        for title in titles {
+            let mut d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title]);
+            assert_eq!(d.dash.panels.len(), 1, "{title}");
+            for print in [false, true] {
+                d.print = print;
+                for w in [1, 2, 3, 4, 5, 7, 9, 12, 16, 20, 24, 30, 40, 60, 160, 500] {
+                    for h in [1, 2, 3, 4, 5, 6, 8, 12, 40] {
+                        panel(&d, w, h);
+                        board(&d, w, h);
+                    }
+                }
+            }
+        }
+    }
+
     /// The whole board at `w` x `h`, as text.
     pub(crate) fn board(d: &Dash, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();

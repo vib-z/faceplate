@@ -137,16 +137,14 @@ impl Dash {
             let view = (body.height as usize).saturating_sub(1).max(1);
             let ps = &self.panels[i];
             let offset = ps.offset.min(cells.len().saturating_sub(view));
+            // The range and page, the range alone, or nothing when even
+            // that is wider than the panel.
             let right = (cells.len() > view).then(|| {
-                format!(
-                    "{}–{} of {} · page {}/{}",
-                    offset + 1,
-                    (offset + view).min(cells.len()),
-                    cells.len(),
-                    offset / view + 1,
-                    cells.len().div_ceil(view)
-                )
-            });
+                let range = format!("{}–{} of {}", offset + 1, (offset + view).min(cells.len()), cells.len());
+                [format!("{range} · page {}/{}", offset / view + 1, cells.len().div_ceil(view)), range]
+                    .into_iter()
+                    .find(|t| width(t) <= w)
+            }).flatten();
             let rw = right.as_deref().map_or(0, width);
             // Whole hints only: the count first, then actions, then keys.
             let room = w.saturating_sub(rw + 2);
@@ -332,6 +330,23 @@ select = true
 
     fn press(d: &mut crate::dash::ui::Dash, c: KeyCode) -> Option<Effect> {
         d.key(KeyEvent::from(c))
+    }
+
+    #[test]
+    fn a_data_table_footer_fits_its_page_range_or_drops_it() {
+        let d = fed(SPEC, tasks(0), 100);
+        d.hold_still();
+        // A panel narrower than "1–6 of 12 · page 1/2": no overflow, the
+        // range alone, then nothing.
+        for w in 3..=40 {
+            panel(&d, w, 12);
+        }
+        let foot = |d: &crate::dash::ui::Dash, w: u16| panel(d, w, 12).lines().rev().nth(1).unwrap_or_default().to_string();
+        assert!(foot(&d, 40).contains("of 12 · page 1/"), "{}", foot(&d, 40));
+        assert!(foot(&d, 16).contains("of 12") && !foot(&d, 16).contains("page"), "{}", foot(&d, 16));
+        let mut b = d;
+        b.print = true;
+        board(&b, 20, 40);
     }
 
     #[test]

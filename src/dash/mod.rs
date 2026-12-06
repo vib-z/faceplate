@@ -231,22 +231,19 @@ fn trust_label(s: &spec::Source, dir: &Path) -> Option<String> {
     }
 }
 
-/// A command as the question shows it: the program that runs, then each
-/// argument in quotes with tabs and newlines written out, then the folder.
-fn command_line(s: &spec::Source, dir: &Path) -> Option<String> {
+/// A command as the question shows it, one value a line, as an exec
+/// action's confirm does: the folder, the program as found on PATH, then
+/// each argument, in quotes with tabs and newlines written out.
+fn command_lines(s: &spec::Source, dir: &Path) -> Option<Vec<String>> {
     let Fetch::Exec(argv) = &s.fetch else {
         return None;
     };
-    let (argv, cwd) = match command::Command::resolve(argv, dir) {
-        Ok(c) => (c.argv(), c.cwd),
-        Err(_) => (argv.clone(), dir.to_path_buf()),
-    };
-    let words: Vec<String> = argv.iter().map(|a| format!("{a:?}")).collect();
-    Some(format!(
-        "{} in {:?}",
-        words.join(" "),
-        cwd.to_string_lossy()
-    ))
+    let c = command::Command::resolve(argv, dir).unwrap_or_else(|_| command::Command {
+        program: argv.first().cloned().unwrap_or_default(),
+        cwd: dir.to_path_buf(),
+        args: argv.iter().skip(1).cloned().collect(),
+    });
+    Some(c.lines())
 }
 
 fn confirmed() -> Vec<String> {
@@ -618,9 +615,10 @@ fn apply(d: &mut Dash, msg: Msg) {
     }
 }
 
-/// Start refreshing `ids`; connector sources not yet confirmed read-only ask
-/// first (in a terminal) or fail (in `--print`). A source already fetching is
-/// skipped, so fetches of one source never stack.
+/// Start refreshing `ids`; connector and command sources not yet confirmed
+/// ask first (in a terminal) or fail (in `--print`). The question covers
+/// every source of the board still unconfirmed, so a board asks once. A
+/// source already fetching is skipped, so fetches of one source never stack.
 fn start_refresh(
     d: &mut Dash,
     rt: &tokio::runtime::Runtime,
@@ -637,19 +635,35 @@ fn start_refresh(
     }
     let ask = unconfirmed(&d.dash, &ids);
     if !ask.is_empty() && d.interactive && !d.print {
+        let every: Vec<usize> = (0..d.dash.sources.len()).collect();
+        let ask = unconfirmed(&d.dash, &every);
         let mut tools: Vec<String> = ask
             .iter()
             .filter_map(|i| connector_label(&d.dash.sources[*i]))
             .collect();
         tools.sort();
         tools.dedup(); // one line per tool, however many sources call it
-        let mut commands: Vec<String> = ask
+        let mut commands: Vec<Vec<String>> = vec![];
+        for c in ask
             .iter()
-            .filter_map(|i| command_line(&d.dash.sources[*i], &d.dash.dir))
-            .collect();
-        commands.dedup();
+            .filter_map(|i| command_lines(&d.dash.sources[*i], &d.dash.dir))
+        {
+            if !commands.contains(&c) {
+                commands.push(c);
+            }
+        }
         *pending = ids;
-        d.popup = Some(Popup::ReadOnly { tools, commands });
+        for i in ask {
+            if !pending.contains(&i) {
+                pending.push(i);
+            }
+        }
+        d.popup = Some(Popup::ReadOnly {
+            tools,
+            commands,
+            scroll: 0,
+            review: Default::default(),
+        });
         return;
     }
     let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
@@ -1374,14 +1388,15 @@ mod tests {
             panic!("no question")
         };
         let real = std::fs::canonicalize(&dir).unwrap();
-        let want = format!(
-            "{:?} \"--help\" \"a\\tb\" in {:?}",
-            real.join("./probe.sh").to_string_lossy(),
-            real.to_string_lossy()
-        );
+        let want = vec![
+            format!("in       {:?}", real.to_string_lossy()),
+            format!("program  {:?}", real.join("./probe.sh").to_string_lossy()),
+            "1        \"--help\"".to_string(),
+            "2        \"a\\tb\"".to_string(),
+        ];
         assert_eq!(commands, &[want]);
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());
-        // y waits until the pane shows the whole question.
+        // y waits until every row of the question has been on screen.
         let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
         for (w, h, answer) in [(30, 6, None), (120, 40, Some(true))] {
             Terminal::new(TestBackend::new(w, h))
@@ -1453,6 +1468,86 @@ kind = "text"
         );
         let printed = print(&d, 60);
         assert!(clean(&printed), "{printed:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_board_asks_once_about_all_its_commands() {
+        let dir = scratch("once");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let mut spec = String::from("title = \"t\"\n");
+        for n in 1..=3 {
+            spec += &format!(
+                "[[source]]\nid = \"s{n}\"\nexec = [\"/bin/echo\", \"{{\\\"n\\\": {n}}}\"]\n\
+                 [[panel]]\ntitle = \"N{n}\"\nsource = \"s{n}\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            );
+        }
+        std::fs::write(dir.join("t.toml"), spec).unwrap();
+        let path = dir.join("t.toml").to_string_lossy().into_owned();
+        let (_, dash) = load(&path).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let open = || {
+            let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+            d.interactive = true;
+            d
+        };
+        let key = |d: &mut Dash, c: char| {
+            d.key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Char(c),
+            ))
+        };
+        // A refresh of one source asks about all three, in one question.
+        let mut d = open();
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
+        let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
+            panic!("no question")
+        };
+        assert_eq!(commands.len(), 3);
+        // In a short pane y waits while rows are unseen; scrolling down reads them.
+        let mut t = Terminal::new(TestBackend::new(60, 14)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        assert!(
+            key(&mut d, 'y').is_none() && d.popup.is_some(),
+            "y before the end"
+        );
+        let mut yes = None;
+        for _ in 0..20 {
+            key(&mut d, ' ');
+            t.draw(|f| d.draw(f)).unwrap();
+            yes = key(&mut d, 'y');
+            if yes.is_some() {
+                break;
+            }
+        }
+        assert!(matches!(yes, Some(Effect::ReadOnly(true))));
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        assert_eq!(confirmed().len(), 3, "each command keeps its own key");
+        let mut got: Vec<usize> = (0..3)
+            .map(|_| match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(Msg::Fetched(i, _)) => i,
+                _ => panic!("not fetched"),
+            })
+            .collect();
+        got.sort();
+        assert_eq!(got, [0, 1, 2]);
+        let mut d = open();
+        start_refresh(&mut d, &rt, &tx, vec![0, 1, 2], &mut vec![]);
+        assert!(d.popup.is_none(), "asked again");
+        // n refuses them all, and stores nothing.
+        std::fs::remove_file(dir.join("read-only.json")).unwrap();
+        let mut d = open();
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![2], &mut pending);
+        resume(&mut d, &rt, &tx, pending, false).unwrap();
+        assert!(
+            d.sources
+                .iter()
+                .all(|s| s.error.as_deref() == Some(NOT_CONFIRMED))
+        );
+        assert!(confirmed().is_empty());
+        ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

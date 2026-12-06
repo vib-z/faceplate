@@ -97,10 +97,14 @@ pub enum Popup {
         scroll: usize,
         review: std::cell::Cell<super::command::Review>,
     },
-    /// Connector tools and commands the owner has not confirmed yet.
+    /// Every connector tool and command of the board the owner has not
+    /// confirmed yet, one question for all; each command is its own lines.
+    /// `y` answers only once every row has been on screen.
     ReadOnly {
         tools: Vec<String>,
-        commands: Vec<String>,
+        commands: Vec<Vec<String>>,
+        scroll: usize,
+        review: std::cell::Cell<super::command::Review>,
     },
     /// An action's `input`: a line of text, typed before the confirm. `row`
     /// is the row selected when it opened, the one the answer goes to;
@@ -224,8 +228,6 @@ pub struct Dash {
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
     visible: RefCell<Vec<usize>>,
-    /// The last popup showed all of its text (no `y` on what is unseen).
-    popup_whole: Cell<bool>,
     pub charts: charts::ChartsState,
     /// Panels out of sight in the last frame: folded, or cut from the strip.
     hidden: RefCell<Vec<usize>>,
@@ -272,7 +274,6 @@ impl Dash {
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
-            popup_whole: Cell::new(true),
             charts: Default::default(),
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
@@ -675,30 +676,16 @@ impl Dash {
                     None
                 }
                 _ => {
-                    let r = review.get();
-                    let (max, page) = (r.rows.saturating_sub(r.page as usize), (r.page as usize).max(1));
-                    *scroll = match code {
-                        KeyCode::Down | KeyCode::Char('j') => *scroll + 1,
-                        KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
-                        KeyCode::PageDown | KeyCode::Char(' ') => *scroll + page,
-                        KeyCode::PageUp => scroll.saturating_sub(page),
-                        KeyCode::Home | KeyCode::Char('g') => 0,
-                        KeyCode::End | KeyCode::Char('G') => max,
-                        _ => *scroll,
-                    }
-                    .min(max);
+                    review_scroll(code, scroll, review.get());
                     None
                 }
             },
-            Popup::ReadOnly { .. } => match code {
-                KeyCode::Char('y') | KeyCode::Char('Y') if !self.popup_whole.get() => {
-                    self.status = Some((
-                        "make the pane bigger to read the whole question first".into(),
-                        true,
-                    ));
-                    None
-                }
+            Popup::ReadOnly { scroll, review, .. } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    if let Some(why) = review.get().why_not() {
+                        self.status = Some((why.into(), true));
+                        return None;
+                    }
                     self.popup = None;
                     Some(Effect::ReadOnly(true))
                 }
@@ -706,7 +693,10 @@ impl Dash {
                     self.popup = None;
                     Some(Effect::ReadOnly(false))
                 }
-                _ => None,
+                _ => {
+                    review_scroll(code, scroll, review.get());
+                    None
+                }
             },
             Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } => {
                 let max = lines.len().saturating_sub(1);
@@ -890,7 +880,9 @@ impl Dash {
                 *scroll =
                     (*scroll as i64 + d).clamp(0, lines.len().saturating_sub(1) as i64) as usize;
             }
-            if let Popup::Confirm { scroll, review, .. } = p {
+            if let Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. } =
+                p
+            {
                 let r = review.get();
                 let max = r.rows.saturating_sub(r.page as usize) as i64;
                 *scroll = (*scroll as i64 + d.signum()).clamp(0, max) as usize;
@@ -2340,29 +2332,47 @@ impl Dash {
                     *scroll,
                 )
             }
-            Popup::ReadOnly { tools, commands } => {
+            Popup::ReadOnly {
+                tools,
+                commands,
+                scroll,
+                ..
+            } => {
                 let mut l = vec![];
-                let sections = [
-                    (
-                        tools,
+                if !tools.is_empty() {
+                    l.push(Line::from(Span::styled(
                         "Refreshing calls these claude.ai connector tools through claude -p. \
                          Claude cannot see whether they only read.",
-                    ),
-                    (
-                        commands,
-                        "Refreshing runs these commands on this computer, as you, with no shell. \
-                         Each argument is in quotes.",
-                    ),
-                ];
-                for (items, intro) in sections.into_iter().filter(|(x, _)| !x.is_empty()) {
-                    l.push(Line::from(Span::styled(intro, self.st(pal.text))));
+                        self.st(pal.text),
+                    )));
                     l.push(Line::from(""));
-                    l.extend(items.iter().map(|t| {
+                    l.extend(tools.iter().map(|t| {
                         Line::from(vec![
                             Span::styled("• ", self.st(pal.accent)),
                             Span::styled(t.clone(), self.st(pal.text)),
                         ])
                     }));
+                    l.push(Line::from(""));
+                }
+                if !commands.is_empty() {
+                    let these = match commands.len() {
+                        1 => "this command".to_string(),
+                        n => format!("these {n} commands"),
+                    };
+                    l.push(Line::from(Span::styled(
+                        format!("Refreshing runs {these} on this computer, as you, with no shell. Each value is in quotes."),
+                        self.st(pal.text),
+                    )));
+                    // Cut by character, as a confirm is, so no space hides at
+                    // a row's end; never wider than the popup can be.
+                    let cut = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
+                    for c in commands {
+                        l.push(Line::from(""));
+                        for s in c {
+                            let line = Line::from(Span::styled(s.clone(), self.st(pal.text)));
+                            l.extend(super::command::hard_wrap(line, cut));
+                        }
+                    }
                     l.push(Line::from(""));
                 }
                 l.push(Line::from(Span::styled(
@@ -2377,7 +2387,7 @@ impl Dash {
                         ("y  Yes, they only read".into(), Hit::Yes, pal.good),
                         ("n  No".into(), Hit::No, pal.text),
                     ],
-                    0,
+                    *scroll,
                 )
             }
         };
@@ -2403,8 +2413,6 @@ impl Dash {
         let rows = body.line_count(w.saturating_sub(4)) as u16;
         let extra = if buttons.is_empty() { 2 } else { 4 };
         let h = (rows + extra).min(area.height.saturating_sub(2));
-        self.popup_whole
-            .set(rows + extra <= area.height.saturating_sub(2));
         let r = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,
@@ -2437,7 +2445,7 @@ impl Dash {
         );
         // A confirm answers y only once every line of it has been on screen.
         let waiting = match popup {
-            Popup::Confirm { review, .. } => {
+            Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
                 let seen = review.get().saw(w.saturating_sub(4), body_h, rows as usize, scroll.min(max_scroll));
                 review.set(seen);
                 seen.why_not()
@@ -2547,6 +2555,24 @@ pub fn big_text(s: &str) -> [String; 3] {
         }
     }
     rows
+}
+
+/// Up, down, a page and either end move a confirm within its rows.
+fn review_scroll(code: KeyCode, scroll: &mut usize, r: super::command::Review) {
+    let (max, page) = (
+        r.rows.saturating_sub(r.page as usize),
+        (r.page as usize).max(1),
+    );
+    *scroll = match code {
+        KeyCode::Down | KeyCode::Char('j') => *scroll + 1,
+        KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
+        KeyCode::PageDown | KeyCode::Char(' ') => *scroll + page,
+        KeyCode::PageUp => scroll.saturating_sub(page),
+        KeyCode::Home | KeyCode::Char('g') => 0,
+        KeyCode::End | KeyCode::Char('G') => max,
+        _ => *scroll,
+    }
+    .min(max);
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ Once, as JSON:
 mcp-view --json dash NAME
 ```
 
-Stale sources refresh first. The result has the title, when the data was fetched, and every panel's `id`, `title`, `kind`, `data`, `caption` (the text a person sees) and `error`. Each source has its `fetched_at`, `age`, `refresh_every` and `error`.
+Stale sources refresh first. The result has the title, when the data was fetched, and every panel's `id`, `title`, `kind`, `data`, `caption` (the text a person sees), `error` (what the panel shows) and `source_error` (its source's latest failure, even when the panel has an error of its own). Each source has its `fetched_at`, `age`, `refresh_every` and `error`.
 
 To wait for changes, follow it:
 
@@ -18,7 +18,7 @@ To wait for changes, follow it:
 mcp-view --json --follow dash NAME
 ```
 
-The first line has every panel and `"event": "full"`. After that, each line has `"event": "change"` and only the panels whose data or error changed, with every source's age. A caption that only moves with the clock ("blocked for 56m") is not a change. Live sources refetch on their `refresh_every`. The rest refetch when their `stale_after` passes. It runs until it is killed.
+The first line has every panel and `"event": "full"`. After that, each line has `"event": "change"` and only the panels whose data, error or source error changed, with every source's age and error. A source that fails with no panel to show it still makes a line, with no panels. A caption that only moves with the clock ("blocked for 56m") is not a change. Live sources refetch on their `refresh_every`. The rest refetch when their `stale_after` passes. It runs until it is killed.
 
 Run it in the background, or under a timeout, and read the lines as they come. Do not poll in a loop of your own, and nothing needs drawing. For example, to see only what changed:
 
@@ -38,7 +38,7 @@ Every panel prints numbers, and states as glyph plus word, so the text carries w
 
 - Actions belong to the owner. A dashboard action runs only from its key, after a y/N confirm that shows the exact command or tool call. Do not press those keys for the owner.
 - `mcp-view rex-status --json` lists every pane in the Rex session: `label`, `block_id`, `state`, `msg`, `since`, `window`, `title` and `program`. `--others` leaves out your own pane.
-- `rex send --submit -b BLOCK "text"` types into another pane. Send it only after the owner has said yes to that text for that pane.
+- `rex send --submit -b BLOCK -- "text"` types into another pane (`--` keeps text that starts with `-` from reading as a flag). Send it only after the owner has said yes to that text for that pane.
 - To ask the owner something, set your pane to `blocked` with the question as its message (your harness reports it to Rex), or write `QUESTION.md` in your lane folder. The fleet board (`gallery/fleet.toml`) and the job board (`gallery/job.toml`) show it verbatim in a needs card, where the owner can answer it.
 
 ## State words

@@ -121,13 +121,15 @@ impl Dash {
                     .unwrap_or(1)
             })
             .collect();
-        let need_w: u16 = ws.iter().sum::<u16>() + GAP * (ws.len() as u16).saturating_sub(1);
-        let bh = if tall { 3 } else { 1 };
-        let most = fl.layers.iter().map(Vec::len).max().unwrap_or(1) as u16;
-        let need_h = most * bh + most.saturating_sub(1) * vgap;
-        if need_w > r.width || need_h > r.height {
+        // Sizes in usize until they are known to fit the panel.
+        let need_w = ws.iter().map(|&w| usize::from(w)).sum::<usize>() + usize::from(GAP) * ws.len().saturating_sub(1);
+        let bh: u16 = if tall { 3 } else { 1 };
+        let most = fl.layers.iter().map(Vec::len).max().unwrap_or(1);
+        let need_h = most * usize::from(bh) + most.saturating_sub(1) * usize::from(vgap);
+        if need_w > usize::from(r.width) || need_h > usize::from(r.height) {
             return None;
         }
+        let need_w = need_w as u16;
         let x0 = r.x + (r.width - need_w) / 2;
         let xs = ws.iter().scan(x0, |x, w| { let at = *x; *x += w + GAP; Some(at) }).collect();
         let ys = fl

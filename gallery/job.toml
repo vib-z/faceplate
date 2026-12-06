@@ -52,5 +52,5 @@ key = "m"
 label = "Answer"
 panel = "questions"
 input = "Your answer (Enter submits it in the lane's pane)"
-exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
+exec = ["rex", "send", "--submit", "-b", "{block_id}", "--", "{input}"]
 confirm = "Send this answer to the lane's pane?"

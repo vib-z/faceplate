@@ -697,6 +697,9 @@ impl Dashboard {
                     if argv.is_empty() || argv[0].is_empty() {
                         bail!("{what}: exec needs a program");
                     }
+                    if argv[0].contains('{') {
+                        bail!("{what}: exec's program cannot be a {{template}}: a row never chooses what runs");
+                    }
                 } else if a.tool.is_empty() {
                     bail!("{what}: give a tool, or exec to run a command");
                 }

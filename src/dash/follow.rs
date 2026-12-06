@@ -11,8 +11,9 @@ use std::io::Write;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-/// What the agent last saw of each panel: its data and its error.
-type Seen = Vec<(Result<PanelData, String>, Value)>;
+/// What the agent last saw: each panel's data, error and source error, and
+/// each source's error (a source with no panel can fail too).
+type Seen = (Vec<(Result<PanelData, String>, Value, Value)>, Vec<Value>);
 
 /// Follow `d`, writing lines to `out` while `more(change lines so far)`
 /// holds. `cache` names the dashboard whose cache each fetch updates.
@@ -70,22 +71,31 @@ fn emit(out: &mut dyn Write, v: &Value) -> Result<bool> {
     }
 }
 
-/// The first line has every panel; later ones only the panels whose data or
-/// error changed, or none when nothing did. A caption that moves with the
-/// clock ("blocked for 56m") is not a change.
+/// The first line has every panel; later ones only the panels whose data,
+/// error or source error changed, or none when nothing did. A source's
+/// error changing is news even with no panel to show it: that line has
+/// every source and no panels. A caption that moves with the clock
+/// ("blocked for 56m") is not a change.
 fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
     let mut view = json_view(d);
     let panels = view["panels"].as_array().cloned().unwrap_or_default();
-    let now: Seen = d.panels.iter().zip(&panels).map(|(ps, p)| (ps.data.clone(), p["error"].clone())).collect();
+    let now: Seen = (
+        d.panels
+            .iter()
+            .zip(&panels)
+            .map(|(ps, p)| (ps.data.clone(), p["error"].clone(), p["source_error"].clone()))
+            .collect(),
+        view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
+    );
     let event = match seen.replace(now) {
         None => "full",
         Some(before) => {
             let after = seen.as_ref()?;
-            let changed: Vec<Value> = (0..after.len())
-                .filter(|&i| before.get(i) != after.get(i))
+            let changed: Vec<Value> = (0..after.0.len())
+                .filter(|&i| before.0.get(i) != after.0.get(i))
                 .map(|i| panels[i].clone())
                 .collect();
-            if changed.is_empty() {
+            if changed.is_empty() && before.1 == after.1 {
                 return None;
             }
             view["panels"] = Value::Array(changed);
@@ -170,6 +180,31 @@ value = "n"
         let failed = line(&d, &mut seen).unwrap();
         assert_eq!(titles(&failed), ["B"]);
         assert_eq!(failed["panels"][0]["error"], "refresh failed: boom");
+    }
+
+    #[test]
+    fn a_source_error_is_a_change_even_when_the_panel_already_failed() {
+        let gauge = SPEC.replacen("kind = \"kpi\"\nvalue = \"n\"", "kind = \"gauge\"\nvalue = \"n\"\nmax = 10", 1);
+        let spec = format!("{gauge}[[source]]\nid = \"c\"\nfile = \"c.json\"\n");
+        let mut d = Dash::new(Dashboard::parse(&spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let null = Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": "{\"n\": null}"}]}) };
+        d.set_fetched(0, null);
+        d.set_fetched(1, result(2));
+        d.set_fetched(2, result(3));
+        let mut seen = None;
+        let first = line(&d, &mut seen).unwrap();
+        let own = first["panels"][0]["error"].clone();
+        assert!(own.is_string(), "A cannot show a null: {first}");
+        d.set_failed(0, "a.json is gone".into());
+        let gone = line(&d, &mut seen).expect("the source's failure is news");
+        assert_eq!(titles(&gone), ["A"]);
+        assert_eq!(gone["panels"][0]["error"], own, "the panel's own error stays");
+        assert_eq!(gone["panels"][0]["source_error"], "a.json is gone");
+        d.set_failed(2, "c.json is gone".into());
+        let lone = line(&d, &mut seen).expect("a source with no panel failed");
+        assert_eq!(titles(&lone), Vec::<&str>::new());
+        assert_eq!(lone["sources"][2]["error"], "c.json is gone");
+        assert!(line(&d, &mut seen).is_none());
     }
 
     #[test]

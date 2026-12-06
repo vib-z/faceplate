@@ -598,6 +598,8 @@ impl Dash {
                 (p.title.clone(), lines)
             }
         };
+        let mut lines = lines;
+        lines.extend(self.related_lines(panel));
         self.popup = Some(Popup::Detail {
             title,
             lines,
@@ -1115,7 +1117,7 @@ impl Dash {
             Constraint::Length(u16::from(bars >= 2)),
         ])
         .areas(area);
-        self.plan_rail(body.width, body.height);
+        self.blocks_frame(body.width, body.height);
         self.draw_header(f, head);
         self.draw_body(f, body);
         self.draw_footer(f, foot);

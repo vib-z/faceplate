@@ -349,6 +349,7 @@ impl Dash {
                     | Transfer
                     | Countdown
                     | Toggle
+                    | Agenda
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };

@@ -2048,10 +2048,14 @@ impl Dash {
         let shown = &events[offset..(offset + view).min(events.len())];
         let label_w = shown.iter().map(|e| width(&day_words(e.start, now))).max().unwrap_or(5);
         let focused = i == self.focus;
+        let arriving = self.arriving(i);
         let buf = f.buffer_mut();
         for (row, e) in shown.iter().enumerate() {
             let k = offset + row;
             let y = list.y + row as u16;
+            if arriving.get(k) == Some(&true) {
+                continue;
+            }
             let first = row == 0 || date_of(shown[row - 1].start) != date_of(e.start);
             let day = if first { day_words(e.start, now) } else { String::new() };
             let at = if e.all_day { "all day".to_string() } else { crate::dash::collab::clock_time(e.start, &crate::dash::collab::local(), false) };

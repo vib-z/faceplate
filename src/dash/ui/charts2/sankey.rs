@@ -14,12 +14,16 @@ struct Placed {
     rows: u16,
 }
 
+/// A band's slice of its source's rows and of its target's, in dots, top
+/// to bottom.
+type Ends = ((f64, f64), (f64, f64));
+
 /// Where the nodes sit, each band's ends, and the bands' dots cell by
 /// cell with the band that owns each cell before any pick: the band with
 /// most dots there, so crossings stay whole.
 struct Layout {
     placed: Vec<Placed>,
-    ends: Vec<((f64, f64), (f64, f64))>,
+    ends: Vec<Ends>,
     bits: Vec<u8>,
     owner: Vec<Option<usize>>,
 }
@@ -104,7 +108,7 @@ fn layout(s: &c2::Sankey, mut order: Vec<Vec<usize>>, flow: &[f64], value: &[f64
         }
     }
     // Each link's slice of its source's and its target's rows, in dots, top to bottom.
-    let mut ends = vec![((0.0, 0.0), (0.0, 0.0)); s.links.len()];
+    let mut ends: Vec<Ends> = vec![((0.0, 0.0), (0.0, 0.0)); s.links.len()];
     for n in 0..s.nodes.len() {
         let p = placed[n];
         let (top, h) = (f64::from(p.y0 - g.y) * 4.0, f64::from(p.rows) * 4.0);
@@ -149,7 +153,7 @@ fn layout(s: &c2::Sankey, mut order: Vec<Vec<usize>>, flow: &[f64], value: &[f64
 /// Band `k`'s dots up to dot column `limit`, into `own`, with the cells it
 /// newly marks in `touched`.
 #[allow(clippy::too_many_arguments)]
-fn band(s: &c2::Sankey, k: usize, placed: &[Placed], ends: &[((f64, f64), (f64, f64))], g: Rect, limit: i64, own: &mut Dots, touched: &mut Vec<usize>) {
+fn band(s: &c2::Sankey, k: usize, placed: &[Placed], ends: &[Ends], g: Rect, limit: i64, own: &mut Dots, touched: &mut Vec<usize>) {
     let l = &s.links[k];
     let (a, b) = (placed[l.from], placed[l.to]);
     let (xa, xb) = (i64::from(a.x - g.x + 1) * 2, i64::from(b.x - g.x) * 2 - 1);

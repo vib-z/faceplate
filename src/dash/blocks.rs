@@ -410,9 +410,10 @@ pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> 
     let Some(secs) = span.secs else {
         return if back == 0 { rows } else { vec![] };
     };
-    let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch(&r.by.at(row, skip))).collect();
+    // To the millisecond: a whole second would move a time across the edge.
+    let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch_ms(&r.by.at(row, skip))).collect();
     let Some(newest) = at.iter().flatten().max().copied() else { return vec![] };
-    let span = secs as i64;
+    let span = secs as i64 * 1000;
     let inside = |back: u32, t: &Option<i64>| {
         let end = newest - span * i64::from(back);
         t.is_some_and(|t| t > end - span && t <= end)

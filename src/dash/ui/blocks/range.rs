@@ -288,6 +288,24 @@ range_by = "days[].date"
 range = "30d"
 "#;
 
+    /// Review finding 5: a window compares times to the millisecond, so
+    /// two readings 150 ms apart in different seconds share a 1s window.
+    #[test]
+    fn a_window_keeps_the_times_own_precision() {
+        let panel = "[[panel]]\ntitle = \"Readings\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"rows[].day\"\nvalue = \"rows[].n\"\nranges = [\"1s\", \"all\"]\nrange = \"1s\"\nrange_by = \"rows[].date\"\n";
+        let rows = json!({"rows": [
+            {"day": "a", "date": "2026-02-05T12:00:00.950Z", "n": 9},
+            {"day": "b", "date": "2026-02-05T13:00:01.100+01:00", "n": 1},
+            {"day": "c", "n": 100},
+        ]});
+        let d = fed(panel, rows, 100);
+        let o = &crate::dash::json_view(&d)["panels"][0];
+        assert_eq!((&o["range"]["total"], &o["range"]["delta"]), (&json!(10.0), &Value::Null), "{}", o["range"]);
+        assert_eq!(o["ranges"][1]["total"], json!(110.0));
+        // A civil time without an offset keeps its fraction too.
+        assert_eq!(crate::dash::collab::epoch_ms(&json!("2026-02-05 12:00:00.950")).map(|t| t % 1000), Some(950));
+    }
+
     #[test]
     fn a_range_windows_the_rows_and_its_caption_gives_the_total_and_the_change() {
         let d = fed(RANGED, visitors(), 100);

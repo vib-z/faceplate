@@ -332,49 +332,36 @@ pub fn level(word: &str) -> Level {
     }
 }
 
-/// Unix seconds from epoch seconds or milliseconds, RFC 3339, or a civil
-/// date-time without an offset (read in the local time zone).
-/// `epoch` to the millisecond, for ordering: two events in one second
-/// keep the order their times give.
+/// Unix milliseconds from epoch seconds or milliseconds, RFC 3339, or a
+/// civil date-time without an offset (read in the local time zone), each
+/// to the precision it was written in, down to the millisecond.
 pub fn epoch_ms(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => {
             let n = n.as_f64()?;
             (n > 1e8).then(|| if n > 1e11 { n } else { n * 1000.0 } as i64)
         }
-        Value::String(s) => match s.trim().parse::<Timestamp>() {
-            Ok(t) => Some(t.as_millisecond()),
-            Err(_) => epoch(v).map(|t| t * 1000),
-        },
+        Value::String(s) => {
+            let s = s.trim();
+            if let Ok(t) = s.parse::<Timestamp>() {
+                return Some(t.as_millisecond());
+            }
+            let civil = s.replace(' ', "T");
+            if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
+                return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+            }
+            if let Ok(d) = s.parse::<jiff::civil::Date>() {
+                return d.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+            }
+            to_number(v).and_then(|n| epoch_ms(&Value::from(n)))
+        }
         _ => None,
     }
 }
 
+/// `epoch_ms` in whole seconds.
 pub fn epoch(v: &Value) -> Option<i64> {
-    match v {
-        Value::Number(n) => {
-            let n = n.as_f64()?;
-            (n > 1e8).then(|| if n > 1e11 { n / 1000.0 } else { n } as i64)
-        }
-        Value::String(s) => {
-            let s = s.trim();
-            if let Ok(t) = s.parse::<Timestamp>() {
-                return Some(t.as_second());
-            }
-            let civil = s.replace(' ', "T");
-            if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
-                return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_second());
-            }
-            if let Ok(d) = s.parse::<jiff::civil::Date>() {
-                return d
-                    .to_zoned_datetime(local())
-                    .ok()
-                    .map(|z| z.timestamp().as_second());
-            }
-            to_number(v).and_then(|n| epoch(&Value::from(n)))
-        }
-        _ => None,
-    }
+    epoch_ms(v).map(|t| t.div_euclid(1000))
 }
 
 /// Seconds from a number, or "1m 12s", "90s", "1.5h", "120ms".

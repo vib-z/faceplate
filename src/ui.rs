@@ -231,7 +231,8 @@ impl App {
             return None;
         }
         match code {
-            KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
+            // Esc never quits; q and Ctrl-C do.
+            KeyCode::Char('q') => self.quit = true,
             KeyCode::Up | KeyCode::Char('k') => return self.step(false),
             KeyCode::Down | KeyCode::Char('j') => return self.step(true),
             KeyCode::PageDown | KeyCode::Char(' ') => {

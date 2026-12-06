@@ -42,6 +42,7 @@ mod motion2;
 mod table;
 mod pages;
 mod plots;
+pub(crate) mod scroll;
 pub(crate) mod states;
 mod title;
 #[cfg(test)]
@@ -262,7 +263,10 @@ pub struct Dash {
     /// Every toast so far, newest last; the four-second ones are drawn.
     pub toasts: Vec<motion::Toast>,
     last_click: Option<(Instant, Hit)>,
+    /// The board's first row on show, in terminal rows.
     page: Cell<usize>,
+    /// The wheel's gesture, and what each scroller last drew.
+    wheel: scroll::Wheel,
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
@@ -333,6 +337,7 @@ impl Dash {
             toasts: vec![],
             last_click: None,
             page: Cell::new(0),
+            wheel: Default::default(),
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
             tabs_memo: RefCell::new(None),
@@ -609,27 +614,40 @@ impl Dash {
             .get(p)
             .is_some_and(|x| matches!(x.kind, Kind::Text | Kind::Typewriter))
         {
-            return self.scroll(p, d);
+            self.scroll(p, d);
+            return;
         }
         let cur = self.panels[p].selected as i64;
         self.select(p, (cur + d).max(0) as usize);
     }
 
-    /// The wheel: move what is shown, not what is selected.
-    fn scroll(&mut self, panel: usize, d: i64) {
+    /// The wheel: move what is shown, not what is selected. False when it
+    /// was already at its end.
+    fn scroll(&mut self, panel: usize, d: i64) -> bool {
+        let before = (self.panels[panel].offset, self.collab_extent(panel).1);
         let max = match self.dash.panels[panel].kind {
-            k if k.is_collab() => return self.collab_scroll(panel, d),
-            Kind::Text | Kind::Typewriter => 10_000,
+            k if k.is_collab() => {
+                self.collab_scroll(panel, d);
+                return self.collab_extent(panel).1 != before.1;
+            }
+            Kind::Text | Kind::Typewriter => {
+                let lines = self.wheel.lines.borrow().get(&panel).copied();
+                lines.map_or(10_000, |n| n.saturating_sub(self.view(panel)))
+            }
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
             }
             k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             k if motion::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
-            k if cards::scrolls(k) => return self.card_scroll(panel, d),
+            k if cards::scrolls(k) => {
+                self.card_scroll(panel, d);
+                return self.panels[panel].offset != before.0;
+            }
             _ => 0,
         };
         let ps = &mut self.panels[panel];
-        ps.offset = (ps.offset as i64 + d).clamp(0, max as i64) as usize;
+        ps.offset = (ps.offset.min(max) as i64 + d).clamp(0, max as i64) as usize;
+        ps.offset != before.0
     }
 
     fn selected_row(&self, panel: usize) -> Option<Value> {
@@ -929,7 +947,9 @@ impl Dash {
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
-            KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
+            // Esc only backs out (popup, filter, zoom, above); q and Ctrl-C quit.
+            KeyCode::Esc => {}
+            KeyCode::Char('q') => return Some(Effect::Quit),
             KeyCode::Tab => self.cycle(1),
             KeyCode::BackTab => self.cycle(-1),
             KeyCode::Char('z') => self.set_zoom(!self.zoom),
@@ -1006,59 +1026,15 @@ impl Dash {
                 None
             }
             MouseEventKind::Down(MouseButton::Left) => self.click(hit),
-            MouseEventKind::ScrollDown => {
-                self.wheel(hit, 3);
-                None
-            }
-            MouseEventKind::ScrollUp => {
-                self.wheel(hit, -3);
+            MouseEventKind::ScrollDown
+            | MouseEventKind::ScrollUp
+            | MouseEventKind::ScrollLeft
+            | MouseEventKind::ScrollRight => {
+                self.wheel_tick(m, Instant::now());
+                self.wheel_flush();
                 None
             }
             _ => None,
-        }
-    }
-
-    fn wheel(&mut self, hit: Option<Hit>, d: i64) {
-        if let Some(p) = &mut self.popup {
-            if let Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } = p {
-                *scroll =
-                    (*scroll as i64 + d).clamp(0, lines.len().saturating_sub(1) as i64) as usize;
-            }
-            if let Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. } =
-                p
-            {
-                let r = review.get();
-                let max = r.rows.saturating_sub(r.page) as i64;
-                *scroll = (*scroll as i64 + d.signum()).clamp(0, max) as usize;
-            }
-            return;
-        }
-        match hit {
-            // Motion2's own wheels: a marquee scrolls an item a notch.
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i)) if crate::dash::motion2::wheels(self.dash.panels[i].kind) => {
-                self.motion2_wheel(i, d.signum())
-            }
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _) | Hit::Title(i))
-                if matches!(
-                    self.dash.panels[i].kind,
-                    Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
-                ) || motion::scrolls(self.dash.panels[i].kind)
-                    || cards::scrolls(self.dash.panels[i].kind)
-                    || self.dash.panels[i].kind.is_collab() =>
-            {
-                self.scroll(i, d.signum() * 3)
-            }
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Series(i, _))
-                if charts::scrolls(self.dash.panels[i].kind) =>
-            {
-                self.scroll(i, d.signum() * 3)
-            }
-            _ => {
-                let page = self.page.get() as i64 + d.signum();
-                if d < 0 || self.more_below.get() {
-                    self.page.set(page.max(0) as usize);
-                }
-            }
         }
     }
 
@@ -1189,10 +1165,13 @@ impl Dash {
     }
 
     pub fn draw(&self, f: &mut Frame) {
+        let tab = self.tab.get();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
-        if self.counted_flashes() {
+        // So is one whose page in view changed under the wheel, so the rail
+        // drawn before the board names it.
+        if self.counted_flashes() || self.tab.get() != tab {
             f.buffer_mut().reset();
             self.draw_frame(f);
         }
@@ -1230,6 +1209,7 @@ impl Dash {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
         }
+        self.draw_scrollbar(f);
     }
 
     fn draw_header(&self, f: &mut Frame, r: Rect) {
@@ -1345,7 +1325,8 @@ impl Dash {
         } else if !self.hidden().is_empty() && !self.dash.actions.iter().any(|a| a.key == 'm') {
             hints.push(("m more", 3, Some(Hit::Press(KeyCode::Char('m')))));
         }
-        if self.more_below.get() || self.page.get() > 0 {
+        // Pages say so themselves, and the wheel runs through them too.
+        if (self.more_below.get() || self.page.get() > 0) && self.tabs().is_empty() {
             hints.push(("↕ wheel for more", 5, None));
         }
         let pages = match self.tabs().len() {
@@ -2412,7 +2393,10 @@ impl Dash {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
         let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
         let text = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0));
-        let used = (text.line_count(r.width) as u16).saturating_sub(scroll).min(r.height);
+        let all = text.line_count(r.width);
+        self.wheel.lines.borrow_mut().insert(i, all);
+        self.visible.borrow_mut()[i] = r.height as usize;
+        let used = (all as u16).saturating_sub(scroll).min(r.height);
         f.render_widget(text, r);
         // On first data the lines arrive top down.
         self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
@@ -2702,6 +2686,7 @@ impl Dash {
         let body_h = h.saturating_sub(extra as u16);
         let max_scroll = rows.saturating_sub(body_h as usize);
         let top = scroll.min(max_scroll);
+        self.wheel.popup.set((rows, top, body_h as usize));
         // A confirm answers y only once every row of it has been on screen.
         let waiting = match popup {
             Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
@@ -3230,8 +3215,10 @@ mod tests {
         d.key(key(KeyCode::Esc));
         assert!(d.popup.is_none());
         let before = d.panels[6].selected;
-        d.mouse(mouse(MouseEventKind::ScrollDown, raj));
-        d.mouse(mouse(MouseEventKind::ScrollDown, raj));
+        // A short table: a row a notch.
+        for _ in 0..6 {
+            d.mouse(mouse(MouseEventKind::ScrollDown, raj));
+        }
         assert_eq!(
             d.panels[6].selected, before,
             "the wheel never moves the selection"
@@ -3353,6 +3340,7 @@ mod tests {
         d.status = Some(("cancelled; nothing was sent".into(), false));
         let narrow = render(&d, 50, 30);
         find(&narrow, "cancelled; nothing was sent");
+        assert_eq!(d.key(key(KeyCode::Esc)), None, "Esc at the top never quits");
         assert_eq!(d.key(key(KeyCode::Char('q'))), Some(Effect::Quit));
     }
 

@@ -162,6 +162,7 @@ impl Dash {
         // A drawer's history over its fields.
         let top = drawer.as_ref().map_or(0, |m| self.draw_history(f, panel, text_r, m));
         let max = body.len().saturating_sub((inner.height - top) as usize);
+        self.wheel.popup.set((body.len(), scroll.min(max), (inner.height - top) as usize));
         let text = Paragraph::new(body);
         f.render_widget(
             text.scroll((scroll.min(max) as u16, 0)),

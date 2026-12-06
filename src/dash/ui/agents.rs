@@ -122,6 +122,12 @@ impl Dash {
         &self.panels[i].collab
     }
 
+    /// A collaboration panel's rows for the wheel: (all, top, view).
+    pub(super) fn collab_extent(&self, i: usize) -> (usize, usize, usize) {
+        let v = self.view_of(i);
+        (v.rows.get(), v.top.get(), v.height.get())
+    }
+
     /// A bar in eighths on a shade track, drawn like the motion kinds' bars.
     fn bar(&self, ratio: f64, w: usize, color: Color) -> [Span<'static>; 2] {
         let (fill, track) = crate::motion::meter_text(ratio, w);
@@ -3287,7 +3293,7 @@ fields = { at = "start", what = "title" }
         let (_, s) = render(&d, 80, 14);
         assert!(s.contains("server listening") || s.contains("following"), "{s}");
         assert!(d.panels[0].collab.filter.is_empty());
-        assert_eq!(key(&mut d, KeyCode::Esc), Some(Effect::Quit), "Esc quits once the filter is clear");
+        assert_eq!(key(&mut d, KeyCode::Esc), None, "Esc never quits, even once the filter is clear");
     }
 
     #[test]

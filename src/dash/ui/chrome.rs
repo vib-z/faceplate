@@ -269,13 +269,32 @@ impl Dash {
 
     /// After the header, body and footer: hide or dim the chrome.
     pub(super) fn draw_chrome(&self, f: &mut Frame) {
+        let rows = self.chrome.rows.take();
+        let boxes = self.chrome.boxes.take();
+        self.chrome_apply(f, rows, boxes);
+    }
+
+    /// How much chrome is recorded so far, for `chrome_since`.
+    pub(super) fn chrome_mark(&self) -> (usize, usize) {
+        (self.chrome.rows.borrow().len(), self.chrome.boxes.borrow().len())
+    }
+
+    /// Hide or dim the chrome recorded since `mark` on `f` now: a page
+    /// drawn off screen (cut by the wheel) gets its chrome there, in its
+    /// own rows, before its part in view is copied in.
+    pub(super) fn chrome_since(&self, f: &mut Frame, mark: (usize, usize)) {
+        let rows = self.chrome.rows.borrow_mut().split_off(mark.0);
+        let boxes = self.chrome.boxes.borrow_mut().split_off(mark.1);
+        self.chrome_apply(f, rows, boxes);
+    }
+
+    fn chrome_apply(&self, f: &mut Frame, rows: Vec<Rect>, boxes: Vec<(usize, Rect, Block<'static>)>) {
+        // In the frame that drew the lone panel, whichever page that was.
         self.erase_lone_box(f);
         if self.dash.chrome == Chrome::Always {
             return;
         }
         let show = self.chrome_show();
-        let rows = self.chrome.rows.take();
-        let boxes = self.chrome.boxes.take();
         let dim = Style::default().add_modifier(Modifier::DIM);
         let area = f.area();
         for (i, r, bare) in boxes {

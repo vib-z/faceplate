@@ -2444,6 +2444,18 @@ pub(crate) mod tests {
         }
         let data = d.panels[0].data.clone().unwrap();
         assert_eq!(d.data_caption(0, &data, 1).unwrap(), "W2 · a 0 · b 0 · a total of 0 has no shares");
+        // Verify 4: among 100 points, every column sampled past W2 and filled.
+        let pts: Vec<Value> = (1..=100).map(|k| if k == 2 { json!({"t": "W2", "a": 0, "b": 0}) } else { json!({"t": format!("W{k}"), "a": 50, "b": 50}) }).collect();
+        let dense = one(spec, json!({ "m": pts }));
+        dense.hold_still();
+        for w in [59u16, 60] {
+            let s = draw(&dense, w, 12);
+            let plot: Vec<Vec<char>> = s.lines().skip(2).take(7).map(|l| l.chars().collect()).collect();
+            let gaps: Vec<usize> = (6..usize::from(w) - 2).filter(|&x| plot.iter().all(|row| row[x] == ' ')).collect();
+            assert_eq!(gaps.len(), 1, "{w}: one column for W2\n{s}");
+            let hits = dense.hits.borrow();
+            assert!(hits.iter().any(|(r, h)| *h == Hit::Item(0, 1) && usize::from(r.x) == gaps[0]), "{w}: the gap names W2\n{s}");
+        }
         assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 50% · b 50% · of 100");
     }
 
@@ -2614,6 +2626,12 @@ pub(crate) mod tests {
         assert!(s.contains("a 29%") && s.contains("b 70%") && s.contains("largest b 70%"), "{s}");
         let data = d.panels[0].data.clone().unwrap();
         assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 29% · b 70% · of 100");
+        // Verify 4: [1e308, 1] read 100% beside <1%: 1e308 + 1 is 1e308, so a looked like the whole.
+        let d = one(spec, json!({"r": [{"k": "W1", "a": 1e308, "b": 1}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 12);
+        let legend = s.lines().nth(1).unwrap();
+        assert!(legend.contains("a 99%") && legend.contains("b <1%") && !legend.contains("100%"), "{s}");
     }
 
     #[test]

@@ -30,8 +30,7 @@ use crate::dash::mapping::{Format, NumFmt, fmt_num};
 use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 
-const VB: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-const HB: [&str; 9] = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+use crate::motion::{EIGHTHS_H as HB, EIGHTHS_V as VB};
 /// Shade levels 1 to 4; level 0 (nothing) is a dot in the line colour.
 const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
 /// One glyph per series or category, so parts read without colour.

@@ -523,8 +523,10 @@ pub struct Area {
 }
 
 /// A board's `layout` rows, a letter a cell: `a` is the first panel, `b`
-/// the second, and `.` an empty cell. None without a layout.
-pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option<Bento>> {
+/// the second, and `.` an empty cell. A panel a tab group holds (`held`
+/// names its group) takes the group's place, so it has no cells of its
+/// own. None without a layout.
+pub fn bento(layout: &[String], titles: &[String], held: &[Option<String>], pages: bool) -> Result<Option<Bento>> {
     if layout.is_empty() {
         return Ok(None);
     }
@@ -556,6 +558,9 @@ pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option
             if k >= titles.len() {
                 bail!("layout: {c:?} is panel {}, and the board has {}", k + 1, titles.len());
             }
+            if let Some(Some(group)) = held.get(k) {
+                bail!("layout: {c:?} ({:?}) is a tab of the group {group:?}, which holds its place; give its cells to the group", titles[k]);
+            }
             if areas.iter().any(|a| a.panel == k) {
                 continue;
             }
@@ -576,7 +581,7 @@ pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option
             }
         }
     }
-    if let Some(k) = (0..titles.len()).find(|k| !areas.iter().any(|a| a.panel == *k)) {
+    if let Some(k) = (0..titles.len()).find(|&k| held.get(k).is_none_or(Option::is_none) && !areas.iter().any(|a| a.panel == k)) {
         bail!("layout: panel {} {:?} has no cells; give it some as {:?}", k + 1, titles[k], letter(k));
     }
     Ok(Some(Bento { cols: cols as u16, rows: grid.len() as u16, areas }))

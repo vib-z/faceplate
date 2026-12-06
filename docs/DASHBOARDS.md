@@ -2009,7 +2009,7 @@ Motion: in, the drawer slides in from the right edge in four steps over the boar
 
 ### Bento layout
 
-A board's `layout` puts its panels on a grid, after Magic UI's and Aceternity's bento grids. Each string is a row and each letter a cell: `a` is the first panel, `b` the second, and `.` leaves a cell empty. A panel takes every cell with its letter, so it can span columns and rows, and its cells must make a rectangle. Every panel needs at least one cell. A board with `[[page]]` blocks has no layout, because the pages place its panels. Each of these is a spec error that names the letter and the panel.
+A board's `layout` puts its panels on a grid, after Magic UI's and Aceternity's bento grids. Each string is a row and each letter a cell: `a` is the first panel, `b` the second, and `.` leaves a cell empty. A panel takes every cell with its letter, so it can span columns and rows, and its cells must make a rectangle. Every panel a tab group does not hold needs at least one cell. A board with `[[page]]` blocks has no layout, because the pages place its panels. Each of these is a spec error that names the letter and the panel. A tab group takes one area for itself and the panels it holds: give its cells to the group's letter, and none to theirs (`layout: 'b' ("First") is a tab of the group "Group", which holds its place`).
 
 ```toml
 title = "Product analytics"

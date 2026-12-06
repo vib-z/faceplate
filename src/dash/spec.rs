@@ -882,7 +882,10 @@ impl Dashboard {
             note(r);
         }
         let titles: Vec<String> = spec.panels.iter().map(|p| p.title.clone()).collect();
-        let bento = super::blocks::bento(&spec.layout, &titles, !spec.pages.is_empty()).unwrap_or_else(|e| {
+        let held: Vec<Option<String>> = (0..panels.len())
+            .map(|i| panels.iter().find(|g| g.blocks.group.as_ref().is_some_and(|g| g.children.contains(&i))).map(|g| g.title.clone()))
+            .collect();
+        let bento = super::blocks::bento(&spec.layout, &titles, &held, !spec.pages.is_empty()).unwrap_or_else(|e| {
             note(Err(e));
             None
         });

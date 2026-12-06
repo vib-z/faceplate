@@ -4,7 +4,7 @@
 title = "System"
 stale_after = "10s"
 # A monitor to glance at: only the numbers and charts until you focus, hover or tap.
-chrome = "hover"
+chrome = "minimal"
 
 [[source]]
 id = "sys"

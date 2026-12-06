@@ -20,7 +20,7 @@ Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail
 title = "Inbox"
 stale_after = "30m"            # older results refresh on open and when you come back (s, m, h, d)
 refresh_every = "5m"           # optional: live, refetch on this interval while it is open
-chrome = "hover"               # optional: always (default), hover or none; see Minimal chrome
+chrome = "minimal"             # optional: always, minimal or none; unsaid, settings.toml decides (minimal); see Minimal chrome
 
 [[source]]                     # one MCP tool call (or file = "...", or exec = [...]: see below)
 id = "inbox"
@@ -293,20 +293,37 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 ### Minimal chrome
 
-`chrome = "hover"` at the top of a spec, or `--minimal` on the command line for any board, keeps a board to its content while you are not using it. Every number, chart, bar, axis, legend, label and table stays exactly where it is. What hides is the chrome: the header (title, live status, refresh button), the page tabs, the footer (actions, shortcuts, pages), each panel's box, and the controls inside panels (range toggles, tab bars, filter chips, a metric strip's underline). A panel keeps its title as a dim label where its top border was, so a chart still has a name. Hidden chrome leaves its cells blank, so nothing moves when it comes back.
+Every board is minimal unless it says `chrome = "always"`, your [settings](#settings) say otherwise, or you print it. `chrome = "minimal"` at the top of a spec (`"hover"`, its first name, still reads), or `--minimal` on the command line for any board, keeps a board to its content while you are not using it. Every number, chart, bar, axis, legend, label and table stays exactly where it is. What hides is the chrome: the header (title, live status, refresh button), the page tabs, the footer (actions, shortcuts, pages), each panel's box, and the controls inside panels (range toggles, tab bars, filter chips, a metric strip's underline). A panel keeps its title as a dim label where its top border was, so a chart still has a name. Hidden chrome leaves its cells blank, so nothing moves when it comes back.
 
-Chrome shows:
+Chrome shows for about 3 seconds when a board opens, then fades, so you see what is there to reach for. After that, what shows it is the `reveal` setting:
 
-- while the pane has focus, from the terminal's FocusGained to its FocusLost;
-- for 2 seconds after the mouse last moves (terminals report no mouse leave, so the timeout is the leave);
-- for 5 seconds after a tap, click or key;
-- while a popup, the palette, help, the inspector, a filter prompt, a filter menu or a confirm is open.
+- `click` (the default): while the pane has focus, from the terminal's FocusGained to its FocusLost, and for 5 seconds after a click or tap. Moving the mouse shows nothing. A terminal that reports no focus (a phone) gets the 5 seconds after a tap only.
+- `hover`: for 2 seconds after the mouse last moves (terminals report no mouse leave, so the timeout is the leave). Focus and clicks do not show or hold it, and a click acts at once.
+- `both`: either of the above.
 
-While it shows, the panel under the mouse (else the focused one) has its full box and the others dim boxes, so the grid reads without every frame competing. Losing focus hides it at once. When chrome is hidden, a tap or click only reveals it and does nothing else, as on a video player; the next one acts. A tap on empty space while it shows hides it. Only a real FocusGained counts as focus, so a phone, which reports none, never keeps chrome up for good. Keys always act, and show chrome as they do.
+In every mode chrome shows for 5 seconds after a key, and while a popup, the palette, help, the inspector, a filter prompt, a filter menu or a confirm is open.
+
+While it shows, the panel under the mouse (else the focused one) has its full box and the others dim boxes, so the grid reads without every frame competing. Losing focus hides it at once. With click or both, when chrome is hidden a tap or click only reveals it and does nothing else, as on a video player; the next one acts. A tap on empty space while it shows hides it. Only a real FocusGained counts as focus, so a phone, which reports none, never keeps chrome up for good. Keys always act, and show chrome as they do.
+
+On a board of several panels each panel keeps a faint `·` where its box's top-left corner was, so big boards stay apart at rest.
 
 Trouble never hides: a failed or stale source and a blocked panel keep their mark in the panel's top-right corner, and a panel that cannot draw says so in its body.
 
-Chrome fades through dim over 300 ms each way; `MCP_VIEW_REDUCED_MOTION=1` (or `motion = false`) shows and hides it at once. `chrome = "none"` never shows it, apart from the trouble marks; every key still works and `?` still opens help. `--print` draws a hover or none board as it looks at rest; `--json` and `--follow` are unchanged. `recipes/system.toml` uses it.
+Chrome fades through dim over 300 ms each way; `MCP_VIEW_REDUCED_MOTION=1` (or `motion = false`) shows and hides it at once. `chrome = "none"` never shows it, apart from the trouble marks; every key still works and `?` still opens help. `--print` draws a board that asks for minimal or none (by its spec, `--minimal` or settings.toml) as it looks at rest, and any other with its frames; `--json` and `--follow` are unchanged. `recipes/system.toml` uses it.
+
+### Settings
+
+`~/.config/rex-mcp-view/settings.toml`, beside `theme.toml`, holds your own defaults for every board:
+
+```toml
+[chrome]
+mode = "minimal"   # "always" | "minimal" | "none"
+reveal = "click"   # "click" | "hover" | "both"
+```
+
+A missing file or key takes the default shown. A wrong key or value stops the board with a message naming it and what it may be (`chrome.reveal = "tap": use "click", "hover" or "both"`). There is no settings screen: edit the file.
+
+The chrome mode comes from, first to last: `--minimal`, the board's own `chrome =`, settings.toml, then minimal. So a board that says `chrome = "always"` keeps its frames whatever your settings say. Reveal comes from `--reveal click|hover|both` for one run, then settings.toml, then click.
 
 ## Panels for people and agents
 

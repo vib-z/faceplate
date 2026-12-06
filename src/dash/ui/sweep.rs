@@ -283,7 +283,7 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
     d.set_zoom(false);
     d.print = false;
     // Each width as printed, and at rest with minimal chrome.
-    for (w, chrome) in WIDTHS.into_iter().flat_map(|w| [(w, Chrome::Always), (w, Chrome::Hover)]) {
+    for (w, chrome) in WIDTHS.into_iter().flat_map(|w| [(w, Chrome::Always), (w, Chrome::Minimal)]) {
         let _ = tx.send(Word::Starts(format!("{h:?} print {w} chrome {chrome:?}")));
         d.dash.chrome = chrome;
         if let Some(what) = guarded(|| {

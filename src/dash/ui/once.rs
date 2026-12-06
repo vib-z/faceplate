@@ -128,3 +128,13 @@ fn a_panel_that_failed_says_so_once() {
     assert!(!row.contains("failed"), "the corner leaves it to the body: {row}");
     assert!(s.contains("✕ refresh failed") && s.contains("timed out"), "{s}");
 }
+
+#[test]
+fn a_minimal_one_panel_board_at_rest_is_its_content_alone() {
+    let mut d = board(USAGE, limits());
+    d.dash.chrome = crate::dash::spec::Chrome::Minimal;
+    let s = text(&draw(&d, 60, 8));
+    assert!(!s.contains(['╭', '│', '·']), "no box, no corner dot:\n{s}");
+    assert!(s.matches("Plan usage").count() <= 1 && s.matches("just now").count() <= 1, "{s}");
+    assert!(s.contains("Claude week") && !inverse_row(&draw(&d, 60, 8)), "{s}");
+}

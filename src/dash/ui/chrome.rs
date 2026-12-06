@@ -1,7 +1,10 @@
-//! Minimal chrome (`chrome = "hover"`, `--minimal`): at rest a board shows
-//! its content only. The header, footer, panel boxes and controls show while
-//! the pane has focus, for two seconds after the mouse moves, for five after
-//! a tap or key, and while a popup or prompt is open. Everything is drawn as
+//! Minimal chrome (`chrome = "minimal"`, the default): at rest a board shows
+//! its content only. The header, footer, panel boxes and controls show for
+//! three seconds when the board opens, for five after a key, and while a
+//! popup or prompt is open; then as `Reveal` says. Click: while the pane has
+//! focus and for five seconds after a click or tap (the first click on a
+//! hidden board only reveals it). Hover: two seconds after the mouse last
+//! moved. Both: either. Everything is drawn as
 //! usual and then hidden or dimmed, so no content cell moves: hidden chrome
 //! leaves its cells blank, a panel keeps a dim title where its border was,
 //! and trouble (failed, stale, blocked) stays in the corner.
@@ -18,12 +21,14 @@ use ratatui::{
 };
 
 use super::{Dash, Hit};
-use crate::dash::spec::Chrome;
+use crate::dash::spec::{Chrome, Reveal};
 
 /// Frames (100 ms each) chrome stays after the mouse last moved.
 pub(super) const HOVER: u64 = 20;
 /// Frames it stays after a tap or a key.
 pub(super) const TAP: u64 = 50;
+/// Frames it shows when a board opens.
+pub(super) const INTRO: u64 = 30;
 /// Frames of dim at each end of a show: the fade.
 const FADE: u64 = 3;
 
@@ -69,11 +74,11 @@ impl Dash {
         match self.dash.chrome {
             Chrome::Always => return Show::Full,
             Chrome::None => return Show::Hidden,
-            Chrome::Hover if self.print => return Show::Hidden,
-            Chrome::Hover => {}
+            Chrome::Minimal if self.print => return Show::Hidden,
+            Chrome::Minimal => {}
         }
         let tick = self.tick();
-        let held = self.chrome.focused
+        let held = (self.chrome.focused && self.reveal != Reveal::Hover)
             || self.popup.is_some()
             || self.charts.typing.is_some()
             || self.blocks.menu.is_some();
@@ -100,7 +105,7 @@ impl Dash {
 
     /// Show chrome for `frames` from now (or longer, if it already shows).
     fn reveal(&mut self, frames: u64) {
-        if self.dash.chrome != Chrome::Hover {
+        if self.dash.chrome != Chrome::Minimal {
             return;
         }
         let now = self.tick().frame;
@@ -113,6 +118,11 @@ impl Dash {
     /// FocusGained and FocusLost: focus holds chrome; losing it hides the
     /// chrome at once, the mouse's and a tap's included.
     pub fn pane_focus(&mut self, on: bool) {
+        if self.reveal == Reveal::Hover {
+            // Focus neither shows nor holds it: only the mouse moving does.
+            self.chrome.focused = on;
+            return;
+        }
         if on && self.chrome_show() == Show::Hidden {
             self.chrome.since.set(self.tick().frame);
         }
@@ -127,16 +137,28 @@ impl Dash {
         self.reveal(TAP);
     }
 
+    /// A minimal board opens with its chrome showing, then fades it.
+    pub(crate) fn chrome_intro(&mut self) {
+        self.reveal(INTRO);
+    }
+
     /// The mouse: movement shows chrome for a moment. A press while it is
     /// hidden only reveals it (true: swallow the press), the video player's
     /// tap; a press on empty space while it shows hides it.
     pub(super) fn chrome_mouse(&mut self, kind: crossterm::event::MouseEventKind, hit: Option<Hit>) -> bool {
         use crossterm::event::MouseEventKind as K;
-        if self.dash.chrome != Chrome::Hover {
+        if self.dash.chrome != Chrome::Minimal {
             return false;
         }
+        let (moves, clicks) = match self.reveal {
+            Reveal::Click => (false, true),
+            Reveal::Hover => (true, false),
+            Reveal::Both => (true, true),
+        };
         match kind {
-            K::Moved | K::Drag(_) => self.reveal(HOVER),
+            K::Moved | K::Drag(_) if moves => self.reveal(HOVER),
+            // A click acts as it would with chrome always on.
+            K::Down(_) if !clicks => {}
             K::Down(_) if self.chrome_show() == Show::Hidden => {
                 self.reveal(TAP);
                 return true;
@@ -199,7 +221,12 @@ impl Dash {
             return;
         }
         let pal = &self.palette;
-        let mut bare = Block::bordered().border_set(BLANK);
+        // A faint dot where each panel's box began, so a big board's panels
+        // stay apart at rest.
+        let corner = if self.lone() { BLANK } else { border::Set { top_left: "·", ..BLANK } };
+        let mut bare = Block::bordered()
+            .border_set(corner)
+            .border_style(Style::default().fg(pal.muted).add_modifier(Modifier::DIM));
         if !title.is_empty() {
             bare = bare.title(Line::from(Span::styled(
                 format!(" {title} "),
@@ -295,9 +322,77 @@ mod tests {
 
     fn hover_board(frame: u64) -> Dash {
         let mut d = sample();
-        d.dash.chrome = Chrome::Hover;
+        d.dash.chrome = Chrome::Minimal;
+        // The tests below are the both rule; click and hover have their own.
+        d.reveal = Reveal::Both;
         at(&d, frame);
         d
+    }
+
+    fn revealed_by(reveal: Reveal) -> Dash {
+        let mut d = hover_board(100);
+        d.reveal = reveal;
+        d
+    }
+
+    #[test]
+    fn click_reveal_shows_on_focus_and_a_click_never_on_movement() {
+        let mut d = revealed_by(Reveal::Click);
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        assert!(!shows(&d), "movement shows nothing");
+        d.pane_focus(true);
+        at(&d, 10_000);
+        assert!(shows(&d), "focus holds it");
+        d.pane_focus(false);
+        assert!(!shows(&d));
+        // No focus reports: a click shows it for five seconds, and only reveals.
+        screen(&d);
+        let before = d.focus;
+        assert_eq!(d.mouse(ev(MouseEventKind::Down(MouseButton::Left), 5, 30)), None);
+        assert_eq!(d.focus, before, "the first click only reveals");
+        at(&d, 10_000 + TAP - 1);
+        assert!(shows(&d));
+        at(&d, 10_000 + TAP);
+        assert!(!shows(&d));
+    }
+
+    #[test]
+    fn hover_reveal_follows_the_mouse_and_ignores_focus_and_clicks() {
+        let mut d = revealed_by(Reveal::Hover);
+        d.pane_focus(true);
+        at(&d, 10_000);
+        assert!(!shows(&d), "focus shows nothing");
+        screen(&d);
+        let (x, y) = (5, 30);
+        let Some(Hit::Panel(p) | Hit::Item(p, _) | Hit::Title(p)) = d.hit_at(x, y) else { panic!() };
+        d.mouse(ev(MouseEventKind::Down(MouseButton::Left), x, y));
+        assert_eq!(d.focus, p, "a click acts at once");
+        assert!(!shows(&d), "and shows nothing");
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        at(&d, 10_000 + HOVER - 1);
+        assert!(shows(&d) || d.chrome_show() == Show::Dim);
+        at(&d, 10_000 + HOVER);
+        assert!(!shows(&d), "two seconds after the last movement");
+        // Keys show it in every mode.
+        d.key(KeyEvent::from(KeyCode::Char('j')));
+        at(&d, 10_000 + HOVER + FADE);
+        assert!(shows(&d));
+    }
+
+    #[test]
+    fn a_minimal_board_opens_with_its_chrome_then_fades_it() {
+        for reveal in [Reveal::Click, Reveal::Hover, Reveal::Both] {
+            let mut d = revealed_by(reveal);
+            d.chrome_intro();
+            at(&d, 100 + FADE);
+            assert!(shows(&d), "{reveal:?}");
+            at(&d, 100 + INTRO);
+            assert!(!shows(&d), "{reveal:?}");
+        }
+        // A board with chrome always has nothing to introduce.
+        let mut d = sample();
+        d.chrome_intro();
+        assert_eq!(d.chrome.until, None);
     }
 
     fn at(d: &Dash, frame: u64) {
@@ -339,7 +434,7 @@ mod tests {
             for (x, (ca, cb)) in a.chars().zip(b.chars()).enumerate() {
                 // A rest cell is blank, or the same as with chrome (a
                 // panel title, the content), never a moved value.
-                assert!(ca == ' ' || ca == cb, "({x},{y}) {ca:?} at rest, {cb:?} shown\n{}\n---\n{}", rest.join("\n"), shown.join("\n"));
+                assert!(ca == ' ' || ca == cb || (ca == '·' && cb == '╭'), "({x},{y}) {ca:?} at rest, {cb:?} shown\n{}\n---\n{}", rest.join("\n"), shown.join("\n"));
             }
         }
     }

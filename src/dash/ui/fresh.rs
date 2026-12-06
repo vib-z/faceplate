@@ -114,12 +114,15 @@ impl Dash {
     }
 
     /// The header's age already says how old panel `i` is: every panel
-    /// reads one source, or its source is the one the header dates. A panel
-    /// then shows its own age only when it is stale or failed.
+    /// reads one source, or its source's age reads the same as the header's
+    /// ("just now" twice). A panel then shows its own age only when it
+    /// differs, is stale or failed.
     fn age_in_header(&self, i: usize) -> bool {
         let Some(s) = self.dash.panels[i].source else { return true };
         let mut used = self.dash.panels.iter().filter_map(|p| p.source);
-        used.all(|o| o == s) || self.sources[s].now.as_ref().map(|f| f.at) == self.oldest()
+        let ago = |t: i64| crate::views::ago(crate::views::now() - t);
+        let mine = self.sources[s].now.as_ref().map(|f| ago(f.at));
+        used.all(|o| o == s) || mine.is_some() && mine == self.oldest().map(ago)
     }
 
     pub(super) fn corner_marks(

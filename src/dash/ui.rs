@@ -289,6 +289,8 @@ pub struct Dash {
     icicle: std::collections::HashMap<usize, charts2::Zoom>,
     /// Focus, the hover and tap timers, and the frame's chrome cells.
     chrome: chrome::State,
+    /// What reveals minimal chrome (settings.toml, `--reveal`).
+    pub reveal: crate::dash::spec::Reveal,
     /// The frame of the last key or click: the selection shows only after
     /// one, and fades 30 s later.
     touched: Option<u64>,
@@ -347,6 +349,7 @@ impl Dash {
             flashes: RefCell::new(Default::default()),
             icicle: Default::default(),
             chrome: Default::default(),
+            reveal: Default::default(),
             touched: None,
             #[cfg(test)]
             keep_box: false,

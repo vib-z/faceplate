@@ -349,5 +349,72 @@
         19.89
       ]
     ]
-  }
+  },
+  "funnel": [
+    {
+      "source": "Google",
+      "target": "Signup",
+      "value": 3810
+    },
+    {
+      "source": "Google",
+      "target": "Bounce",
+      "value": 2240
+    },
+    {
+      "source": "Direct",
+      "target": "Signup",
+      "value": 1960
+    },
+    {
+      "source": "Direct",
+      "target": "Bounce",
+      "value": 820
+    },
+    {
+      "source": "Referral",
+      "target": "Signup",
+      "value": 1420
+    },
+    {
+      "source": "Referral",
+      "target": "Bounce",
+      "value": 310
+    },
+    {
+      "source": "Social",
+      "target": "Signup",
+      "value": 680
+    },
+    {
+      "source": "Social",
+      "target": "Bounce",
+      "value": 870
+    },
+    {
+      "source": "Signup",
+      "target": "Free",
+      "value": 4920
+    },
+    {
+      "source": "Signup",
+      "target": "Trial",
+      "value": 2950
+    },
+    {
+      "source": "Trial",
+      "target": "Pro",
+      "value": 1710
+    },
+    {
+      "source": "Trial",
+      "target": "Team",
+      "value": 520
+    },
+    {
+      "source": "Trial",
+      "target": "Lapsed",
+      "value": 720
+    }
+  ]
 }

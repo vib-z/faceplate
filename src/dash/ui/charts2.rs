@@ -24,6 +24,8 @@ use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 use crate::motion::EIGHTHS_V as VB;
 
+mod sankey;
+
 /// One texture per series, so columns read without colour.
 const FILLS: [&str; 4] = ["█", "▓", "▒", "░"];
 /// The top of a cell filled from above: half resolution, nearest.
@@ -38,7 +40,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar | Kind::Waterfall)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -67,6 +69,7 @@ impl Dash {
             Kind::Combo => 14,
             Kind::Waterfall => 14,
             Kind::Depth => 14,
+            Kind::Sankey => 14,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -86,6 +89,7 @@ impl Dash {
             PanelData::Charts2(Data::Combo(c)) => self.draw_combo(f, i, r, c, hovered),
             PanelData::Charts2(Data::Waterfall(w)) => self.draw_waterfall(f, i, r, w, hovered),
             PanelData::Charts2(Data::Depth(b)) => self.draw_depth(f, i, r, b, hovered),
+            PanelData::Charts2(Data::Sankey(s)) => self.draw_sankey(f, i, r, s, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -228,6 +232,17 @@ impl Dash {
                 }
                 ladder(forms)
             }
+            PanelData::Charts2(Data::Sankey(s)) => {
+                let head = vec![Span::styled(n(s.inflow()), strong), Span::styled(" in", text)];
+                let stages = Span::styled(format!(" · {} stages", s.stages()), muted);
+                let top = s.links.iter().max_by(|a, b| a.value.total_cmp(&b.value)).map(|l| {
+                    let (a, b) = (&s.nodes[l.from], &s.nodes[l.to]);
+                    Span::styled(format!(" · top {} → {} {}", a.name, b.name, cm::share_text(l.value, a.outflow)), text)
+                });
+                let mut full = [head.clone(), vec![stages.clone()]].concat();
+                full.extend(top);
+                ladder(vec![full, [head.clone(), vec![stages]].concat(), head])
+            }
             PanelData::Charts2(Data::Combo(c)) => {
                 let m = &c.m;
                 let last = m.labels.len() - 1;
@@ -280,6 +295,7 @@ impl Dash {
             Some(Kind::Combo) => vec![("← →", "walk the columns; the edge gives both series at the one picked")],
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
+            Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
             _ => vec![],
         }
     }
@@ -1047,6 +1063,13 @@ impl Dash {
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
         let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Sankey(s))) => {
+                let was = match before {
+                    Some(PanelData::Charts2(Data::Sankey(o))) => Some(o.inflow()),
+                    _ => None,
+                };
+                vec![("in ".into(), Some(s.inflow()), was)]
+            }
             Ok(PanelData::Charts2(Data::Depth(b))) => {
                 let was = match before {
                     Some(PanelData::Charts2(Data::Depth(o))) => imbalance(o),
@@ -1786,6 +1809,65 @@ pub(crate) mod tests {
         let still = one(spec, book(1.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 14)), body(&rest));
+    }
+
+    #[test]
+    fn a_sankey_draws_bands_between_stages_or_lists_its_flows() {
+        let d = gallery("sankey · visits to plans this week");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("Signup"), "{w}x{h}:\n{s}");
+        }
+        let wide = draw(&d, 100, 16);
+        for needle in ["Google 6k", "Signup 7.9k", "Pro 1.7k", "12.1k in · 4 stages · top Signup → Free 63%"] {
+            assert!(wide.contains(needle), "{needle}:\n{wide}");
+        }
+        assert!(braille(&wide) > 200 && wide.contains('█'), "{wide}");
+        let list = draw(&d, 40, 8);
+        assert!(list.contains("Signup → Free 4.9k · 63%"), "{list}");
+        assert!(draw(&d, 70, 3).contains("12.1k in · 4 stages · top Signup → Free 63%"), "{}", draw(&d, 70, 3));
+        // Odd data: a loop is left out and said, a negative flow is refused,
+        // a missing end, empty, wide letters and huge values never panic.
+        let spec = "kind = \"sankey\"";
+        let flow = |a: &str, b: &str, v: f64| json!({"source": a, "target": b, "value": v});
+        let looped = one(spec, json!([flow("a", "b", 5.0), flow("b", "c", 3.0), flow("c", "a", 1.0)]));
+        assert!(draw(&looped, 90, 12).contains("1 looping flow left out"), "{}", draw(&looped, 90, 12));
+        assert!(draw(&one(spec, json!([flow("a", "b", -1.0)])), 60, 8).contains("✕"));
+        assert!(draw(&one(spec, json!([{"source": "a", "value": 1}])), 60, 8).contains("✕"));
+        assert!(draw(&one(spec, json!([])), 40, 8).contains("nothing to show"));
+        let odd = one(spec, json!([flow("東京", "大阪", 1e300), flow("大阪", "x", 0.0), flow("a", "a", 2.0)]));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20), (90, 12)] {
+            let s = draw(&odd, w, h);
+            assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_sankey_grows_its_nodes_then_traces_its_bands() {
+        let spec = "kind = \"sankey\"";
+        let data = |v: f64| json!([{"source": "a", "target": "b", "value": v}, {"source": "a", "target": "c", "value": 4}, {"source": "b", "target": "d", "value": 2}]);
+        let mut d = one(spec, data(6.0));
+        at(&d, 1000);
+        let rest = draw(&d, 80, 14);
+        let dots: Vec<usize> = (100..=106).map(|f| { at(&d, f); braille(&draw(&d, 80, 14)) }).collect();
+        let nodes: Vec<usize> = (100..=106).map(|f| { at(&d, f); count(&draw(&d, 80, 14), "█") }).collect();
+        assert_eq!(dots[0], 0, "bands wait for the nodes: {dots:?}");
+        assert!(nodes[0] > 0 && nodes[0] < nodes[6], "{nodes:?}");
+        assert!(dots.windows(2).all(|w| w[0] <= w[1]) && dots[3] < dots[6], "{dots:?}");
+        at(&d, 106);
+        assert_eq!(draw(&d, 80, 14), rest);
+        at(&d, 200);
+        feed(&mut d, data(9.0));
+        at(&d, 1200);
+        let after = draw(&d, 80, 14);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 80, 14)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 80, 14)), body(&after));
+        let still = one(spec, data(6.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 80, 14)), body(&rest));
     }
 
     #[test]

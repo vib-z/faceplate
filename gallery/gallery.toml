@@ -773,3 +773,11 @@ window = 0.08
 warn = 25
 bad = 50
 size = "large"
+
+[[panel]]
+title = "sankey · visits to plans this week"
+source = "charts2"
+kind = "sankey"
+items = "funnel"
+format = "compact"
+size = "large"

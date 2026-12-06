@@ -365,7 +365,7 @@ fn bars_at_the_ends_of_the_number_line_stay_full_and_say_their_values() {
         let s = shot(&d, 400, 40, 12);
         let full: Vec<&str> = s.lines().filter(|l| l.contains("████")).collect();
         assert_eq!(full.len(), 4, "four full bars at {n:e}\n{s}");
-        assert!(n < 1.0 || full.iter().all(|l| l.contains("1.0e308")), "each says its value\n{s}");
+        assert!(full.iter().all(|l| l.contains(&format!("{n:.1e}"))), "each says its value\n{s}");
     }
 }
 

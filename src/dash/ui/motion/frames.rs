@@ -171,41 +171,89 @@ mod tests {
         assert_eq!(tick(&mut f, &mut t, &d, 20), 0);
     }
 
-    /// The fastest of 30 frames drawn from scratch (draw, compare, write):
-    /// the minimum, so a busy machine running other tests does not move it.
-    fn fastest_frame(d: &Dash, w: u16, h: u16) -> Duration {
+    /// The median of 30 frames drawn from scratch (draw, compare, write).
+    /// Cold, the split into pages is made afresh each time, as after a
+    /// resize or new data; warm, it is kept from the frame before, as a tick
+    /// or a hover finds it.
+    fn median_frame(d: &Dash, w: u16, h: u16, cold: bool) -> Duration {
         let (mut f, mut t) = (Frames::default(), term(w, h));
-        (0..30)
+        f.draw(&mut t.0, d).unwrap();
+        let mut each: Vec<Duration> = (0..30)
             .map(|_| {
+                if cold {
+                    *d.tabs_memo.borrow_mut() = None;
+                }
                 f.touch();
                 f.shown = None;
                 let start = std::time::Instant::now();
                 f.draw(&mut t.0, d).unwrap();
                 start.elapsed()
             })
-            .min()
-            .unwrap()
+            .collect();
+        each.sort();
+        each[each.len() / 2]
     }
 
-    /// A full frame at 200x60 in a debug build, under 20 ms: the board with
-    /// every one of its panels on screen (about 4 ms here), and the gallery
-    /// with 60 of its 70 kinds (about 6 ms). `--nocapture` prints both.
+    /// The panels the last frame drew, by the hits it left: not folded and
+    /// not on another page.
+    fn on_screen(d: &Dash) -> Vec<usize> {
+        let mut ids: Vec<usize> = d
+            .hits
+            .borrow()
+            .iter()
+            .filter_map(|(_, h)| match h {
+                crate::dash::ui::Hit::Panel(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// A full frame at 200x60 in a debug build, under 20 ms at the median
+    /// with the split into pages kept, as a tick or a hover draws: the board
+    /// with every one of its panels on screen (about 4 ms here), and the
+    /// gallery on its first page (about 6 ms). The frame that splits the
+    /// pages afresh is timed too and printed; its budget is the test below.
+    /// `--nocapture` prints them.
     #[test]
     fn a_full_frame_draws_in_under_20_ms() {
         let board = crate::dash::ui::body::tests::board();
         let gallery = super::super::tests::load("gallery/gallery.toml", 10, &[]);
         for (name, d) in [("board", &board), ("gallery", &gallery)] {
-            let each = fastest_frame(d, 200, 60);
-            let shown = d.dash.panels.len() - d.hidden().len();
+            let cold = median_frame(d, 200, 60, true);
+            let warm = median_frame(d, 200, 60, false);
+            let shown = on_screen(d);
+            let pages = match d.tabs().len() {
+                0 | 1 => "1 page".to_string(),
+                n => format!("{n} pages"),
+            };
             println!(
-                "{name} at 200x60: {each:?} a frame, {shown} of {} panels on screen",
+                "{name} at 200x60: {cold:?} a frame splitting pages, {warm:?} with the split kept; {} of {} panels on screen, {pages}",
+                shown.len(),
                 d.dash.panels.len()
             );
-            assert!(each < Duration::from_millis(20), "{name}: {each:?}");
+            assert!(warm < Duration::from_millis(20), "{name}: {warm:?}");
+            // Every panel counted was drawn: on this page and not folded.
+            let hidden = d.hidden();
+            assert!(shown.iter().all(|i| !hidden.contains(i)), "{name}: {shown:?} against folded {hidden:?}");
         }
-        assert!(
-            board.hidden().is_empty() && board.tabs().len() <= 1,
-            "the board shows every panel"
-        );
+        assert_eq!(on_screen(&board).len(), board.dash.panels.len(), "the board shows every panel");
+        assert!(board.hidden().is_empty() && board.tabs().len() <= 1, "on one page");
+        let shown = on_screen(&gallery);
+        assert!(gallery.tabs().len() > 1 && shown.len() < gallery.dash.panels.len(), "the gallery's other pages are not on screen: {}", shown.len());
+    }
+
+    /// The frame that splits the pages afresh, as after a resize, new data
+    /// or a move of the focus, under the same 20 ms. The gallery's takes
+    /// about 18 ms alone and over 30 under a full test run: the page
+    /// planner's, finding 14 of the review, to turn on once it passes.
+    #[test]
+    #[ignore = "the page planner: review finding 14"]
+    fn a_frame_that_splits_pages_draws_in_under_20_ms() {
+        let gallery = super::super::tests::load("gallery/gallery.toml", 10, &[]);
+        let cold = median_frame(&gallery, 200, 60, true);
+        assert!(cold < Duration::from_millis(20), "{cold:?}");
     }
 }

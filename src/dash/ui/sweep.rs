@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::motion::Clock;
 use super::motion::tests::{NOW, load};
 use super::{Dash, Fetched};
+use crate::dash::spec::Chrome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hostile {
@@ -281,8 +282,10 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
     }
     d.set_zoom(false);
     d.print = false;
-    for w in WIDTHS {
-        let _ = tx.send(Word::Starts(format!("{h:?} print {w}")));
+    // Each width as printed, and at rest with minimal chrome.
+    for (w, chrome) in WIDTHS.into_iter().flat_map(|w| [(w, Chrome::Always), (w, Chrome::Hover)]) {
+        let _ = tx.send(Word::Starts(format!("{h:?} print {w} chrome {chrome:?}")));
+        d.dash.chrome = chrome;
         if let Some(what) = guarded(|| {
             let _ = crate::dash::print(&d, w);
         }) {
@@ -290,7 +293,7 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
             fails.push(Failure {
                 title,
                 hostile: h,
-                at: format!("--print width {w}"),
+                at: format!("--print width {w} chrome {chrome:?}"),
                 what,
             });
             d = hostile_board(h, off).0;

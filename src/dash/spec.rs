@@ -1738,6 +1738,16 @@ args = { to = "{customer.email}", subject = "Receipt for {amount}" }
     }
 
     #[test]
+    fn chrome_parses_and_defaults_to_always() {
+        assert_eq!(Dashboard::parse(SAMPLE).unwrap().chrome, Chrome::Always);
+        for (word, want) in [("always", Chrome::Always), ("hover", Chrome::Hover), ("none", Chrome::None)] {
+            let text = format!("chrome = \"{word}\"\n{SAMPLE}");
+            assert_eq!(Dashboard::parse(&text).unwrap().chrome, want);
+        }
+        assert!(Dashboard::parse(&format!("chrome = \"sometimes\"\n{SAMPLE}")).is_err());
+    }
+
+    #[test]
     fn lists_every_problem() {
         let bad = r#"
 title = ""

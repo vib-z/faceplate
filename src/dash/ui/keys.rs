@@ -110,6 +110,7 @@ impl Dash {
         let mut keys = self.core_keys(i);
         keys.extend(self.chart_keys(i));
         keys.extend(self.block_keys(i));
+        keys.extend(self.motion2_keys(i));
         keys
     }
 

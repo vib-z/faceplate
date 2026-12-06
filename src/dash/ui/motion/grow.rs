@@ -96,11 +96,6 @@ impl Motion<'_> {
             _ => now,
         }
     }
-
-    /// Frames since the change while values flash bold (300 ms).
-    pub fn flashing(self) -> bool {
-        matches!(self, Motion::Settle(_, s) if s < m::SETTLE)
-    }
 }
 
 impl Dash {

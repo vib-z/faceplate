@@ -256,7 +256,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. Every word and number is final from the first frame.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. Every word and number is final from the first frame.
 - New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive; a table, log and feed draw their first data at once.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
@@ -264,7 +264,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A KPI, a meter reading or a level's newest sample that crosses into warn or bad shows reversed twice in two seconds, then stays bold beside its word, and a toast says so. Only the crossing pulses: a reading already past the line stays bold and still.
 - A running progress row shows its pace once a second result has come: `~3m` left at the rate between the last two results, counting down between fetches, or `stalled` once nothing has moved for 30 seconds. A single progress panel says `about 3m left` or `stalled 2m`.
 - A panel whose data changes pings once in its title (`· ∘ ○ ◌`). A feed that changes on every refresh pings once, then stays quiet until ten seconds pass without a change.
-- A KPI, a bar or a meter settles on its new value in eighths within 300 ms. So do a chart's shapes when its data changes: a gauge's bar and dial, pie slices, waffle cells, funnel stages, histogram columns, stacked and grouped bars. The printed numbers are the new ones from the first frame.
+- A KPI, a bar or a meter settles on its new value in eighths within 300 ms. So do a chart's shapes when its data changes: a gauge's bar and dial, pie slices, waffle cells, funnel stages, histogram columns, stacked and grouped bars, an area's bands and a bullet's bars. A bar that is new grows in from its baseline. The printed numbers are the new ones from the first frame.
 - A changed price on a tape goes bold from its first changed digit for 300 ms. Its `▲` or `▼` stays until the next change. When over a quarter of the values change at once, none flash.
 - A step or status that turns done draws its check in once (`⠄ ⢄ ⢤ ⢼ ✓`).
 - A panel with anything blocked breathes in its title: `▓ 1 blocked`. The confirm and read-only prompts breathe the same way while they wait for you.
@@ -418,6 +418,7 @@ Chart fields, on top of the panel fields above:
 | `stack` | column_chart | `true` stacks the series in one column, with the total over it |
 | `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
 | `target` | combo | a number or a path read once: a threshold on the line's axis |
+| `grid` | radar | the web behind the shapes: `polygon` (default), `circle` or `none` |
 | `window` | depth | the price range either side of the mid, in percent of it (default: out to the farthest level) |
 
 A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
@@ -736,6 +737,153 @@ items = "jobs"
 fields = { secs = "duration" }  # the default names already cover these rows
 ```
 
+## Things that move
+
+Twelve more kinds show markets, messages, places and flows that change while you watch. They follow "How the dashboard moves": motion plays only for a reason (data arrived, a value changed, someone must act, a line was crossed), steps under 3 Hz, and every kind rests on a still frame that reads on its own. Each section ends with a Motion line: what draws on the first data (in), on new data (update), when something needs you (attention), and the still frame (rest). `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` show the rest frame at once, and `--print` always does. The gallery has each on made-up data; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move.
+
+Like the plots, the kinds that read whole rows need no paths: `items` names the rows (or, for an order book, the object that holds both sides) and `fields` points a role elsewhere when the names differ.
+
+### orderbook
+
+Asks over bids with the spread between them. Each level shows its price, its size and the running total out from the spread, and a depth bar that grows from the right edge toward the numbers: asks in the bad role with `▓`, bids in the good role with `█`, so the sides read apart without colour. The best level on each side is bold. Prices and sizes keep the decimals the data writes them with (`0.500`), so the columns line up. The spread row says `spread 0.5 · 0.8 bp`, or `crossed by 0.5` when the best bid is over the best ask. A level of size 0 is one the exchange removed. Up to ten levels a side show; arrows walk every level and the window follows. Hovering a level gives `ask 62,874.5 · 0.812 · cum 4.100 · 0.6 bp from mid`. One row high, it is `bid 62,874.0 × 1.200 │ ask 62,874.5 × 0.812 · spread 0.5 · 0.1 bp`, dropping the sizes, then the words, then all but the spread as it narrows.
+
+| Role | Names it looks for |
+|---|---|
+| `bids`, `asks` | `bids`, `bid`, `buy`, `buys`, `b`; `asks`, `ask`, `sell`, `sells`, `a`: lists of levels |
+| `price`, `size` | `price`, `px`, `p`, `rate`; `size`, `qty`, `quantity`, `amount`, `volume`, `sz`, `q` |
+
+A level is an object or an exchange's `[price, size]` pair; numbers may be strings. `group = 0.5` buckets prices to that step (bids round down, asks up) and adds the sizes. `warn` and `bad` are spreads in basis points. A price or size that is not a number, or a negative size, is a panel error naming the row (`asks row 3: size lots is not a number`).
+
+```toml
+[[panel]]
+title = "BTC-USD book"
+source = "markets"
+kind = "orderbook"
+items = "book"                  # the object with bids and asks
+group = 0.5
+warn = 2                        # bp
+```
+
+Motion: in: the spread row first, then levels cascade out from it, asks up and bids down, each bar growing from the right edge, within 600 ms · update: a changed size goes bold from its first changed digit for 300 ms (none flash when over a quarter change); bars settle on their new totals; a new level grows its bar in; a level that left keeps its row for three frames, dimming through `▓ ▒ ░`, then the rows close · attention: a spread that crosses `warn` or `bad` pulses reversed twice, then holds bold beside its word · rest: the ladder with every number.
+
+### odometer
+
+A kpi whose digits roll. It takes the same keys as `kpi` (`value`, `agg`, `format`, `warn`, `bad`) and draws the same big digits, change line and crossing alarm. When the value changes, each digit that changed rolls through the digits between the old and the new one, up for a rise and down for a fall, while the digits left of the change hold still. The `▲ +12` line updates once the roll ends. Hovering the number gives the exact value and the one before: `1,284 · was 1,261`. The rest frame is the kpi's, so `--print` and `--json` never show a half-rolled digit.
+
+```toml
+[[panel]]
+title = "Requests per second"
+source = "metrics"
+kind = "odometer"
+value = "now.rps"
+```
+
+Motion: in: the digits roll up from zero in four steps · update: each changed digit rolls through the digits between, up for a rise and down for a fall, within 300 ms; digits left of the change hold, and the change line follows at the end · attention: a crossing of `warn` or `bad` pulses reversed twice, then bold, and posts a toast · rest: the number and its change line.
+
+### notifications
+
+Two-line cards, newest on top, as an app's notification centre shows them. The first line is a glyph for the card's type, its title and its age (`2m ago`), with `●` while it is unread; the second is the detail, muted. Unread titles are bold, and the panel's title counts them: `● 3 unread`. The glyph comes from the type word: `$` for payments and orders, `@` for mentions and messages, and `✓ ✕ ▲ ◐` for words that mean done, failed, waiting and working; anything else is `◆`. Cards that do not fit end in `+12 older`, and arrows walk them all. Hovering a card gives its whole detail. One row high it is `● 3 unread · Payment received · 2m`, dropping the age, then the title.
+
+| Role | Names it looks for |
+|---|---|
+| `title`, `detail` | `title`, `subject`, `summary`, `what`, `name`, `text`; `detail`, `body`, `description`, `desc`, `message`, `msg` |
+| `at` | `at`, `time`, `ts`, `timestamp`, `date`, `created_at`, `created` |
+| `read`, `unread` | `read`, `seen`, `is_read`, `read_at` (a time counts as read); `unread`, `new`, `is_new` |
+| `type`, `needs` | `type`, `kind`, `category`, `level`, `severity`; `needs`, `needs_owner`, `action_required`, `urgent` |
+
+Without a read or unread flag a card shows no `●`. A time it cannot read shows as written. To mark a card read from the board, give the panel an `[[action]]` (such as `key = "r"`, `label = "Mark read"`); it runs on the selected card after a y/N.
+
+```toml
+[[panel]]
+title = "Inbox"
+source = "app"
+kind = "notifications"
+items = "notifications"
+```
+
+Motion: in: cards cascade top down, one a frame · update: a new card enters at the top while the others step down a row a frame; the title pings and counts the unread · attention: a card that needs the owner breathes its glyph until it is read · rest: cards with titles, details and ages.
+
+### reasoning
+
+A model's thinking, as a chat app shows it. While the data says it is still working, a header `◐ Thinking… 12s` sits over the text, which shows its last lines under a rule. When it is done the panel folds to one line, `✓ Thought for 14s · 38 lines`, and Enter opens the whole text. A chain of thought shows its steps under the header as `✓ ◐ ○` lines with the sources each one used as `[docs.rs]` chips. The time is the data's own `secs`, its start to its end, or, while it streams, its start to now. Hovering the header gives the time and the number of lines. One row high it is `◐ Thinking 12s · "checking the merge…"`, or `✓ Thought for 14s · 38 lines` when done.
+
+| Role | Names it looks for |
+|---|---|
+| `text` | `text`, `reasoning`, `thinking`, `content`, `output`, `message` |
+| `state`, `done` | `state`, `status` (a word for working or done); `done`, `finished`, `complete`, `is_done` |
+| `started`, `ended`, `secs` | `started`, `started_at`, `start`, `since`; `ended`, `ended_at`, `finished_at`, `done_at`; `secs`, `seconds`, `elapsed`, `duration` |
+| `steps` | `steps`, `chain`, `chain_of_thought`: a list of strings or rows with `label`, `state` and `sources` |
+
+`items` names the object (default: the result). A plain string is the text of a finished thought. An end time means done. Steps that are not a list, or a `secs` that is not a number, are a panel error.
+
+```toml
+[[panel]]
+title = "Reasoning"
+source = "agent"
+kind = "reasoning"
+items = "thought"
+```
+
+Motion: in: the header, then the text types in · update: new text types on; the shimmer brightens one letter of `Thinking…` at a time at 3 Hz, only while streaming, as the panel's one loop; done draws the check and folds the text away in two steps · attention: none · rest: `✓ Thought for 14s · 38 lines`, or the header and the last lines while it streams.
+
+### globe
+
+Places on a globe that turns to what just happened. It is an orthographic globe in braille, drawn from Ratatui's coastline, with the far side hidden. Each place on the near side is a marker, `●`, or `✕` when its state means down, with its name and value beside it where there is room. The globe faces the newest event (the place with the latest `at`), a place that just went down, or the place you select, and rests there. Routes between places draw as great circles (dashed when failed). With room beside it, the places are listed with their ages, `○` for one on the far side; the last row says `12 places · newest Tokyo 2s ago · ✕ 1 down`. Under 30 columns or 8 rows it is the map's list. Hovering a marker gives `Tokyo 120 · 2s ago · 35.7°N 139.7°E`.
+
+| Role | Names it looks for |
+|---|---|
+| `label`, `lat`, `lon` | as `map`: `name`, `label`, `city`...; `lat`, `latitude`; `lon`, `lng`, `long`, `longitude` |
+| `value`, `state`, `at` | `value`, `count`, `total`; `state`, `status`; `at`, `time`, `ts`, `last`, `last_seen`, `updated` |
+| `routes` | `routes`, `arcs`, `links`, `flows`: a list beside the places, each with `from` and `to` (a place's name, or an object with `lat` and `lon`), `rate`, `count` and `state` |
+
+A place without a latitude and longitude on Earth is left out, as the map does. A route to a name that is not a place is a panel error (`routes row 2: no place called Paris`).
+
+```toml
+[[panel]]
+title = "Requests by region"
+source = "edge"
+kind = "globe"
+items = "places"
+```
+
+Motion: in: the outline traces from 12 o'clock, the land sweeps in, the markers ping in one by one (`· ∘ ○ ◌`), then the routes trace · update: the globe turns to the newest event over six frames on 24 angles and its marker pings; a new route traces from its start · attention: a place that goes down turns to the front, shows `✕`, pulses reversed twice and posts a toast · rest: a still globe facing the newest event or the selection.
+
+### trades
+
+A time-and-sales tape, as a variant of `log`: prints newest on top. A row is `12:01:03.120  ▲ BUY  0.512 @ 62,874.5` and a bar of the size against the largest print shown, in the side's colour. A print at least `large` is marked `★`, its size bold. The title says `buy 61% · 20/s · vwap 62,871.2`: the buyers' share of the size, prints a second, and the volume-weighted price. A narrow box drops the bar, then the milliseconds, then the time, then the side's word; the one-line form is `▲ 62,874.5 ×0.512 · buy 61% · 20/s`, dropping stats from the end. Hovering a print gives `BUY 0.512 @ 62,874.5 · 32,191.74 notional · 2026-12-05 19:46:39.120`; a click selects it.
+
+The rows (`items`) have `time`, `side`, `price` and `size`, by those names or `ts`, `qty`, `amount`, `px` and the like. An exchange's array `[time, price, size, side]` reads too. A side of `buy`, `b`, `bid` or `true` is a buy; `sell`, `s`, `ask` or `false` a sell; anything else is `—`. Times in seconds, milliseconds or ISO all read; one that is not a time shows as written. A price or size that is not a number is a panel error. `--print` gives the stats and the three newest prints.
+
+```toml
+[[panel]]
+title = "BTC tape"
+source = "trades"
+kind = "trades"
+items = "trades"
+large = 4    # ★ at this size
+alert = 10   # a toast at this size
+```
+
+Motion: in: the rows cascade top down on the board's entrance clock · update: new prints come in at the top one a frame and push the others down (a few a frame when more than eight came); a large print is bold for 300 ms and keeps its `★`; the title's stats settle · attention: a print at least `alert` posts a toast · rest: the tape of prints.
+
+### routes
+
+Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.
+
+The rows are the routes (`items`), each with `from` and `to` (a place's name, or an object with its own `lat` and `lon`), `rate`, `count` and `state`; the places come from `places` beside them, with the roles of `globe`. A route to a name that is not a place is a panel error.
+
+```toml
+[[panel]]
+title = "Requests between regions"
+source = "edge"
+kind = "routes"
+items = "routes"
+suffix = "/s"
+dots = true
+```
+
+Motion: in: the arcs trace from origin to end one after another, each endpoint pinging as its arc lands · update: a route whose `count` rose carries one pulse, `•` with a two-cell trail, along its arc in five steps; a changed rate flashes from its first changed character; a new route traces from its start · attention: a route that fails goes dashed with `✕`, pulses reversed twice and posts a toast · rest: arcs, rates and endpoint names.
+
 ### column_chart
 
 Vertical columns for a value over labels such as months, days or versions. `bar` stays horizontal and ranked; this is the shape people expect for periods. Each column is one to six cells wide, as wide as the box allows, and ends in an eighth block, so heights differ by an eighth of a row. The y axis has three round ticks. X labels thin to every nth, counted from the newest, so none is cut, and the picked one always shows. A value is written over its column where it fits. `series` or `split_by` draws the series side by side, each in its own texture (`█ ▓ ▒ ░`) and colour; `stack = true` stacks them, with the total over each column, and a negative part is then a panel error. Otherwise a negative value hangs below a zero rule (`▔`), in half rows. Labels that are all times read in time order, whatever order the feed sent them in. When the columns do not all fit, the newest show, and the window follows the selection. The last line reads `12 columns · last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31k`. Under seven rows the panel is `▃▅▇█▆ Dec $48.2k · max Nov $52.1k`, then `Dec $48.2k`, with the rest of that line under it. Arrows walk the columns, and the bottom edge gives every series at the one picked. With `warn` or `bad`, the newest total says `warn` or `bad` when past the line.
@@ -876,6 +1024,22 @@ source = "analytics"
 kind = "share_area"
 label = "weeks[].week"
 series = ["weeks[].organic", "weeks[].paid", "weeks[].social", "weeks[].referral"]
+```
+
+### radar
+
+Several measures of one or more things side by side: product scores, a team's skills, a service's health on five fronts. One spoke per axis from a centre, clockwise from the top, over a muted, dotted web at a third, two thirds and the outside (`grid = "polygon"`, `"circle"` or `"none"`). Each series is a braille polygon in its own colour with a mark at every vertex (`● ▲ ◆ ■`), so series read apart without colour. Each axis names itself at its spoke's end; with one series the name carries the value (`quality 9`). From 60 columns a table beside the web gives every value, a row per axis and a column per series under its mark; narrower, a legend row names the series. The outside is `max` when it is a number, else a round number over the largest value. The last line reads `ours best quality 9 · worst cost 3 · rival best speed 8 · worst support 5 · 6 axes`. It reads data as `column_chart` does: `label` names the axes, with `value`, `series` or `split_by`. Fewer than three axes, or a box too small for the web, lists the axes: `quality · ours 9 · rival 7`. A negative value is a panel error (a radar measures out from its centre). In one row: the summary, then the first series' best and worst, then the count of axes. Arrows walk the axes; hovering a spoke, a name or a table row gives `quality · ours 9 · rival 7` and marks it. Clicking a series' number from 1 to 9 hides it.
+
+Motion: while the first data loads, a web skeleton in shades with the scan. Then the web stands, muted, from the first frame, and every shape grows out from the centre to its values on the board's entrance clock, within 500 ms; the vertex marks land with it. On a change each vertex settles to its new value in eighths within 300 ms; the rest stay still. At rest the shapes, names and table read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Product scores"
+source = "survey"
+kind = "radar"
+label = "scores[].axis"
+series = ["scores[].ours", "scores[].rival"]
+max = 10
 ```
 
 ## Mapping language

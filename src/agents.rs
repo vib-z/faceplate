@@ -510,8 +510,14 @@ fn claude(ends: &Ends) -> Session {
                     }
                 }
                 if let Some(t) = said {
-                    // An interrupt hands the turn back to the owner.
-                    phase = if t.starts_with("[Request interrupted") { Turn::Replied } else { Turn::Prompted };
+                    // An interrupt hands the turn back to the owner and ends
+                    // every call it cut off.
+                    if t.starts_with("[Request interrupted") {
+                        pending.clear();
+                        phase = Turn::Replied;
+                    } else {
+                        phase = Turn::Prompted;
+                    }
                 }
             }
             _ => {}
@@ -556,7 +562,9 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
         }
     }
     let mut pending: Vec<(String, String)> = vec![];
-    let mut approval = false;
+    // The calls Codex asked the owner to approve, by call id ("" when the
+    // request named none); a call's own result answers its request.
+    let mut asked: std::collections::HashSet<String> = Default::default();
     let mut phase = Turn::Unknown;
     let mut at: HashMap<String, usize> = HashMap::new();
     for r in &ends.tail {
@@ -570,8 +578,11 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
             ("event_msg", "task_complete") | ("event_msg", "turn_aborted") => {
                 phase = Turn::Replied;
                 pending.clear();
+                asked.clear();
             }
-            ("event_msg", w) if w.ends_with("approval_request") => approval = true,
+            ("event_msg", w) if w.ends_with("approval_request") => {
+                asked.insert(s(&p["call_id"]).to_string());
+            }
             ("event_msg", "token_count") => {
                 if let Some(n) = p["info"]["last_token_usage"]["input_tokens"].as_u64() {
                     x.context = Some(n);
@@ -590,7 +601,7 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
             ("response_item", "function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
                 let id = s(&p["call_id"]);
                 pending.retain(|(c, _)| c != id);
-                approval = false;
+                asked.remove(id);
                 let out = p["output"].as_str().unwrap_or("");
                 if let Some(&k) = at.get(id) {
                     x.calls[k].error = out.contains("\"exit_code\":1") || out.starts_with("Exit code: 1");
@@ -599,6 +610,7 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
             _ => {}
         }
     }
+    let approval = asked.contains("") || pending.iter().any(|(id, _)| asked.contains(id));
     x.turn = Some(match pending.last() {
         Some((_, name)) => Turn::Tool { name: name.clone(), approval },
         None => phase,
@@ -1006,6 +1018,15 @@ mod tests {
     }
 
     #[test]
+    fn an_interruption_ends_the_pending_call() {
+        let f = Fixture::new("interrupt");
+        let stop = json!({"type": "user", "sessionId": "alpha", "timestamp": "2026-12-06T10:00:05Z",
+                          "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}});
+        f.claude("alpha", &[prompt("alpha", "Run it"), tool("alpha", "t1", "Bash"), stop], 200);
+        assert_eq!(session(&f.doc(), "alpha")["state"], "waiting for you");
+    }
+
+    #[test]
     fn a_title_entry_beats_the_first_prompt() {
         let f = Fixture::new("title");
         let t = json!({"type": "custom-title", "sessionId": "alpha", "customTitle": "Parser speed-up"});
@@ -1027,7 +1048,14 @@ mod tests {
         let out = json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "ok"}});
         f.codex("one", &[meta("one"), user.clone(), ctx("one"), ev("task_started"), call.clone(), out.clone(), ev("task_complete")], 120);
         f.codex("two", &[meta("two"), user.clone(), ctx("two"), ev("task_started"), call.clone(), ev("exec_approval_request")], 20);
-        f.codex("three", &[meta("three"), user, ctx("three"), ev("task_started"), call], 3);
+        f.codex("three", &[meta("three"), user.clone(), ctx("three"), ev("task_started"), call.clone()], 3);
+        // An approval asked for c1 holds while an unrelated call c2 finishes.
+        let ask = json!({"type": "event_msg", "payload": {"type": "exec_approval_request", "call_id": "c1"}});
+        let call2 = json!({"type": "response_item", "payload": {"type": "function_call", "name": "shell", "call_id": "c2", "arguments": "{}"}});
+        let out2 = json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c2", "output": "ok"}});
+        f.codex("four", &[meta("four"), user.clone(), ctx("four"), ev("task_started"), call.clone(), ask.clone(), call2, out2], 5);
+        // Its own result answers it.
+        f.codex("five", &[meta("five"), user, ctx("five"), ev("task_started"), call, ask, out], 5);
         let doc = f.doc();
         let one = session(&doc, "one");
         assert_eq!((one["state"].as_str(), one["tool"].as_str(), one["model"].as_str()), (Some("waiting for you"), Some("Codex"), Some("codex-test")));
@@ -1035,6 +1063,8 @@ mod tests {
         assert_eq!(one["last_tool"], "shell");
         assert_eq!((session(&doc, "two")["shown"].as_str(), session(&doc, "two")["guess"].as_bool()), (Some("▲ needs you"), Some(false)));
         assert_eq!(session(&doc, "three")["state"], "working");
+        assert_eq!((session(&doc, "four")["shown"].as_str(), session(&doc, "four")["guess"].as_bool()), (Some("▲ needs you"), Some(false)));
+        assert_eq!(session(&doc, "five")["state"], "working");
     }
 
     #[test]

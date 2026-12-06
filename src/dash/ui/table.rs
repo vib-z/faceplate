@@ -3,6 +3,7 @@
 //! rows scroll.
 
 use super::{Dash, Hit};
+use crate::dash::cards::groups;
 use crate::dash::mapping::to_number;
 use crate::dash::model::{PanelData, evaluate};
 use crate::dash::spec::{Kind, Panel};
@@ -58,6 +59,10 @@ pub struct Arrange {
     pub hidden: std::collections::BTreeSet<usize>,
     /// The column checklist's cursor while it is open.
     pub checklist: Option<usize>,
+    /// A grouped table's folded groups, and the group last opened with the
+    /// frame it opened on: its rows cascade in.
+    pub folded: std::collections::BTreeSet<String>,
+    pub opened: Option<(String, u64)>,
 }
 
 /// A row's identity for ticks: its cells.
@@ -132,7 +137,11 @@ fn natural(a: &str, b: &str) -> Ordering {
 /// Sort and filter a fresh table or list the way the user arranged it.
 pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, data: PanelData) -> PanelData {
     // A data table always keeps its state: facet counts come from here.
-    let a = if !p.facets.is_empty() || p.select { Some(all.entry(i).or_default()) } else { all.get_mut(&i) };
+    let a = if !p.facets.is_empty() || p.select || groups::is_grouped(p) {
+        Some(all.entry(i).or_default())
+    } else {
+        all.get_mut(&i)
+    };
     let Some(a) = a else {
         return data;
     };
@@ -182,6 +191,7 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
                 both = order.into_iter().filter_map(|k| slots[k].take()).collect();
             }
             let (cells, rows) = both.into_iter().unzip();
+            let (cells, rows) = groups::group(p, &right, cells, rows, &a.folded, a.sort);
             PanelData::Table { headers, right, cells, rows }
         }
         PanelData::List(items) => {
@@ -353,6 +363,13 @@ impl Dash {
         let n = headers.len();
         if n == 0 {
             return;
+        }
+        // Grouped: folded groups that hide a blocked or failed row say so
+        // in the title.
+        let grouped = groups::is_grouped(p);
+        if grouped {
+            let hidden = self.hidden_waiting(cells, rows);
+            self.note_first(f, i, r, self.group_note(&hidden));
         }
         // A data table: its toolbar and footer, and a tick box per row.
         let r = self.data_frame(f, i, r, cells);
@@ -534,6 +551,34 @@ impl Dash {
         let entering = self.entrance(i);
         let traced = super::motion::enter::grown(entering);
         let landed = entering.map_or(usize::MAX, |_| super::motion::enter::arrived(view.min(cells.len() - offset), entering));
+        // Grouped: a header row, and the order rows arrive in: headers
+        // first, then the open groups' rows.
+        let head = |k: usize| grouped && groups::is_head(&cells[k]);
+        let end = (offset + view).min(cells.len());
+        let heads_in = (offset..end).filter(|&k| head(k)).count();
+        let order = |k: usize| match grouped {
+            false => k - offset,
+            true if head(k) => (offset..k).filter(|&x| head(x)).count(),
+            true => heads_in + (offset..k).filter(|&x| !head(x)).count(),
+        };
+        // A group just opened: its rows cascade in, one a frame.
+        let tick = self.tick();
+        let mut unopened = vec![false; cells.len()];
+        if let Some((g, t0)) = self.charts.arrange.get(&i).and_then(|a| a.opened.clone()).filter(|_| grouped && !tick.still) {
+            let s = tick.frame.saturating_sub(t0) as usize;
+            let mut pos = None;
+            for (k, c) in cells.iter().enumerate() {
+                if head(k) {
+                    pos = (groups::name(c) == g).then_some(0);
+                } else if let Some(n) = pos.as_mut() {
+                    unopened[k] = *n >= s;
+                    *n += 1;
+                }
+            }
+            if unopened.contains(&true) {
+                self.moving();
+            }
+        }
         // An update: a changed cell goes bold from its first changed character.
         let old: HashMap<&str, &Vec<String>> = match (&ps.before, self.updating(i, self.tick())) {
             (Some(PanelData::Table { cells: was, .. }), Some(_)) => {
@@ -542,7 +587,7 @@ impl Dash {
             _ => HashMap::new(),
         };
         for (k, c) in cells.iter().enumerate().skip(offset).take(view) {
-            if arriving.get(k) == Some(&true) || k - offset >= landed {
+            if arriving.get(k) == Some(&true) || order(k) >= landed || unopened[k] {
                 continue;
             }
             let y = top + (k - offset) as u16;
@@ -559,7 +604,33 @@ impl Dash {
                 row = row.add_modifier(Modifier::BOLD);
             }
             let reversed = row.add_modifier.contains(Modifier::REVERSED);
+            let is_head = head(k);
+            if is_head {
+                row = row.add_modifier(Modifier::BOLD);
+            }
             for (s, &j) in shown.iter().enumerate() {
+                // A header: its glyph, its name and its size across the
+                // empty cells after it, then its subtotals.
+                if is_head && s == 0 {
+                    let end = (1..shown.len()).find(|&s2| !c[shown[s2]].is_empty()).map_or(r.right(), |s2| xs[s2].saturating_sub(GAP as u16));
+                    let (n, waiting) = groups::counts(rows.get(k));
+                    let shut = c[0].starts_with(groups::FOLDED);
+                    let glyph_st = if reversed { row } else if shut && waiting > 0 { self.st(pal.bad) } else { self.st(color) };
+                    let room = end.saturating_sub(xs[0]) as usize;
+                    let glyph = if shut { groups::FOLDED } else { groups::OPEN };
+                    let x1 = buf.set_stringn(xs[0], y, glyph, room, glyph_st).0;
+                    let room = room.saturating_sub((x1 - xs[0]) as usize);
+                    let x2 = buf.set_stringn(x1, y, super::charts::trunc(groups::name(c), room), room, row).0;
+                    let size = format!("  {n} {}", if n == 1 { "row" } else { "rows" });
+                    let left = room.saturating_sub((x2 - x1) as usize);
+                    if chars(&size) <= left {
+                        buf.set_stringn(x2, y, size, left, if reversed { row } else { self.st(pal.muted) });
+                    }
+                    continue;
+                }
+                if is_head && c[j].is_empty() {
+                    continue;
+                }
                 let (tw, has_spark, has_range) = extra(s, j);
                 let (x, cw) = (xs[s], w[s] - tw);
                 // A change takes its tone: up good, down bad, none muted.

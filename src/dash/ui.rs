@@ -1732,8 +1732,8 @@ impl Dash {
         };
         // Big digits that fill the box go without the change line.
         if !big || usize::from(r.height) > rows.len() {
-            // An odometer's change line updates once its digits have rolled.
-            let mut change = if self.rolling(i) { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
+            // The change line comes once the digits have rolled in or over.
+            let mut change = if self.rolling(i) || self.entrance(i).is_some() { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
             if let Some((c, word, m)) = alarm {
                 change.spans.push(Span::styled(
                     format!("  {word}"),

@@ -25,7 +25,9 @@ impl Dash {
     /// roll from the value before (written by `form`, the same way).
     pub(in crate::dash::ui) fn big_rows(&self, i: usize, new: &str, form: &dyn Fn(f64) -> String) -> Vec<String> {
         let rest = || big_text(new).to_vec();
-        if self.dash.panels[i].kind != Kind::Odometer {
+        // A plain KPI rolls in on its entrance too; its updates settle.
+        let kind = self.dash.panels[i].kind;
+        if !matches!(kind, Kind::Odometer | Kind::Kpi) {
             return rest();
         }
         let Some(s) = self.since(i, self.tick()) else { return rest() };
@@ -34,7 +36,7 @@ impl Dash {
             _ => None,
         };
         let (old, up) = match (&self.panels[i].before, now) {
-            (Some(PanelData::Kpi(b)), Some(n)) => match to_number(b) {
+            (Some(PanelData::Kpi(b)), Some(n)) if kind == Kind::Odometer => match to_number(b) {
                 Some(b) => (form(b), n >= b),
                 None => return rest(),
             },

@@ -55,8 +55,8 @@ Panel fields:
 |---|---|---|
 | `value` | all but text and table | the number (kpi, gauge, bar, line, sparkline) or the right-hand text (list) |
 | `label` | bar, line, sparkline, pie, list | each item's name |
-| `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
-| `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
+| `group_by` | bar, line, sparkline, pie; table | one item per distinct value, in first-seen order; a table gathers its rows under a header per value (see [grouped_table](#grouped_table)) |
+| `agg` | kpi, gauge, grouped series, grouped table subtotals | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
 | `columns` | table | paths, or `{ path, title, format, priority, meter, spark, delta, range }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
@@ -271,7 +271,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. Every word and number is final from the first frame.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. A KPI's big digits roll up from zero as an odometer's do, each in its own place, and its change line comes once they land. Every word and number is final from the first frame.
 - New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive. The rows of a log, a feed, steps, calls and quota cascade in the same way.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
@@ -764,6 +764,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
@@ -797,6 +798,41 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### grouped_table
+
+After shadcn's data table with grouped rows and TanStack Table's grouping. A `table` panel with `group_by` gathers its rows under a header row per group:
+
+```text
+Item                   Status             Amount
+▾ Engineering  4 rows                 $39,000.00
+  Cloud hosting        approved       $18,400.00
+  Laptops              pending        $12,600.00
+▸ Design  3 rows                       $7,900.00
+```
+
+The header row carries the group's name, how many rows it has and a subtotal under each number column: their sum, or `agg` (`avg`, `min`, `max`, `count`, `first`, `last`). Rows keep the table's sort inside their group; groups go by the sort column's subtotal when it has one, else by the first subtotal, high to low, else by size. Sorting by the first column puts groups in name order too. Rows with no group value gather under `(none)`. The filter works on rows; a group with none left goes.
+
+It is a table option rather than a kind of its own: every table column works here, and a grouped table can be a data table too.
+
+- Keys: `←` folds the selected row's group, `→` opens a folded group, `F` folds every group, or opens them all when all are folded.
+- One line: `4 groups · 12 rows · top Engineering $39,000.00`, whole parts only, with `▲ 1 blocked` when a fold hides one.
+- Hover a header: `Design · 3 rows · Amount: $7,900.00 · 1 blocked or failed`.
+- `--print` shows every group open. `--json` adds `groups`, each with its `group`, `rows`, `folded`, `subtotals` and `items`; `rows` holds the data rows alone.
+- **Motion**: in, the headers arrive top down, then the open groups' rows. Update: a changed subtotal goes bold from its first changed digit, as table cells do. Opening a group cascades its rows in, one a frame; folding is immediate. Attention: a folded group that hides a blocked, failed or error row turns its `▸` to the bad role, and the title says so with a breathing `▓ 1 blocked or failed in Design`, the panel's one loop. Rest: groups, sizes and subtotals.
+
+```toml
+[[panel]]
+title = "Spend by team"
+source = "finance"
+kind = "table"
+group_by = "spend[].team"
+columns = [
+  { path = "spend[].item", title = "Item" },
+  { path = "spend[].status", title = "Status" },
+  { path = "spend[].amount", title = "Amount", format = "money" },
+]
 ```
 
 ### leaderboard

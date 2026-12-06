@@ -6316,6 +6316,107 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### grouped_table
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "grouped_table · spend by team"
+source = "cards"
+kind = "table"
+group_by = "spend[].team"
+columns = [
+  { path = "spend[].item", title = "Item" },
+  { path = "spend[].status", title = "Status" },
+  { path = "spend[].amount", title = "Amount", format = "money" },
+]
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ grouped_table · spend by te╮
+│▾ Engineering  4 rows       │
+│  Cloud hosting             │
+╰ Engineering · 4 rows… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ grouped_table · spend by team ───────────────── just now ╮
+│Item                             Status             Amount│
+│▾ Engineering  4 rows                           $39,000.00│
+│  Cloud hosting                  approved       $18,400.00│
+│  CI minutes                     approved        $4,100.00│
+│  Laptops                        pending        $12,600.00│
+│  Monitoring                     approved        $3,900.00│
+│▾ Sales  3 rows                                 $22,400.00│
+│  Conference booth               approved        $9,800.00│
+│  CRM seats                      approved        $7,400.00│
+│  Travel                         pending         $5,200.00│
+│▾ Design  3 rows                                 $7,900.00│
+│  Font licences                  approved        $1,900.00│
+│  Prototype tool                 blocked         $2,400.00│
+│  User research                  approved        $3,600.00│
+│▾ Support  2 rows                                $5,900.00│
+│  Help desk seats                approved        $4,800.00│
+╰ Engineering · 4 rows · Amount: $39,000.00 ───────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ grouped_table · spend by team ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│Item                                                                                                  Status                                            Amount│
+│▾ Engineering  4 rows                                                                                                                               $39,000.00│
+│  Cloud hosting                                                                                       approved                                      $18,400.00│
+│  CI minutes                                                                                          approved                                       $4,100.00│
+│  Laptops                                                                                             pending                                       $12,600.00│
+│  Monitoring                                                                                          approved                                       $3,900.00│
+│▾ Sales  3 rows                                                                                                                                     $22,400.00│
+│  Conference booth                                                                                    approved                                       $9,800.00│
+│  CRM seats                                                                                           approved                                       $7,400.00│
+│  Travel                                                                                              pending                                        $5,200.00│
+│▾ Design  3 rows                                                                                                                                     $7,900.00│
+│  Font licences                                                                                       approved                                       $1,900.00│
+│  Prototype tool                                                                                      blocked                                        $2,400.00│
+│  User research                                                                                       approved                                       $3,600.00│
+│▾ Support  2 rows                                                                                                                                    $5,900.00│
+│  Help desk seats                                                                                     approved                                       $4,800.00│
+│  Phone line                                                                                          approved                                       $1,100.00│
+╰ Engineering · 4 rows · Amount: $39,000.00 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### tool_calls
 
 ```toml

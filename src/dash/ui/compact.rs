@@ -297,6 +297,7 @@ impl Dash {
             }
             PanelData::Collab(c) => self.collab_line(c, w, crate::views::now()),
             PanelData::Motion(items) if p.kind == Kind::Stepper => self.stepper_line(i, items, w),
+            PanelData::Motion(items) if p.kind == Kind::Marquee => self.marquee_line(i, items, w),
             PanelData::Motion(items) => self.motion_line(i, items, w),
             PanelData::Motion2(d) => self.motion2_line(i, d, w),
             other => vec![Span::styled(
@@ -386,7 +387,7 @@ impl Dash {
     pub(super) fn draw_line_form(&self, f: &mut Frame, i: usize, r: Rect) {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
-        let focused = i == self.focus;
+        let focused = i == self.slot(self.focus);
         // No room at all: nothing to draw, and nothing to click.
         if r.is_empty() {
             return;

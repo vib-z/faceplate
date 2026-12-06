@@ -848,5 +848,59 @@
         355
       ]
     }
+  ],
+  "spend": [
+    {
+      "path": "eng/infra/compute",
+      "value": 3100
+    },
+    {
+      "path": "eng/infra/storage",
+      "value": 1450
+    },
+    {
+      "path": "eng/infra/network",
+      "value": 620
+    },
+    {
+      "path": "eng/web/frontend",
+      "value": 980
+    },
+    {
+      "path": "eng/web/api",
+      "value": 1240
+    },
+    {
+      "path": "eng/data/warehouse",
+      "value": 1530
+    },
+    {
+      "path": "eng/data/pipelines",
+      "value": 410
+    },
+    {
+      "path": "sales/crm",
+      "value": 890
+    },
+    {
+      "path": "sales/outreach",
+      "value": 560
+    },
+    {
+      "path": "sales/events",
+      "value": 330
+    },
+    {
+      "path": "ops/support",
+      "value": 720
+    },
+    {
+      "path": "ops/finance",
+      "value": 240
+    },
+    {
+      "path": "design/tools",
+      "value": 310
+    }
   ]
 }

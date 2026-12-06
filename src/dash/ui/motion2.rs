@@ -25,6 +25,7 @@ use crate::dash::spec::Kind;
 mod beam;
 mod book;
 mod globe;
+mod marquee;
 mod notes;
 mod odometer;
 mod routes;
@@ -44,6 +45,8 @@ pub(super) struct Memory {
     /// A globe's land in dots and what it was drawn for: the size, the
     /// facing and the entrance's sweep.
     pub land: Option<((u16, u16, (f64, f64), f64), globe::Dots)>,
+    /// A marquee's place in its row.
+    pub reel: marquee::Reel,
 }
 
 /// A turn from one facing (longitude, latitude) to another, from a frame.
@@ -149,6 +152,7 @@ impl Dash {
             Some(Kind::Trades) => vec![("↑ ↓", "select a print"), ("Enter", "the print's row")],
             Some(Kind::Beam) => vec![("↑ ↓", "select an edge"), ("Enter", "the edge's row")],
             Some(Kind::Stepper) => vec![("↑ ↓", "select a step"), ("Enter", "the step's row")],
+            Some(Kind::Marquee) => vec![("wheel", "move the row an item"), ("hover", "hold it still and show the item whole")],
             Some(Kind::Globe) => vec![
                 ("↑ ↓", "select a place; the globe turns to it"),
                 ("Enter", "the place's row"),

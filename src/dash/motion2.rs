@@ -15,6 +15,11 @@ use super::mapping::{Expr, NumFmt, fixed, fmt_num, to_number};
 use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
+/// Kinds whose wheel does their own thing rather than scroll rows.
+pub fn wheels(k: Kind) -> bool {
+    matches!(k, Kind::Marquee)
+}
+
 pub fn is_motion2(k: Kind) -> bool {
     matches!(
         k,

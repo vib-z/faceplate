@@ -38,7 +38,7 @@ impl Dash {
     /// The plan for some panels, in panel numbers.
     pub(super) fn plan_of(&self, ids: &[usize], h: u16, mode: Mode) -> Plan {
         let needs: Vec<_> = ids.iter().map(|&i| self.need(i)).collect();
-        let focus = ids.iter().position(|&i| i == self.focus).unwrap_or(0);
+        let focus = ids.iter().position(|&i| i == self.slot(self.focus)).unwrap_or(0);
         let mut plan = layout::plan(&needs, focus, h, mode);
         for i in plan.strip.iter_mut().chain(&mut plan.folded) {
             *i = ids[*i];
@@ -68,7 +68,7 @@ impl Dash {
                 .iter()
                 .map(|p| Tab {
                     name: p.title.clone(),
-                    panels: p.panels.clone(),
+                    panels: self.places(p.panels.iter().copied()),
                 })
                 .collect();
         }
@@ -105,7 +105,7 @@ impl Dash {
     }
 
     fn split_tabs(&self, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
-        let all: Vec<usize> = (0..self.dash.panels.len()).collect();
+        let all = self.places(0..self.dash.panels.len());
         let fits = |ids: &[usize], h: u16| {
             let plan = self.plan_of(ids, h, mode);
             plan.height() <= h && self.out_of_sight(&plan, w) == 0
@@ -150,8 +150,9 @@ impl Dash {
     /// The page to draw: the last one, unless the focus moved off it.
     pub(super) fn current_tab(&self, tabs: &[Tab]) -> usize {
         let mut t = self.tab.get().min(tabs.len() - 1);
-        if !tabs[t].panels.contains(&self.focus)
-            && let Some(k) = tabs.iter().position(|tb| tb.panels.contains(&self.focus))
+        let focus = self.slot(self.focus);
+        if !tabs[t].panels.contains(&focus)
+            && let Some(k) = tabs.iter().position(|tb| tb.panels.contains(&focus))
         {
             t = k;
         }
@@ -170,7 +171,7 @@ impl Dash {
             let tabs = self.tabs();
             let first = tabs
                 .get(t)
-                .map(|tab| (!tab.panels.contains(&self.focus)).then(|| tab.panels[0]));
+                .map(|tab| (!tab.panels.contains(&self.slot(self.focus))).then(|| tab.panels[0]));
             (tabs.len(), first)
         };
         let Some(first) = first else {
@@ -200,7 +201,7 @@ impl Dash {
         let n = order.len() as i64;
         let at = order
             .iter()
-            .position(|&(t, i)| t == cur && i == self.focus)
+            .position(|&(t, i)| t == cur && i == self.slot(self.focus))
             .unwrap_or(0) as i64;
         let next = (1..=n)
             .map(|k| order[(at + step * k).rem_euclid(n) as usize])

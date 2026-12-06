@@ -3061,6 +3061,97 @@ cards = [
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### tab_group
+
+```toml
+[[panel]]
+title = "tab_group · a proposal's outline, past work and people"
+kind = "tab_group"
+panels = ["proposal_outline", "proposal_past", "proposal_people"]
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭‹[Outline 16]› +2─ just now ╮
+│Cover page                  │
+│Table of contents           │
+╰ Header: Cover page… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭‹[Outline 16]› +2─────────────────────────────── just now ╮
+│Header              Status       Pages  Target  Reviewer  │
+│Cover page          In progress      1       1  ana       │
+│Table of contents   Not started      0       2  tom       │
+│Executive summary   Not started      0       4  raj       │
+│Technical approach  Not started      0      12  raj       │
+│Design              Not started      0       8  ana       │
+│Capabilities        Done             6       6  ana       │
+│Integration with …  Done             7       7  ana       │
+│What sets us apart  Done             3       3  mei       │
+│Services we offer   Done             9       9  raj       │
+│Rollout plan        In progress      2       5  tom       │
+│Risks and how we …  Not started      0       4  tom       │
+│Pricing             In progress      2       3  ana       │
+│Team and staffing   Not started      0       4  tom       │
+│Timeline            Done             2       2  tom       │
+│Support after lau…  Not started      0       3  unassigned│
+╰ Header: Cover page · Status: In progress · Pages: 1… ────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭[Outline 16]· Past performance 3 · Key personnel 2 ───────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│Header                                                                                Status                         Pages  Target  Reviewer                  │
+│Cover page                                                                            In progress                        1       1  ana                       │
+│Table of contents                                                                     Not started                        0       2  tom                       │
+│Executive summary                                                                     Not started                        0       4  raj                       │
+│Technical approach                                                                    Not started                        0      12  raj                       │
+│Design                                                                                Not started                        0       8  ana                       │
+│Capabilities                                                                          Done                               6       6  ana                       │
+│Integration with current systems                                                      Done                               7       7  ana                       │
+│What sets us apart                                                                    Done                               3       3  mei                       │
+│Services we offer                                                                     Done                               9       9  raj                       │
+│Rollout plan                                                                          In progress                        2       5  tom                       │
+│Risks and how we handle them                                                          Not started                        0       4  tom                       │
+│Pricing                                                                               In progress                        2       3  ana                       │
+│Team and staffing                                                                     Not started                        0       4  tom                       │
+│Timeline                                                                              Done                               2       2  tom                       │
+│Support after launch                                                                  Not started                        0       3  unassigned                │
+│Appendix                                                                              Not started                        0      10  mei                       │
+╰ Header: Cover page · Status: In progress · Pages: 1 · Target: 1 · Reviewer: ana ─────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### heatmap
 
 ```toml
@@ -8390,6 +8481,102 @@ elapsed = "steps[].seconds"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### marquee
+
+```toml
+[[source]]
+id = "headlines"
+file = "data/headlines.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "marquee · headlines (sim)"
+source = "headlines"
+kind = "marquee"
+value = "news[].title"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ marquee · headlines (sim) ─╮
+│A strong week for small c +7│
+╰ A strong week for small… ──╯
+
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ marquee · headlines (sim) ───────────────────── just now ╮
+│A strong week for small caps +7                           │
+╰ A strong week for small caps ────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ marquee · headlines (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│A strong week for small caps · Copper climbs on demand hopes · Housing starts beat forecasts · Jobless claims fall · Gold steadies near its high +3           │
+╰ A strong week for small caps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### leaderboard
 
 ```toml
@@ -8757,6 +8944,104 @@ format = "int"
 ╰ api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257 · mean 193 · 2 outliers ───────────────────────────────────────────────────────────────────────────────╯
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### icicle
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "icicle · cloud spend by team, $ a month"
+source = "charts2"
+kind = "icicle"
+items = "spend"
+format = "int"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ icicle · cloud spend by tea╮
+│eng 75% › infra 55%         │
+│12,380 in all · 3 levels · …│
+╰ all · 12,380 ──────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ icicle · cloud spend by team, $ a month ─────── just now ╮
+│all                                                 12,380│
+│███████████████████████████████████████████ ███████ ████ ▌│
+│eng 75%                                     sales   ops   │
+│███████████████████████ ██████████ ████████ ███ ██ ▌██ █ ▌│
+│infra 42%               web 18%    data 16% crm           │
+│██████████████ █████ ██ █████ ████ ██████ █               │
+│compute 25%    stor…    api   fro… wareh…                 │
+│12,380 in all · 3 levels · 20 parts · biggest eng 75%     │
+╰ all · 12,380 ────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ icicle · cloud spend by team, $ a month ─────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│all                                                                                                                                                     12,380│
+│██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████ ██████████████████████ ███████████ ███ │
+│eng 75%                                                                                                                sales 14%              ops 8%          │
+│█████████████████████████████████████████████████████████████████ ███████████████████████████ ████████████████████████ ██████████ ███████ ███ ████████ ██ ███ │
+│infra 42%                                                         web 18%                     data 16%                 crm 7%     outrea…     support         │
+│███████████████████████████████████████ █████████████████ ███████ ███████████████ ███████████ ███████████████████ ████                                        │
+│compute 25%                             storage 12%       network api 10%         frontend 8% warehouse 12%       pip…                                        │
+│12,380 in all · 3 levels · 20 parts · biggest eng 75%                                                                                                         │
+╰ all · 12,380 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

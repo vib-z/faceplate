@@ -264,6 +264,8 @@ pub struct Dash {
     pub blocks: blocks::State,
     /// What the motion2 kinds remember between frames, by panel.
     m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
+    /// Where each icicle is zoomed.
+    icicle: std::collections::HashMap<usize, charts2::Zoom>,
 }
 
 impl Dash {
@@ -311,6 +313,7 @@ impl Dash {
             last_mode: Cell::new(None),
             blocks: Default::default(),
             m2: RefCell::new(Default::default()),
+            icicle: Default::default(),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -318,6 +321,7 @@ impl Dash {
             d.hold_still();
         }
         d.recompute(None);
+        d.focus = d.focus_for(0);
         d
     }
 
@@ -479,7 +483,7 @@ impl Dash {
 
     fn set_focus(&mut self, i: usize) {
         if i < self.panels.len() {
-            self.focus = i;
+            self.focus = self.focus_for(i);
             self.follow_focus.set(true);
         }
     }
@@ -496,9 +500,10 @@ impl Dash {
         }
         let n = self.panels.len() as i64;
         let hidden = if self.zoom { vec![] } else { self.hidden() };
+        let from = self.slot(self.focus) as i64;
         let next = (1..=n)
-            .map(|k| (self.focus as i64 + step * k).rem_euclid(n.max(1)) as usize)
-            .find(|i| !hidden.contains(i));
+            .map(|k| (from + step * k).rem_euclid(n.max(1)) as usize)
+            .find(|&i| !hidden.contains(&i) && self.slot(i) == i);
         if let Some(i) = next {
             self.set_focus(i);
         }
@@ -833,6 +838,9 @@ impl Dash {
         if let Some(effect) = self.card_key(k) {
             return effect;
         }
+        if let Some(effect) = self.icicle_key(k) {
+            return effect;
+        }
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
@@ -935,6 +943,10 @@ impl Dash {
             return;
         }
         match hit {
+            // Motion2's own wheels: a marquee scrolls an item a notch.
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i)) if crate::dash::motion2::wheels(self.dash.panels[i].kind) => {
+                self.motion2_wheel(i, d.signum())
+            }
             Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _) | Hit::Title(i))
                 if matches!(
                     self.dash.panels[i].kind,
@@ -1343,6 +1355,9 @@ impl Dash {
             Kind::Kpi | Kind::Odometer => 6,
             // The line of steps and the current step's detail.
             Kind::Stepper => 4,
+            // One row; `--print` lists every item.
+            Kind::Marquee if self.print => n.min(20) + 2,
+            Kind::Marquee => 3,
             Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
@@ -1417,6 +1432,7 @@ impl Dash {
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
+            Kind::TabGroup => 1,
             Kind::StatCard | Kind::TokenMeter => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => self.motion2_height(i),
         }
@@ -1441,6 +1457,10 @@ impl Dash {
         let src = p.source.map(|s| &self.sources[s]);
         if r.height <= 2 || r.width < 12 {
             return self.draw_line_form(f, i, r);
+        }
+        if let Some(c) = self.shown_child(i) {
+            self.draw_panel(f, c, r);
+            return self.after_panel(f, c, r);
         }
         self.hit(r, Hit::Panel(i));
         self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
@@ -1513,6 +1533,7 @@ impl Dash {
             // Its digits roll instead of the number settling.
             PanelData::Kpi(v) if p.kind == Kind::Odometer => self.draw_odometer(f, i, inner, v, color),
             PanelData::Motion(items) if p.kind == Kind::Stepper => self.draw_stepper(f, i, inner, items, color, hovered),
+            PanelData::Motion(items) if p.kind == Kind::Marquee => self.draw_marquee(f, i, inner, items, color, hovered),
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
                 self.draw_waffle_ratio(f, i, inner, *value, *max, color)
@@ -1590,9 +1611,9 @@ impl Dash {
             return self.legend_caption(i, s);
         }
         if let Some(Hit::Choice(h, k)) = self.hover
-            && h == i
+            && (h == i || self.tab_group_of(i) == Some(h))
         {
-            return self.choice_caption(i, k, width);
+            return self.choice_caption(h, k, width);
         }
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
@@ -1726,8 +1747,8 @@ impl Dash {
         };
         // Big digits that fill the box go without the change line.
         if !big || usize::from(r.height) > rows.len() {
-            // An odometer's change line updates once its digits have rolled.
-            let mut change = if self.rolling(i) { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
+            // The change line comes once the digits have rolled in or over.
+            let mut change = if self.rolling(i) || self.entrance(i).is_some() { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
             if let Some((c, word, m)) = alarm {
                 change.spans.push(Span::styled(
                     format!("  {word}"),

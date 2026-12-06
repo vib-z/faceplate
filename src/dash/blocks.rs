@@ -94,11 +94,20 @@ pub struct Tabs {
     specs: Vec<CardSpec>,
 }
 
+/// A tab group: the panels it shows one at a time, by name as written and
+/// by number once linked.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub children: Vec<usize>,
+    names: Vec<String>,
+}
+
 /// The blocks part of a compiled panel.
 #[derive(Debug, Clone, Default)]
 pub struct PanelCfg {
     pub range: Option<Range>,
     pub tabs: Option<Tabs>,
+    pub group: Option<Group>,
 }
 
 impl PanelCfg {
@@ -142,6 +151,18 @@ fn windows(kind: Kind) -> bool {
 }
 
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
+    if p.kind == Kind::TabGroup {
+        if p.panels.len() < 2 {
+            bail!("{what}: a tab group needs panels, the ids or titles of two or more panels to show");
+        }
+        if p.source.is_some() || p.value.is_some() || p.label.is_some() || !p.ranges.is_empty() || p.drives.is_some() {
+            bail!("{what}: a tab group shows other panels; give it no source, value, label, ranges or drives");
+        }
+        return Ok(PanelCfg { group: Some(Group { children: vec![], names: p.panels.clone() }), ..Default::default() });
+    }
+    if !p.panels.is_empty() {
+        bail!("{what}: panels is for tab_group");
+    }
     let tabs = match (p.kind, &p.drives) {
         (Kind::MetricTabs, None) => bail!("{what}: metric tabs need drives, the id of the chart they choose for"),
         (Kind::MetricTabs, Some(name)) => {
@@ -155,7 +176,7 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
         _ => None,
     };
     if let Some(t) = &tabs {
-        return Ok(PanelCfg { range: None, tabs: Some(t.clone()) });
+        return Ok(PanelCfg { tabs: Some(t.clone()), ..Default::default() });
     }
     let range = match (&p.range_by, p.ranges.is_empty()) {
         (None, true) if p.range.is_none() => None,
@@ -185,7 +206,7 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
             Some(Range { spans, by, active })
         }
     };
-    Ok(PanelCfg { range, tabs })
+    Ok(PanelCfg { range, tabs, group: None })
 }
 
 /// Kinds a metric tab can drive: charts with a series per legend entry.
@@ -246,6 +267,33 @@ pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
         }
         t.blocks.tabs = Some(Tabs { drives: d, driven: driven.title.clone(), kind: driven.kind, cards, ..tabs });
         panels[i] = t;
+    }
+    let mut held: Vec<(usize, usize)> = vec![];
+    for g in 0..panels.len() {
+        let Some(group) = panels[g].blocks.group.clone() else { continue };
+        let what = format!("panel {} {:?}", g + 1, panels[g].title);
+        let mut children = vec![];
+        for name in &group.names {
+            let c = specs
+                .iter()
+                .position(|s| s.id.as_deref() == Some(name.as_str()) || s.title == *name)
+                .ok_or_else(|| anyhow::anyhow!("{what}: shows {name:?}, and no panel has that id or title"))?;
+            if panels[c].blocks.group.is_some() {
+                bail!("{what}: shows {name:?}, a tab group; a group holds panels, not groups");
+            }
+            if children.contains(&c) {
+                bail!("{what}: shows {name:?} twice");
+            }
+            if let Some(&(_, other)) = held.iter().find(|(h, _)| *h == c) {
+                bail!("{what}: {name:?} is already in the group {:?}; a panel sits in one group", panels[other].title);
+            }
+            held.push((c, g));
+            children.push(c);
+        }
+        if specs[g].size.is_none() {
+            panels[g].size = panels[children[0]].size;
+        }
+        panels[g].blocks.group = Some(Group { children, ..group });
     }
     Ok(())
 }
@@ -583,6 +631,7 @@ mod tests {
                 active,
             }),
             tabs: None,
+            group: None,
         }
     }
 

@@ -1,0 +1,128 @@
+# Every collaboration panel on made-up data (files in gallery/agents/).
+# mcp-view dash gallery/agents.toml
+title = "Agents gallery"
+refresh_every = "5s"
+
+[[source]]
+id = "fleet"
+file = "agents/fleet.json"
+
+[[source]]
+id = "plan"
+file = "agents/plan.md"
+
+[[source]]
+id = "deploy"
+file = "agents/deploy.json"
+
+[[source]]
+id = "log"
+file = "agents/app.log"
+
+[[source]]
+id = "events"
+file = "agents/events.json"
+
+[[source]]
+id = "board"
+file = "agents/board.json"
+
+[[source]]
+id = "asks"
+file = "agents/approvals.json"
+
+[[source]]
+id = "alerts"
+file = "agents/alerts.json"
+
+[[source]]
+id = "checks"
+file = "agents/checks.json"
+
+[[source]]
+id = "diff"
+file = "agents/diff.txt"
+
+[[source]]
+id = "thread"
+file = "agents/thread.json"
+
+[[source]]
+id = "config"
+file = "agents/config.json"
+
+[[panel]]
+title = "Alert"
+source = "alerts"
+kind = "alert"
+
+[[panel]]
+id = "agents"
+title = "Agents"
+source = "fleet"
+kind = "agents"
+
+[[panel]]
+id = "approvals"
+title = "Approvals"
+source = "asks"
+kind = "approvals"
+
+[[panel]]
+title = "Plan"
+source = "plan"
+kind = "tasks"
+
+[[panel]]
+title = "Deploy web"
+source = "deploy"
+kind = "jobprogress"
+
+[[panel]]
+title = "Health"
+source = "checks"
+kind = "checks"
+
+[[panel]]
+title = "App log"
+source = "log"
+kind = "log"
+
+[[panel]]
+title = "Activity"
+source = "events"
+kind = "feed"
+
+[[panel]]
+id = "board"
+title = "Board"
+source = "board"
+kind = "kanban"
+lanes = ["todo", "doing", "review", "done"]
+
+[[panel]]
+title = "Clock"
+kind = "clock"
+zones = ["UTC", "America/New_York", "Asia/Kolkata"]
+
+[[panel]]
+title = "Changes"
+source = "diff"
+kind = "diffstat"
+size = "medium"
+
+[[panel]]
+title = "Countdown"
+kind = "clock"
+until = "2026-12-06T07:30:00Z"
+size = "small"
+
+[[panel]]
+title = "Thread"
+source = "thread"
+kind = "thread"
+
+[[panel]]
+title = "Config"
+source = "config"
+kind = "inspect"

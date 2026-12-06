@@ -1,0 +1,9 @@
+{"session": "demo", "blocks": [
+  {"block_id": "block:a1", "label": "lead", "window": "Main", "state": "working", "app": "claude-code", "msg": "merging core part 1 into main", "since": "2026-12-06T02:16:00Z", "title": "Night shift lead", "program": "claude"},
+  {"block_id": "block:a2", "label": "core", "window": "Main", "state": "working", "app": "claude-code", "msg": "responsive layout: breakpoints by width and aspect", "since": "2026-12-06T02:37:10Z", "title": "Core lane", "program": "claude"},
+  {"block_id": "block:a3", "label": "motion", "window": "Main", "state": "blocked", "app": "claude-code", "msg": "Which easing should the comet use: stepped or linear?", "since": "2026-12-06T02:29:00Z", "title": "Motion lane", "program": "claude"},
+  {"block_id": "block:a4", "label": "charts", "window": "Main", "state": "working", "app": "codex", "msg": "heatmap: shade ramp in one colour", "since": "2026-12-06T02:43:30Z", "title": "Charts lane", "program": "codex"},
+  {"block_id": "block:a5", "label": "research", "window": "Side", "state": "done", "app": "claude-code", "msg": "REPORT.md first version written", "since": "2026-12-06T02:35:00Z", "title": "Research", "program": "claude"},
+  {"block_id": "block:a6", "label": "tests", "window": "Side", "state": "error", "app": "cargo", "msg": "3 tests failed in dash::ui", "since": "2026-12-06T02:44:40Z", "title": "cargo test", "program": "cargo"},
+  {"block_id": "block:a7", "label": "shell", "window": "Side", "state": "idle", "app": "", "msg": null, "since": null, "title": "~/code", "program": "zsh"}
+]}

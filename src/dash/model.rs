@@ -94,6 +94,7 @@ impl PanelData {
                 "detail": detail,
             })).collect::<Vec<_>>()}),
             PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+            PanelData::Collab(c) => c.json(crate::views::now()),
         }
     }
 

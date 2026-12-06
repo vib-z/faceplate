@@ -1,0 +1,2170 @@
+//! Drawing and input for the collaboration panels (`dash::collab`). Every
+//! state is a glyph plus a word and every number is printed, so a `rex
+//! capture` of the pane or `--print` carries it all as text.
+
+use super::*;
+use crate::dash::collab::{self, Collab, Level, Node, State};
+use jiff::tz::TimeZone;
+use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
+use std::collections::HashSet;
+
+/// Per-panel view state the data does not hold. Cells are written while
+/// drawing (what fit, where it scrolled), so input can use them next.
+#[derive(Debug, Default)]
+pub struct View {
+    /// First row shown, in rows (a message or a wrapped line can take several).
+    top: Cell<usize>,
+    /// Scroll the selection into view on the next draw.
+    reveal: Cell<bool>,
+    /// Log and thread: off the newest line (scrolled or moved up).
+    paused: Cell<bool>,
+    /// Log and thread: items when the follow paused, for "12 new".
+    paused_at: Cell<usize>,
+    rows: Cell<usize>,
+    height: Cell<usize>,
+    /// Checks: cells per grid row, as last drawn.
+    cols: Cell<usize>,
+    /// The `/` filter, and whether it is being typed.
+    pub filter: String,
+    pub editing: bool,
+    /// Inspect: paths whose open state differs from the default (root open).
+    toggled: HashSet<String>,
+    /// Log: wrap long lines (`w`), starting from the spec's `wrap`.
+    wrap_flipped: bool,
+}
+
+type Rows = Vec<(Line<'static>, Option<usize>)>;
+
+/// Cut to `w` characters, ending in … when cut.
+pub fn fit(s: &str, w: usize) -> String {
+    if s.chars().count() <= w {
+        s.to_string()
+    } else if w == 0 {
+        String::new()
+    } else {
+        let mut t: String = s.chars().take(w - 1).collect();
+        t.push('…');
+        t
+    }
+}
+
+/// Keep the end (a file name), starting with … when cut.
+fn fit_left(s: &str, w: usize) -> String {
+    let n = s.chars().count();
+    if n <= w {
+        s.to_string()
+    } else if w == 0 {
+        String::new()
+    } else {
+        format!("…{}", s.chars().skip(n - (w - 1)).collect::<String>())
+    }
+}
+
+fn pad(s: &str, w: usize) -> String {
+    format!("{:<w$}", fit(s, w))
+}
+
+fn rpad(s: &str, w: usize) -> String {
+    format!("{:>w$}", fit(s, w))
+}
+
+fn width(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Greedy word wrap; long words are cut.
+fn wrap(text: &str, w: usize) -> Vec<String> {
+    let w = w.max(1);
+    let mut out = vec![];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let mut word = word.to_string();
+            while width(&word) > w {
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                out.push(word.chars().take(w).collect());
+                word = word.chars().skip(w).collect();
+            }
+            if line.is_empty() {
+                line = word;
+            } else if width(&line) + 1 + width(&word) <= w {
+                line.push(' ');
+                line.push_str(&word);
+            } else {
+                out.push(std::mem::replace(&mut line, word));
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+fn tz() -> TimeZone {
+    TimeZone::system()
+}
+
+impl Dash {
+    fn view_of(&self, i: usize) -> &View {
+        &self.panels[i].collab
+    }
+
+    fn state_glyph(&self, s: State) -> (String, Color) {
+        let p = &self.palette;
+        match s {
+            State::Working => (self.spin(), p.accent),
+            State::Idle => ("○".into(), p.idle),
+            State::Blocked => ("▲".into(), p.warn),
+            State::Error => ("✕".into(), p.bad),
+            State::Done => ("✓".into(), p.good),
+            State::Todo => ("○".into(), p.muted),
+            State::Unknown => ("·".into(), p.muted),
+        }
+    }
+
+    /// A one-cell spinner, stepped every 200 ms, so state columns line up.
+    fn spin(&self) -> String {
+        const FRAMES: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+        let k = (self.started.elapsed().as_millis() / 200) as usize % FRAMES.len();
+        FRAMES[k].to_string()
+    }
+
+    fn level_glyph(&self, l: Level) -> (&'static str, Color) {
+        let p = &self.palette;
+        match l {
+            Level::Critical | Level::Error => ("✕", p.bad),
+            Level::Warning => ("▲", p.warn),
+            Level::Info => ("●", p.good),
+            Level::Debug => ("·", p.muted),
+            Level::Ok => ("✓", p.good),
+            Level::None => (" ", p.text),
+        }
+    }
+
+    /// A name's colour, the same every time it appears.
+    fn name_color(&self, name: &str) -> Color {
+        let h = name
+            .bytes()
+            .fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+        self.palette.series(h)
+    }
+
+    /// A short note on the panel's top edge, right of the title and left of
+    /// the refresh spinner: counts, follow state, the filter.
+    fn note(&self, f: &mut Frame, i: usize, inner: Rect, spans: Vec<Span<'static>>) {
+        if inner.y == 0 || spans.is_empty() {
+            return;
+        }
+        let mut all = vec![Span::raw(" ")];
+        all.extend(spans);
+        all.push(Span::raw(" "));
+        let line = Line::from(all);
+        let w = line.width() as u16;
+        let outer_w = inner.width + 2;
+        let title_w = width(&self.dash.panels[i].title) as u16 + 4;
+        if title_w + w + 5 > outer_w {
+            return;
+        }
+        let x = inner.x - 1 + outer_w - 5 - w;
+        f.render_widget(Paragraph::new(line), Rect::new(x, inner.y - 1, w, 1));
+    }
+
+    /// The `/` prompt on the bottom edge while it is typed.
+    fn filter_prompt(&self, f: &mut Frame, i: usize, inner: Rect) {
+        let v = self.view_of(i);
+        if !v.editing {
+            return;
+        }
+        let max = inner.width.saturating_sub(4) as usize;
+        let t = format!(" /{}▏ ", fit_left(&v.filter, max.saturating_sub(4)));
+        let w = width(&t) as u16;
+        f.render_widget(
+            Paragraph::new(Span::styled(
+                t,
+                Style::default()
+                    .fg(self.palette.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Rect::new(inner.x + 1, inner.bottom(), w.min(inner.width), 1),
+        );
+    }
+
+    fn filter_note(&self, i: usize, shown: usize, total: usize) -> Vec<Span<'static>> {
+        let v = self.view_of(i);
+        if v.filter.is_empty() {
+            return vec![];
+        }
+        vec![Span::styled(
+            format!("{shown}/{total} match “{}”", fit(&v.filter, 12)),
+            self.st(self.palette.accent),
+        )]
+    }
+
+    /// Item indexes that pass the filter (and, in a tree, are not folded away).
+    fn visible(&self, i: usize, c: &Collab, now: i64) -> Vec<usize> {
+        let v = self.view_of(i);
+        if let Collab::Inspect(nodes) = c {
+            return inspect_visible(nodes, &v.toggled, &v.filter);
+        }
+        let q = v.filter.to_lowercase();
+        let mut vis: Vec<usize> = (0..c.len())
+            .filter(|&j| {
+                q.is_empty()
+                    || c.caption(j, now)
+                        .unwrap_or_default()
+                        .to_lowercase()
+                        .contains(&q)
+            })
+            .collect();
+        // Attention first, in the order drawn and walked by the arrows.
+        match c {
+            Collab::Agents(a) => vis.sort_by_key(|&j| a[j].state),
+            Collab::Checks(x) => vis.sort_by_key(|&j| x[j].state),
+            Collab::Approvals(a) => vis.sort_by_key(|&j| {
+                (!collab::pending(&a[j].status), a[j].at.unwrap_or(i64::MAX))
+            }),
+            _ => {}
+        }
+        vis
+    }
+
+    /// Rows with their items: scroll (following, or revealing the
+    /// selection), highlight, record hits, and a scrollbar on the right edge.
+    fn draw_rows(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        rows: Rows,
+        hovered: Option<usize>,
+        follow: bool,
+    ) {
+        let v = self.view_of(i);
+        let (n, h) = (rows.len(), r.height as usize);
+        v.rows.set(n);
+        v.height.set(h);
+        let max_top = n.saturating_sub(h);
+        let sel = self.panels[i].selected;
+        let focused = i == self.focus;
+        let mut top = v.top.get();
+        if follow && !v.paused.get() {
+            top = max_top;
+        } else if v.reveal.replace(false)
+            && let Some(first) = rows.iter().position(|(_, it)| *it == Some(sel))
+        {
+            let last = rows
+                .iter()
+                .rposition(|(_, it)| *it == Some(sel))
+                .unwrap_or(first);
+            if first < top {
+                top = first;
+            } else if last >= top + h {
+                top = (last + 1).saturating_sub(h).min(first);
+            }
+        }
+        top = top.min(max_top);
+        v.top.set(top);
+        for (k, (line, item)) in rows.into_iter().skip(top).take(h).enumerate() {
+            let row = Rect::new(r.x, r.y + k as u16, r.width, 1);
+            let line = match item {
+                Some(j) if focused && j == sel => self.selected_line(line, r.width),
+                Some(j) if hovered == Some(j) => {
+                    line.patch_style(Style::default().add_modifier(Modifier::BOLD))
+                }
+                _ => line,
+            };
+            f.render_widget(Paragraph::new(line), row);
+            if let Some(j) = item {
+                self.hit(row, Hit::Item(i, j));
+            }
+        }
+        self.scrollbar(f, r, n, h, top);
+    }
+
+    fn scrollbar(&self, f: &mut Frame, r: Rect, n: usize, h: usize, top: usize) {
+        if n <= h || r.height < 2 {
+            return;
+        }
+        let mut state = ScrollbarState::new(n - h)
+            .position(top)
+            .viewport_content_length(h);
+        f.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(None)
+                .thumb_symbol("┃")
+                .thumb_style(self.st(self.palette.muted)),
+            Rect::new(r.x, r.y, r.width + 1, r.height),
+            &mut state,
+        );
+    }
+
+    /// The selection bar: the whole row in reverse video, one colour, so it
+    /// reads in any theme.
+    fn selected_line(&self, line: Line<'static>, w: u16) -> Line<'static> {
+        let style = Style::default()
+            .fg(self.palette.text)
+            .add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        let used = line.width();
+        let mut spans: Vec<Span> = line
+            .spans
+            .into_iter()
+            .map(|s| Span::styled(s.content, style))
+            .collect();
+        if used < w as usize {
+            spans.push(Span::styled(" ".repeat(w as usize - used), style));
+        }
+        Line::from(spans)
+    }
+
+    fn quiet(&self, f: &mut Frame, r: Rect, msg: &str) {
+        f.render_widget(
+            Paragraph::new(Span::styled(fit(msg, r.width as usize), self.st(self.palette.muted))),
+            r,
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Dispatch
+    // -----------------------------------------------------------------------
+
+    pub(super) fn collab_height(&self, i: usize) -> u16 {
+        let n = self.len(i) as u16;
+        let data = self.panels[i].data.as_ref().ok();
+        match self.dash.panels[i].kind {
+            Kind::Agents | Kind::Approvals => (n + 2).clamp(4, 16),
+            Kind::Tasks => (n + 2).clamp(4, 14),
+            Kind::JobProgress => (n + 4).clamp(6, 14),
+            Kind::Feed => (n + 4).clamp(6, 16),
+            Kind::Alert => (n + 2).clamp(3, 6),
+            Kind::Clock => {
+                let zones = self.dash.panels[i]
+                    .collab
+                    .as_ref()
+                    .map_or(0, |c| c.zones.len());
+                6 + (zones as u16).div_ceil(2).min(3)
+            }
+            Kind::Checks => (n.div_ceil(2) + 2).clamp(4, 12),
+            Kind::DiffStat => (n + 3).clamp(5, 14),
+            Kind::Kanban => match data {
+                Some(PanelData::Collab(Collab::Kanban { lanes, cards })) => {
+                    let most = (0..lanes.len())
+                        .map(|l| cards.iter().filter(|c| c.lane == l).count())
+                        .max()
+                        .unwrap_or(0) as u16;
+                    (most * 2 + 4).clamp(7, 16)
+                }
+                _ => 10,
+            },
+            _ => 14,
+        }
+    }
+
+    pub(super) fn draw_collab(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        c: &Collab,
+        color: Color,
+        hovered: Option<usize>,
+    ) {
+        let now = crate::views::now();
+        if r.height == 1 && !matches!(c, Collab::Alert(_) | Collab::Clock { .. }) {
+            self.draw_compact(f, i, r, c, now);
+            self.filter_prompt(f, i, r);
+            return;
+        }
+        let vis = self.visible(i, c, now);
+        match c {
+            Collab::Agents(a) => self.draw_agents(f, i, r, a, &vis, hovered, now),
+            Collab::Tasks(t) => self.draw_tasks(f, i, r, t, &vis, hovered),
+            Collab::Job(s) => self.draw_job(f, i, r, s, &vis, hovered, color, now),
+            Collab::Log(l) => self.draw_log(f, i, r, l, &vis, hovered),
+            Collab::Feed(e) => self.draw_feed(f, i, r, e, &vis, hovered, now),
+            Collab::Kanban { lanes, cards } => {
+                self.draw_kanban(f, i, r, lanes, cards, &vis, hovered)
+            }
+            Collab::Approvals(a) => self.draw_approvals(f, i, r, a, &vis, hovered, now),
+            Collab::Alert(a) => self.draw_alert(f, i, r, a, &vis, hovered, now),
+            Collab::Clock { until, since } => self.draw_clock(f, i, r, *until, *since, color, now),
+            Collab::Checks(x) => self.draw_checks(f, i, r, x, &vis, hovered),
+            Collab::Inspect(n) => self.draw_inspect(f, i, r, n, &vis, hovered),
+            Collab::Diff(d) => self.draw_diffstat(f, i, r, d, &vis, hovered),
+            Collab::Thread(m) => self.draw_thread(f, i, r, m, &vis, hovered),
+        }
+        self.filter_prompt(f, i, r);
+    }
+
+    /// One line at height 1: the panel's summary, led by its most urgent glyph.
+    fn draw_compact(&self, f: &mut Frame, _i: usize, r: Rect, c: &Collab, now: i64) {
+        let worst = match c {
+            Collab::Agents(a) => a.iter().map(|x| x.state).min(),
+            Collab::Tasks(t) => t.iter().map(|x| x.state).min(),
+            Collab::Job(s) => s.iter().map(|x| x.state).min(),
+            Collab::Checks(x) => x.iter().map(|x| x.state).min(),
+            _ => None,
+        };
+        let mut spans = vec![];
+        if let Some(s) = worst {
+            let (g, col) = self.state_glyph(s);
+            spans.push(Span::styled(format!("{g} "), self.st(col)));
+        }
+        let room = (r.width as usize).saturating_sub(spans.iter().map(Span::width).sum());
+        spans.push(Span::styled(fit(&c.summary(now), room), self.st(self.palette.text)));
+        f.render_widget(Paragraph::new(Line::from(spans)), r);
+    }
+
+    // -----------------------------------------------------------------------
+    // agents
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_agents(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        a: &[collab::Agent],
+        vis: &[usize],
+        hovered: Option<usize>,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        let mut note = vec![];
+        for s in [State::Error, State::Blocked, State::Working] {
+            let n = a.iter().filter(|x| x.state == s).count();
+            if n > 0 {
+                let (g, col) = self.state_glyph(s);
+                let word = a.iter().find(|x| x.state == s).map_or("", |x| x.word.as_str());
+                note.push(Span::styled(format!("{g} {n} {word}  "), self.st(col)));
+            }
+        }
+        let rest = a
+            .iter()
+            .filter(|x| !matches!(x.state, State::Error | State::Blocked | State::Working))
+            .count();
+        if rest > 0 {
+            note.push(Span::styled(format!("{rest} other"), self.st(pal.muted)));
+        }
+        if self.view_of(i).filter.is_empty() {
+            self.note(f, i, r, note);
+        } else {
+            self.note(f, i, r, self.filter_note(i, vis.len(), a.len()));
+        }
+        if vis.is_empty() {
+            return self.quiet(f, r, if a.is_empty() { "no agents" } else { "nothing matches" });
+        }
+        let order = vis;
+        let w = r.width as usize;
+        let word_w = order.iter().map(|&j| width(&a[j].word)).max().unwrap_or(4).min(10);
+        let has_since = order.iter().any(|&j| a[j].since.is_some());
+        let mut state_w = 2 + word_w + 1;
+        let mut label_w = order
+            .iter()
+            .map(|&j| width(&a[j].label))
+            .max()
+            .unwrap_or(5)
+            .clamp(4, 24);
+        let mut dur_w = if has_since { 8 } else { 0 };
+        if state_w + label_w + dur_w > w {
+            dur_w = 0;
+        }
+        if state_w + label_w > w {
+            label_w = w.saturating_sub(state_w).max(4);
+        }
+        if state_w + label_w > w {
+            state_w = 2;
+        }
+        let used = state_w + label_w + dur_w;
+        let last_w = w.saturating_sub(used + 2);
+        let rows: Rows = order
+            .iter()
+            .map(|&j| {
+                let x = &a[j];
+                let (g, col) = self.state_glyph(x.state);
+                let mut spans = vec![Span::styled(format!("{g} "), self.st(col))];
+                if state_w > 2 {
+                    spans.push(Span::styled(pad(&x.word, word_w + 1), self.st(col)));
+                }
+                spans.push(Span::styled(
+                    pad(&x.label, label_w),
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                ));
+                if dur_w > 0 {
+                    let d = x.since.map(|t| collab::dur(now - t)).unwrap_or_default();
+                    spans.push(Span::styled(rpad(&d, dur_w), self.st(pal.muted)));
+                }
+                if last_w >= 6 {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(fit(&x.last, last_w), self.st(pal.muted)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // tasks
+    // -----------------------------------------------------------------------
+
+    fn task_glyph(&self, s: State) -> (&'static str, Color) {
+        let p = &self.palette;
+        match s {
+            State::Done => ("✓", p.good),
+            State::Working => ("◐", p.accent),
+            State::Blocked => ("▲", p.warn),
+            State::Error => ("✕", p.bad),
+            _ => ("○", p.muted),
+        }
+    }
+
+    fn draw_tasks(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        t: &[collab::Task],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let done = t.iter().filter(|x| x.state == State::Done).count();
+        let mut note = vec![Span::styled(
+            format!("{done}/{} done", t.len()),
+            Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+        )];
+        if !t.is_empty() {
+            let bar = 10usize;
+            let fill = (done * bar).div_ceil(t.len().max(1)).min(bar);
+            note.push(Span::raw(" "));
+            note.push(Span::styled("━".repeat(fill), self.st(pal.good)));
+            note.push(Span::styled("─".repeat(bar - fill), self.st(pal.line)));
+        }
+        if self.view_of(i).filter.is_empty() {
+            self.note(f, i, r, note);
+        } else {
+            self.note(f, i, r, self.filter_note(i, vis.len(), t.len()));
+        }
+        if vis.is_empty() {
+            return self.quiet(f, r, if t.is_empty() { "no tasks" } else { "nothing matches" });
+        }
+        let w = r.width as usize;
+        let owner_w = vis.iter().map(|&j| width(&t[j].owner)).max().unwrap_or(0).min(14);
+        let rows: Rows = vis
+            .iter()
+            .map(|&j| {
+                let x = &t[j];
+                let (g, col) = self.task_glyph(x.state);
+                // Done and to-do read from the box; other states also say so.
+                let word = match x.state {
+                    State::Done | State::Todo => String::new(),
+                    _ => x.word.clone(),
+                };
+                let right = if owner_w > 0 && w >= 40 { owner_w + 1 } else { 0 };
+                let word_w = if word.is_empty() { 0 } else { width(&word) + 2 };
+                let title_w = w.saturating_sub(2 + right + word_w);
+                let title_style = if x.state == State::Done {
+                    self.st(pal.muted)
+                } else {
+                    self.st(pal.text)
+                };
+                let mut spans = vec![
+                    Span::styled(format!("{g} "), self.st(col)),
+                    Span::styled(pad(&x.title, title_w), title_style),
+                ];
+                if word_w > 0 {
+                    spans.push(Span::styled(format!("  {word}"), self.st(col)));
+                }
+                if right > 0 {
+                    spans.push(Span::styled(rpad(&x.owner, right), self.st(pal.muted)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // jobprogress
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_job(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        steps: &[collab::Step],
+        vis: &[usize],
+        hovered: Option<usize>,
+        color: Color,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        let w = r.width as usize;
+        let t = collab::job_timing(steps, now);
+        if let Some(c) = t.current {
+            self.note(
+                f,
+                i,
+                r,
+                vec![Span::styled(
+                    format!("step {} of {}", c + 1, steps.len()),
+                    self.st(pal.text),
+                )],
+            );
+        } else if !steps.is_empty() {
+            self.note(f, i, r, vec![Span::styled("✓ all done", self.st(pal.good))]);
+        }
+        if r.height <= 2 {
+            // Small: the step that runs now, then how far along.
+            let (g, col, name) = match t.current.and_then(|c| steps.get(c)) {
+                Some(s) => {
+                    let (g, col) = self.state_glyph(s.state);
+                    (g, col, format!("{} ({}/{}) {}", s.name, t.current.unwrap_or(0) + 1, steps.len(), s.word))
+                }
+                None => ("✓".into(), pal.good, format!("all {} steps done", steps.len())),
+            };
+            let eta = t.eta.map(|e| format!(" · ETA {}", collab::dur(e))).unwrap_or_default();
+            let lines = vec![
+                Line::from(vec![
+                    Span::styled(format!("{g} "), self.st(col)),
+                    Span::styled(fit(&name, w.saturating_sub(2)), Style::default().fg(pal.text).add_modifier(Modifier::BOLD)),
+                ]),
+                Line::from(Span::styled(fit(&format!("{:.0}%{eta}", t.ratio * 100.0), w), self.st(pal.muted))),
+            ];
+            f.render_widget(Paragraph::new(lines), r);
+            return;
+        }
+        let foot = match r.height {
+            h if h >= 5 => 2,
+            _ => 1,
+        };
+        let list = Rect::new(r.x, r.y, r.width, r.height - foot);
+        let name_w = vis.iter().map(|&j| width(&steps[j].name)).max().unwrap_or(4).min(28);
+        let word_w = vis.iter().map(|&j| width(&steps[j].word)).max().unwrap_or(4).min(9);
+        let rows: Rows = vis
+            .iter()
+            .map(|&j| {
+                let s = &steps[j];
+                let (g, col) = self.state_glyph(s.state);
+                let took = collab::step_secs(s, now)
+                    .map(|d| collab::dur_precise(d as i64))
+                    .unwrap_or_default();
+                let show_word = w >= 2 + name_w.min(12) + 9 + 2 + word_w;
+                let nw = name_w
+                    .min(w.saturating_sub(2 + 9 + if show_word { word_w + 2 } else { 0 }))
+                    .max(4);
+                let name_style = if Some(j) == t.current {
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD)
+                } else if s.state == State::Done {
+                    self.st(pal.muted)
+                } else {
+                    self.st(pal.text)
+                };
+                let mut spans = vec![
+                    Span::styled(format!("{g} "), self.st(col)),
+                    Span::styled(pad(&s.name, nw), name_style),
+                    Span::styled(rpad(&took, 9), self.st(pal.muted)),
+                ];
+                if show_word {
+                    spans.push(Span::styled(format!("  {}", s.word), self.st(col)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        if list.height > 0 {
+            self.draw_rows(f, i, list, rows, hovered, false);
+        }
+        let pct = format!("{:.0}%", t.ratio * 100.0);
+        let mut times = vec![];
+        if let Some(e) = t.elapsed {
+            times.push(format!("elapsed {}", collab::dur_precise(e)));
+        }
+        match (t.eta, t.current) {
+            (Some(e), _) => times.push(format!("ETA ~{}", collab::dur_precise(e))),
+            (None, Some(_)) => times.push("ETA unknown".into()),
+            (None, None) => {}
+        }
+        let times = times.join(" · ");
+        let y = r.bottom() - foot;
+        if foot == 2 {
+            let gw = r.width.saturating_sub(width(&pct) as u16 + 1);
+            f.render_widget(
+                LineGauge::default()
+                    .ratio(t.ratio.clamp(0.0, 1.0))
+                    .label("")
+                    .filled_symbol(symbols::line::THICK.horizontal)
+                    .unfilled_symbol(symbols::line::THICK.horizontal)
+                    .filled_style(self.st(color))
+                    .unfilled_style(self.st(pal.line)),
+                Rect::new(r.x, y, gw, 1),
+            );
+            f.render_widget(
+                Paragraph::new(Span::styled(pct, Style::default().fg(pal.text).add_modifier(Modifier::BOLD)))
+                    .alignment(Alignment::Right),
+                Rect::new(r.x, y, r.width, 1),
+            );
+            f.render_widget(
+                Paragraph::new(Span::styled(fit(&times, w), self.st(pal.muted))),
+                Rect::new(r.x, y + 1, r.width, 1),
+            );
+        } else if foot == 1 {
+            f.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(pct, Style::default().fg(pal.text).add_modifier(Modifier::BOLD)),
+                    Span::styled(fit(&format!(" · {times}"), w.saturating_sub(4)), self.st(pal.muted)),
+                ])),
+                Rect::new(r.x, y, r.width, 1),
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // log
+    // -----------------------------------------------------------------------
+
+    fn log_wraps(&self, i: usize) -> bool {
+        let spec = self.dash.panels[i].collab.as_ref().is_some_and(|c| c.wrap);
+        spec != self.view_of(i).wrap_flipped
+    }
+
+    fn draw_log(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        l: &[collab::LogLine],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let v = self.view_of(i);
+        let following = !v.paused.get();
+        let mut note = self.filter_note(i, vis.len(), l.len());
+        if note.is_empty() {
+            note.push(Span::styled(
+                format!("{} lines", fmt_num(l.len() as f64, &NumFmt::default())),
+                self.st(pal.muted),
+            ));
+        }
+        note.push(Span::raw(" · "));
+        if following {
+            note.push(Span::styled("following", self.st(pal.good)));
+        } else {
+            let new = l.len().saturating_sub(v.paused_at.get());
+            note.push(Span::styled(
+                if new > 0 { format!("paused · {new} new · End") } else { "paused · End".into() },
+                self.st(pal.warn),
+            ));
+        }
+        self.note(f, i, r, note);
+        if vis.is_empty() {
+            return self.quiet(f, r, if l.is_empty() { "no lines yet" } else { "nothing matches" });
+        }
+        let w = r.width as usize;
+        let time_w = vis.iter().map(|&j| width(&l[j].time)).max().unwrap_or(0).min(12);
+        let level_w = if vis.iter().any(|&j| !l[j].word.is_empty()) { 5 } else { 0 };
+        let lead = if time_w > 0 { time_w + 1 } else { 0 } + if level_w > 0 { level_w + 1 } else { 0 };
+        let (lead, time_w, level_w) = if lead + 12 > w { (0, 0, 0) } else { (lead, time_w, level_w) };
+        let text_w = w.saturating_sub(lead).max(1);
+        let wraps = self.log_wraps(i);
+        let mut rows: Rows = vec![];
+        for &j in vis {
+            let x = &l[j];
+            let (_, col) = self.level_glyph(x.level);
+            let text_style = match x.level {
+                Level::Critical | Level::Error => self.st(pal.bad),
+                Level::Warning => self.st(pal.warn),
+                Level::Debug => self.st(pal.muted),
+                _ => self.st(pal.text),
+            };
+            let mut head = vec![];
+            if time_w > 0 {
+                head.push(Span::styled(pad(&x.time, time_w + 1), self.st(pal.muted)));
+            }
+            if level_w > 0 {
+                let mut s = Style::default().fg(col);
+                if x.level <= Level::Error {
+                    s = s.add_modifier(Modifier::BOLD);
+                }
+                head.push(Span::styled(pad(&x.word, level_w + 1), s));
+            }
+            if wraps {
+                for (k, part) in wrap(&x.text, text_w).into_iter().enumerate() {
+                    let mut spans = if k == 0 {
+                        head.clone()
+                    } else {
+                        vec![Span::raw(" ".repeat(lead))]
+                    };
+                    spans.push(Span::styled(part, text_style));
+                    rows.push((Line::from(spans), Some(j)));
+                }
+            } else {
+                head.push(Span::styled(fit(&x.text, text_w), text_style));
+                rows.push((Line::from(head), Some(j)));
+            }
+        }
+        self.draw_rows(f, i, r, rows, hovered, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // feed
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_feed(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        e: &[collab::Event],
+        vis: &[usize],
+        hovered: Option<usize>,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        let note = self.filter_note(i, vis.len(), e.len());
+        let note = if note.is_empty() {
+            vec![Span::styled(format!("{} events", e.len()), self.st(pal.muted))]
+        } else {
+            note
+        };
+        self.note(f, i, r, note);
+        if vis.is_empty() {
+            return self.quiet(f, r, if e.is_empty() { "no events" } else { "nothing matches" });
+        }
+        let tz = tz();
+        let w = r.width as usize;
+        let who_w = vis.iter().map(|&j| width(&e[j].who)).max().unwrap_or(0).min(14);
+        let mut rows: Rows = vec![];
+        let mut day = None::<String>;
+        for &j in vis {
+            let x = &e[j];
+            if let Some(t) = x.at {
+                let d = collab::day_label(t, now, &tz);
+                if day.as_ref() != Some(&d) {
+                    rows.push((
+                        Line::from(Span::styled(
+                            d.clone(),
+                            Style::default().fg(pal.muted).add_modifier(Modifier::BOLD),
+                        )),
+                        None,
+                    ));
+                    day = Some(d);
+                }
+            }
+            let time = match x.at {
+                Some(t) => collab::clock_time(t, &tz, false),
+                None => fit(&x.when, 5),
+            };
+            let what_w = w.saturating_sub(2 + 6 + who_w + 1);
+            let mut spans = vec![
+                Span::raw("  "),
+                Span::styled(pad(&time, 6), self.st(pal.muted)),
+            ];
+            if who_w > 0 && what_w >= 8 {
+                spans.push(Span::styled(
+                    pad(&x.who, who_w + 1),
+                    Style::default().fg(self.name_color(&x.who)).add_modifier(Modifier::BOLD),
+                ));
+                spans.push(Span::styled(fit(&x.what, what_w), self.st(pal.text)));
+            } else {
+                let both = collab_join(&x.who, &x.what);
+                spans.push(Span::styled(fit(&both, w.saturating_sub(8)), self.st(pal.text)));
+            }
+            rows.push((Line::from(spans), Some(j)));
+        }
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // kanban
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_kanban(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        lanes: &[String],
+        cards: &[collab::Card],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        self.note(f, i, r, self.filter_note(i, vis.len(), cards.len()));
+        if lanes.is_empty() {
+            return self.quiet(f, r, "no cards");
+        }
+        let focused = i == self.focus;
+        let sel = self.panels[i].selected;
+        let n = lanes.len() as u16;
+        let lane_w = (r.width + 1) / n.max(1);
+        let in_lane = |l: usize| -> Vec<usize> { vis.iter().copied().filter(|&j| cards[j].lane == l).collect() };
+        let two = cards.iter().any(|c| !c.owner.is_empty());
+        if lane_w >= 14 && r.height >= 4 {
+            let card_h: u16 = if two { 2 } else { 1 };
+            let fit_n = ((r.height - 2) / card_h) as usize;
+            for (l, name) in lanes.iter().enumerate() {
+                let x = r.x + l as u16 * lane_w;
+                let lw = if l + 1 == lanes.len() { r.right() - x } else { lane_w - 1 };
+                let mine = in_lane(l);
+                let head = format!("{} {}", name, cards.iter().filter(|c| c.lane == l).count());
+                f.render_widget(
+                    Paragraph::new(Span::styled(
+                        fit(&head, lw as usize),
+                        Style::default().fg(pal.series(l)).add_modifier(Modifier::BOLD),
+                    )),
+                    Rect::new(x, r.y, lw, 1),
+                );
+                f.render_widget(
+                    Paragraph::new(Span::styled("─".repeat(lw as usize), self.st(pal.line))),
+                    Rect::new(x, r.y + 1, lw, 1),
+                );
+                let pos = mine.iter().position(|&j| j == sel);
+                let top = match pos {
+                    Some(p) if p >= fit_n => p + 1 - fit_n,
+                    _ => 0,
+                };
+                let more = mine.len().saturating_sub(top + fit_n);
+                for (k, &j) in mine.iter().skip(top).take(fit_n).enumerate() {
+                    let y = r.y + 2 + k as u16 * card_h;
+                    let c = &cards[j];
+                    let last_slot = k + 1 == fit_n && more > 0;
+                    let mut l1 = Line::from(Span::styled(
+                        fit(&c.title, lw as usize),
+                        self.st(pal.text),
+                    ));
+                    let mut l2 = Line::from(Span::styled(
+                        fit(&format!("  {}", c.owner), lw as usize),
+                        self.st(pal.muted),
+                    ));
+                    if last_slot && card_h == 2 {
+                        l2 = Line::from(Span::styled(format!("  +{more} more"), self.st(pal.muted)));
+                    }
+                    if focused && j == sel {
+                        l1 = self.selected_line(l1, lw);
+                        if !last_slot {
+                            l2 = self.selected_line(l2, lw);
+                        }
+                    } else if hovered == Some(j) {
+                        l1 = l1.patch_style(Style::default().add_modifier(Modifier::BOLD));
+                    }
+                    f.render_widget(Paragraph::new(l1), Rect::new(x, y, lw, 1));
+                    if card_h == 2 {
+                        f.render_widget(Paragraph::new(l2), Rect::new(x, y + 1, lw, 1));
+                    }
+                    self.hit(Rect::new(x, y, lw, card_h), Hit::Item(i, j));
+                }
+                if more > 0 && card_h == 1 {
+                    let y = r.bottom() - 1;
+                    f.render_widget(
+                        Paragraph::new(Span::styled(format!("+{more} more"), self.st(pal.muted)))
+                            .alignment(Alignment::Right),
+                        Rect::new(x, y, lw, 1),
+                    );
+                }
+            }
+            return;
+        }
+        // Narrow: lane tabs, then the current lane's cards as a list.
+        let cur = cards.get(sel).map_or(0, |c| c.lane);
+        let mut tabs: Vec<Span> = vec![];
+        for (l, name) in lanes.iter().enumerate() {
+            let n = cards.iter().filter(|c| c.lane == l).count();
+            let t = format!("{name} {n}");
+            let s = if l == cur {
+                Style::default().fg(pal.series(l)).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            } else {
+                self.st(pal.muted)
+            };
+            if !tabs.is_empty() {
+                tabs.push(Span::styled(" · ", self.st(pal.line)));
+            }
+            tabs.push(Span::styled(t, s));
+        }
+        let tabs = Line::from(tabs);
+        let tabs = if tabs.width() <= r.width as usize {
+            tabs
+        } else {
+            let n = cards.iter().filter(|c| c.lane == cur).count();
+            Line::from(vec![
+                Span::styled("◀ ", self.st(pal.muted)),
+                Span::styled(
+                    fit(&format!("{} {n}", lanes[cur]), (r.width as usize).saturating_sub(10)),
+                    Style::default().fg(pal.series(cur)).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!(" {}/{} ▶", cur + 1, lanes.len()), self.st(pal.muted)),
+            ])
+        };
+        f.render_widget(Paragraph::new(tabs), Rect::new(r.x, r.y, r.width, 1));
+        if r.height < 2 {
+            return;
+        }
+        let w = r.width as usize;
+        let rows: Rows = in_lane(cur)
+            .into_iter()
+            .map(|j| {
+                let c = &cards[j];
+                let ow = if c.owner.is_empty() { 0 } else { width(&c.owner).min(12) + 1 };
+                let tw = w.saturating_sub(2 + ow);
+                let mut spans = vec![
+                    Span::styled("• ", self.st(pal.series(cur))),
+                    Span::styled(pad(&c.title, tw), self.st(pal.text)),
+                ];
+                if ow > 0 && w > 20 {
+                    spans.push(Span::styled(rpad(&c.owner, ow), self.st(pal.muted)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        self.draw_rows(f, i, Rect::new(r.x, r.y + 1, r.width, r.height - 1), rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // approvals
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_approvals(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        a: &[collab::Ask],
+        vis: &[usize],
+        hovered: Option<usize>,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        let waiting = a.iter().filter(|x| collab::pending(&x.status)).count();
+        let high = a
+            .iter()
+            .filter(|x| collab::pending(&x.status) && x.risk <= Level::Error)
+            .count();
+        let mut note = vec![Span::styled(
+            format!("{waiting} waiting"),
+            Style::default().fg(if waiting > 0 { pal.warn } else { pal.muted }).add_modifier(Modifier::BOLD),
+        )];
+        if high > 0 {
+            note.push(Span::styled(format!(" · {high} high risk"), self.st(pal.bad)));
+        }
+        if !self.view_of(i).filter.is_empty() {
+            note = self.filter_note(i, vis.len(), a.len());
+        }
+        self.note(f, i, r, note);
+        if vis.is_empty() {
+            return self.quiet(f, r, if a.is_empty() { "nothing waiting" } else { "nothing matches" });
+        }
+        let order = vis;
+        let w = r.width as usize;
+        let risk_w = order.iter().map(|&j| width(&a[j].risk_word).max(width(&a[j].status))).max().unwrap_or(3).min(8);
+        let who_w = order.iter().map(|&j| width(&a[j].who)).max().unwrap_or(0).min(14);
+        let rows: Rows = order
+            .iter()
+            .map(|&j| {
+                let x = &a[j];
+                let open = collab::pending(&x.status);
+                let (g, col, word) = if open {
+                    let (g, col) = self.level_glyph(x.risk);
+                    let g = if x.risk == Level::None { "?" } else { g };
+                    (g, col, x.risk_word.clone())
+                } else {
+                    let s = collab::state(&x.status);
+                    let (g, col) = if s == State::Done { ("✓", pal.good) } else { ("✕", pal.muted) };
+                    (g, col, x.status.clone())
+                };
+                let age = x.at.map(|t| collab::dur(now - t)).unwrap_or_default();
+                let right = if w > 40 { who_w + 1 + 7 } else { 0 };
+                let what_w = w.saturating_sub(2 + risk_w + 1 + right);
+                let what_style = if open {
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD)
+                } else {
+                    self.st(pal.muted)
+                };
+                let mut spans = vec![
+                    Span::styled(format!("{g} "), self.st(col)),
+                    Span::styled(pad(&word, risk_w + 1), self.st(col)),
+                    Span::styled(pad(&x.what, what_w), what_style),
+                ];
+                if right > 0 {
+                    spans.push(Span::styled(rpad(&x.who, who_w + 1), self.st(pal.muted)));
+                    spans.push(Span::styled(rpad(&age, 7), self.st(pal.muted)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // alert
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_alert(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        a: &[collab::Condition],
+        vis: &[usize],
+        hovered: Option<usize>,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        if a.is_empty() {
+            f.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled("✓ ", self.st(pal.good)),
+                    Span::styled("all clear", self.st(pal.muted)),
+                ])),
+                Rect::new(r.x, r.y, r.width, 1),
+            );
+            return;
+        }
+        let w = r.width as usize;
+        let rows: Rows = vis
+            .iter()
+            .enumerate()
+            .map(|(k, &j)| {
+                let x = &a[j];
+                let (g, col) = self.level_glyph(x.level);
+                let word = if x.word.is_empty() { "alert".to_string() } else { x.word.to_uppercase() };
+                let mut since = x.since.map(|t| format!(" · for {}", collab::dur(now - t))).unwrap_or_default();
+                let mut more = if k == 0 && r.height == 1 && a.len() > 1 {
+                    format!("  +{} more", a.len() - 1)
+                } else {
+                    String::new()
+                };
+                let head = format!("{g} {word}  ");
+                // The message comes first: the age and the count go when it would be cut.
+                if width(&head) + width(&x.message) + width(&since) + width(&more) > w {
+                    since.clear();
+                }
+                if width(&head) + width(&x.message) + width(&more) > w && w < 40 {
+                    more.clear();
+                }
+                let msg_w = w.saturating_sub(width(&head) + width(&since) + width(&more));
+                let mut st = Style::default().fg(col);
+                if k == 0 {
+                    st = st.add_modifier(Modifier::BOLD);
+                }
+                let line = Line::from(vec![
+                    Span::styled(head, st),
+                    Span::styled(fit(&x.message, msg_w.max(8)), if k == 0 { Style::default().fg(pal.text).add_modifier(Modifier::BOLD) } else { self.st(pal.text) }),
+                    Span::styled(since, self.st(pal.muted)),
+                    Span::styled(more, self.st(pal.muted)),
+                ]);
+                (line, Some(j))
+            })
+            .collect();
+        if a.len() > 1 && r.height > 1 {
+            self.note(f, i, r, vec![Span::styled(format!("{} active", a.len()), self.st(pal.muted))]);
+        }
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // clock
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_clock(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        until: Option<i64>,
+        since: Option<i64>,
+        color: Color,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        let tz = tz();
+        let hms = |s: i64| {
+            let s = s.abs();
+            if s >= 3600 {
+                format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+            } else {
+                format!("{}:{:02}", s / 60, s % 60)
+            }
+        };
+        let day = |t: i64| {
+            jiff::Timestamp::from_second(t)
+                .map(|ts| ts.to_zoned_datetime(tz.clone()).strftime("%a %-d %b").to_string())
+                .unwrap_or_default()
+        };
+        // (big digits, plain time, what it counts, the same without the day)
+        let (big, small, sub, short, warn) = match (until, since) {
+            (Some(u), _) => {
+                let left = u - now;
+                let at = collab::clock_time(u, &tz, false);
+                let (lead, word) = if left >= 0 { ("", "left until") } else { ("+", "past") };
+                let t = format!("{lead}{}", hms(left));
+                (t.clone(), t, format!("{word} {at} {}", day(u)), format!("{word} {at}"), left < 0)
+            }
+            (None, Some(s)) => {
+                let at = collab::clock_time(s, &tz, false);
+                (hms(now - s), hms(now - s), format!("since {at} {}", day(s)), format!("since {at}"), false)
+            }
+            _ => {
+                let full = collab::clock_time(now, &tz, true);
+                let short = collab::clock_time(now, &tz, false);
+                let fits = super::big_text(&full)[0].chars().count() as u16 <= r.width;
+                (if fits { full.clone() } else { short }, full, day(now), day(now), false)
+            }
+        };
+        let zones: Vec<String> = self.dash.panels[i]
+            .collab
+            .as_ref()
+            .map(|c| {
+                let today = jiff::Timestamp::from_second(now).ok().map(|t| t.to_zoned_datetime(tz.clone()).date());
+                c.zones
+                    .iter()
+                    .map(|z| {
+                        let there = jiff::Timestamp::from_second(now).ok().map(|t| t.to_zoned_datetime(z.tz.clone()));
+                        let shift = match (&there, today) {
+                            (Some(t), Some(d)) if t.date() > d => " +1d",
+                            (Some(t), Some(d)) if t.date() < d => " −1d",
+                            _ => "",
+                        };
+                        format!("{} {}{shift}", z.label, collab::clock_time(now, &z.tz, false))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let digits = super::big_text(&big);
+        let dw = digits[0].chars().count() as u16;
+        let col = if warn { pal.warn } else { color };
+        let big_style = Style::default().fg(col).add_modifier(Modifier::BOLD);
+        // Zones go two to a line when they fit.
+        let w = r.width as usize;
+        let mut zone_lines: Vec<String> = vec![];
+        for z in &zones {
+            match zone_lines.last_mut() {
+                Some(l) if width(l) + 5 + width(z) <= w && !l.contains("  ·  ") => {
+                    l.push_str("  ·  ");
+                    l.push_str(z);
+                }
+                _ => zone_lines.push(z.clone()),
+            }
+        }
+        let sub_line = format!("{small} · {sub}");
+        let need = 3 + 1 + zone_lines.len() as u16;
+        if dw <= r.width && r.height >= 4 {
+            let zl = zone_lines.len().min(r.height.saturating_sub(4) as usize);
+            let total = 4 + zl as u16;
+            let top = r.y + r.height.saturating_sub(total.min(need)) / 2;
+            let mut lines: Vec<Line> = digits
+                .iter()
+                .map(|d| Line::from(Span::styled(d.clone(), big_style)))
+                .collect();
+            lines.push(Line::from(Span::styled(fit(&sub_line, w), self.st(pal.muted))));
+            for z in zone_lines.iter().take(zl) {
+                lines.push(Line::from(Span::styled(fit(z, w), self.st(pal.text))));
+            }
+            f.render_widget(
+                Paragraph::new(lines).alignment(Alignment::Center),
+                Rect::new(r.x, top, r.width, r.bottom() - top),
+            );
+        } else {
+            let sub = if width(&small) + 3 + width(&sub) > w { short } else { sub };
+            let mut parts = vec![Span::styled(small.clone(), big_style), Span::styled(format!(" · {sub}"), self.st(pal.muted))];
+            for z in &zones {
+                parts.push(Span::styled(format!(" · {z}"), self.st(pal.text)));
+            }
+            let line = Line::from(parts);
+            let lines: Vec<Line> = if r.height >= 2 && line.width() > w {
+                let mut l = vec![Line::from(vec![Span::styled(small, big_style), Span::styled(fit(&format!(" · {sub}"), w.saturating_sub(10)), self.st(pal.muted))])];
+                l.extend(zone_lines.iter().take(r.height as usize - 1).map(|z| Line::from(Span::styled(fit(z, w), self.st(pal.text)))));
+                l
+            } else {
+                vec![line]
+            };
+            f.render_widget(Paragraph::new(lines), r);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // checks
+    // -----------------------------------------------------------------------
+
+    fn check_glyph(&self, s: State) -> (&'static str, Color) {
+        let p = &self.palette;
+        match s {
+            State::Done => ("●", p.good),
+            State::Error => ("✕", p.bad),
+            State::Blocked => ("▲", p.warn),
+            State::Working => ("◐", p.accent),
+            _ => ("○", p.muted),
+        }
+    }
+
+    fn draw_checks(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        x: &[collab::Check],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let up = x.iter().filter(|c| c.state == State::Done).count();
+        let down = x.iter().filter(|c| c.state == State::Error).count();
+        let mut note = vec![Span::styled(format!("{up}/{} up", x.len()), self.st(pal.good))];
+        if down > 0 {
+            note.push(Span::styled(format!(" · {down} down"), self.st(pal.bad)));
+        }
+        if !self.view_of(i).filter.is_empty() {
+            note = self.filter_note(i, vis.len(), x.len());
+        }
+        self.note(f, i, r, note);
+        if vis.is_empty() {
+            return self.quiet(f, r, if x.is_empty() { "no checks" } else { "nothing matches" });
+        }
+
+        let name_w = vis.iter().map(|&j| width(&x[j].name)).max().unwrap_or(4).min(20);
+        let word_w = vis.iter().map(|&j| width(&x[j].word)).max().unwrap_or(2).min(10);
+        let lat_w = vis.iter().map(|&j| width(&x[j].latency)).max().unwrap_or(0).min(8);
+        let cell_w = 2 + name_w + 1 + word_w + if lat_w > 0 { 1 + lat_w } else { 0 };
+        let w = r.width as usize;
+        let cols = ((w + 3) / (cell_w + 3)).max(1).min(vis.len().max(1));
+        self.view_of(i).cols.set(cols);
+        let cell = |j: usize, cw: usize| -> Line<'static> {
+            let c = &x[j];
+            let (g, col) = self.check_glyph(c.state);
+            let nw = name_w.min(cw.saturating_sub(2 + word_w + 1)).max(3);
+            let mut spans = vec![
+                Span::styled(format!("{g} "), self.st(col)),
+                Span::styled(pad(&c.name, nw + 1), self.st(pal.text)),
+                Span::styled(pad(&c.word, word_w), self.st(col)),
+            ];
+            if lat_w > 0 && cw >= 2 + nw + 1 + word_w + 1 + lat_w {
+                spans.push(Span::styled(rpad(&c.latency, lat_w + 1), self.st(pal.muted)));
+            }
+            Line::from(spans)
+        };
+        if cols == 1 {
+            let rows: Rows = vis.iter().map(|&j| (cell(j, w), Some(j))).collect();
+            return self.draw_rows(f, i, r, rows, hovered, false);
+        }
+        let grid_rows = vis.len().div_ceil(cols);
+        let h = r.height as usize;
+        let sel = self.panels[i].selected;
+        let sel_row = vis.iter().position(|&j| j == sel).map_or(0, |p| p / cols);
+        let top = if sel_row >= h { sel_row + 1 - h } else { 0 };
+        let focused = i == self.focus;
+        let cw = (w + 3) / cols - 3;
+        for (k, &j) in vis.iter().enumerate().skip(top * cols).take(h * cols) {
+            let (row, col) = (k / cols - top, k % cols);
+            let rect = Rect::new(r.x + (col * (cw + 3)) as u16, r.y + row as u16, cw as u16, 1);
+            let mut line = cell(j, cw);
+            if focused && j == sel {
+                line = self.selected_line(line, cw as u16);
+            } else if hovered == Some(j) {
+                line = line.patch_style(Style::default().add_modifier(Modifier::BOLD));
+            }
+            f.render_widget(Paragraph::new(line), rect);
+            self.hit(rect, Hit::Item(i, j));
+        }
+        self.scrollbar(f, r, grid_rows, h, top);
+    }
+
+    // -----------------------------------------------------------------------
+    // inspect
+    // -----------------------------------------------------------------------
+
+    fn draw_inspect(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        n: &[Node],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let v = self.view_of(i);
+        let note = if v.filter.is_empty() {
+            vec![Span::styled(
+                format!("{} nodes{}", n.len(), if n.len() >= 5000 { " (cut)" } else { "" }),
+                self.st(pal.muted),
+            )]
+        } else {
+            let q = v.filter.to_lowercase();
+            let hits = n.iter().filter(|x| node_matches(x, &q)).count();
+            vec![Span::styled(format!("{hits} match “{}”", fit(&v.filter, 12)), self.st(pal.accent))]
+        };
+        self.note(f, i, r, note);
+        if vis.is_empty() {
+            return self.quiet(f, r, if n.is_empty() { "empty" } else { "nothing matches" });
+        }
+        let w = r.width as usize;
+        let rows: Rows = vis
+            .iter()
+            .map(|&j| {
+                let x = &n[j];
+                let indent = "  ".repeat(x.depth as usize);
+                let open = is_open(x, &v.toggled) || !v.filter.is_empty();
+                let mut spans = vec![Span::raw(indent.clone())];
+                let key = if x.key.is_empty() { "(root)".to_string() } else { x.key.clone() };
+                match x.children {
+                    Some(c) => {
+                        spans.push(Span::styled(if open { "▾ " } else { "▸ " }, self.st(pal.muted)));
+                        spans.push(Span::styled(key, Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)));
+                        let what = match (x.array, c) {
+                            (true, _) => format!(" [{c}]"),
+                            (false, 1) => " {1 key}".to_string(),
+                            (false, _) => format!(" {{{c} keys}}"),
+                        };
+                        spans.push(Span::styled(what, self.st(pal.muted)));
+                    }
+                    None => {
+                        spans.push(Span::raw("  "));
+                        spans.push(Span::styled(format!("{key}: "), self.st(pal.accent)));
+                        let val = collab::scalar(&x.value);
+                        let room = w.saturating_sub(width(&indent) + 4 + width(&x.key));
+                        let col = match &x.value {
+                            Value::String(_) => pal.text,
+                            Value::Null => pal.muted,
+                            _ => pal.series(1),
+                        };
+                        spans.push(Span::styled(fit(&val, room.max(4)), self.st(col)));
+                    }
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // diffstat
+    // -----------------------------------------------------------------------
+
+    fn draw_diffstat(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        d: &[collab::FileStat],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let (ta, tr) = collab::diff_totals(d);
+        self.note(f, i, r, self.filter_note(i, vis.len(), d.len()));
+        if d.is_empty() {
+            return self.quiet(f, r, "no changes");
+        }
+        let foot = if r.height >= 3 { 1 } else { 0 };
+        let list = Rect::new(r.x, r.y, r.width, r.height - foot);
+        let w = r.width as usize;
+        let nums: Vec<(String, String)> = vis
+            .iter()
+            .map(|&j| match (d[j].added, d[j].removed) {
+                (Some(a), Some(b)) => (format!("+{a}"), format!("−{b}")),
+                _ => ("bin".into(), String::new()),
+            })
+            .collect();
+        let aw = nums.iter().map(|n| width(&n.0)).max().unwrap_or(2);
+        let rw = nums.iter().map(|n| width(&n.1)).max().unwrap_or(2);
+        let most = vis
+            .iter()
+            .map(|&j| d[j].added.unwrap_or(0) + d[j].removed.unwrap_or(0))
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let path_w_full = vis.iter().map(|&j| width(&d[j].path)).max().unwrap_or(4);
+        let bar_room = w.saturating_sub(path_w_full.min(40) + aw + rw + 4);
+        let bar_w = bar_room.clamp(0, 24);
+        let path_w = w.saturating_sub(aw + rw + 3 + if bar_w >= 4 { bar_w + 1 } else { 0 }).max(4);
+        let rows: Rows = vis
+            .iter()
+            .zip(&nums)
+            .map(|(&j, (a, b))| {
+                let x = &d[j];
+                let mut spans = vec![
+                    Span::styled(format!("{:<path_w$}", fit_left(&x.path, path_w)), self.st(pal.text)),
+                    Span::styled(format!(" {a:>aw$}"), self.st(pal.good)),
+                    Span::styled(format!(" {b:>rw$}"), self.st(pal.bad)),
+                ];
+                if bar_w >= 4 {
+                    let (ad, rm) = (x.added.unwrap_or(0), x.removed.unwrap_or(0));
+                    let len = ((ad + rm) as usize * bar_w).div_ceil(most as usize).min(bar_w);
+                    let plus = if ad + rm == 0 { 0 } else { (ad as usize * len + (ad + rm) as usize / 2) / (ad + rm) as usize };
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled("+".repeat(plus), self.st(pal.good)));
+                    spans.push(Span::styled("−".repeat(len - plus), self.st(pal.bad)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        if list.height > 0 {
+            self.draw_rows(f, i, list, rows, hovered, false);
+        }
+        if foot == 1 {
+            let n = d.len();
+            let line = Line::from(vec![
+                Span::styled(
+                    format!("{n} file{} changed, ", if n == 1 { "" } else { "s" }),
+                    self.st(pal.muted),
+                ),
+                Span::styled(format!("+{ta}"), self.st(pal.good)),
+                Span::styled(" ", self.st(pal.muted)),
+                Span::styled(format!("−{tr}"), self.st(pal.bad)),
+            ]);
+            f.render_widget(Paragraph::new(line), Rect::new(r.x, r.bottom() - 1, r.width, 1));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // thread
+    // -----------------------------------------------------------------------
+
+    fn draw_thread(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        m: &[collab::Message],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let v = self.view_of(i);
+        let mut note = self.filter_note(i, vis.len(), m.len());
+        if note.is_empty() {
+            note.push(Span::styled(format!("{} messages", m.len()), self.st(pal.muted)));
+        }
+        if v.paused.get() {
+            let new = m.len().saturating_sub(v.paused_at.get());
+            note.push(Span::styled(
+                if new > 0 { format!(" · {new} new · End") } else { " · paused · End".into() },
+                self.st(pal.warn),
+            ));
+        }
+        self.note(f, i, r, note);
+        if vis.is_empty() {
+            return self.quiet(f, r, if m.is_empty() { "no messages" } else { "nothing matches" });
+        }
+        let tz = tz();
+        let now = crate::views::now();
+        let w = r.width as usize;
+        let mut rows: Rows = vec![];
+        let mut day = None::<String>;
+        for &j in vis {
+            let x = &m[j];
+            if let Some(t) = x.at.filter(|t| *t > 1_000_000_000) {
+                let d = collab::day_label(t, now, &tz);
+                if day.as_ref() != Some(&d) {
+                    let rule = "─".repeat(w.saturating_sub(width(&d) + 2) / 2);
+                    rows.push((
+                        Line::from(Span::styled(format!("{rule} {d} {rule}"), self.st(pal.line))),
+                        None,
+                    ));
+                    day = Some(d);
+                }
+            }
+            let col = if x.me { pal.accent } else { self.name_color(&x.who) };
+            let at = x
+                .at
+                .filter(|t| *t > 1_000_000_000)
+                .map(|t| format!(" · {}", collab::clock_time(t, &tz, false)))
+                .unwrap_or_default();
+            rows.push((
+                Line::from(vec![
+                    Span::styled(fit(&x.who, w.saturating_sub(8)), Style::default().fg(col).add_modifier(Modifier::BOLD)),
+                    Span::styled(at, self.st(pal.muted)),
+                ]),
+                Some(j),
+            ));
+            for part in wrap(&crate::translate::clean(&x.text), w.saturating_sub(2)) {
+                rows.push((
+                    Line::from(vec![
+                        Span::styled("│ ", self.st(col)),
+                        Span::styled(part, self.st(pal.text)),
+                    ]),
+                    Some(j),
+                ));
+            }
+        }
+        self.draw_rows(f, i, r, rows, hovered, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // Input
+    // -----------------------------------------------------------------------
+
+    fn follows(&self, i: usize) -> bool {
+        matches!(self.dash.panels[i].kind, Kind::Log | Kind::Thread)
+    }
+
+    /// Keep log and thread selections on the newest line while following.
+    pub(super) fn collab_settle(&mut self, i: usize) {
+        if self.follows(i) && !self.view_of(i).paused.get() {
+            let n = self.len(i);
+            self.panels[i].selected = n.saturating_sub(1);
+        }
+    }
+
+    fn pause(&mut self, i: usize, paused: bool) {
+        if !self.follows(i) {
+            return;
+        }
+        let v = self.view_of(i);
+        if paused && !v.paused.get() {
+            v.paused_at.set(self.len(i));
+        }
+        v.paused.set(paused);
+        if !paused {
+            self.collab_settle(i);
+        }
+    }
+
+    /// Keys the focused collaboration panel takes before the dashboard's
+    /// own: movement, `/` filter, Enter to fold a tree, `w` to wrap a log.
+    /// `Some(effect)` means the key was used.
+    pub(super) fn collab_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+        let i = self.focus;
+        let kind = self.dash.panels.get(i)?.kind;
+        if !kind.is_collab() {
+            return None;
+        }
+        let action_key = |c: char| self.dash.actions.iter().any(|a| a.key == c);
+        if self.panels[i].collab.editing {
+            let v = &mut self.panels[i].collab;
+            match k.code {
+                KeyCode::Char(c) => v.filter.push(c),
+                KeyCode::Backspace => {
+                    v.filter.pop();
+                }
+                KeyCode::Enter => v.editing = false,
+                KeyCode::Esc => {
+                    v.editing = false;
+                    v.filter.clear();
+                }
+                _ => {}
+            }
+            self.keep_visible(i);
+            return Some(None);
+        }
+        let now = crate::views::now();
+        let (vis, extra) = match &self.panels[i].data {
+            Ok(PanelData::Collab(c)) => {
+                let vis = self.visible(i, c, now);
+                let extra = match c {
+                    Collab::Kanban { cards, .. } => Extra::Lanes(cards.iter().map(|c| c.lane).collect()),
+                    Collab::Inspect(n) => Extra::Tree(n.clone()),
+                    _ => Extra::None,
+                };
+                (vis, extra)
+            }
+            _ => return None,
+        };
+        let sel = self.panels[i].selected;
+        let pos = vis.iter().position(|&j| j == sel);
+        let page = self.view_of(i).height.get().max(1);
+        let step = |d: i64| -> Option<usize> {
+            if vis.is_empty() {
+                return None;
+            }
+            let p = pos.map_or(0, |p| p as i64 + d);
+            Some(vis[p.clamp(0, vis.len() as i64 - 1) as usize])
+        };
+        let mut to: Option<usize> = None;
+        let code = k.code;
+        match (code, &extra) {
+            (KeyCode::Char('/'), _) if !action_key('/') && kind != Kind::Clock => {
+                self.panels[i].collab.editing = true;
+                return Some(None);
+            }
+            (KeyCode::Esc, _) if !self.panels[i].collab.filter.is_empty() => {
+                self.panels[i].collab.filter.clear();
+                self.keep_visible(i);
+                return Some(None);
+            }
+            (KeyCode::Char('w'), _) if kind == Kind::Log && !action_key('w') => {
+                let v = &mut self.panels[i].collab;
+                v.wrap_flipped = !v.wrap_flipped;
+                return Some(None);
+            }
+            (KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l'), Extra::Lanes(lanes)) => {
+                let right = matches!(code, KeyCode::Right | KeyCode::Char('l'));
+                let cur = lanes.get(sel).copied().unwrap_or(0);
+                let row = vis.iter().filter(|&&j| lanes[j] == cur).position(|&j| j == sel).unwrap_or(0);
+                let n_lanes = lanes.iter().max().map_or(0, |m| m + 1);
+                let mut l = cur as i64;
+                loop {
+                    l += if right { 1 } else { -1 };
+                    if l < 0 || l >= n_lanes as i64 {
+                        break;
+                    }
+                    let mine: Vec<usize> = vis.iter().copied().filter(|&j| lanes[j] == l as usize).collect();
+                    if !mine.is_empty() {
+                        to = Some(mine[row.min(mine.len() - 1)]);
+                        break;
+                    }
+                }
+            }
+            (KeyCode::Up | KeyCode::Char('k') | KeyCode::Down | KeyCode::Char('j'), Extra::Lanes(lanes)) => {
+                let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
+                let cur = lanes.get(sel).copied().unwrap_or(0);
+                let mine: Vec<usize> = vis.iter().copied().filter(|&j| lanes[j] == cur).collect();
+                let p = mine.iter().position(|&j| j == sel).unwrap_or(0) as i64 + if down { 1 } else { -1 };
+                if !mine.is_empty() {
+                    to = Some(mine[p.clamp(0, mine.len() as i64 - 1) as usize]);
+                }
+            }
+            (KeyCode::Right | KeyCode::Char('l'), Extra::Tree(n)) => {
+                if n.get(sel).is_some_and(|x| x.children.is_some() && !is_open(x, &self.panels[i].collab.toggled)) {
+                    self.toggle(i, &n[sel].path);
+                } else {
+                    to = step(1);
+                }
+            }
+            (KeyCode::Left | KeyCode::Char('h'), Extra::Tree(n)) => match n.get(sel) {
+                Some(x) if x.children.is_some() && is_open(x, &self.panels[i].collab.toggled) && x.depth > 0 => {
+                    self.toggle(i, &x.path.clone())
+                }
+                Some(x) => to = (0..sel).rev().find(|&p| n[p].depth < x.depth),
+                None => {}
+            },
+            (KeyCode::Up | KeyCode::Char('k') | KeyCode::Left | KeyCode::Char('h'), _) => {
+                let d = if kind == Kind::Checks && matches!(code, KeyCode::Up | KeyCode::Char('k')) {
+                    self.view_of(i).cols.get().max(1) as i64
+                } else {
+                    1
+                };
+                to = step(-d);
+                self.pause(i, true);
+            }
+            (KeyCode::Down | KeyCode::Char('j') | KeyCode::Right | KeyCode::Char('l'), _) => {
+                let d = if kind == Kind::Checks && matches!(code, KeyCode::Down | KeyCode::Char('j')) {
+                    self.view_of(i).cols.get().max(1) as i64
+                } else {
+                    1
+                };
+                to = step(d);
+                if self.follows(i) && to == vis.last().copied() {
+                    self.pause(i, false);
+                }
+            }
+            (KeyCode::PageUp, _) => {
+                to = step(-(page as i64));
+                self.pause(i, true);
+            }
+            (KeyCode::PageDown, _) => to = step(page as i64),
+            (KeyCode::Home | KeyCode::Char('g'), _) => {
+                to = vis.first().copied();
+                self.pause(i, true);
+            }
+            (KeyCode::End | KeyCode::Char('G'), _) => {
+                to = vis.last().copied();
+                self.pause(i, false);
+            }
+            _ => return None,
+        }
+        if let Some(t) = to {
+            self.panels[i].selected = t;
+            self.view_of(i).reveal.set(true);
+        }
+        Some(None)
+    }
+
+    /// After the filter changes, the selection stays on something shown.
+    fn keep_visible(&mut self, i: usize) {
+        let now = crate::views::now();
+        let vis = match &self.panels[i].data {
+            Ok(PanelData::Collab(c)) => self.visible(i, c, now),
+            _ => return,
+        };
+        let sel = self.panels[i].selected;
+        if !vis.contains(&sel)
+            && let Some(&first) = if self.follows(i) { vis.last() } else { vis.first() }
+        {
+            self.panels[i].selected = first;
+        }
+        self.view_of(i).reveal.set(true);
+    }
+
+    fn toggle(&mut self, i: usize, path: &str) {
+        let t = &mut self.panels[i].collab.toggled;
+        if !t.remove(path) {
+            t.insert(path.to_string());
+        }
+    }
+
+    /// Enter or a double-click: a tree folds or unfolds; other kinds open
+    /// the detail popup (false).
+    pub(super) fn collab_enter(&mut self, i: usize) -> bool {
+        let path = match &self.panels[i].data {
+            Ok(PanelData::Collab(Collab::Inspect(n))) => n
+                .get(self.panels[i].selected)
+                .filter(|x| x.children.is_some() && x.depth > 0)
+                .map(|x| x.path.clone()),
+            _ => None,
+        };
+        match path {
+            Some(p) => {
+                self.toggle(i, &p);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The wheel: move what is shown; on a log, scrolling up pauses the
+    /// follow and scrolling back to the end resumes it.
+    pub(super) fn collab_scroll(&mut self, i: usize, d: i64) {
+        let v = self.view_of(i);
+        let max = v.rows.get().saturating_sub(v.height.get());
+        let top = (v.top.get() as i64 + d).clamp(0, max as i64) as usize;
+        v.top.set(top);
+        if self.follows(i) {
+            self.pause(i, top < max);
+        }
+    }
+}
+
+enum Extra {
+    None,
+    Lanes(Vec<usize>),
+    Tree(Vec<Node>),
+}
+
+fn collab_join(a: &str, b: &str) -> String {
+    match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        _ => format!("{a}: {b}"),
+    }
+}
+
+fn is_open(n: &Node, toggled: &HashSet<String>) -> bool {
+    (n.depth == 0) != toggled.contains(&n.path)
+}
+
+fn node_matches(n: &Node, q: &str) -> bool {
+    n.key.to_lowercase().contains(q)
+        || (n.children.is_none() && collab::scalar(&n.value).to_lowercase().contains(q))
+}
+
+/// Nodes shown: unfolded ones, or with a filter, matches and their ancestors.
+fn inspect_visible(nodes: &[Node], toggled: &HashSet<String>, filter: &str) -> Vec<usize> {
+    if filter.is_empty() {
+        let mut out = vec![];
+        let mut j = 0;
+        while j < nodes.len() {
+            out.push(j);
+            let n = &nodes[j];
+            j = if n.children.is_some() && !is_open(n, toggled) {
+                n.end
+            } else {
+                j + 1
+            };
+        }
+        return out;
+    }
+    let q = filter.to_lowercase();
+    let mut parent = vec![None; nodes.len()];
+    let mut stack: Vec<usize> = vec![];
+    for (j, n) in nodes.iter().enumerate() {
+        while stack.last().is_some_and(|&p| nodes[p].depth >= n.depth) {
+            stack.pop();
+        }
+        parent[j] = stack.last().copied();
+        stack.push(j);
+    }
+    let mut keep = vec![false; nodes.len()];
+    for (j, n) in nodes.iter().enumerate() {
+        if node_matches(n, &q) {
+            let mut at = Some(j);
+            while let Some(p) = at {
+                if keep[p] {
+                    break;
+                }
+                keep[p] = true;
+                at = parent[p];
+            }
+        }
+    }
+    (0..nodes.len()).filter(|&j| keep[j]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Preset;
+    use crossterm::event::{KeyEventKind, KeyEventState};
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+
+    const GALLERY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/gallery/agents.toml");
+
+    fn gallery() -> Dashboard {
+        let text = std::fs::read_to_string(GALLERY).unwrap();
+        Dashboard::parse(&text).unwrap()
+    }
+
+    /// A dashboard of the gallery's panels `keep`, fed from its files the way
+    /// a file source wraps them.
+    fn dash(keep: &[usize]) -> Dash {
+        let mut spec = gallery();
+        let all = std::mem::take(&mut spec.panels);
+        spec.panels = keep.iter().map(|&k| all[k].clone()).collect();
+        let dir = std::path::Path::new(GALLERY).parent().unwrap();
+        let files: Vec<Option<String>> = spec
+            .sources
+            .iter()
+            .map(|s| match &s.fetch {
+                crate::dash::spec::Fetch::File(p) => std::fs::read_to_string(dir.join(p)).ok(),
+                _ => None,
+            })
+            .collect();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        for (k, text) in files.into_iter().enumerate() {
+            let text = text.expect("gallery data file");
+            d.set_fetched(
+                k,
+                Fetched {
+                    at: crate::views::now(),
+                    result: json!({"content": [{"type": "text", "text": text}]}),
+                },
+            );
+        }
+        d
+    }
+
+    fn render(d: &Dash, w: u16, h: u16) -> (Terminal<TestBackend>, String) {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let text = crate::dash::print_buffer(t.backend().buffer());
+        (t, text)
+    }
+
+    fn find(t: &Terminal<TestBackend>, needle: &str) -> (u16, u16) {
+        let buf = t.backend().buffer();
+        for y in 0..buf.area.height {
+            let cells: Vec<String> = (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect();
+            if let Some(byte) = cells.concat().find(needle) {
+                let (mut x, mut acc) = (0, 0);
+                while acc < byte {
+                    acc += cells[x].len();
+                    x += 1;
+                }
+                return (x as u16, y);
+            }
+        }
+        panic!("{needle:?} not on screen:\n{}", crate::dash::print_buffer(buf));
+    }
+
+    fn key(d: &mut Dash, c: KeyCode) -> Option<Effect> {
+        d.key(KeyEvent {
+            code: c,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        })
+    }
+
+    fn mouse(d: &mut Dash, kind: MouseEventKind, (x, y): (u16, u16)) -> Option<Effect> {
+        d.mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn title_index(title: &str) -> usize {
+        gallery().panels.iter().position(|p| p.title == title).unwrap()
+    }
+
+    #[test]
+    fn every_kind_renders_at_three_sizes_in_the_terminal_theme() {
+        // (panel, text at 30x6, at 60x20, at 160x40)
+        let want = [
+            ("Alert", "CRITICAL", "disk 97% full", "queue depth 812"),
+            ("Agents", "error", "blocked motion", "Which easing should the comet use"),
+            ("Approvals", "high", "Deploy web to production", "3 waiting · 1 high risk"),
+            ("Plan", "Read the", "2/7 done", "Reduced motion switch"),
+            ("Deploy web", "migrate database (4/6)", "ETA", "elapsed"),
+            ("Health", "search", "6/8 up", "cache  degraded"),
+            ("App log", "fetched 14", "rolled back", "12 lines · following"),
+            ("Activity", "Today", "merged core part 1", "Yesterday"),
+            ("Board", "todo 3", "Agent board", "review 1"),
+            ("Clock", ":", "UTC", "New York"),
+            ("Changes", "+412", "7 files changed", "src/dash/ui/agents.rs"),
+            ("Countdown", "07:30", "07:30", "07:30"),
+            ("Thread", "lead", "needs-you card", "5 messages"),
+            ("Config", "(root)", "title: \"Night shift\"", "lanes [6]"),
+        ];
+        for (title, small, medium, large) in want {
+            let mut d = dash(&[title_index(title)]);
+            for (w, h, text) in [(30, 6, small), (60, 20, medium), (160, 40, large)] {
+                let (t, screen) = render(&d, w, h);
+                assert!(screen.contains(text), "{title} at {w}x{h}: {text:?} missing:\n{screen}");
+                for cell in t.backend().buffer().content.iter() {
+                    assert_eq!(cell.bg, Color::Reset, "{title} at {w}x{h}: {:?}", cell.symbol());
+                    assert!(!matches!(cell.fg, Color::Rgb(..)), "{title} at {w}x{h}");
+                }
+            }
+            // A one-row panel says what it holds in one line.
+            d.dash.panels[0].height = Some(3);
+            let (_, one) = render(&d, 40, 5);
+            assert!(one.lines().nth(2).is_some_and(|l| l.trim().len() > 4), "{title} in one row:\n{one}");
+        }
+        let all: Vec<usize> = (0..gallery().panels.len()).collect();
+        let d = dash(&all);
+        let (t, _) = render(&d, 160, 60);
+        assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+    }
+
+    #[test]
+    fn a_log_follows_until_you_move_up_and_end_resumes() {
+        let mut d = dash(&[title_index("App log")]);
+        assert_eq!(d.panels[0].selected, 11, "selects the newest line");
+        render(&d, 80, 12);
+        key(&mut d, KeyCode::Up);
+        assert_eq!(d.panels[0].selected, 10);
+        let (_, s) = render(&d, 80, 12);
+        assert!(s.contains("paused · End"), "{s}");
+        let more = json!({"content": [{"type": "text", "text": format!("{}\n02:59:00 ERROR new failure", std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/gallery/agents/app.log")).unwrap())}]});
+        let src = d.dash.panels[0].source.unwrap();
+        d.set_fetched(src, Fetched { at: 0, result: more });
+        assert_eq!(d.panels[0].selected, 10, "paused: new lines do not move it");
+        let (_, s) = render(&d, 80, 12);
+        assert!(s.contains("1 new"), "{s}");
+        key(&mut d, KeyCode::End);
+        assert_eq!(d.panels[0].selected, 12);
+        let (t, s) = render(&d, 80, 12);
+        assert!(s.contains("new failure") && s.contains("following"), "{s}");
+        let at = find(&t, "new failure");
+        mouse(&mut d, MouseEventKind::ScrollUp, at);
+        let (_, s) = render(&d, 80, 12);
+        assert!(s.contains("paused"), "the wheel up pauses:\n{s}");
+        key(&mut d, KeyCode::Char('w'));
+        let (_, s) = render(&d, 60, 30);
+        assert!(s.contains("attempt 2 of 5"), "w wraps long lines:\n{s}");
+    }
+
+    #[test]
+    fn slash_filters_and_esc_clears() {
+        let mut d = dash(&[title_index("App log")]);
+        key(&mut d, KeyCode::Char('/'));
+        for c in "error".chars() {
+            key(&mut d, KeyCode::Char(c));
+        }
+        let (_, s) = render(&d, 80, 14);
+        assert!(s.contains("/error▏"), "the prompt shows while typing:\n{s}");
+        key(&mut d, KeyCode::Enter);
+        let (_, s) = render(&d, 80, 14);
+        assert!(s.contains("2/12 match “error”"), "{s}");
+        assert!(!s.contains("server listening"), "{s}");
+        assert_eq!(key(&mut d, KeyCode::Char('q')), Some(Effect::Quit), "typing ended");
+        key(&mut d, KeyCode::Esc);
+        let (_, s) = render(&d, 80, 14);
+        assert!(s.contains("server listening") || s.contains("following"), "{s}");
+        assert!(d.panels[0].collab.filter.is_empty());
+        assert_eq!(key(&mut d, KeyCode::Esc), Some(Effect::Quit), "Esc quits once the filter is clear");
+    }
+
+    #[test]
+    fn kanban_arrows_cross_lanes_and_clicks_select_cards() {
+        let mut d = dash(&[title_index("Board")]);
+        let lane_of = |d: &Dash| match &d.panels[0].data {
+            Ok(PanelData::Collab(Collab::Kanban { cards, .. })) => cards[d.panels[0].selected].lane,
+            _ => panic!(),
+        };
+        assert_eq!(lane_of(&d), 0);
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Right);
+        assert_eq!(lane_of(&d), 1);
+        let (t, s) = render(&d, 120, 16);
+        assert!(s.contains("Approval queue"), "{s}");
+        assert!(d.panels[0].data.as_ref().unwrap().caption(d.panels[0].selected, &NumFmt::default()).unwrap().contains("Approval queue"));
+        key(&mut d, KeyCode::Right);
+        assert_eq!(lane_of(&d), 2, "review has one card: the row clamps");
+        let at = find(&t, "rex-status");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        assert_eq!(lane_of(&d), 3);
+        let (_, narrow) = render(&d, 40, 12);
+        assert!(narrow.contains("done 3") && narrow.contains("rex-status"), "{narrow}");
+    }
+
+    #[test]
+    fn inspect_folds_with_enter_and_arrows_and_searches() {
+        let mut d = dash(&[title_index("Config")]);
+        let (_, s) = render(&d, 60, 16);
+        assert!(s.contains("▸ lanes [6]") && !s.contains("[0]"), "one level open:\n{s}");
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Down);
+        key(&mut d, KeyCode::Enter);
+        let (_, s) = render(&d, 60, 16);
+        assert!(s.contains("▾ lanes [6]") && s.contains("[0]: \"research\""), "{s}");
+        key(&mut d, KeyCode::Left);
+        let (_, s) = render(&d, 60, 16);
+        assert!(!s.contains("[0]"), "Left folds:\n{s}");
+        key(&mut d, KeyCode::Char('/'));
+        for c in "wakes".chars() {
+            key(&mut d, KeyCode::Char(c));
+        }
+        key(&mut d, KeyCode::Enter);
+        let (_, s) = render(&d, 60, 16);
+        assert!(s.contains("owner {2 keys}") && s.contains("wakes: \"07:30\"") && !s.contains("lanes"), "{s}");
+    }
+
+    #[test]
+    fn checks_put_failures_first_and_move_by_rows() {
+        let mut d = dash(&[title_index("Health")]);
+        let (_, s) = render(&d, 80, 10);
+        let first = s.lines().nth(2).unwrap();
+        assert!(first.contains("search") && first.contains("down"), "{s}");
+        let start = d.panels[0].selected;
+        key(&mut d, KeyCode::Home);
+        let home = d.panels[0].selected;
+        key(&mut d, KeyCode::Down);
+        let cols = d.panels[0].collab.cols.get();
+        assert!(cols >= 2, "a grid at 80 columns");
+        let vis = match &d.panels[0].data {
+            Ok(PanelData::Collab(c)) => d.visible(0, c, 0),
+            _ => panic!(),
+        };
+        assert_eq!(vis.iter().position(|&j| j == d.panels[0].selected), Some(cols), "Down moves one grid row");
+        assert_ne!(start, usize::MAX);
+        assert_eq!(vis[0], home);
+    }
+
+    #[test]
+    fn agents_click_selects_and_double_click_shows_the_pane() {
+        let mut d = dash(&[title_index("Agents")]);
+        let (t, s) = render(&d, 120, 14);
+        let lines: Vec<&str> = s.lines().collect();
+        assert!(lines[2].contains("error") && lines[3].contains("blocked"), "attention first:\n{s}");
+        let at = find(&t, "motion");
+        mouse(&mut d, MouseEventKind::Moved, at);
+        let (_, s) = render(&d, 120, 14);
+        assert!(s.contains("motion · blocked for"), "hover puts the exact state in the caption:\n{s}");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        assert!(
+            matches!(&d.popup, Some(Popup::Detail { lines, .. }) if lines.contains(&"block_id: block:a3".to_string())),
+            "{:?}",
+            d.popup
+        );
+        let j = d.panels[0].data.as_ref().unwrap().json(&NumFmt::default());
+        assert_eq!(j["kind"], "agents");
+        assert_eq!(j["items"][2]["state"], "blocked");
+        assert!(j["summary"].as_str().unwrap().contains("1 blocked"));
+        assert!(j["text"][2].as_str().unwrap().contains("Which easing"));
+    }
+}

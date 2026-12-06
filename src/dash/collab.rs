@@ -991,10 +991,6 @@ pub fn scalar(v: &Value) -> String {
 // Selection, captions and summaries
 // ---------------------------------------------------------------------------
 
-fn ago(t: Option<i64>, now: i64) -> String {
-    t.map(|t| dur(now - t)).unwrap_or_default()
-}
-
 fn join(parts: &[&str]) -> String {
     parts
         .iter()
@@ -1005,6 +1001,18 @@ fn join(parts: &[&str]) -> String {
 }
 
 impl Collab {
+    /// For `--json`: the parts by role, the summary line, and each item's
+    /// text as the caption shows it.
+    pub fn json(&self, now: i64) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        v["summary"] = Value::String(self.summary(now));
+        v["text"] = (0..self.len())
+            .filter_map(|i| self.caption(i, now))
+            .collect::<Vec<_>>()
+            .into();
+        v
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Collab::Agents(x) => x.len(),

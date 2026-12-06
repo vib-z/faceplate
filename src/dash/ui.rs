@@ -24,6 +24,8 @@ use super::model::{PanelData, detail_lines, evaluate};
 use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
+mod agents;
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
     pub at: i64,
@@ -48,6 +50,8 @@ pub struct PanelState {
     pub prev_number: Option<f64>,
     pub selected: usize,
     pub offset: usize,
+    /// Collaboration panels: scroll, follow, filter and folding.
+    pub collab: agents::View,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -155,6 +159,7 @@ impl Dash {
                     prev_number: None,
                     selected: 0,
                     offset: 0,
+                    collab: Default::default(),
                 })
                 .collect(),
             dash,
@@ -196,6 +201,9 @@ impl Dash {
             let len = ps.data.as_ref().map_or(0, PanelData::len);
             ps.selected = ps.selected.min(len.saturating_sub(1));
             ps.offset = ps.offset.min(len.saturating_sub(1));
+        }
+        for i in 0..self.panels.len() {
+            self.collab_settle(i);
         }
     }
 
@@ -349,6 +357,7 @@ impl Dash {
     /// The wheel: move what is shown, not what is selected.
     fn scroll(&mut self, panel: usize, d: i64) {
         let max = match self.dash.panels[panel].kind {
+            k if k.is_collab() => return self.collab_scroll(panel, d),
             Kind::Text => 10_000,
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
@@ -365,6 +374,9 @@ impl Dash {
     }
 
     pub fn open_detail(&mut self, panel: usize) {
+        if self.collab_enter(panel) {
+            return;
+        }
         let p = &self.dash.panels[panel];
         let ps = &self.panels[panel];
         let (title, lines) = match &ps.data {
@@ -493,6 +505,9 @@ impl Dash {
         if self.popup.is_some() {
             return self.popup_key(k.code);
         }
+        if let Some(effect) = self.collab_key(k) {
+            return effect;
+        }
         let n = self.panels.len().max(1);
         match k.code {
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
@@ -561,7 +576,7 @@ impl Dash {
                 if matches!(
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text
-                ) =>
+                ) || self.dash.panels[i].kind.is_collab() =>
             {
                 self.scroll(i, d.signum() * 3)
             }
@@ -830,6 +845,19 @@ impl Dash {
             Kind::Table => (n + 3).clamp(6, 16),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
+            Kind::Agents
+            | Kind::Tasks
+            | Kind::JobProgress
+            | Kind::Log
+            | Kind::Feed
+            | Kind::Kanban
+            | Kind::Approvals
+            | Kind::Alert
+            | Kind::Clock
+            | Kind::Checks
+            | Kind::Inspect
+            | Kind::DiffStat
+            | Kind::Thread => self.collab_height(i),
         }
     }
 
@@ -1009,6 +1037,7 @@ impl Dash {
             } => self.draw_table(f, i, inner, headers, right, cells, hovered),
             PanelData::List(items) => self.draw_list(f, i, inner, items, color, hovered),
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
+            PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
         }
     }
 

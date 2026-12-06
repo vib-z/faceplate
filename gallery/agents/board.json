@@ -1,0 +1,12 @@
+{"cards": [
+  {"id": 1, "title": "Agent board", "status": "doing", "owner": "agents"},
+  {"id": 2, "title": "Approval queue", "status": "doing", "owner": "agents"},
+  {"id": 3, "title": "Heatmap", "status": "doing", "owner": "charts"},
+  {"id": 4, "title": "Zoom a panel", "status": "todo", "owner": "core"},
+  {"id": 5, "title": "Command palette", "status": "todo", "owner": "core"},
+  {"id": 6, "title": "Toasts with history", "status": "todo", "owner": "motion"},
+  {"id": 7, "title": "Market board recipe", "status": "review", "owner": "recipes"},
+  {"id": 8, "title": "file and exec sources", "status": "done", "owner": "core"},
+  {"id": 9, "title": "Research report v1", "status": "done", "owner": "research"},
+  {"id": 10, "title": "rex-status", "status": "done", "owner": "agents"}
+]}

@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 use ratatui::style::Color;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -66,7 +66,7 @@ pub struct SourceSpec {
     pub refresh_every: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Kpi,
@@ -103,6 +103,37 @@ pub enum Kind {
     Map,
     /// A pipeline: steps in boxes, what each needs as routed edges.
     Flow,
+    // The charts2 kinds, evaluated in charts2_model.rs, drawn in ui/charts2.rs.
+    /// Vertical bars in eighths: months and days, grouped or stacked.
+    #[serde(rename = "column_chart")]
+    ColumnChart,
+    /// Signed bars either side of a zero rule.
+    #[serde(rename = "diverging_bar")]
+    DivergingBar,
+    /// Columns on a left axis and a line on a right axis.
+    Combo,
+    /// A bridge from a start total through signed steps to an end total.
+    Waterfall,
+    /// An order book's cumulative bids and asks either side of the mid.
+    Depth,
+    /// Flows between stages as bands as thick as their value.
+    Sankey,
+    /// Concentric rings, each one item against its max.
+    Radial,
+    /// Stacked bands that always fill the height: shares over time.
+    #[serde(rename = "share_area")]
+    ShareArea,
+    /// Spokes and polygons: several scores per series.
+    Radar,
+    /// Where a value sits between a low and a high.
+    #[serde(rename = "range_bar")]
+    RangeBar,
+    /// Ranks over time, rank 1 on top.
+    Bump,
+    /// Spread per group: whiskers, quartile box, median, outliers.
+    Boxplot,
+    /// A hierarchy as stacked rows of tiles, each as wide as its share.
+    Icicle,
     Agents,
     Tasks,
     JobProgress,
@@ -154,6 +185,13 @@ pub enum Kind {
     Routes,
     /// A time-and-sales tape: prints newest on top, side, size and price.
     Trades,
+}
+
+impl Kind {
+    /// The name a spec writes (`column_chart`), for `--json` and the gallery.
+    pub fn name(self) -> String {
+        serde_json::to_value(self).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -298,6 +336,15 @@ pub struct PanelSpec {
     pub large: Option<f64>,
     /// Trades: a print at least this size posts a toast.
     pub alert: Option<f64>,
+    // charts2 options.
+    /// Column chart: stack the series instead of grouping them.
+    pub stack: Option<bool>,
+    /// Range bar: every row on one shared axis instead of its own low to high.
+    pub shared: Option<bool>,
+    /// Radar: the grid as "polygon" (default), "circle" or "none".
+    pub grid: Option<String>,
+    /// Depth: the x range as a percent either side of the mid.
+    pub window: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1107,6 +1154,20 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Uptime
         | Kind::Map
         | Kind::Flow => {}
+        // Checked by charts2_model::compile.
+        Kind::ColumnChart
+        | Kind::DivergingBar
+        | Kind::Combo
+        | Kind::Waterfall
+        | Kind::Depth
+        | Kind::Sankey
+        | Kind::Radial
+        | Kind::ShareArea
+        | Kind::Radar
+        | Kind::RangeBar
+        | Kind::Bump
+        | Kind::Boxplot
+        | Kind::Icicle => {}
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress
@@ -1220,6 +1281,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades => Size::Medium,
         Kind::Globe | Kind::Routes => Size::Large,
+        k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,

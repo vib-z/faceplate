@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 34] = [
+const DATA: [(&str, &str); 35] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -43,6 +43,7 @@ const DATA: [(&str, &str); 34] = [
     ("inbox", include_str!("../../gallery/data/inbox.json")),
     ("thinking", include_str!("../../gallery/data/thinking.json")),
     ("edges", include_str!("../../gallery/data/edges.json")),
+    ("charts2", include_str!("../../gallery/data/charts2.json")),
 ];
 
 pub fn open(o: &Options) -> Result<()> {
@@ -104,7 +105,7 @@ mod tests {
         let mut out = String::new();
         let mut seen = vec![];
         for (i, p) in dash.panels.iter().enumerate().rev() {
-            let kind = format!("{:?}", p.kind).to_lowercase();
+            let kind = p.kind.name();
             if seen.contains(&kind) {
                 continue;
             }
@@ -217,7 +218,7 @@ mod tests {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
         let kinds: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 66, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        assert_eq!(kinds.len(), 74, "add the new kind to gallery/gallery.toml: {kinds:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

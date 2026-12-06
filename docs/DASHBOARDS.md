@@ -257,7 +257,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
 - A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. Every word and number is final from the first frame.
-- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat) cascade every row in the same way; a table, log and feed draw their first data at once.
+- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive; a table, log and feed draw their first data at once.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
 - A recording's bars rise and fall three times a second, as tall as its level.
@@ -415,6 +415,10 @@ Chart fields, on top of the panel fields above:
 | `bands` | gauge, bullet | the edges of the poor, fair and good ranges: rising, `bands = [70, 90]`, or falling when lower is better, `bands = [500, 300]` (the target then counts as met at or below it) |
 | `dial` | gauge | `true` draws a half-circle dial instead of a bar |
 | `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
+| `stack` | column_chart | `true` stacks the series in one column, with the total over it |
+| `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
+| `target` | combo | a number or a path read once: a threshold on the line's axis |
+| `window` | depth | the price range either side of the mid, in percent of it (default: out to the farthest level) |
 
 A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
 
@@ -878,6 +882,148 @@ dots = true
 ```
 
 Motion: in: the arcs trace from origin to end one after another, each endpoint pinging as its arc lands · update: a route whose `count` rose carries one pulse, `•` with a two-cell trail, along its arc in five steps; a changed rate flashes from its first changed character; a new route traces from its start · attention: a route that fails goes dashed with `✕`, pulses reversed twice and posts a toast · rest: arcs, rates and endpoint names.
+
+### column_chart
+
+Vertical columns for a value over labels such as months, days or versions. `bar` stays horizontal and ranked; this is the shape people expect for periods. Each column is one to six cells wide, as wide as the box allows, and ends in an eighth block, so heights differ by an eighth of a row. The y axis has three round ticks. X labels thin to every nth, counted from the newest, so none is cut, and the picked one always shows. A value is written over its column where it fits. `series` or `split_by` draws the series side by side, each in its own texture (`█ ▓ ▒ ░`) and colour; `stack = true` stacks them, with the total over each column, and a negative part is then a panel error. Otherwise a negative value hangs below a zero rule (`▔`), in half rows. Labels that are all times read in time order, whatever order the feed sent them in. When the columns do not all fit, the newest show, and the window follows the selection. The last line reads `12 columns · last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31k`. Under seven rows the panel is `▃▅▇█▆ Dec $48.2k · max Nov $52.1k`, then `Dec $48.2k`, with the rest of that line under it. Arrows walk the columns, and the bottom edge gives every series at the one picked. With `warn` or `bad`, the newest total says `warn` or `bad` when past the line.
+
+Motion: while the first data loads, a skeleton of columns in shades with the scan across it. Then the columns grow from the baseline in eighths, one after another left to right, within 500 ms. On a change each column settles to its new height in eighths within 300 ms, a new period grows in at the right, and a changed value over its column goes bold from its first changed digit, unless over a quarter of the values changed at once. The newest total crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest the columns, their values and the last line read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Revenue by month"
+source = "billing"
+kind = "column_chart"
+label = "months[].month"
+value = "months[].revenue"
+format = "compact"
+prefix = "$"
+
+[[panel]]
+title = "Signups by plan"
+source = "billing"
+kind = "column_chart"
+label = "months[].month"
+series = ["months[].free", "months[].pro", "months[].team"]
+stack = true
+```
+
+### diverging_bar
+
+Signed changes from one zero, a variant of `bar` (which clamps negatives to zero): movers, deltas, variance. One rule `│` stands at the true zero, so a range that runs both ways about equally centres it. Rises grow right in eighths in the good role; falls grow left in the bad role, their last cell in half blocks (`▕ ▐`). Every row ends in its value with its sign and glyph, aligned in one column: `▲ +15.34%`, `▼ −1.41%` (a true minus), `= 0`. Rows sort by value, highest first, unless `sort` says otherwise. The last line counts them and names the ends: `4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%`. Hovering or picking a row gives `HOOLI ▼ −4.3% · 6th of 6 by change`. In one row: `▲ INITC +15.3% · ▼ HOOLI −4.3% · 4 up 2 down`, then without the count, then the best alone. A row past `warn` or `bad` says the word after its value.
+
+Motion: while the first data loads, a skeleton of rows in shades with the scan. Then the bars grow out of the zero rule both ways, one row after another, within 500 ms. On a change each bar settles in eighths within 300 ms; a bar that crosses zero shrinks to the rule and grows on the other side, its `▲` or `▼` flipping at the rule, while its number already reads the new value. Changed values go bold from their first changed digit, unless over a quarter changed at once. A row crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest the bars, the signed values and the last line read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Movers, change %"
+source = "prices"
+kind = "diverging_bar"
+label = "symbols[].symbol"
+value = "symbols[].change_percent"
+format = "number"
+suffix = "%"
+warn = -4                      # falling: a lower value is worse
+bad = -8
+```
+
+### combo
+
+Columns and a line over the same labels, each on its own axis in its own unit: revenue in dollars on the left, margin in percent on the right. The first `series` path draws columns, in a lighter texture (`▓`) than a column chart's, ending in eighths; each next path draws a braille line through the middle of each column. Where a line and a column meet in one cell, the line's dots win, so both read. Each axis has three round ticks in its series' format, which a `{ path, title, format, prefix, suffix }` entry sets. The legend gives each series' last value: `▓ revenue $48.2k  ● margin 31%`. `target` draws a dotted threshold `┄` on the line's axis, its value at the right. The last line reads `12 columns · revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31%`. In one row: `revenue $48.2k ▼ 7.5% · margin 31% ▼ 2 pt`, the columns' change in percent and a percent line's in points, then without the changes, then the columns' value alone. Hovering or picking a column gives both values, `Nov · revenue $52.1k · margin 33%`, and marks the line's point there. With `warn` or `bad`, the line's last value says the word when past a line.
+
+Motion: while the first data loads, a skeleton of columns in shades with the scan. Then the columns grow from the baseline, and the line traces left to right over them, 500 ms in all. On a change the columns and the line settle in eighths within 300 ms, and the legend's last values go bold from their first changed digit, unless over a quarter of the values changed at once. The line's last value crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest both series, both axes and the last line read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Revenue and margin"
+source = "billing"
+kind = "combo"
+label = "months[].month"
+series = [
+  { path = "months[].revenue", title = "revenue", format = "compact", prefix = "$" },
+  { path = "months[].margin", title = "margin", format = "int", suffix = "%" },
+]
+target = 30
+```
+
+### waterfall
+
+A bridge from a start total through signed steps to an end total: MRR movement (new, expansion, contraction, churn), a P&L bridge, budget variance. Each step floats from the running total before it: rises `█` in the good role, falls `▓` in the bad role, totals `▒` in the panel's colour. A wide, tall box draws columns, with a dotted connector `┈` at each running total and every change written over a rise or under a fall (`+$12.1k`, `−$3.9k`); every step is named under its column, cut to fit. A narrow or short box draws a row per step on one shared axis, then the change and the running total: `churn ▓▓▓ −$3.9k $48.2k`. When every running total sits well above zero, the axis starts at a round number under the lowest, so the steps read, and the totals start at a break `≈`, on the axis too (`≈$30k┤`). Rows read by role, like timeline: `label` (`name`, `label`, `step`, `title`, `category`), `value` (`value`, `amount`, `delta`, `change`) and `total` (`total`, `is_total`, `subtotal`, `type`, `kind`: `true`, or a word such as `total`, `subtotal`, `start` or `end`). A total resets the running total. When the data has no end total, one named `end` closes the bridge with the steps' sum. When a total disagrees with the steps before it, the last line says so in the bad role: `✕ the steps add up to $48.2k, end says $48.1k`. Otherwise it reads `start $40k · end $48.2k · net +$8.2k · 4 steps`. In one row: `$40k → $48.2k · +$12.1k new · −$3.9k churn`, then `$40k → $48.2k · net +$8.2k`, then the ends. Hovering or picking a step gives `+$12.1k new · running $52.1k`. With `warn` or `bad`, the end total alarms when it crosses a line.
+
+Motion: while the first data loads, a skeleton of columns in shades with the scan. Then the bridge builds: each step grows from the running total in eighths, one after another, its connector drawn as it lands, the end total last, within 500 ms. On a change the steps that moved settle within 300 ms, the rest stay still. The end total crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest every step is signed and every total plain; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "MRR movement"
+source = "billing"
+kind = "waterfall"
+items = "mrr"                   # rows such as { step = "new", amount = 12100 }
+format = "compact"
+prefix = "$"
+```
+
+### depth
+
+An order book's depth: price across with the mid in the middle, cumulative size up. Bids fill a stepped area to the left in the good role (`█`), asks to the right in the bad role (`▓`), in vertical eighths so each level's step stays crisp. A `┊` marks the mid. The header gives `mid 62,874.5 · spread 0.5 (0.08 bp) · bids 230.4 · asks 208.81`, each side's size within the window; a crossed book (best bid over best ask) says `✕ crossed` there instead of a spread. `window = 0.08` shows the prices within 0.08% of the mid; without it the chart reaches the farthest level. The window's ends and the mid sit under the plot, and the last line reads `bids 230.4 within 0.08% · asks 208.81 · imbalance +5% · 48 levels`. The book reads by role, as the `orderbook` kind does: `items` names the book (or the result is the book), `bids` (`bids`, `buy`, `buys`) and `asks` (`asks`, `sell`, `sells`) are lists of levels, and each level gives `price` (`price`, `px`, `p`, or the first of a pair) and `size` (`size`, `qty`, `quantity`, `amount`, `volume`, `q`, or the second of a pair), so exchange feeds of `[price, size]` pairs read as they come. In one row: `bid 230.4 ◀ 62,874.5 ▶ 208.81 ask · spread 0.5`, then without the spread, then `mid 62,874.5`. Arrows walk the levels, bids from the best down and then asks; hovering a column or picking a level gives `bid 62,874.25 · size 1.2 · bids to here 1.2 · 0.25 from mid` and marks its price under the plot. `warn` and `bad` apply to the imbalance, in percent, which the header then names.
+
+Motion: while the first data loads, a skeleton in shades with the scan. Then both sides trace outward from the mid, bids to the left and asks to the right, within 500 ms. On a change each column settles to its new depth in eighths within 300 ms, and the mid and spread go bold from their first changed digit. An imbalance crossing `warn` or `bad` pulses the header reversed twice, then holds bold, with a toast. At rest both sides and the header numbers read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "BTC-USD depth"
+source = "exchange"
+kind = "depth"
+items = "book"                  # { bids = [[price, size], ...], asks = [...] }
+format = "number"
+window = 0.08
+warn = 25                       # an imbalance of 25% either way
+```
+
+### sankey
+
+Flows between stages: traffic sources to signup to plans, a budget to its departments, energy from source to use. Each node is a column of `█` as tall as its throughput, one stage after another, and each flow a braille band between two nodes as thick as its value, in its source's colour, with a seam of one dot between bands so they read apart. Nodes are ordered within a stage to cut crossings. Every node carries its name and throughput: the first stage's to its left, the others' to their right (`Signup 7.9k`). A flow that closes a loop is left out, never drawn backwards, and the last line says so: `12.1k in · 4 stages · top Signup → Free 63% · 13 flows · 1 looping flow left out`. A box too narrow for bands lists the flows, biggest first, each with its share of its source: `Signup → Free 4.9k · 63%`. Rows read by role: `from` (`source`, `from`, `src`), `to` (`target`, `to`, `dst`, `dest`) and `value` (`value`, `count`, `amount`, `weight`, `flow`); a result with `links` or `flows` and `nodes` (as Recharts sends it, links naming nodes by position) reads as it comes. A negative flow is a panel error. In one row: `12.1k in · 4 stages · top Signup → Free 63%`, then `12.1k in · 4 stages`, then `12.1k in`. Arrows walk the flows, biggest first, and the picked one draws in the accent; hovering a band or a node gives `Google → Signup 3.8k · 63% of Google`. `warn` and `bad` apply to what flows in.
+
+Motion: while the first data loads, a skeleton of node columns in shades with the scan. Then the nodes grow from their foot, and the bands trace left to right, stage by stage, within 500 ms. On a change every band and node settles to its new thickness within 300 ms; the rest stay still. What flows in crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest every node shows its name and number; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Visits to plans"
+source = "analytics"
+kind = "sankey"
+items = "funnel"                # rows such as { source = "Google", target = "Signup", value = 3810 }
+format = "compact"
+```
+
+### radial
+
+Progress toward a goal as rings: activity rings, a quota, a budget used, several goals side by side. Each ring fills clockwise from twelve o'clock to its share of its `max`, in braille over a dim track, outer ring first, each in its own colour (a single ring in the panel's). A ring past its max is full, and its numbers say how far past (`900 / 600 150%`). Percents are cut, never rounded up: 599.6 of 600 reads `99%`. Beside the rings, a row each: `● Move 420 / 600 70%`, and `✓` after a ring that reached its max, so a full ring never relies on colour. A single ring carries its percent in the middle. A narrow box keeps only each ring's percent beside it, then draws a row per ring instead: `Exercise ▰▰▰▱▱▱ 27 / 60 45%`. The last line reads `3 rings · 1 full · lowest Exercise 45%`, or for one ring `1 ring · 30% to go`. `value` gives each ring's amount, with `label` or `group_by` for several; `max` is a number, a path read once, or a path per row (`activity[].goal`); without it each ring is measured against the largest. A negative amount is a panel error. In one row: `Move 420 / 600 70% · Exercise 27 / 60 45% · Stand 12 / 12 100% ✓`, then the percents alone; a single ring reads `▰▰▰▰▰▰▰▱▱▱ 70% · 420 / 600`. Arrows walk the rings; hovering a ring or its row gives `Move 420 / 600 · 70%`. `warn` and `bad` apply to each ring's percent.
+
+Motion: while the first data loads, a ring skeleton in shades with the scan. Then every ring sweeps clockwise from twelve o'clock in steps of the clock face (15° each) to its share, within 500 ms. On a change a ring settles to its new share in eighths within 300 ms, and its numbers go bold from the first changed digit, unless most rings changed at once. A ring crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest each ring stops at its share with its numbers beside it; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Activity"
+source = "health"
+kind = "radial"
+label = "activity[].ring"
+value = "activity[].done"
+max = "activity[].goal"
+```
+
+### share_area
+
+How a whole splits over time: traffic by channel, revenue by plan, a team's time by kind of work. It is the `area` kind's 100% variant: every column is filled to the full height, each series a band in its own texture and colour (`█ ▓ ▒ ░`), stacked in the series' order from the bottom, so a band's thickness is its share and textures keep the bands apart without colour. The axis reads `100%`, `50%` and `0%`. The legend over the plot gives each series' latest share and which way it moved since the first point: `█ organic 37% ▼ · ▓ paid 30% ▲ · ▒ social 25% ▲ · ░ referral 8% ▼` (`=` when it held). Shares are whole percents, a part above nothing reads `<1%`, and a share short of the whole never reads `100%`. The first and last labels sit under the plot. The last line reads `largest organic 37% · organic ▼ −15 pts since W1 · 12 points`. It reads data as `column_chart` does: `label` with `series`, or `split_by`. A negative part is a panel error; a point where every part is zero is left blank. In one row: the legend without textures, then without arrows, then the first two series. Arrows walk the points; hovering a column or picking a point gives `W5 · organic 47% · paid 23% · social 20% · referral 10% · of 1,000` and marks its label. Clicking a legend entry, or its number from 1 to 9, hides that series and the rest fill the whole; the number brings it back.
+
+Motion: while the first data loads, a skeleton of bands in shades with the scan. Then all the bands trace in together, left to right, on the board's entrance clock, within 500 ms. On a change each point's shares settle to their new split in eighths within 300 ms, and a legend share that changed goes bold from its first changed digit, unless most changed at once. At rest the bands and legend read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Visits by channel"
+source = "analytics"
+kind = "share_area"
+label = "weeks[].week"
+series = ["weeks[].organic", "weeks[].paid", "weeks[].social", "weeks[].referral"]
+```
 
 ## Mapping language
 

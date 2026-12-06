@@ -774,3 +774,99 @@ source = "edges"
 kind = "routes"
 items = "routes"
 suffix = "/s"
+
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "column_chart · signups by plan, stacked"
+source = "charts2"
+kind = "column_chart"
+label = "months[].month"
+series = ["months[].free", "months[].pro", "months[].team"]
+stack = true
+format = "int"
+
+[[panel]]
+title = "column_chart · revenue by month"
+source = "charts2"
+kind = "column_chart"
+label = "months[].month"
+value = "months[].revenue"
+format = "compact"
+prefix = "$"
+size = "large"
+
+[[panel]]
+title = "diverging_bar · movers, change %"
+source = "charts2"
+kind = "diverging_bar"
+label = "movers[].symbol"
+value = "movers[].change"
+format = "number"
+suffix = "%"
+warn = -4
+bad = -8
+
+[[panel]]
+title = "combo · revenue and margin"
+source = "charts2"
+kind = "combo"
+label = "months[].month"
+series = [
+  { path = "months[].revenue", title = "revenue", format = "compact", prefix = "$" },
+  { path = "months[].margin", title = "margin", format = "int", suffix = "%" },
+]
+target = 30
+warn = 28
+bad = 25
+size = "large"
+
+[[panel]]
+title = "waterfall · MRR movement this month"
+source = "charts2"
+kind = "waterfall"
+items = "mrr"
+format = "compact"
+prefix = "$"
+size = "large"
+
+[[panel]]
+title = "depth · BTC-USD order book"
+source = "charts2"
+kind = "depth"
+items = "book"
+format = "number"
+window = 0.08
+warn = 25
+bad = 50
+size = "large"
+
+[[panel]]
+title = "sankey · visits to plans this week"
+source = "charts2"
+kind = "sankey"
+items = "funnel"
+format = "compact"
+size = "large"
+
+[[panel]]
+title = "radial · activity rings today"
+source = "charts2"
+kind = "radial"
+label = "activity[].ring"
+value = "activity[].done"
+max = "activity[].goal"
+format = "number"
+size = "large"
+
+[[panel]]
+title = "share_area · visits by channel, share"
+source = "charts2"
+kind = "share_area"
+label = "channels[].week"
+series = ["channels[].organic", "channels[].paid", "channels[].social", "channels[].referral"]
+format = "int"
+size = "large"

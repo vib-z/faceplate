@@ -92,6 +92,7 @@ impl Dash {
                     (label, it.value, self.before(i, &it.label).and_then(|b| b.value))
                 })
                 .collect(),
+            _ if p.kind.is_charts2() => self.charts2_watch(i),
             _ => return,
         };
         let mut news = vec![];

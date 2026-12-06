@@ -144,7 +144,16 @@ mod tests {
     /// reduced motion draws them at once.
     #[test]
     fn rows_cascade_in_top_down_on_first_data() {
-        for title in ["list · health checks", "agents · the board", "tasks · the plan", "checks · services"] {
+        for title in [
+            "list · health checks",
+            "agents · the board",
+            "tasks · the plan",
+            "checks · services",
+            "kanban · tasks by status",
+            "jobprogress · a build",
+            "inspect · the fleet file",
+            "diff · the change itself",
+        ] {
             let at = |f: u64, enter: bool| {
                 let mut d = load("gallery/gallery.toml", f, &[title]);
                 if enter {
@@ -163,11 +172,17 @@ mod tests {
             let n = |r: &Vec<bool>| r.iter().filter(|x| **x).count();
             assert!(n(&frames[0]) < n(&rest), "{title}: starts with fewer rows\n{}", at(100, true));
             assert!(frames.windows(2).all(|p| n(&p[0]) <= n(&p[1])), "{title}: rows only arrive");
-            // Top down: no row is drawn below a row still to come.
+            // Top down: the rows still to come are one block (a footer, like
+            // an axis, may stand below it from the first frame).
             for r in &frames {
-                let last = r.iter().rposition(|x| *x).unwrap_or(0);
-                let shown: Vec<&bool> = r[..=last].iter().zip(&rest).filter(|(_, want)| **want).map(|(x, _)| x).collect();
-                assert!(shown.iter().all(|x| **x), "{title}: {r:?}");
+                let missing: Vec<usize> = (0..rest.len()).filter(|&k| rest[k] && !r.get(k).copied().unwrap_or(false)).collect();
+                let block = missing.windows(2).all(|p| (p[0] + 1..p[1]).all(|k| !rest[k]));
+                assert!(block, "{title}: {r:?} against {rest:?}");
+            }
+            if title.starts_with("jobprogress") {
+                // Its progress bar grows from the baseline as the steps arrive.
+                let bar = |s: &str| s.lines().find(|l| l.trim_end_matches('│').trim_end().ends_with('%')).map_or(0, |l| l.chars().filter(|c| "▏▎▍▌▋▊▉█".contains(*c)).count());
+                assert!(bar(&at(100, true)) < bar(&at(108, false)), "{title}\n{}", at(100, true));
             }
             assert_eq!(at(107, true), at(107, false), "{title}: every row by the eighth frame");
             let mut still = load("gallery/gallery.toml", 100, &[title]);

@@ -329,7 +329,7 @@ impl Dash {
             use crate::dash::spec::Kind::*;
             let rows = matches!(
                 self.dash.panels[i].kind,
-                List | Agents | Tasks | Approvals | Alert | Checks | Needs | Kanban | Thread | DiffStat
+                List | Agents | Tasks | Approvals | Alert | Checks | Needs | Kanban | Thread | DiffStat | JobProgress | Inspect | Diff
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };

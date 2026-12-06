@@ -555,9 +555,29 @@ pub fn stat_text(s: &Stat, fmt: &NumFmt) -> String {
 /// delta or range columns is a spark table.
 pub fn variant(p: &Panel) -> Option<&'static str> {
     match p.kind {
+        Kind::Table if !p.facets.is_empty() || p.select => Some("data_table"),
         Kind::Table if p.columns.iter().any(|c| c.spark.is_some() || c.delta || c.range) => Some("spark_table"),
         _ => None,
     }
+}
+
+/// A data table's facet columns, by title or path; only tables have them.
+pub fn facets(p: &PanelSpec, columns: &[super::spec::Column]) -> Result<Vec<usize>> {
+    if p.kind != Kind::Table && (!p.facets.is_empty() || p.select.is_some()) {
+        bail!("facets and select work on table panels");
+    }
+    p.facets
+        .iter()
+        .map(|f| {
+            columns
+                .iter()
+                .position(|c| c.title.eq_ignore_ascii_case(f) || c.expr.src == *f)
+                .ok_or_else(|| {
+                    let names: Vec<&str> = columns.iter().map(|c| c.title.as_str()).collect();
+                    anyhow::anyhow!("facets: {f:?} is not a column (columns: {})", names.join(", "))
+                })
+        })
+        .collect()
 }
 
 /// A change as a table cell: "▲ +2.4%", "▼ −1.2%", "■ 0.0%"; text as it is.

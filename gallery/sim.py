@@ -559,7 +559,20 @@ def cards():
         return row
     agents = [context(name, off, span, 200000) for name, off, span in
               [("research", 300, 1500), ("charts", 900, 1100), ("review", 100, 2600)]]
-    return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents}
+    # Sixty-eight made-up tasks, as in shadcn's tasks example; a few change
+    # state each minute.
+    verbs = ["Fix", "Write", "Review", "Ship", "Test", "Refactor", "Document", "Measure"]
+    things = ["the login form", "the export job", "the sync retry", "dark mode", "the billing page",
+              "the search index", "the release notes", "the cache layer", "the onboarding email"]
+    states = ["working", "done", "done", "todo", "blocked", "done", "todo", "working"]
+    tasks = []
+    for k in range(68):
+        st = states[int(noise("task", k, s // 60) * len(states))] if k % 7 == 0 else pick(states, "task", k)
+        tasks.append({"id": f"TASK-{8700 + k * 13}", "title": f"{pick(verbs, 'v', k)} {pick(things, 't', k)}",
+                      "status": st, "priority": pick(["low", "medium", "high", "medium"], "p", k),
+                      "label": pick(["bug", "feature", "docs"], "l", k), "points": 1 + int(noise("pts", k) * 8)})
+    return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
+            "tasks": tasks}
 
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,

@@ -258,6 +258,7 @@ impl Dash {
                     s.push(Span::styled(c.join(" · "), self.st(pal.text)));
                 }
                 s.extend(self.row_sparks(i, rows.get(row)));
+                s.extend(self.data_line(i));
                 s
             }
             PanelData::List(items) => {

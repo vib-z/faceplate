@@ -304,6 +304,12 @@ pub struct PanelSpec {
     pub note: Option<String>,
     /// Which way is good: "up" (the default) or "down", for costs and errors.
     pub good: Option<String>,
+    /// A data table: columns (by title or path) whose values show as
+    /// chips with counts in a toolbar; `f` or a click filters by one.
+    #[serde(default)]
+    pub facets: Vec<String>,
+    /// A data table: space ticks rows, the footer counts them.
+    pub select: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -445,6 +451,9 @@ pub struct Panel {
     pub elapsed: Option<Expr>,
     /// Card kinds (stat_card, tree, cohort...): roles and options.
     pub cards: Option<super::cards::Config>,
+    /// A data table's facet columns and whether rows tick.
+    pub facets: Vec<usize>,
+    pub select: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1167,6 +1176,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::TokenMeter => {}
     }
     let cards = super::cards::compile(p).map_err(|e| e.context(what.clone()))?;
+    let facets = super::cards::facets(p, &columns).map_err(|e| e.context(what.clone()))?;
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
     } else {
@@ -1288,6 +1298,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         down,
         elapsed,
         cards,
+        facets,
+        select: p.select.unwrap_or(false),
     })
 }
 

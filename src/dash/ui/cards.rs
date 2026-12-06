@@ -4,6 +4,7 @@
 //! parts as it narrows, and motion in four states (entrance, update,
 //! attention, rest) built on `ui/motion`.
 
+mod data_table;
 mod tokens;
 
 use crossterm::event::KeyEvent;
@@ -362,8 +363,8 @@ impl Dash {
     // -----------------------------------------------------------------------
 
     /// A card panel's own keys. None hands the key on.
-    pub(super) fn card_key(&mut self, _k: KeyEvent) -> Option<Option<Effect>> {
-        None
+    pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+        self.data_key(k)
     }
 
     /// Keys the focused card answers, for help.
@@ -371,6 +372,18 @@ impl Dash {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
+            Some(Kind::Table) if self.is_data_table(i) => {
+                let p = &self.dash.panels[i];
+                let mut keys = vec![];
+                if !p.facets.is_empty() {
+                    keys.push(("f", "filter by the next facet chip; Esc clears"));
+                }
+                if p.select {
+                    keys.extend([("space", "tick the row"), ("a", "tick every row shown, or none"), ("Y", "copy the ticked rows")]);
+                }
+                keys.extend([("c", "choose the columns"), ("PgUp PgDn", "a page")]);
+                keys
+            }
             _ => vec![],
         }
     }

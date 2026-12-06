@@ -157,6 +157,8 @@ pub enum Hit {
     Series(usize, usize),
     /// A table's column header (panel, column): a click sorts by it.
     Column(usize, usize),
+    /// A data table's facet chip (panel, chip): a click filters by it.
+    Chip(usize, usize),
     Refresh,
     Action(usize),
     Help,
@@ -992,6 +994,7 @@ impl Dash {
                 self.sort_column(i, j);
             }
             Hit::Press(k) => return self.key(KeyEvent::from(k)),
+            Hit::Chip(i, k) => self.chip_click(i, k),
             _ => {}
         }
         None
@@ -1300,7 +1303,7 @@ impl Dash {
             Kind::Bar if super::charts_model::is_multi(p) => self.chart_height(i),
             Kind::Bar => (n + 2).clamp(5, 14),
             Kind::Pie => (n + 2).clamp(9, 12),
-            Kind::Table => (n + 3).clamp(6, 16),
+            Kind::Table => (n + 3).clamp(6, 16) + self.data_rows(i),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
             Kind::Histogram

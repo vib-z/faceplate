@@ -6109,4 +6109,109 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### data_table
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "data_table · tasks"
+source = "cards"
+kind = "table"
+columns = [
+  { path = "tasks[].id", title = "Task" },
+  { path = "tasks[].title", title = "Title" },
+  { path = "tasks[].status", title = "Status" },
+  { path = "tasks[].priority", title = "Priority" },
+  { path = "tasks[].points", title = "Points", format = "number" },
+]
+facets = ["Status", "Priority"]
+select = true
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ data_table · tasks ────────╮
+│☐ TASK-8700                 │
+│☐ TASK-8713                 │
+╰ Task: TASK-8700… ──────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ data_table · tasks ──────────────────────────── just now ╮
+│Status ✓ done 25  ○ todo 19  +5        / filter  c columns│
+│  Task       Title               Status   Priority  Points│
+│☐ TASK-8700  Ship the cache la…  working  low            6│
+│☐ TASK-8713  Document the bill…  todo     medium         7│
+│☐ TASK-8726  Review the login …  done     low            3│
+│☐ TASK-8739  Write the login f…  todo     high           4│
+│☐ TASK-8752  Ship dark mode      done     medium         3│
+│☐ TASK-8765  Ship the sync ret…  working  low            8│
+│☐ TASK-8778  Ship the login fo…  working  high           8│
+│☐ TASK-8791  Refactor dark mode  working  low            5│
+│☐ TASK-8804  Fix the export job  blocked  low            5│
+│☐ TASK-8817  Document the onbo…  done     low            5│
+│☐ TASK-8830  Test the onboardi…  blocked  high           7│
+│☐ TASK-8843  Review the releas…  done     medium         1│
+│☐ TASK-8856  Measure the relea…  done     medium         8│
+│0 of 68 selected · space selects     1–13 of 68 · page 1/6│
+╰ Task: TASK-8700 · Title: Ship the cache layer… ──────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ data_table · tasks ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│Status ✓ done 25  ○ todo 19  ◐ working 16  ▲ blocked 8 · Priority medium 27  low 25  high 16                                               / filter  c columns│
+│  Task                       Title                                                                           Status              Priority               Points│
+│☐ TASK-8700                  Ship the cache layer                                                            working             low                         6│
+│☐ TASK-8713                  Document the billing page                                                       todo                medium                      7│
+│☐ TASK-8726                  Review the login form                                                           done                low                         3│
+│☐ TASK-8739                  Write the login form                                                            todo                high                        4│
+│☐ TASK-8752                  Ship dark mode                                                                  done                medium                      3│
+│☐ TASK-8765                  Ship the sync retry                                                             working             low                         8│
+│☐ TASK-8778                  Ship the login form                                                             working             high                        8│
+│☐ TASK-8791                  Refactor dark mode                                                              working             low                         5│
+│☐ TASK-8804                  Fix the export job                                                              blocked             low                         5│
+│☐ TASK-8817                  Document the onboarding email                                                   done                low                         5│
+│☐ TASK-8830                  Test the onboarding email                                                       blocked             high                        7│
+│☐ TASK-8843                  Review the release notes                                                        done                medium                      1│
+│☐ TASK-8856                  Measure the release notes                                                       done                medium                      8│
+│☐ TASK-8869                  Test the sync retry                                                             todo                medium                      5│
+│☐ TASK-8882                  Refactor the cache layer                                                        blocked             high                        4│
+│☐ TASK-8895                  Write dark mode                                                                 done                high                        4│
+│☐ TASK-8908                  Test the billing page                                                           done                medium                      4│
+│☐ TASK-8921                  Refactor the search index                                                       working             high                        2│
+│☐ TASK-8934                  Measure the onboarding email                                                    working             low                         4│
+│☐ TASK-8947                  Review dark mode                                                                todo                medium                      2│
+│☐ TASK-8960                  Document dark mode                                                              working             low                         2│
+│☐ TASK-8973                  Measure the release notes                                                       working             medium                      4│
+│☐ TASK-8986                  Test the sync retry                                                             done                high                        7│
+│☐ TASK-8999                  Review the sync retry                                                           todo                low                         4│
+│☐ TASK-9012                  Ship the login form                                                             done                high                        1│
+│☐ TASK-9025                  Refactor the release notes                                                      working             medium                      7│
+│☐ TASK-9038                  Ship the billing page                                                           todo                medium                      4│
+│☐ TASK-9051                  Document the login form                                                         done                medium                      2│
+│☐ TASK-9064                  Test the onboarding email                                                       done                low                         5│
+│☐ TASK-9077                  Measure the onboarding email                                                    done                low                         2│
+│☐ TASK-9090                  Fix the export job                                                              done                medium                      2│
+│☐ TASK-9103                  Document the sync retry                                                         todo                low                         4│
+│☐ TASK-9116                  Ship dark mode                                                                  done                low                         2│
+│0 of 68 selected · space selects · a all                                                                                                 1–33 of 68 · page 1/3│
+╰ Task: TASK-8700 · Title: Ship the cache layer · Status: working · Priority: low · Points: 6 ─────────────────────────────────────────────────────────────────╯
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

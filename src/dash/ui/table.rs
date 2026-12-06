@@ -44,6 +44,30 @@ pub struct Arrange {
     /// Each meter column's largest value before the filter, so bars keep
     /// their length while the user types.
     pub tops: Vec<Option<f64>>,
+    /// A data table's facet filter: a column and the value its rows show.
+    pub facet: Option<(usize, String)>,
+    /// Each facet column's values with their counts, most first, from the
+    /// rows the text filter keeps.
+    pub counts: Vec<(usize, Vec<(String, usize)>)>,
+    /// The counts before the last arrange: a chip whose count changed on
+    /// an update goes bold for a moment.
+    pub was: Vec<(usize, Vec<(String, usize)>)>,
+    /// Ticked rows, by their cells.
+    pub ticked: std::collections::BTreeSet<String>,
+    /// Columns the owner hid with the checklist.
+    pub hidden: std::collections::BTreeSet<usize>,
+    /// The column checklist's cursor while it is open.
+    pub checklist: Option<usize>,
+}
+
+/// A row's identity for ticks: its cells.
+pub fn row_id(cells: &[String]) -> String {
+    cells.join("\u{1f}")
+}
+
+/// A cell's facet value: its text without a leading glyph.
+pub fn facet_value(cell: &str) -> String {
+    cell.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string()
 }
 
 /// A cell's sort key: a number, else its text without a leading glyph
@@ -107,7 +131,9 @@ fn natural(a: &str, b: &str) -> Ordering {
 
 /// Sort and filter a fresh table or list the way the user arranged it.
 pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, data: PanelData) -> PanelData {
-    let Some(a) = all.get_mut(&i) else {
+    // A data table always keeps its state: facet counts come from here.
+    let a = if !p.facets.is_empty() || p.select { Some(all.entry(i).or_default()) } else { all.get_mut(&i) };
+    let Some(a) = a else {
         return data;
     };
     let needle = a.filter.to_lowercase();
@@ -125,6 +151,29 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
                 .collect();
             let mut both: Vec<(Vec<String>, Value)> =
                 cells.into_iter().zip(rows).filter(|(c, _)| c.iter().any(|s| hit(s))).collect();
+            a.was = std::mem::take(&mut a.counts);
+            a.counts = p
+                .facets
+                .iter()
+                .map(|&j| {
+                    let mut n: Vec<(String, usize)> = vec![];
+                    for (c, _) in &both {
+                        let v = facet_value(c.get(j).map_or("", String::as_str));
+                        if v.is_empty() {
+                            continue;
+                        }
+                        match n.iter_mut().find(|x| x.0 == v) {
+                            Some(x) => x.1 += 1,
+                            None => n.push((v, 1)),
+                        }
+                    }
+                    n.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| natural(&x.0, &y.0)));
+                    (j, n)
+                })
+                .collect();
+            if let Some((j, v)) = &a.facet {
+                both.retain(|(c, _)| c.get(*j).is_some_and(|s| facet_value(s) == *v));
+            }
             if let Some((j, desc)) = a.sort.filter(|(j, _)| *j < headers.len()) {
                 let keys: Vec<_> = both.iter().map(|(c, r)| key(p, j, skip, r, &c[j])).collect();
                 let mut order: Vec<usize> = (0..both.len()).collect();
@@ -146,7 +195,7 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
 impl Dash {
     /// Evaluate one panel again after its sort or filter changed, keeping the
     /// selected row selected when it is still shown.
-    fn rearrange(&mut self, i: usize) {
+    pub(super) fn rearrange(&mut self, i: usize) {
         let p = &self.dash.panels[i];
         let now = p.source.and_then(|s| self.sources[s].now.as_ref()).map(|f| &f.result);
         let ps = &mut self.panels[i];
@@ -305,6 +354,14 @@ impl Dash {
         if n == 0 {
             return;
         }
+        // A data table: its toolbar and footer, and a tick box per row.
+        let r = self.data_frame(f, i, r, cells);
+        if r.height == 0 {
+            return;
+        }
+        let ticks = self.dash.panels[i].select && r.width > 8;
+        let gutter = Rect::new(r.x, r.y, 2 * u16::from(ticks), r.height);
+        let r = Rect::new(r.x + gutter.width, r.y, r.width - gutter.width, r.height);
         // The header needs a row under it; without one, rows only.
         let head = r.height >= 3;
         let view = (r.height - u16::from(head)) as usize;
@@ -382,7 +439,10 @@ impl Dash {
         // Narrow: columns go by priority, highest number first, then from the right.
         let rank = |j: usize| (p.columns.get(j).map_or(j + 1, |c| c.priority.unwrap_or(j + 1)), j);
         let width = r.width as usize;
-        let mut shown: Vec<usize> = (0..n).collect();
+        let mut shown: Vec<usize> = (0..n).filter(|&j| !self.column_hidden(i, j)).collect();
+        if shown.is_empty() {
+            shown.push(0);
+        }
         let more = |shown: &[usize]| if shown.len() < n { format!(" +{}", n - shown.len()) } else { String::new() };
         let need = |shown: &[usize], each: &dyn Fn(usize) -> usize| {
             shown.iter().map(|&j| each(j)).sum::<usize>() + GAP * (shown.len() - 1) + chars(&more(shown))
@@ -485,6 +545,11 @@ impl Dash {
                 continue;
             }
             let y = top + (k - offset) as u16;
+            if ticks && let Some(b) = self.tick_box(i, c) {
+                let on = b.starts_with('☑');
+                buf.set_stringn(gutter.x, y, b, 2, self.st(if on { pal.text } else { pal.muted }));
+                self.hit(Rect::new(gutter.x, y, 2, 1), Hit::Item(i, k));
+            }
             let mut row = self.st(pal.text);
             if focused && ps.selected == k {
                 row = row.add_modifier(Modifier::REVERSED);

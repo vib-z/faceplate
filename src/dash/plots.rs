@@ -179,24 +179,48 @@ pub struct Bucket {
 }
 
 impl Service {
-    /// The share of time up, over the buckets that say.
+    /// Buckets that count toward the share: not empty, not maintenance.
+    fn counted(&self) -> impl Iterator<Item = &Bucket> {
+        self.buckets.iter().filter(|b| !matches!(b.health, Health::NoData | Health::Maintenance))
+    }
+
+    /// The share of time up, only when every counted bucket gives a ratio: a
+    /// day known only as `partial_outage` leaves the share unknown.
     pub fn uptime(&self) -> Option<f64> {
-        let known: Vec<f64> = self.buckets.iter().filter_map(|b| b.ratio).collect();
-        (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
+        let ratios: Option<Vec<f64>> = self.counted().map(|b| b.ratio).collect();
+        ratios.filter(|r| !r.is_empty()).map(|r| r.iter().sum::<f64>() / r.len() as f64)
+    }
+
+    /// The share as text, or else how many buckets were fully up:
+    /// "99.95%", "88/90 up", "no data". Every view says it this way.
+    pub fn share_text(&self) -> String {
+        match self.uptime() {
+            Some(r) => pct_text(r),
+            None => match self.counted().count() {
+                0 => "no data".into(),
+                n => format!("{}/{n} up", self.counted().filter(|b| b.health == Health::Up).count()),
+            },
+        }
     }
 }
 
-/// "99.95%": two decimals at or over 99, one under, none at 100.
+/// "99.95%": two decimals at or over 99, one under. Always cut, never
+/// rounded up, so 100% means every bucket was fully up and a sliver of
+/// uptime is not 0%.
 pub fn pct_text(r: f64) -> String {
     let p = r * 100.0;
-    // Cut, never rounded up: 99.996% is not 100%. The nudge undoes float
-    // error (0.9995 × 100 is 99.94999…).
-    if p >= 100.0 - 1e-9 {
+    // The nudge undoes float error (0.9995 × 100 is 99.94999…).
+    let cut = |places: i32| (p * 10f64.powi(places) + 1e-6).floor() / 10f64.powi(places);
+    if r >= 1.0 {
         "100%".into()
+    } else if r <= 0.0 {
+        "0%".into()
     } else if p >= 99.0 {
-        format!("{:.2}%", ((p * 100.0 + 1e-6).floor() / 100.0).min(99.99))
+        format!("{:.2}%", cut(2).min(99.99))
+    } else if p < 0.1 {
+        "<0.1%".into()
     } else {
-        format!("{p:.1}%")
+        format!("{:.1}%", cut(1))
     }
 }
 
@@ -324,7 +348,12 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Plot, String> 
             ps.sort_by(|a, b| b.value.unwrap_or(f64::MIN).total_cmp(&a.value.unwrap_or(f64::MIN)));
             ps
         }),
-        Kind::Flow => Plot::Flow(flow(&rows, &f)),
+        Kind::Flow => {
+            if rows.len() > MAX_STEPS {
+                return Err(format!("a flow of {} steps is more than a panel lays out: at most {MAX_STEPS}", rows.len()));
+            }
+            Plot::Flow(flow(&rows, &f)?)
+        }
         _ => return Err(format!("{kind:?} is not a plot")),
     })
 }
@@ -423,7 +452,11 @@ fn health(v: &Value, warn: f64, bad: f64) -> (Option<f64>, Health) {
             _ => (None, Health::NoData),
         },
         Value::String(s) => {
-            if let Ok(x) = s.trim().trim_end_matches('%').parse::<f64>() {
+            // "0.5%" is half a percent, never half the time.
+            if let Some(Ok(x)) = s.trim().strip_suffix('%').map(|n| n.trim().parse::<f64>()) {
+                return if (0.0..=100.0).contains(&x) { from_ratio(x / 100.0) } else { (None, Health::NoData) };
+            }
+            if let Ok(x) = s.trim().parse::<f64>() {
                 return health(&json!(x), warn, bad);
             }
             let w = s.trim().to_lowercase().replace([' ', '-'], "_");
@@ -506,7 +539,11 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
     Uptime { services, width, window }
 }
 
-fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
+/// Steps a flow lays out, and the edge pieces its long edges may need.
+pub const MAX_STEPS: usize = 2000;
+const MAX_SLOTS: usize = 50_000;
+
+fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Result<Flow, String> {
     let mut nodes: Vec<Node> = vec![];
     let mut wants: Vec<Vec<String>> = vec![];
     for (k, r) in rows.iter().enumerate() {
@@ -537,30 +574,37 @@ fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
     // Layers: the longest path from a step with no needs. An edge that
     // closes a loop is left out.
     let n = nodes.len();
+    // A depth-first walk on a stack of its own, so a long chain cannot
+    // overflow the thread's.
     let mut layer: Vec<Option<usize>> = vec![None; n];
-    let mut on_stack = vec![false; n];
-    fn place(k: usize, nodes: &mut [Node], layer: &mut [Option<usize>], on: &mut [bool]) -> usize {
-        if let Some(l) = layer[k] {
-            return l;
+    let mut on = vec![false; n];
+    let mut kept: Vec<Vec<usize>> = vec![vec![]; n];
+    for root in 0..n {
+        if layer[root].is_some() {
+            continue;
         }
-        on[k] = true;
-        let mut l = 0;
-        let needs = nodes[k].needs.clone();
-        let mut kept = vec![];
-        for p in needs {
-            if on[p] {
-                continue;
+        let mut stack = vec![(root, 0)];
+        on[root] = true;
+        while let Some(&mut (k, ref mut next)) = stack.last_mut() {
+            if let Some(&p) = nodes[k].needs.get(*next) {
+                *next += 1;
+                if on[p] {
+                    continue; // closes a loop: left out
+                }
+                kept[k].push(p);
+                if layer[p].is_none() {
+                    on[p] = true;
+                    stack.push((p, 0));
+                }
+            } else {
+                layer[k] = Some(kept[k].iter().map(|&p| layer[p].unwrap_or(0) + 1).max().unwrap_or(0));
+                on[k] = false;
+                stack.pop();
             }
-            l = l.max(place(p, nodes, layer, on) + 1);
-            kept.push(p);
         }
-        nodes[k].needs = kept;
-        on[k] = false;
-        layer[k] = Some(l);
-        l
     }
-    for k in 0..n {
-        place(k, &mut nodes, &mut layer, &mut on_stack);
+    for (node, needs) in nodes.iter_mut().zip(kept) {
+        node.needs = needs;
     }
     for (k, node) in nodes.iter_mut().enumerate() {
         node.layer = layer[k].unwrap_or(0);
@@ -570,6 +614,10 @@ fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
     let mut layers: Vec<Vec<Slot>> = vec![vec![]; depth];
     for (k, node) in nodes.iter().enumerate() {
         layers[node.layer].push(Slot::Node(k));
+    }
+    let passes: usize = nodes.iter().flat_map(|node| node.needs.iter().map(|&p| node.layer - nodes[p].layer - 1)).sum();
+    if passes > MAX_SLOTS {
+        return Err(format!("this flow's edges skip {passes} stages in all, more than a panel routes: at most {MAX_SLOTS}"));
     }
     for (k, node) in nodes.iter().enumerate() {
         for &p in &node.needs {
@@ -654,7 +702,7 @@ fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
         at = best[k].1;
     }
     longest.reverse();
-    Flow { nodes, layers, longest }
+    Ok(Flow { nodes, layers, longest })
 }
 
 // ---------------------------------------------------------------------------
@@ -794,7 +842,8 @@ pub fn json(p: &Plot, fmt: &NumFmt) -> Value {
             "services": u.services.iter().map(|s| json!({
                 "name": s.name,
                 "uptime": s.uptime(),
-                "text": s.uptime().map(pct_text),
+                "text": s.share_text(),
+                "up": s.buckets.iter().filter(|b| b.health == Health::Up).count(),
                 "down": s.buckets.iter().filter(|b| b.health == Health::Down).count(),
                 "degraded": s.buckets.iter().filter(|b| b.health == Health::Degraded).count(),
                 "buckets": s.buckets.iter().map(|b| b.health.word()).collect::<Vec<_>>(),
@@ -845,7 +894,7 @@ pub fn summary(p: &Plot, fmt: &NumFmt) -> String {
         Plot::Uptime(u) => u
             .services
             .iter()
-            .map(|s| format!("{} {}", s.name, s.uptime().map_or("no data".into(), pct_text)))
+            .map(|s| format!("{} {}", s.name, s.share_text()))
             .collect::<Vec<_>>()
             .join(", "),
         Plot::Map(ps) => format!("{} places", ps.len()),
@@ -911,9 +960,13 @@ mod tests {
         assert_eq!(pct_text(u.services[0].uptime().unwrap()), "87.3%");
         let web: Vec<Health> = u.services[1].buckets.iter().map(|b| b.health).collect();
         assert_eq!(web, [Health::NoData, Health::Up, Health::Degraded, Health::Down], "padded on the old side");
-        assert_eq!(pct_text(u.services[1].uptime().unwrap()), "50.0%");
+        assert_eq!(u.services[1].uptime(), None, "partial_outage has no ratio");
+        assert_eq!(u.services[1].share_text(), "1/3 up");
         assert_eq!(caption(&Plot::Uptime(u), 2 * 2, &NumFmt::default()).unwrap(), "api · Thu 3 Dec · 50.0% down");
-        assert_eq!([0.9995, 0.99996, 1.0, 0.4].map(pct_text), ["99.95%", "99.99%", "100%", "40.0%"]);
+        assert_eq!(
+            [0.9995, 0.99996, 1.0, 0.4, 0.999999999999, 0.0004, 0.98996, 0.0].map(pct_text),
+            ["99.95%", "99.99%", "100%", "40.0%", "99.99%", "<0.1%", "98.9%", "0%"]
+        );
     }
 
     #[test]

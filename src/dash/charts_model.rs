@@ -142,8 +142,8 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
             "give series or split_by, not both",
         )?;
     }
-    if chart.bins == Some(0) {
-        bail!("{what}: bins must be at least 1");
+    if chart.bins.is_some_and(|b| b == 0 || b > MAX_BINS) {
+        bail!("{what}: bins must be 1 to {MAX_BINS}");
     }
     if chart.bands.windows(2).any(|w| w[0] > w[1]) && chart.bands.windows(2).any(|w| w[0] < w[1]) {
         bail!("{what}: bands must go one way: up, e.g. bands = [50, 80], or down when lower is better, e.g. [80, 50]");
@@ -429,7 +429,7 @@ pub struct Scorecard {
 /// Evaluate a chart kind against the panel's rows.
 pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
     Ok(match panel.kind {
-        Kind::Histogram => histogram(panel, rows, skip),
+        Kind::Histogram => histogram(panel, rows, skip)?,
         Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line | Kind::Bar => {
             PanelData::Matrix(matrix(panel, rows, skip, Pick::Label))
         }
@@ -526,7 +526,10 @@ pub fn nice_ceil(x: f64) -> f64 {
     (x / s).ceil() * s
 }
 
-fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
+/// More bins than a terminal has columns says nothing more.
+pub const MAX_BINS: usize = 200;
+
+fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
     let e = value(panel);
     let mut vals: Vec<(f64, &Value)> = vec![];
     for r in rows {
@@ -537,14 +540,17 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
     }
     vals.retain(|(n, _)| n.is_finite());
     if vals.is_empty() {
-        return PanelData::Histogram {
+        return Ok(PanelData::Histogram {
             edges: vec![],
             bins: vec![],
-        };
+        });
     }
     let (mut lo, mut hi) = vals
         .iter()
         .fold((f64::MAX, f64::MIN), |(a, b), (v, _)| (a.min(*v), b.max(*v)));
+    if !(hi - lo).is_finite() {
+        return Err(format!("the values run from {lo:e} to {hi:e}, too far apart to bin"));
+    }
     let same = lo == hi;
     if same {
         lo -= 0.5;
@@ -563,7 +569,11 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
             let k = sturges.max(fd).min(sturges * 2).clamp(1, 24);
             let step = nice_step((hi - lo) / k as f64);
             let start = (lo / step).floor() * step;
-            let mut count = (((hi - start) / step).ceil() as usize).max(1);
+            let count = ((hi - start) / step).ceil().max(1.0);
+            if !(count < MAX_BINS as f64) {
+                return Err(format!("the values from {lo:e} to {hi:e} need more than {MAX_BINS} bins"));
+            }
+            let mut count = count as usize;
             if start + count as f64 * step < hi {
                 count += 1;
             }
@@ -589,7 +599,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
             rows,
         })
         .collect();
-    PanelData::Histogram { edges, bins }
+    Ok(PanelData::Histogram { edges, bins })
 }
 
 const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -755,7 +765,9 @@ fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
 fn with_gaps(labels: &[String]) -> Option<Vec<String>> {
     let nums: Vec<i64> = labels.iter().map(|l| l.trim().parse().ok()).collect::<Option<_>>()?;
     let (lo, hi) = (*nums.first()?, *nums.last()?);
-    if hi - lo > 400 || nums.windows(2).any(|w| w[0] >= w[1]) || hi - lo + 1 == nums.len() as i64 {
+    // A span past the cap (or past i64) keeps the labels as they are.
+    let span = hi.checked_sub(lo).filter(|s| *s <= 400)?;
+    if nums.windows(2).any(|w| w[0] >= w[1]) || span + 1 == nums.len() as i64 {
         return None;
     }
     let pad = labels.iter().any(|l| l.len() > 1 && l.starts_with('0'));

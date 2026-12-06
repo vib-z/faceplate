@@ -61,7 +61,7 @@ Panel fields:
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
 | `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
-| `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
+| `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix`. From 1e15 up, every format prints 1.0e30. |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
 | `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
@@ -350,7 +350,13 @@ MCP_VIEW_JOB=~/code/herdr-jobs/<job> mcp-view dash gallery/job.toml
 
 ### Actions that run a command
 
-An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The y/N confirm shows the exact command, quoted, before anything runs. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it.
+An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The text goes to the row selected when the prompt opened, which the prompt names. If a refresh removes that row before Enter, nothing is sent and a message says so. The y/N confirm shows the folder, the program's full path and every argument as a quoted literal, with tabs, newlines and invisible characters escaped. That is exactly what runs: a bare program name is found on PATH when the confirm opens, not again later. `y` works only once every line of the confirm has been on screen. Scroll with ↓ or PgDn; a window too small to show it says so. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it. Values from the row or the input never act as options or programs:
+
+- The program, the first word, cannot be a `{template}`.
+- A value that begins an argument before any `--` cannot start with `-`. Put `--` before free text, as in `["rex", "send", "--submit", "-b", "{block_id}", "--", "{input}"]`; anything after it is text.
+- A `{block_id}` must be a Rex block ID: `block:` then letters, digits and dashes.
+
+A value that breaks a rule stops the action before its confirm, with a message.
 
 ### Keys in these panels
 
@@ -386,7 +392,7 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
 
 `data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
 
-`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
+`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. Each panel carries `error`, what a person sees, and `source_error`, its source's latest failure, so a source that fails behind a panel already in error still makes a line. So does a source with no panel: that line lists every source and no panels. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
 
 What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
 
@@ -400,7 +406,7 @@ Chart fields, on top of the panel fields above:
 |---|---|---|
 | `series` | line, bar, area, stacked, grouped, heatmap, multiples | several numbers per row: paths, or `{ path, title }`. A bar with several series draws as grouped |
 | `split_by` | the same | long data: one series per distinct value of this path; needs `group_by` or `label` for the other axis |
-| `bins` | histogram | how many bins; without it the bins are picked on round edges |
+| `bins` | histogram | how many bins, 1 to 200; without it the bins are picked on round edges |
 | `x`, `y` | scatter | the two numbers per point (`value` sizes the dot, `label` names it) |
 | `open`, `high`, `low`, `close` | candles | the four prices per row |
 | `target` | line, gauge, bullet, scorecard | a number or a path: a threshold line, the gauge's and bullet's marker, the scorecard's goal |
@@ -684,7 +690,7 @@ fields = { label = "name", lane = "service" }
 
 #### uptime
 
-One row per service and one cell per bucket, newest on the right, with the share up as text after it: `api ███▄██ 99.96% · 90d`. A cell is `█` up, `▄` degraded, `▁` down, `▒` maintenance and `·` no data. When there are more buckets than columns, a cell covers several and shows the worst of them. A bucket's status can be a ratio (`0.9995`), a percent (`99.95` or `"99.95%"`), `true` or `false`, or a word from a status page (`operational`, `degraded_performance`, `partial_outage`, `major_outage`, `under_maintenance`). A ratio under `warn` percent (99.9 unless set) is degraded and under `bad` (95) is down. From 99% up the share keeps two decimals, and it never rounds up to 100%. The window (`90d`) comes from the buckets' times. Services come either with a list of buckets each, or as flat rows with a name and a time that are grouped by name. Arrows move along time; up and down move between services.
+One row per service and one cell per bucket, newest on the right, with the share up as text after it: `api ███▄██ 99.96% · 90d`. A cell is `█` up, `▄` degraded, `▁` down, `▒` maintenance and `·` no data. When there are more buckets than columns, a cell covers several and shows the worst of them. A bucket's status can be a ratio (`0.9995`), a percent (`99.95`, or `"0.5%"`, which is always a percent), `true` or `false`, or a word from a status page (`operational`, `degraded_performance`, `partial_outage`, `major_outage`, `under_maintenance`). A ratio under `warn` percent (99.9 unless set) is degraded and under `bad` (95) is down. From 99% up the share keeps two decimals. It is always cut, never rounded up, so `100%` means every bucket was fully up. A word such as `partial_outage` carries no ratio, so a service with one shows how many buckets were fully up instead: `88/90 up`. Empty and maintenance buckets do not count. The window (`90d`) comes from the buckets' times. Services come either with a list of buckets each, or as flat rows with a name and a time that are grouped by name. Arrows move along time; up and down move between services.
 
 ```toml
 [[panel]]
@@ -712,7 +718,7 @@ suffix = " ms"
 
 #### flow
 
-A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A needs loop is cut, not drawn. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`.
+A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A needs loop is cut, not drawn. A flow of more than 2,000 steps is a panel error. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`.
 
 ```toml
 [[panel]]
@@ -729,7 +735,7 @@ A path walks the tool's result: `structuredContent` when the server sends it, el
 
 - `a.b` reads a key, `a[0]` an index, `a[]` every item. The part up to the first `[]` is the panel's rows: one table row, list item or bar input each.
 - `x ?? y` takes the first that is not missing. Every path in it walks the same rows. A literal can come last: `resultCountEstimate ?? 0`.
-- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30), `| hour` (09) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
+- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30), `| hour` (09) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). A malformed timestamp, or an epoch past year 9999, gives a missing value (—). Numbers in strings ("1,204", "1.27%") count as numbers.
 - A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
 - A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
 

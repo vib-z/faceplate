@@ -5,6 +5,7 @@
 
 pub mod charts_model;
 pub mod collab;
+pub mod command;
 mod follow;
 pub mod gallery;
 pub mod images;
@@ -538,8 +539,8 @@ fn spawn_action(
     index: usize,
     action: &Action,
     args: Value,
+    command: Option<command::Command>,
     tx: &Sender<Msg>,
-    dir: &Path,
 ) {
     let tx = tx.clone();
     match &action.via {
@@ -572,12 +573,12 @@ fn spawn_action(
             });
         }
         Via::Exec => {
-            let argv = exec_argv(&args);
-            let dir = dir.to_path_buf();
+            // The command the confirm showed: an absolute program and folder.
             rt.spawn(async move {
-                let result = fetch_local(&Fetch::Exec(argv), &dir)
-                    .await
-                    .map_err(|e| format!("{e:#}"));
+                let result = match command {
+                    Some(c) => fetch_local(&Fetch::Exec(c.argv()), &c.cwd).await.map_err(|e| format!("{e:#}")),
+                    None => Err("no command was confirmed".into()),
+                };
                 let _ = tx.send(Msg::ActionDone {
                     action: index,
                     result,
@@ -849,11 +850,11 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                     resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
                 }
                 Some(Effect::Copy(text)) => d.status = Some((ui::copy(&text), false)),
-                Some(Effect::Run { action, args }) => {
+                Some(Effect::Run { action, args, command }) => {
                     d.action_running = true;
                     d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
                     let a = d.dash.actions[action].clone();
-                    spawn_action(&rt, action, &a, args, &tx, &d.dash.dir);
+                    spawn_action(&rt, action, &a, args, command, &tx);
                 }
                 None => {}
             }
@@ -876,7 +877,7 @@ pub fn json_view(d: &Dash) -> Value {
         .enumerate()
         .map(|(i, (p, ps))| {
             let source_error = p.source.and_then(|s| d.sources[s].error.clone());
-            let error = match (&ps.data, source_error) {
+            let error = match (&ps.data, source_error.clone()) {
                 (Err(e), Some(s)) if e == "no data yet" => Some(s),
                 (Err(e), _) => Some(e.clone()),
                 (Ok(_), Some(s)) => Some(format!("refresh failed: {s}")),
@@ -890,6 +891,7 @@ pub fn json_view(d: &Dash) -> Value {
                 "previous": ps.prev_number,
                 "caption": d.caption_text(i),
                 "error": error,
+                "source_error": source_error,
             })
         })
         .collect();

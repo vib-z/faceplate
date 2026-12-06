@@ -1503,12 +1503,15 @@ impl Dash {
             axis(dots.iter().map(|d| d.y).fold(f64::MAX, f64::min), fmt),
             axis(dots.iter().map(|d| d.y).fold(f64::MIN, f64::max), fmt),
         );
-        if r.height <= 4 || r.width < 16 {
-            return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
-        }
         let ylabels = [axis(yhi, fmt), axis(ylo, fmt)];
         let yw = ylabels.iter().map(|l| width(l)).max().unwrap_or(1);
-        let g = Rect::new(r.x + yw + 1, r.y + 1, r.width - yw - 1, r.height - 2);
+        // The y labels and their rule take their width first; a plot narrower
+        // than 8 columns says nothing a line of text does not.
+        let plot_w = r.width.checked_sub(yw + 1).filter(|w| *w >= 8);
+        let (Some(plot_w), false) = (plot_w, r.height <= 4) else {
+            return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
+        };
+        let g = Rect::new(r.x + yw + 1, r.y + 1, plot_w, r.height - 2);
         let buf = f.buffer_mut();
         put(buf, r.x, r.y, &stats, r.width, self.st(pal.muted));
         put(buf, r.x, g.y, &format!("{:>w$}", ylabels[0], w = yw as usize), yw, self.st(pal.muted));
@@ -1516,9 +1519,13 @@ impl Dash {
         for y in g.y..g.bottom() {
             put(buf, g.x - 1, y, "│", 1, self.st(pal.line));
         }
+        // Both ends of the x axis under the plot, or neither: the first line
+        // gives the range either way.
         let (xl, xh) = (axis(xlo, fmt), axis(xhi, fmt));
-        put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
-        put(buf, g.right().saturating_sub(width(&xh)), g.bottom(), &xh, width(&xh), self.st(pal.muted));
+        if width(&xl) + 1 + width(&xh) <= g.width {
+            put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
+            put(buf, g.right() - width(&xh), g.bottom(), &xh, width(&xh), self.st(pal.muted));
+        }
         let (w, h) = (f64::from(g.width) * 2.0, f64::from(g.height) * 4.0);
         let sx = |x: f64| ((x - xlo) / (xhi - xlo).max(f64::EPSILON) * (w - 1.0)).round();
         let sy = |y: f64| ((y - ylo) / (yhi - ylo).max(f64::EPSILON) * (h - 1.0)).round();
@@ -2596,6 +2603,16 @@ mod tests {
         d
     }
 
+    /// A dashboard of the given panels on one source `s` holding `data`.
+    pub(crate) fn adhoc(panels: &str, data: serde_json::Value) -> Dash {
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
+        let spec = format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{panels}");
+        let mut d = Dash::new(Dashboard::parse(&spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d
+    }
+
     fn text(t: &Terminal<TestBackend>) -> String {
         let buf = t.backend().buffer();
         (0..buf.area.height)
@@ -2756,6 +2773,96 @@ mod tests {
                     assert!(!matches!(cell.fg, Color::Rgb(..)), "{title} at {w}x{h}: {:?}", cell.symbol());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_narrow_scatter_with_wide_labels_falls_back_to_text() {
+        let d = adhoc(
+            "[[panel]]\ntitle = \"sc\"\nsource = \"s\"\nkind = \"scatter\"\nx = \"r[].x\"\ny = \"r[].y\"\nsuffix = \" ticks in a deliberately long unit\"\n",
+            serde_json::json!({"r": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]}),
+        );
+        for w in [16, 20, 30, 44] {
+            let s = text(&panel(&d, 0, w, 8));
+            assert!(s.contains("2 points"), "{w}: {s}");
+        }
+        // Wide enough for a plot: the x labels stay inside it.
+        let t = panel(&d, 0, 120, 10);
+        let s = text(&t);
+        assert!(s.contains('⠁') || s.contains('⡀') || s.contains('⢀') || s.contains('⠈'), "{s}");
+    }
+
+    #[test]
+    fn heatmap_gaps_fill_only_a_small_whole_range() {
+        let heat = |labels: [&str; 2]| {
+            let d = adhoc(
+                "[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\nlabel = \"r[].h\"\nsplit_by = \"r[].d\"\nvalue = \"r[].n\"\n",
+                serde_json::json!({"r": [{"h": labels[0], "d": "Mon", "n": 1}, {"h": labels[1], "d": "Mon", "n": 2}]}),
+            );
+            let Ok(PanelData::Matrix(m)) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data.as_ref().err()) };
+            m.labels.clone()
+        };
+        // The extremes of i64 keep their own labels rather than overflow.
+        assert_eq!(heat(["-9223372036854775808", "9223372036854775807"]), ["-9223372036854775808", "9223372036854775807"]);
+        // A short run of hours gets its quiet ones.
+        assert_eq!(heat(["08", "11"]), ["08", "09", "10", "11"]);
+    }
+
+    #[test]
+    fn histogram_bins_are_capped_and_unbinnable_ranges_are_errors() {
+        let spec = |bins: &str| {
+            format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\n{bins}")
+        };
+        let err = Dashboard::parse(&spec("bins = 1000000000")).unwrap_err().to_string();
+        assert!(err.contains("bins must be 1 to 200"), "{err}");
+        assert!(Dashboard::parse(&spec("bins = 200")).is_ok());
+        // Finite values whose span is not: an error, not a billion bins.
+        let d = adhoc("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\n", serde_json::json!({"v": [-1e308, 1e308]}));
+        let err = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(err.contains("too far apart"), "{err}");
+    }
+
+    #[test]
+    fn flows_past_the_step_cap_are_errors_and_long_chains_lay_out() {
+        let flow = |jobs: Vec<serde_json::Value>| adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"flow\"\n", serde_json::json!({ "jobs": jobs }));
+        // 20,000 steps side by side: a panel error, not a u16 overflow.
+        let d = flow((0..20_000).map(|k| serde_json::json!({"name": format!("s{k}")})).collect());
+        let err = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(err.contains("20000 steps") && err.contains("at most 2000"), "{err}");
+        let _ = text(&panel(&d, 0, 60, 20));
+        // A chain at the cap lays out column by column and draws as a list.
+        let d = flow((0..2000).map(|k| serde_json::json!({"name": format!("s{k}"), "needs": if k > 0 { vec![format!("s{}", k - 1)] } else { vec![] }})).collect());
+        let Ok(PanelData::Plot(crate::dash::plots::Plot::Flow(fl))) = &d.panels[0].data else { panic!() };
+        assert_eq!(fl.layers.len(), 2000);
+        assert!(text(&panel(&d, 0, 60, 20)).contains("s1 ← s0"));
+        assert!((6..=30).contains(&d.plot_height(0)));
+    }
+
+    #[test]
+    fn uptime_shares_are_never_rounder_than_the_buckets() {
+        let d = adhoc(
+            "[[panel]]\ntitle = \"u\"\nsource = \"s\"\nkind = \"uptime\"\n",
+            serde_json::json!({"services": [
+                {"name": "pct", "days": ["0.5%", "1%"]},
+                {"name": "words", "days": ["operational", "partial_outage"]},
+                {"name": "nines", "days": [0.999999999999]},
+                {"name": "full", "days": [1.0, "operational"]},
+            ]}),
+        );
+        let data = d.panels[0].data.as_ref().unwrap();
+        let json = data.json(&Default::default());
+        let got: Vec<(serde_json::Value, serde_json::Value)> =
+            json["services"].as_array().unwrap().iter().map(|s| (s["uptime"].clone(), s["text"].clone())).collect();
+        use serde_json::json;
+        assert_eq!(got, [
+            (json!(0.0075), json!("0.7%")),     // explicit percents are percents
+            (json!(null), json!("1/2 up")),     // a day known only by a word has no share
+            (json!(0.999999999999), json!("99.99%")),
+            (json!(1.0), json!("100%")),
+        ]);
+        let s = text(&panel(&d, 0, 60, 8));
+        for line in ["pct ", "0.7%", "words ", "1/2 up", "nines ", "99.99%", "full ", "100%"] {
+            assert!(s.contains(line), "{line}: {s}");
         }
     }
 

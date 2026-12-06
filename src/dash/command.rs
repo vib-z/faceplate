@@ -1,0 +1,222 @@
+//! What an exec action runs, resolved once when its confirm opens. The
+//! confirm shows exactly this and the runner runs exactly this, so what the
+//! owner approves is what starts.
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
+use ratatui::text::{Line, Span};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    /// An absolute path. A bare name is looked up on PATH when the confirm
+    /// opens, not again when it runs.
+    pub program: String,
+    /// The spec's folder, absolute.
+    pub cwd: PathBuf,
+    /// Every argument after the program, exactly as the child receives it.
+    pub args: Vec<String>,
+}
+
+impl Command {
+    /// An exec action's command: its spec argv filled from the row, then
+    /// resolved. A value never becomes an option: one that begins an
+    /// argument before any `--` cannot start with `-`. A `{block_id}` must be
+    /// a Rex block ID.
+    pub fn new(spec: &Value, row: Option<&Value>, dir: &Path) -> Result<Command> {
+        let raw: Vec<&str> = spec.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let argv = super::exec_argv(&super::spec::fill(spec, row)?);
+        if raw.first().is_some_and(|p| p.contains('{')) {
+            bail!("the program cannot be a {{template}}");
+        }
+        let end = raw.iter().position(|r| *r == "--").unwrap_or(raw.len());
+        for (i, (r, v)) in raw.iter().zip(&argv).enumerate() {
+            for path in paths_in(r) {
+                if path.rsplit('.').next() == Some("block_id") {
+                    let id = super::exec_argv(&Value::from(vec![super::spec::fill(&Value::from(format!("{{{path}}}")), row)?]));
+                    if !is_block_id(&id[0]) {
+                        bail!("{:?} is not a Rex block ID (block:…)", id[0]);
+                    }
+                }
+            }
+            if i < end && r.starts_with('{') && v.starts_with('-') {
+                bail!("{v:?} starts with '-', so it could act as an option; the spec needs \"--\" before {r}");
+            }
+        }
+        Command::resolve(&argv, dir)
+    }
+
+    pub fn resolve(argv: &[String], dir: &Path) -> Result<Command> {
+        let (first, args) = argv.split_first().ok_or_else(|| anyhow!("exec needs a program"))?;
+        let cwd = std::fs::canonicalize(dir)
+            .with_context(|| format!("the spec's folder {}", dir.display()))?;
+        let program = if first.contains('/') {
+            cwd.join(first)
+        } else {
+            on_path(first).ok_or_else(|| anyhow!("{first:?} is not on PATH"))?
+        };
+        let program = program
+            .to_str()
+            .ok_or_else(|| anyhow!("{} is not a UTF-8 path", program.display()))?
+            .to_string();
+        Ok(Command { program, cwd, args: args.to_vec() })
+    }
+
+    /// The runner's argv: the resolved program, then the arguments.
+    pub fn argv(&self) -> Vec<String> {
+        std::iter::once(self.program.clone()).chain(self.args.iter().cloned()).collect()
+    }
+
+    /// The confirm's lines. Every value is a quoted literal with tabs,
+    /// newlines and invisible characters escaped, so two different commands
+    /// never look the same and nothing is cut.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = vec![
+            format!("in       {:?}", self.cwd.display().to_string()),
+            format!("program  {:?}", self.program),
+        ];
+        out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {a:?}", i + 1)));
+        out
+    }
+}
+
+/// The `{path}`s in one template string.
+fn paths_in(s: &str) -> impl Iterator<Item = &str> {
+    s.split('{').skip(1).filter_map(|t| t.split_once('}')).map(|(p, _)| p.trim())
+}
+
+/// Which row an action is for: the value of each `{path}` its args use,
+/// `{input}` aside. Two rows with the same values are the same target.
+pub fn target(args: &Value, row: &Value) -> Vec<(String, Value)> {
+    let mut strings = vec![];
+    let mut walk = vec![args];
+    while let Some(v) = walk.pop() {
+        match v {
+            Value::String(s) => strings.push(s.as_str()),
+            Value::Array(a) => walk.extend(a),
+            Value::Object(o) => walk.extend(o.values()),
+            _ => {}
+        }
+    }
+    let mut out: Vec<(String, Value)> = vec![];
+    for p in strings.into_iter().flat_map(paths_in) {
+        if p != "input" && !out.iter().any(|(q, _)| q == p) {
+            let v = super::spec::fill(&Value::from(format!("{{{p}}}")), Some(row)).unwrap_or(Value::Null);
+            out.push((p.to_string(), v));
+        }
+    }
+    out
+}
+
+/// `block:` then letters, digits and dashes, as Rex writes a block's ID.
+fn is_block_id(s: &str) -> bool {
+    s.strip_prefix("block:")
+        .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
+/// Text from data with invisible characters (bidi controls, zero widths,
+/// soft hyphens) written as escapes. JSON already escapes ASCII controls.
+pub fn visible(s: &str) -> String {
+    s.chars()
+        .map(|c| match c.escape_debug().to_string() {
+            e if !c.is_ascii() && e.starts_with('\\') => e,
+            _ => c.to_string(),
+        })
+        .collect()
+}
+
+/// A confirm's line cut into rows exactly `w` cells wide, character by
+/// character: word wrap would hide a space at the end of a row.
+pub fn hard_wrap(line: Line<'_>, w: usize) -> Vec<Line<'static>> {
+    let style = line.spans.first().map(|s| s.style).unwrap_or_default();
+    if w == 0 || line.width() <= w || line.spans.len() != 1 {
+        let spans = line.spans.into_iter().map(|s| Span::styled(s.content.into_owned(), s.style));
+        return vec![Line::from(spans.collect::<Vec<_>>())];
+    }
+    let mut rows = vec![String::new()];
+    let mut used = 0;
+    for c in line.spans[0].content.chars() {
+        let cw = Span::raw(c.to_string()).width();
+        if used + cw > w {
+            rows.push(String::new());
+            used = 0;
+        }
+        rows.last_mut().unwrap().push(c);
+        used += cw;
+    }
+    rows.into_iter().map(|r| Line::from(Span::styled(r, style))).collect()
+}
+
+#[cfg(unix)]
+fn on_path(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(name))
+        .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+/// How much of a confirm the owner has seen at the current width: `y` runs
+/// only once every line has been on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Review {
+    width: u16,
+    /// Rows the popup shows at once; 0 when it cannot show any.
+    pub page: u16,
+    /// Wrapped rows in all.
+    pub rows: usize,
+    /// Rows seen from the top without a gap.
+    seen: usize,
+}
+
+impl Review {
+    /// After a draw at `width`, showing `page` of `rows` rows from `top`.
+    pub fn saw(self, width: u16, page: u16, rows: usize, top: usize) -> Review {
+        let mut r = if self.width == width { self } else { Review { width, ..Review::default() } };
+        (r.page, r.rows) = (page, rows);
+        if page > 0 && top <= r.seen {
+            r.seen = r.seen.max(top + page as usize);
+        }
+        r
+    }
+
+    pub fn complete(&self) -> bool {
+        self.page > 0 && self.seen >= self.rows
+    }
+
+    /// Why `y` waits, or nothing when it may run.
+    pub fn why_not(&self) -> Option<&'static str> {
+        match () {
+            _ if self.complete() => None,
+            _ if self.page == 0 => Some("too small to show what runs: make the window larger"),
+            _ => Some("↓ read to the end first, then y"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_resolves_once_and_shows_every_byte() {
+        let dir = std::env::temp_dir();
+        let c = Command::resolve(&["sh".into(), "a\tb".into(), "a b".into(), "x\u{202e}y\n".into()], &dir).unwrap();
+        assert!(Path::new(&c.program).is_absolute(), "{c:?}");
+        assert_eq!(c.cwd, std::fs::canonicalize(&dir).unwrap());
+        let l = c.lines();
+        assert_eq!(&l[2..], ["1        \"a\\tb\"", "2        \"a b\"", "3        \"x\\u{202e}y\\n\""]);
+        assert!(Command::resolve(&["no-such-program-here".into()], &dir).is_err());
+        assert_eq!(visible("\"a\u{200b}b\" 界"), "\"a\\u{200b}b\" 界");
+    }
+
+    #[test]
+    fn a_review_is_complete_only_when_every_row_was_seen() {
+        let r = Review::default().saw(40, 3, 5, 0);
+        assert!(!r.complete() && r.why_not().is_some_and(|w| w.contains("read to the end")));
+        assert!(!r.saw(40, 3, 5, 4).complete(), "a jump past unseen rows does not count");
+        assert!(r.saw(40, 3, 5, 2).complete());
+        assert!(!r.saw(40, 3, 5, 2).saw(30, 3, 7, 4).complete(), "a new width starts again");
+        assert!(Review::default().saw(40, 0, 5, 0).why_not().unwrap().contains("too small"));
+    }
+}

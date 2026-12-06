@@ -6,7 +6,7 @@ use ratatui::{Frame, layout::Rect, style::Modifier, text::Span};
 use super::super::charts::{put, trunc, width};
 use super::super::{Dash, Hit};
 use super::ladder;
-use crate::dash::plots::{Health, Uptime, pct_text};
+use crate::dash::plots::{Health, Uptime};
 
 /// Height says health, so it reads without colour: full up, half degraded,
 /// a floor down.
@@ -42,7 +42,7 @@ impl Dash {
         let focused = i == self.focus;
         let axis = r.height as usize > ns;
         let view = r.height as usize - usize::from(axis);
-        let pct: Vec<String> = u.services.iter().map(|s| s.uptime().map_or("no data".into(), pct_text)).collect();
+        let pct: Vec<String> = u.services.iter().map(|s| s.share_text()).collect();
         let win = u.window.as_ref().map(|w| format!(" · {w}")).unwrap_or_default();
         let nw = u.services.iter().map(|s| width(&s.name)).max().unwrap_or(3).clamp(3, (r.width / 4).max(6));
         let pw = pct.iter().map(|p| width(p)).max().unwrap_or(0);
@@ -118,19 +118,22 @@ impl Dash {
     /// Worst first: "web 97.30% · api 99.95% · +1 · 90d".
     pub(super) fn uptime_line(&self, i: usize, u: &Uptime, w: usize) -> Vec<Span<'static>> {
         let _ = i;
-        let mut by: Vec<_> = u.services.iter().map(|s| (s, s.uptime())).collect();
-        by.sort_by(|a, b| a.1.unwrap_or(2.0).total_cmp(&b.1.unwrap_or(2.0)));
+        // Worst first: the lowest share, and a share unknown for a bad bucket
+        // ranks as the bucket does.
+        let worst = |s: &crate::dash::plots::Service| s.buckets.iter().map(|b| b.health).max().unwrap_or(Health::NoData);
+        let mut by: Vec<_> = u.services.iter().collect();
+        by.sort_by(|a, b| worst(b).cmp(&worst(a)).then(a.uptime().unwrap_or(2.0).total_cmp(&b.uptime().unwrap_or(2.0))));
         let list = |room: usize| {
             self.named_values(
                 by.iter()
-                    .map(|(s, up)| {
-                        let worst = s.buckets.iter().map(|b| b.health).max().unwrap_or(Health::NoData);
+                    .map(|s| {
+                        let worst = worst(s);
                         let mark = match worst {
                             Health::Down => " ✕",
                             Health::Degraded => " ▲",
                             _ => "",
                         };
-                        let text = format!("{}{mark}", up.map_or("no data".into(), pct_text));
+                        let text = format!("{}{mark}", s.share_text());
                         let st = self.st(if worst == Health::Down { self.palette.bad } else { self.palette.text });
                         (s.name.clone(), text, st.add_modifier(Modifier::BOLD))
                     })

@@ -2778,6 +2778,188 @@ mod tests {
         assert!(s.contains("1/5 up · ✕ 2 down"), "startup_failure and timed_out are down:\n{s}");
     }
 
+    /// Every popup the dashboard can open, over the agents gallery plus a
+    /// tool action.
+    fn every_popup() -> (Dash, Vec<Popup>) {
+        let extra = Dashboard::parse(
+            "title = \"t\"\n[[action]]\nkey = \"x\"\nlabel = \"Call\"\ncommand = [\"server\"]\ntool = \"ping\"\nargs = { to = \"a long value that wraps across lines\" }\n",
+        )
+        .unwrap();
+        let all: Vec<usize> = (0..gallery().panels.len()).collect();
+        let mut d = dash(&all);
+        d.dash.actions.extend(extra.actions);
+        d.interactive = true;
+        let exec = d.dash.actions.iter().position(|a| a.via == Via::Exec && a.input.is_some()).unwrap();
+        let tool = d.dash.actions.len() - 1;
+        let mut out = vec![];
+        d.request_action(exec);
+        out.push(d.popup.take().unwrap());
+        for (a, input) in [(exec, Some("hello".to_string())), (tool, None)] {
+            let row = d.dash.actions[a].panel.and_then(|p| d.selected_row(p));
+            d.confirm_action(a, input, row);
+            out.push(d.popup.take().expect("a confirm"));
+        }
+        out.extend([
+            Popup::Detail { title: "row".into(), lines: vec!["a: 1".into(); 30], scroll: 3, panel: Some(1) },
+            Popup::Detail { title: "toasts".into(), lines: vec!["toast".into(); 30], scroll: 0, panel: None },
+            Popup::Result { title: "ran".into(), lines: vec!["ok".into(); 30], error: false, scroll: 2 },
+            Popup::ReadOnly { tools: vec!["gmail.search".into()], commands: vec![] },
+            Popup::Help,
+            Popup::Commands { query: "re".into(), selected: 0 },
+        ]);
+        (d, out)
+    }
+
+    #[test]
+    fn a_confirm_runs_only_what_the_owner_has_seen() {
+        let (mut d, _) = every_popup();
+        let a = d.dash.actions.iter().position(|a| a.via == Via::Exec && a.input.is_some()).unwrap();
+        d.request_action(a);
+        let typed = format!("a\tb {}END", "x".repeat(511));
+        for c in typed.chars() {
+            key(&mut d, if c == '\t' { KeyCode::Tab } else { KeyCode::Char(c) });
+        }
+        if let Some(Popup::Input { text, .. }) = &mut d.popup {
+            *text = typed.clone();
+        }
+        key(&mut d, KeyCode::Enter);
+        let Some(Popup::Confirm { command: Some(shown), .. }) = d.popup.clone() else { panic!("{:?}", d.popup) };
+        assert_eq!(shown.args.last(), Some(&typed), "the argument as typed, tab and all");
+        assert!(std::path::Path::new(&shown.program).is_absolute());
+        for (w, h) in [(20, 3), (40, 6), (1, 1)] {
+            render(&d, w, h);
+            assert_eq!(key(&mut d, KeyCode::Char('y')), None, "{w}x{h} cannot show it all");
+            assert!(d.popup.is_some(), "the confirm stays open");
+        }
+        let (_, mut all) = render(&d, 60, 12);
+        assert!(!all.contains("xEND\"") && all.contains("read to the end"), "the end is below:\n{all}");
+        assert_eq!(key(&mut d, KeyCode::Char('y')), None);
+        for _ in 0..40 {
+            key(&mut d, KeyCode::Down);
+            all += &render(&d, 60, 12).1;
+        }
+        assert!(all.contains("xEND\""), "scrolling reaches the end");
+        assert!(all.contains("\"a\\tb xxxx"), "a tab shows as \\t, not as a space:\n{all}");
+        let Some(Effect::Run { command, .. }) = key(&mut d, KeyCode::Char('y')) else { panic!("{:?}", d.status) };
+        assert_eq!(command, Some(shown), "what runs is what was shown");
+    }
+
+    /// A dashboard in its own folder with a stub that prints the argv it
+    /// gets, NUL-separated, and a Send action wired to it like the shipped
+    /// one.
+    fn stub_dash(exec: &str, block: &str) -> (Dash, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("mcp-view-stub-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("stub");
+        std::fs::write(&stub, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n").unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut spec = Dashboard::parse(&format!(
+            "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"rows.json\"\n[[panel]]\nid = \"agents\"\ntitle = \"Agents\"\nsource = \"s\"\nkind = \"agents\"\n[[action]]\nkey = \"m\"\nlabel = \"Send\"\npanel = \"agents\"\ninput = \"Message\"\nexec = {exec}\n"
+        ))
+        .unwrap();
+        spec.dir = dir.clone();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let rows = json!([{"label": "lead", "state": "blocked", "block_id": block}]).to_string();
+        d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows}]}) });
+        (d, dir)
+    }
+
+    fn answer(d: &mut Dash, text: &str) {
+        d.request_action(0);
+        if let Some(Popup::Input { text: t, .. }) = &mut d.popup {
+            *t = text.into();
+        }
+        key(d, KeyCode::Enter);
+    }
+
+    #[test]
+    fn a_value_never_becomes_a_flag_and_the_child_gets_the_argv_shown() {
+        let send = r#"["./stub", "send", "--submit", "-b", "{block_id}", "--", "{input}"]"#;
+        for typed in ["--help", "two\nlines", "-b block:other"] {
+            let (mut d, dir) = stub_dash(send, "block:a3");
+            answer(&mut d, typed);
+            let (_, s) = render(&d, 100, 40);
+            let Some(Effect::Run { command: Some(c), .. }) = key(&mut d, KeyCode::Char('y')) else {
+                panic!("{typed:?}: {:?}\n{s}", d.status)
+            };
+            assert_eq!(c.args, ["send", "--submit", "-b", "block:a3", "--", typed]);
+            for a in &c.args {
+                assert!(s.contains(&format!("{a:?}")), "the preview shows {a:?}:\n{s}");
+            }
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let out = rt.block_on(crate::dash::fetch_local(&crate::dash::spec::Fetch::Exec(c.argv()), &c.cwd)).unwrap();
+            let got: Vec<&str> = out["content"][0]["text"].as_str().unwrap().split_terminator('\0').collect();
+            assert_eq!(got, c.args, "the child's argv is the preview's");
+            std::fs::remove_dir_all(dir).ok();
+        }
+        // No `--` before the value: one that starts with - is refused.
+        let (mut d, dir) = stub_dash(r#"["./stub", "send", "{input}"]"#, "block:a3");
+        answer(&mut d, "--help");
+        assert!(!matches!(d.popup, Some(Popup::Confirm { .. })));
+        assert!(d.status.as_ref().is_some_and(|(m, err)| *err && m.contains("could act as an option")), "{:?}", d.status);
+        std::fs::remove_dir_all(dir).ok();
+        // A block ID from data must be one.
+        for bad in ["--help", "lead", "block:", "block:a3 x"] {
+            let (mut d, dir) = stub_dash(send, bad);
+            answer(&mut d, "hi");
+            assert!(d.status.as_ref().is_some_and(|(m, _)| m.contains("not a Rex block ID")), "{bad}: {:?}", d.status);
+            std::fs::remove_dir_all(dir).ok();
+        }
+        // The program is the spec's, never a row's.
+        let e = Dashboard::parse("title = \"t\"\n[[action]]\nkey = \"x\"\nlabel = \"X\"\nexec = [\"{tool}\", \"a\"]\n").unwrap_err();
+        assert!(format!("{e:#}").contains("program cannot be a {template}"), "{e:#}");
+    }
+
+    #[test]
+    fn an_answer_goes_to_the_row_it_was_typed_for() {
+        let send = r#"["./stub", "send", "--submit", "-b", "{block_id}", "--", "{input}"]"#;
+        let feed = |d: &mut Dash, rows: Value| {
+            let result = json!({"content": [{"type": "text", "text": rows.to_string()}]});
+            d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        };
+        let a = json!({"label": "lead", "state": "blocked", "block_id": "block:a3"});
+        let b = json!({"label": "core", "state": "blocked", "block_id": "block:b7"});
+        for (after, kept) in [(json!([b, a]), true), (json!([b]), false)] {
+            let (mut d, dir) = stub_dash(send, "block:a3");
+            d.request_action(0);
+            let (_, s) = render(&d, 100, 30);
+            assert!(s.contains("for  lead") && s.contains("block_id \"block:a3\""), "the popup names its target:\n{s}");
+            for c in "yes".chars() {
+                key(&mut d, KeyCode::Char(c));
+            }
+            feed(&mut d, after);
+            assert_eq!(d.selected_row(0).unwrap()["block_id"], "block:b7", "a refresh moved the selection onto core");
+            key(&mut d, KeyCode::Enter);
+            match &d.popup {
+                Some(Popup::Confirm { command: Some(c), .. }) => {
+                    assert!(kept);
+                    assert_eq!(c.args[3], "block:a3", "still lead's pane");
+                }
+                other => {
+                    assert!(!kept, "{other:?}");
+                    let (m, err) = d.status.clone().unwrap();
+                    assert!(err && m.contains("block_id \"block:a3\" is gone") && m.contains("nothing was sent"), "{m}");
+                }
+            }
+            std::fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn no_popup_panics_however_small_the_terminal() {
+        let (mut d, popups) = every_popup();
+        for p in popups {
+            for (w, h) in [(0, 0), (1, 1), (20, 3), (1, 30), (90, 1), (12, 5)] {
+                d.popup = Some(p.clone());
+                let _ = render(&d, w, h);
+            }
+        }
+    }
+
     #[test]
     fn a_count_and_the_age_share_the_corner_without_covering_each_other() {
         let mut d = dash(&[title_index("Activity"), title_index("App log")]);
@@ -3010,16 +3192,15 @@ mod tests {
         key(&mut d, KeyCode::Enter);
         let (_, s) = render(&d, 100, 14);
         assert!(
-            s.contains("echo 'would send to motion:' 'use stepped, it'\\''s calmer'"),
-            "the confirm shows the exact command, quoted:\n{s}"
+            s.contains("program  \"/bin/echo\"")
+                && s.contains("1        \"would send to motion:\"")
+                && s.contains("2        \"use stepped, it's calmer\""),
+            "the confirm shows the exact command, each argument quoted:\n{s}"
         );
-        let Some(Effect::Run { args, .. }) = key(&mut d, KeyCode::Char('y')) else {
+        let Some(Effect::Run { command: Some(c), .. }) = key(&mut d, KeyCode::Char('y')) else {
             panic!("y runs it")
         };
-        assert_eq!(
-            crate::dash::exec_argv(&args),
-            ["echo", "would send to motion:", "use stepped, it's calmer"]
-        );
+        assert_eq!(c.args, ["would send to motion:", "use stepped, it's calmer"]);
         key(&mut d, KeyCode::Char('m'));
         key(&mut d, KeyCode::Char('x'));
         key(&mut d, KeyCode::Esc);

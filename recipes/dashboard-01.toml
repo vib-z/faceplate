@@ -78,6 +78,10 @@ title = "Outline"
 source = "work"
 kind = "table"
 size = "full"
+# Enter on a section opens the detail drawer: its pages written over the
+# last four days, and the key person who reviews it.
+history = "outline[].history"
+related = "personnel"
 columns = [
   { path = "outline[].header", title = "Header" },
   { path = "outline[].type", title = "Section type", priority = 3 },

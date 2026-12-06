@@ -110,12 +110,24 @@ pub struct PanelCfg {
     pub range: Option<Range>,
     pub tabs: Option<Tabs>,
     pub group: Option<Group>,
+    /// The detail drawer's history of the row open.
+    pub history: Option<Expr>,
+    /// The detail drawer's related panel.
+    pub related: Option<Related>,
+}
+
+/// A panel whose rows the detail drawer lists when they share a value
+/// with the row open: by name as written, by number once linked.
+#[derive(Debug, Clone)]
+pub struct Related {
+    pub panel: usize,
+    name: String,
 }
 
 impl PanelCfg {
     /// The paths a block reads in each row, which walk the panel's rows.
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
-        self.range.iter().map(|r| &r.by)
+        self.range.iter().map(|r| &r.by).chain(&self.history)
     }
 }
 
@@ -153,6 +165,9 @@ fn windows(kind: Kind) -> bool {
 }
 
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
+    if (p.history.is_some() || p.related.is_some()) && !matches!(p.kind, Kind::Table | Kind::List) {
+        bail!("{what}: history and related are for table and list panels, whose rows open the detail drawer");
+    }
     if p.kind == Kind::TabGroup {
         if p.panels.len() < 2 {
             bail!("{what}: a tab group needs panels, the ids or titles of two or more panels to show");
@@ -208,7 +223,9 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
             Some(Range { spans, by, active })
         }
     };
-    Ok(PanelCfg { range, tabs, group: None })
+    let history = p.history.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.to_string()))?;
+    let related = p.related.clone().map(|name| Related { panel: usize::MAX, name });
+    Ok(PanelCfg { range, tabs, group: None, history, related })
 }
 
 /// Kinds a metric tab can drive: charts with a series per legend entry,
@@ -310,6 +327,18 @@ pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
             panels[g].size = panels[children[0]].size;
         }
         panels[g].blocks.group = Some(Group { children, ..group });
+    }
+    for i in 0..panels.len() {
+        let Some(rel) = panels[i].blocks.related.clone() else { continue };
+        let what = format!("panel {} {:?}", i + 1, panels[i].title);
+        let r = specs
+            .iter()
+            .position(|s| s.id.as_deref() == Some(rel.name.as_str()) || s.title == rel.name)
+            .ok_or_else(|| anyhow::anyhow!("{what}: related {:?}, and no panel has that id or title", rel.name))?;
+        if r == i {
+            bail!("{what}: related names the panel itself");
+        }
+        panels[i].blocks.related = Some(Related { panel: r, ..rel });
     }
     Ok(())
 }
@@ -676,6 +705,8 @@ mod tests {
             }),
             tabs: None,
             group: None,
+            history: None,
+            related: None,
         }
     }
 

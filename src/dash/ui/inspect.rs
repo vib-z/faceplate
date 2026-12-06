@@ -113,6 +113,9 @@ impl Dash {
         if r.height < 3 || r.width < 10 {
             return;
         }
+        // A detail drawer slides in over what is under it.
+        let drawer = self.drawer_motion(panel, r.width);
+        let under = self.under_drawer(f, r, drawer.as_ref());
         self.clear(f, r);
         let rows = self.len(panel);
         let mut hint = String::new();
@@ -155,17 +158,16 @@ impl Dash {
                 None => self.field_rows(None, l, 0, w),
             })
             .collect();
-        let max = body.len().saturating_sub(inner.height as usize);
+        let text_r = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), inner.height);
+        // A drawer's history over its fields.
+        let top = drawer.as_ref().map_or(0, |m| self.draw_history(f, panel, text_r, m));
+        let max = body.len().saturating_sub((inner.height - top) as usize);
         let text = Paragraph::new(body);
         f.render_widget(
             text.scroll((scroll.min(max) as u16, 0)),
-            Rect::new(
-                inner.x + 1,
-                inner.y,
-                inner.width.saturating_sub(2),
-                inner.height,
-            ),
+            Rect::new(text_r.x, text_r.y + top, text_r.width, text_r.height - top),
         );
+        self.place_drawer(f, r, &under, drawer.as_ref());
     }
 }
 
@@ -195,7 +197,7 @@ impl Dash {
                 rows.extend(super::states::wrap(&all.join(", "), vw).into_iter().map(|l| (l, muted)));
             }
             Some(serde_json::Value::Array(xs)) if !xs.is_empty() && xs.iter().all(serde_json::Value::is_object) => {
-                rows.push((format!("{} items", xs.len()), muted));
+                rows.push((format!("{} item{}", xs.len(), if xs.len() == 1 { "" } else { "s" }), muted));
                 for x in &xs {
                     let fields: Vec<String> = x
                         .as_object()

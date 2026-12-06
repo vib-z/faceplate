@@ -1,11 +1,12 @@
 //! Dashboard blocks, drawn (the model is `dash/blocks.rs`): a range toggle
 //! in a chart's top border (`range.rs`), metric tabs that choose a chart's
 //! series (`tabs.rs`), board filters (`chips.rs`) and tab groups
-//! (`group.rs`), and the sidebar that names a board's pages
-//! (`sidebar.rs`). The hooks the rest of the screen calls are
-//! here; each asks every block in turn.
+//! (`group.rs`), the sidebar that names a board's pages (`sidebar.rs`)
+//! and the detail drawer over a row (`drawer.rs`). The hooks the rest of
+//! the screen calls are here; each asks every block in turn.
 
 mod chips;
+mod drawer;
 mod group;
 mod range;
 mod sidebar;
@@ -47,6 +48,8 @@ pub struct State {
     active: HashMap<usize, usize>,
     /// The sidebar's rail, and what it keeps between frames.
     rail: std::cell::RefCell<sidebar::Memo>,
+    /// The detail drawer on show, and when it opened.
+    drawer: std::cell::Cell<Option<drawer::Open>>,
 }
 
 /// Cells a string takes.
@@ -247,6 +250,14 @@ impl Dash {
         self.range_json(i, o);
         self.tabs_json(i, o);
         self.tab_group_json(i, o);
+        self.drawer_json(i, o);
+    }
+
+    /// Before a frame of a board `w` by `h`: the sidebar decides its rail,
+    /// and a drawer that closed is forgotten.
+    pub(in crate::dash::ui) fn blocks_frame(&self, w: u16, h: u16) {
+        self.plan_rail(w, h);
+        self.drawer_frame();
     }
 
     /// What a block draws over a panel already drawn in `r`: the range

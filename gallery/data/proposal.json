@@ -51,7 +51,25 @@
    "target": 1,
    "pages": 1,
    "limit": 4,
-   "reviewer": "ana"
+   "reviewer": "ana",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1
+   ]
   },
   {
    "header": "Table of contents",
@@ -60,7 +78,25 @@
    "target": 2,
    "pages": 0,
    "limit": 3,
-   "reviewer": "tom"
+   "reviewer": "tom",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Executive summary",
@@ -69,7 +105,25 @@
    "target": 4,
    "pages": 0,
    "limit": 5,
-   "reviewer": "raj"
+   "reviewer": "raj",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Technical approach",
@@ -78,7 +132,25 @@
    "target": 12,
    "pages": 0,
    "limit": 15,
-   "reviewer": "raj"
+   "reviewer": "raj",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Design",
@@ -87,7 +159,25 @@
    "target": 8,
    "pages": 0,
    "limit": 10,
-   "reviewer": "ana"
+   "reviewer": "ana",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Capabilities",
@@ -96,7 +186,25 @@
    "target": 6,
    "pages": 6,
    "limit": 7,
-   "reviewer": "ana"
+   "reviewer": "ana",
+   "history": [
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6
+   ]
   },
   {
    "header": "Integration with current systems",
@@ -105,7 +213,25 @@
    "target": 7,
    "pages": 7,
    "limit": 9,
-   "reviewer": "ana"
+   "reviewer": "ana",
+   "history": [
+    3,
+    3,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    7
+   ]
   },
   {
    "header": "What sets us apart",
@@ -114,7 +240,25 @@
    "target": 3,
    "pages": 3,
    "limit": 5,
-   "reviewer": "mei"
+   "reviewer": "mei",
+   "history": [
+    1,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ]
   },
   {
    "header": "Services we offer",
@@ -123,7 +267,25 @@
    "target": 9,
    "pages": 9,
    "limit": 11,
-   "reviewer": "raj"
+   "reviewer": "raj",
+   "history": [
+    1,
+    1,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9
+   ]
   },
   {
    "header": "Rollout plan",
@@ -132,7 +294,25 @@
    "target": 5,
    "pages": 2,
    "limit": 7,
-   "reviewer": "tom"
+   "reviewer": "tom",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    2
+   ]
   },
   {
    "header": "Risks and how we handle them",
@@ -141,7 +321,25 @@
    "target": 4,
    "pages": 0,
    "limit": 5,
-   "reviewer": "tom"
+   "reviewer": "tom",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Pricing",
@@ -150,7 +348,25 @@
    "target": 3,
    "pages": 2,
    "limit": 5,
-   "reviewer": "ana"
+   "reviewer": "ana",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2
+   ]
   },
   {
    "header": "Team and staffing",
@@ -159,7 +375,25 @@
    "target": 4,
    "pages": 0,
    "limit": 6,
-   "reviewer": "tom"
+   "reviewer": "tom",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Timeline",
@@ -168,7 +402,25 @@
    "target": 2,
    "pages": 2,
    "limit": 4,
-   "reviewer": "tom"
+   "reviewer": "tom",
+   "history": [
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ]
   },
   {
    "header": "Support after launch",
@@ -177,7 +429,25 @@
    "target": 3,
    "pages": 0,
    "limit": 4,
-   "reviewer": "unassigned"
+   "reviewer": "unassigned",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   },
   {
    "header": "Appendix",
@@ -186,7 +456,25 @@
    "target": 10,
    "pages": 0,
    "limit": 13,
-   "reviewer": "mei"
+   "reviewer": "mei",
+   "history": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
   }
  ],
  "past": [

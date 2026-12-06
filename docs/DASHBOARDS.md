@@ -1894,7 +1894,43 @@ When the tabs do not fit the border, the tab on show stands with arrows and the 
 
 A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
 
-Motion. In: the tab row draws in from the corner over the first frames, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
+Motion. In: the tabs enter from the corner whole, one a frame, each with the separator before it, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
+
+### Detail drawer
+
+A table or list panel with `history` or `related` opens its rows in a detail drawer, after dashboard-01's row drawer. It is the inspector (Enter on a row) with two more parts. `history` is a path to each row's list of numbers. The drawer draws it above the row's fields as columns, three rows tall when there is room and one row on a short screen, under a line of words: `history · 16 points · 0–9 · now 9 ▲ +8`. `related` names another panel by id or title. The drawer lists that panel's rows that share a text value with the row open, such as a reviewer's name: `Key personnel 1 item • Name ana · Role Delivery lead`. Both work on tables and lists, and `history` walks the panel's own rows.
+
+```toml
+[[panel]]
+id = "outline"
+title = "Outline"
+source = "work"
+kind = "table"
+history = "outline[].history"
+related = "personnel"
+```
+
+At 80 columns, with some of the row's fields left out here:
+
+```
+╭ Header: Cover page · Section type: Cover page · Status: In progress · Page ✕ ╮
+│ history · 16 points · 0–1 · now 1 ▲ +1                                       │
+│                                     ████████████                             │
+│                                     ████████████                             │
+│                                     ████████████                             │
+│                                                                              │
+│ header         Cover page                                                    │
+│ reviewer       ana                                                           │
+│ history        ▁▁▁▁▁▁▁▁▁▁▁▁████ 16 values · 0–1                              │
+│                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1                │
+│ Key personnel  1 item                                                        │
+│                • Name ana · Role Delivery lead · Years 12 · Time 60%         │
+╰ row 1 of 16 · [ ] rows · c copies · Esc closes ──────────────────────────────╯
+```
+
+From 100 columns the drawer keeps the right half, so the board stays in sight; narrower, it takes the board until Esc. The fields keep every number of the history, so the exact values are there to read. `--json` carries `history`, one list per row in the panel's `data`, and `related`, the other panel's id. `--print` never opens a drawer. `recipes/dashboard-01.toml` has one on its outline.
+
+Motion: in, the drawer slides in from the right edge in four steps over the board, then its history traces in from the left · update, `[` or `]` opens another row and its history traces again, with no slide · attention: none · rest, the drawer with its history and fields. Reduced motion shows the rest frame at once.
 
 ## Keys and mouse
 

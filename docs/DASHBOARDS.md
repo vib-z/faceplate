@@ -61,7 +61,7 @@ Panel fields:
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
 | `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
-| `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
+| `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix`. From 1e15 up, every format prints 1.0e30. |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
 | `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
@@ -727,7 +727,7 @@ A path walks the tool's result: `structuredContent` when the server sends it, el
 
 - `a.b` reads a key, `a[0]` an index, `a[]` every item. The part up to the first `[]` is the panel's rows: one table row, list item or bar input each.
 - `x ?? y` takes the first that is not missing. Every path in it walks the same rows. A literal can come last: `resultCountEstimate ?? 0`.
-- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30), `| hour` (09) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
+- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30), `| hour` (09) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). A malformed timestamp, or an epoch past year 9999, gives a missing value (—). Numbers in strings ("1,204", "1.27%") count as numbers.
 - A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
 - A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
 

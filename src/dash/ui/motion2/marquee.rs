@@ -268,6 +268,16 @@ impl Dash {
         }
     }
 
+    /// With nothing on the panel hovered, the bottom edge gives the row's
+    /// first item whole, not the selection the row has moved past.
+    pub(in crate::dash::ui) fn marquee_caption(&self, i: usize, items: &[Item]) -> Option<String> {
+        if items.is_empty() || matches!(self.hover, Some(Hit::Item(h, _)) if h == i) {
+            return None;
+        }
+        let head = self.memory(i, |mem| mem.reel.head) % items.len();
+        Some(items[head].caption.clone()).filter(|c| !c.is_empty())
+    }
+
     /// The items that fit and `+3`, as the row rests.
     pub(in crate::dash::ui) fn marquee_line(&self, i: usize, items: &[Item], w: usize) -> Vec<Span<'static>> {
         let pal = &self.palette;
@@ -357,6 +367,7 @@ mod tests {
         d.hover = None;
         d.marquee_wheel(0, 1);
         assert!(row(&d, 2, 60).starts_with("Rates"), "{}", row(&d, 2, 60));
+        assert!(shot(&d, 2, 60, 6).contains("╰ Rates hold for a third month"), "the edge names the first item:\n{}", shot(&d, 2, 60, 6));
         d.marquee_wheel(0, -2);
         assert!(row(&d, 3, 60).starts_with("Retail"), "back past the first wraps:\n{}", row(&d, 3, 60));
     }

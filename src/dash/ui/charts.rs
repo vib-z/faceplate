@@ -2229,6 +2229,9 @@ impl Dash {
         self.hit(r, Hit::Item(i, 0));
         let met = b.met() == Some(true);
         let status_st = self.st(if met { pal.good } else { pal.muted });
+        // Entrance: the bar grows and the needle sweeps up from the left end;
+        // the words are final from the first frame.
+        let shown = BulletRow { value: b.value * super::motion::enter::grown(self.entrance(i)), ..b.clone() };
         let centred = |f: &mut Frame, y: u16, spans: Vec<Span>| {
             f.render_widget(Paragraph::new(Line::from(spans)).alignment(ratatui::layout::Alignment::Center), Rect::new(r.x, y, r.width, 1));
         };
@@ -2245,21 +2248,21 @@ impl Dash {
             let (_, _, status) = self.gauge_words(i, b, r.width.saturating_sub(width(&value) + 2) * 2 / 3);
             let words = format!(" {value} {status}");
             let bar_w = r.width.saturating_sub(width(&words)).max(r.width / 3);
-            self.gauge_bar(f, Rect::new(r.x, r.y, bar_w, 1), b, color);
+            self.gauge_bar(f, Rect::new(r.x, r.y, bar_w, 1), &shown, color);
             put(f.buffer_mut(), r.x + bar_w, r.y, &words, r.width - bar_w, self.st(pal.text));
             return;
         }
         let dial = self.dash.panels[i].chart.dial && r.height >= 5 && r.width >= 10;
         if dial {
             let dh = r.height - 2;
-            self.gauge_dial(f, Rect::new(r.x, r.y, r.width, dh), b, color);
+            self.gauge_dial(f, Rect::new(r.x, r.y, r.width, dh), &shown, color);
             centred(f, r.y + dh, value_line(r.width));
             centred(f, r.y + dh + 1, vec![Span::styled(trunc(&status, r.width as usize), status_st)]);
             return;
         }
         let top = r.y + r.height.saturating_sub(3) / 2;
         centred(f, top, value_line(r.width));
-        self.gauge_bar(f, Rect::new(r.x + 1, top + 1, r.width.saturating_sub(2), 1), b, color);
+        self.gauge_bar(f, Rect::new(r.x + 1, top + 1, r.width.saturating_sub(2), 1), &shown, color);
         if r.height >= 3 {
             centred(f, top + 2, vec![Span::styled(trunc(&status, r.width as usize), status_st)]);
         }
@@ -2312,7 +2315,13 @@ impl Dash {
                 if edges.iter().any(|e| (at - e).abs() * std::f64::consts::PI * d < 0.9) {
                     continue;
                 }
-                if at <= ratio { &mut fill } else { &mut track }.push((x, y));
+                // The fill is the thick arc, the track a thin outer edge, so
+                // the reading shows without colour.
+                if at <= ratio {
+                    fill.push((x, y));
+                } else if d > rad - 1.0 {
+                    track.push((x, y));
+                }
             }
         }
         let point = |a: f64, d: f64| {
@@ -2355,17 +2364,19 @@ impl Dash {
         (1, r.width.max(1), 1)
     }
 
-    pub(super) fn draw_waffle_ratio(&self, f: &mut Frame, r: Rect, value: f64, max: f64, color: Color, fmt: &NumFmt) {
+    pub(super) fn draw_waffle_ratio(&self, f: &mut Frame, i: usize, r: Rect, value: f64, max: f64, color: Color) {
         if r.width < 4 || r.height == 0 {
             return;
         }
         let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
         let ratio = if max > 0.0 { (value / max).clamp(0.0, 1.0) } else { 0.0 };
         let pct = format!("{:.0}%", ratio * 100.0);
         let of = format!("{} of {}", fmt_num(value, fmt), fmt_num(max, fmt));
         let (rows, cols, cw) = Self::waffle_grid(Rect::new(r.x, r.y, r.width.saturating_sub(width(&pct) + 1), r.height));
         let cells = u32::from(rows) * u32::from(cols);
-        let filled = (ratio * f64::from(cells)).round() as u32;
+        // Entrance: the cells fill in reading order; the words are final.
+        let filled = (ratio * f64::from(cells) * super::motion::enter::grown(self.entrance(i))).round() as u32;
         let buf = f.buffer_mut();
         for k in 0..cells {
             let (row, col) = ((k / u32::from(cols)) as u16, (k % u32::from(cols)) as u16);
@@ -2414,10 +2425,15 @@ impl Dash {
                 pal.series(k)
             }
         };
+        // Entrance: the cells fill in reading order, part by part.
+        let lit = (cells as f64 * super::motion::enter::grown(self.entrance(i))).ceil() as usize;
         let buf = f.buffer_mut();
         let mut cell = 0usize;
         for (k, c) in counts.iter().enumerate() {
             for _ in 0..*c {
+                if cell >= lit {
+                    break;
+                }
                 let (row, cc) = ((cell / usize::from(cols)) as u16, (cell % usize::from(cols)) as u16);
                 let (x, y) = (grid_box.x + cc * cw, grid_box.y + row);
                 put(buf, x, y, mark(k), 1, self.st(col(k)));

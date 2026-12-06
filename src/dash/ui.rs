@@ -1444,7 +1444,7 @@ impl Dash {
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
-                self.draw_waffle_ratio(f, inner, *value, *max, color, &p.fmt)
+                self.draw_waffle_ratio(f, i, inner, *value, *max, color)
             }
             PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
             PanelData::Series(pts) => match p.kind {
@@ -1682,11 +1682,13 @@ impl Dash {
             Rect::new(r.x, top, r.width, 1),
         );
         if top + 1 < r.bottom() {
+            // Entrance: the bar grows from its baseline; the numbers are final.
             let g = LineGauge::default()
-                .ratio(ratio)
+                .ratio(ratio * motion::enter::grown(self.entrance(i)))
                 .label("")
+                // Thick fill on a thin track: the fill reads without colour.
                 .filled_symbol(symbols::line::THICK.horizontal)
-                .unfilled_symbol(symbols::line::THICK.horizontal)
+                .unfilled_symbol(symbols::line::NORMAL.horizontal)
                 .filled_style(self.st(color))
                 .unfilled_style(self.st(pal.line));
             f.render_widget(g, Rect::new(r.x + 1, top + 1, r.width.saturating_sub(2), 1));
@@ -1823,6 +1825,8 @@ impl Dash {
         let (cx, cy) = (w / 2.0, h / 2.0);
         let rad = cx.min(cy) - 0.5;
         let hole = rad * 0.55;
+        // Entrance: the slices sweep clockwise from twelve o'clock.
+        let sweep = motion::enter::swept(self.entrance(i));
         let canvas = Canvas::default()
             .marker(symbols::Marker::Braille)
             .x_bounds([0.0, w])
@@ -1841,7 +1845,7 @@ impl Dash {
                             }
                             // Clockwise from twelve o'clock, 0..1.
                             let t = (dx.atan2(dy) / std::f64::consts::TAU).rem_euclid(1.0);
-                            if t >= ends[j] && t < ends[j + 1] {
+                            if t >= ends[j] && t < ends[j + 1] && t < sweep {
                                 coords.push((x, y));
                             }
                         }

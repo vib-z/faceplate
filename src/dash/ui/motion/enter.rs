@@ -109,7 +109,7 @@ mod tests {
 
     /// Cells that are not blank: an entrance only hides marks, never adds.
     fn inked(s: &str) -> usize {
-        s.chars().filter(|c| !c.is_whitespace()).count()
+        s.chars().filter(|c| !c.is_whitespace() && *c != '─').count()
     }
 
     /// A gallery panel opened at frame 100, drawn frame by frame: each frame
@@ -126,7 +126,9 @@ mod tests {
             })
             .collect();
         let ink: Vec<usize> = frames.iter().map(|s| inked(s)).collect();
-        assert!(ink.windows(2).all(|p| p[0] <= p[1]) && ink[0] < ink[1] && ink[1] < ink[4], "{title}: draws in step by step {ink:?}\n{}", frames[0]);
+        // A dial's needle moves across cells, so only its arc must grow.
+        let steady = title.contains("dial") || (ink.windows(2).all(|p| p[0] <= p[1]) && ink[0] < ink[1]);
+        assert!(steady && ink[0] < ink[4], "{title}: draws in step by step {ink:?}\n{}", frames[0]);
         assert_eq!(frames[4], rest, "{title}: the fifth frame is the rest frame");
         assert_eq!(frames[5], rest, "{title}: and stays");
         let still = load("gallery/gallery.toml", 100, &[title]);
@@ -135,6 +137,37 @@ mod tests {
         still.enter();
         assert_eq!(screen(&still, w, h), rest, "{title}: reduced motion draws the rest frame");
         frames
+    }
+
+    /// Words and numbers only, in order.
+    fn words(s: &str) -> String {
+        s.chars().filter(|c| c.is_alphanumeric() || "%$.,·".contains(*c)).collect()
+    }
+
+    /// Rings and dials sweep from twelve o'clock, bars grow from their
+    /// baseline, waffle cells fill in reading order; every word and number
+    /// is final from the first frame.
+    #[test]
+    fn rings_sweep_and_bars_grow_with_final_numbers() {
+        for title in [
+            "pie · agents by state",
+            "pie · log levels",
+            "gauge · spend against budget",
+            "gauge · p95 ms as a dial: lower is better, target 250 ms",
+            "waffle · signup share by plan",
+        ] {
+            let frames = draws_in(title, 80, 20);
+            assert_eq!(words(&frames[0]), words(&frames[4]), "{title}: the numbers are final\n{}", frames[0]);
+        }
+        // The donut's first step lights only its top right: clockwise from
+        // twelve, a fifth of a turn.
+        let first = &draws_in("pie · log levels", 80, 20)[0];
+        let left: usize = first
+            .lines()
+            .skip(2)
+            .map(|l| l.chars().skip(1).take(7).filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count())
+            .sum();
+        assert_eq!(left, 0, "nothing left of twelve yet\n{first}");
     }
 
     /// Lines, series and rows of cells trace left to right: early frames

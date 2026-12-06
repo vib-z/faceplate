@@ -95,7 +95,7 @@ The 50 kinds and options added after shadcn/ui and its neighbours, with what `--
 | 44 | icicle | `kind = "icicle"` | `{nodes [{path, depth, value, share_of_all}], total, text}` |
 | 45 | stepper | `kind = "stepper"` | `{items [{label, value, max, other, at, state, text}]}` |
 | 46 | bento layout | `layout` | layout only: `--json` lists every panel, in the spec's order |
-| 47 | badges | `kind = "badges"` (on the cards branch, not yet on main) | `{badges [{label, value, text, state, waiting}]}` |
+| 47 | badges | `kind = "badges"` | `{badges [{label, value, text, state, waiting}]}` |
 | 48 | marquee | `kind = "marquee"` | `{items [{label, value, max, other, at, state, text}]}` |
 | 49 | carousel | `kind = "carousel"` | `{items [{label, value, shown, delta, change, quote, author, detail, text}]}` |
 | 50 | orbit | `kind = "orbit"` | `{centre, rings {working, blocked, idle}, satellites [{name, state, ring, message, at}]}` |

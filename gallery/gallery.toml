@@ -207,8 +207,8 @@ size = "large"
 columns = [
   { path = "agents[].label", title = "Agent" },
   { path = "agents[].shown", title = "State" },
-  { path = "agents[].last_line", title = "Last line" },
-  { path = "agents[].cost_usd", title = "Cost", format = "money" },
+  { path = "agents[].last_line", title = "Last line", priority = 9 },
+  { path = "agents[].cost_usd", title = "Cost", format = "money", meter = true },
 ]
 
 [[panel]]

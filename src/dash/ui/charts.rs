@@ -48,6 +48,10 @@ pub struct ChartsState {
     pub picker: Option<ratatui_image::picker::Picker>,
     /// Encoded images by panel: the source and cell size they were made for.
     protocols: RefCell<HashMap<usize, (String, u16, u16, ratatui_image::protocol::Protocol)>>,
+    /// Tables and lists the user sorted or filtered, by panel.
+    pub arrange: HashMap<usize, super::table::Arrange>,
+    /// The panel whose filter is being typed.
+    pub typing: Option<usize>,
 }
 
 /// Kinds whose items scroll with the wheel.
@@ -55,7 +59,7 @@ pub fn scrolls(k: Kind) -> bool {
     matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples)
 }
 
-fn trunc(s: &str, w: usize) -> String {
+pub(super) fn trunc(s: &str, w: usize) -> String {
     if s.chars().count() <= w {
         return s.to_string();
     }

@@ -12,7 +12,7 @@ use ratatui::{
     widgets::{
         canvas::{Canvas, Points},
         Axis, Bar, BarChart, BarGroup, Block, BorderType, Chart, Clear, Dataset, GraphType,
-        LineGauge, Paragraph, Row, Sparkline, SparklineBar, Table, TableState, Wrap,
+        LineGauge, Paragraph, Sparkline, SparklineBar, Wrap,
     },
 };
 use serde_json::Value;
@@ -26,6 +26,7 @@ use crate::theme::Palette;
 
 pub mod charts;
 mod motion;
+mod table;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -99,6 +100,8 @@ pub enum Hit {
     Item(usize, usize),
     /// A chart's legend entry (panel, series): a click hides or shows it.
     Series(usize, usize),
+    /// A table's column header (panel, column): a click sorts by it.
+    Column(usize, usize),
     Refresh,
     Action(usize),
     Help,
@@ -215,7 +218,8 @@ impl Dash {
             let now = st.and_then(|s| s.now.as_ref()).map(|f| &f.result);
             let prev = st.and_then(|s| s.prev.as_ref()).map(|f| &f.result);
             let ps = &mut self.panels[i];
-            let old = std::mem::replace(&mut ps.data, evaluate(p, now));
+            let data = evaluate(p, now).map(|d| table::arrange(&mut self.charts.arrange, i, p, d));
+            let old = std::mem::replace(&mut ps.data, data);
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
                 // The first data is not news; a change after a quiet spell is.
@@ -535,8 +539,14 @@ impl Dash {
         if self.popup.is_some() {
             return self.popup_key(k.code);
         }
+        if let Some(i) = self.charts.typing
+            && self.filter_key(i, k)
+        {
+            return None;
+        }
         let n = self.panels.len().max(1);
         match k.code {
+            KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
             KeyCode::Tab => self.set_focus((self.focus + 1) % n),
             KeyCode::BackTab => self.set_focus((self.focus + n - 1) % n),
@@ -571,6 +581,10 @@ impl Dash {
                     self.request_action(a);
                 } else if let Some(d) = c.to_digit(10) {
                     self.toggle_series_key(d as usize);
+                } else if c == 's' {
+                    self.sort_next(self.focus);
+                } else if c == '/' {
+                    self.start_filter(self.focus);
                 }
             }
             _ => {}
@@ -607,7 +621,7 @@ impl Dash {
             return;
         }
         match hit {
-            Some(Hit::Panel(i) | Hit::Item(i, _))
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _))
                 if matches!(
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
@@ -663,6 +677,10 @@ impl Dash {
             Hit::Series(i, s) => {
                 self.set_focus(i);
                 self.toggle_series(i, s);
+            }
+            Hit::Column(i, j) => {
+                self.set_focus(i);
+                self.sort_column(i, j);
             }
             _ => {}
         }
@@ -1057,6 +1075,7 @@ impl Dash {
         if inner.width == 0 || inner.height == 0 {
             return;
         }
+        let inner = self.filter_bar(f, i, inner);
         let data = match &ps.data {
             Ok(d) => d,
             Err(e) => {
@@ -1103,8 +1122,8 @@ impl Dash {
                 headers,
                 right,
                 cells,
-                ..
-            } => self.draw_table(f, i, inner, headers, right, cells, hovered),
+                rows,
+            } => self.draw_table(f, i, inner, headers, right, cells, rows, hovered),
             PanelData::List(items) => self.draw_list(f, i, inner, items, color, hovered),
             PanelData::Text(t) if p.kind == Kind::Typewriter => {
                 self.draw_typewriter(f, i, inner, t)
@@ -1685,70 +1704,6 @@ impl Dash {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_table(
-        &self,
-        f: &mut Frame,
-        i: usize,
-        r: Rect,
-        headers: &[String],
-        right: &[bool],
-        cells: &[Vec<String>],
-        hovered: Option<usize>,
-    ) {
-        let pal = &self.palette;
-        let ps = &self.panels[i];
-        let view = r.height.saturating_sub(1) as usize;
-        self.visible.borrow_mut()[i] = view.max(1);
-        let offset = ps.offset.min(cells.len().saturating_sub(view));
-        let widths: Vec<Constraint> = (0..headers.len())
-            .map(|j| {
-                let w = cells
-                    .iter()
-                    .map(|c| c[j].chars().count())
-                    .chain([headers[j].chars().count()])
-                    .max()
-                    .unwrap_or(4);
-                if right[j] {
-                    Constraint::Length(w as u16)
-                } else {
-                    Constraint::Fill(w.clamp(4, 60) as u16)
-                }
-            })
-            .collect();
-        let align = |j: usize, s: String| {
-            let l = Line::from(s);
-            if right[j] { l.right_aligned() } else { l }
-        };
-        let header = Row::new(headers.iter().enumerate().map(|(j, h)| align(j, h.clone())))
-            .style(self.st(pal.muted).add_modifier(Modifier::BOLD));
-        let rows = cells.iter().enumerate().map(|(k, c)| {
-            let row = Row::new(c.iter().enumerate().map(|(j, s)| align(j, s.clone())));
-            if hovered == Some(k) {
-                row.style(Style::default().add_modifier(Modifier::BOLD))
-            } else {
-                row
-            }
-        });
-        let focused = i == self.focus;
-        let selected = (focused && ps.selected >= offset && ps.selected < offset + view)
-            .then_some(ps.selected);
-        let mut state = TableState::default()
-            .with_offset(offset)
-            .with_selected(selected);
-        let t = Table::new(rows, widths)
-            .header(header)
-            .column_spacing(2)
-            .style(self.st(pal.text))
-            .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-        f.render_stateful_widget(t, r, &mut state);
-        for k in 0..view.min(cells.len().saturating_sub(offset)) {
-            self.hit(
-                Rect::new(r.x, r.y + 1 + k as u16, r.width, 1),
-                Hit::Item(i, offset + k),
-            );
-        }
-    }
-
     fn draw_list(
         &self,
         f: &mut Frame,
@@ -1864,6 +1819,8 @@ impl Dash {
                     "@                   messages: every toast so far",
                     "q                   quit",
                     "1-9, legend click   hide or show a chart's series",
+                    "s, header click     sort a table by a column",
+                    "/                   filter a table or list; Esc clears",
                 ]
                 .into_iter()
                 .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))

@@ -56,7 +56,7 @@ Panel fields:
 | `label` | bar, line, sparkline, pie, list | each item's name |
 | `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
-| `columns` | table | paths, or `{ path, title, format }` |
+| `columns` | table | paths, or `{ path, title, format, priority, meter }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `text` | text | Markdown: headings, bullets, bold |
 | `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
@@ -64,6 +64,23 @@ Panel fields:
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
+
+### Tables
+
+The header stays put while the rows scroll. Number columns sit at the right edge, and long text ends in `…`.
+
+```toml
+columns = [
+  { path = "agents[].label", title = "Agent" },
+  { path = "agents[].last_line", title = "Last line", priority = 9 },
+  { path = "agents[].cost_usd", title = "Cost", format = "money", meter = true },
+]
+```
+
+- `meter = true` draws a bar in eighths beside the number, scaled to the column's largest value. The number is always printed too.
+- `priority` decides which columns stay when the panel is narrow. Higher numbers go first; without it a column's number is its position, so columns go from the right. The header shows how many are hidden (`+2`), and the details (Enter) still show them all.
+- `s` sorts by the first column, then turns it around, then moves to the next column. After the last, the source's order comes back. A click on a header sorts by that column, and a second click turns it around. Numbers sort high to low first, text A to Z, names with numbers in number order (`web-2` before `web-10`), and empty cells always last. The header marks the column with `▲` or `▼`.
+- `/` filters the focused table or list: type, and only rows containing the text (in any column, any case) stay. Enter keeps the filter, Esc clears it. The bottom line shows the filter and how many rows match (`/ web  3 of 12`).
 
 ## Files and commands
 
@@ -606,4 +623,4 @@ size = "large"
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one. On a heatmap or calendar, left and right move across the grid.
+Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one. On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts, and `/` filters a table or list. Esc clears a filter before it quits.

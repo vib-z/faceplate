@@ -654,8 +654,8 @@ size = "large"
 columns = [
   { path = "agents[].label", title = "Agent" },
   { path = "agents[].shown", title = "State" },
-  { path = "agents[].last_line", title = "Last line" },
-  { path = "agents[].cost_usd", title = "Cost", format = "money" },
+  { path = "agents[].last_line", title = "Last line", priority = 9 },
+  { path = "agents[].cost_usd", title = "Cost", format = "money", meter = true },
 ]
 ```
 
@@ -664,8 +664,8 @@ columns = [
 ```text
 ● live · 2s  updated just now
 ╭ table · agents ────────────╮
-│Age  Sta  Last line     Cost│
-│res  ▲ b  needs a mer  $0.60│
+│research     ▲ blocked      │
+│core         ◐ working      │
 ╰ Agent: research · State: ──╯
                ? help  q quit
 ```
@@ -675,14 +675,14 @@ columns = [
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
 ╭ table · agents ──────────────────────────────────────────╮
-│Agent    State     Last line                          Cost│
-│researc  ▲ blocke  needs a merge from main           $0.60│
-│core     ◐ workin  writing docs/GALLERY.md           $0.53│
-│motion   ▲ blocke  QUESTION.md: which colour for wa  $0.75│
-│charts   ◐ workin  rendering at 60x20                $0.61│
-│agents   ◐ workin  reading the brief                 $0.44│
-│recipes  ◐ workin  running cargo test                $0.56│
-│review   ○ idle    waiting for input                 $0.58│
+│Agent     State      Last line                        Cost│
+│research  ▲ blocked  needs a merge from m…  ██████▍░ $0.60│
+│core      ◐ working  writing docs/GALLERY…  █████▋░░ $0.53│
+│motion    ▲ blocked  QUESTION.md: which c…  ████████ $0.75│
+│charts    ◐ working  rendering at 60x20     ██████▌░ $0.61│
+│agents    ◐ working  reading the brief      ████▊░░░ $0.44│
+│recipes   ◐ working  running cargo test     ██████░░ $0.56│
+│review    ○ idle     waiting for input      ██████▏░ $0.58│
 ╰ Agent: research · State: ▲ blocked · Last line: needs  ──╯
 
 
@@ -700,14 +700,14 @@ columns = [
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
 ╭ table · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│Agent                    State                      Last line                                                                                             Cost│
-│research                 ▲ blocked                  needs a merge from main                                                                              $0.60│
-│core                     ◐ working                  writing docs/GALLERY.md                                                                              $0.53│
-│motion                   ▲ blocked                  QUESTION.md: which colour for warn?                                                                  $0.75│
-│charts                   ◐ working                  rendering at 60x20                                                                                   $0.61│
-│agents                   ◐ working                  reading the brief                                                                                    $0.44│
-│recipes                  ◐ working                  running cargo test                                                                                   $0.56│
-│review                   ○ idle                     waiting for input                                                                                    $0.58│
+│Agent                   State                     Last line                                                                                               Cost│
+│research                ▲ blocked                 needs a merge from main                                                                       ██████▍░ $0.60│
+│core                    ◐ working                 writing docs/GALLERY.md                                                                       █████▋░░ $0.53│
+│motion                  ▲ blocked                 QUESTION.md: which colour for warn?                                                           ████████ $0.75│
+│charts                  ◐ working                 rendering at 60x20                                                                            ██████▌░ $0.61│
+│agents                  ◐ working                 reading the brief                                                                             ████▊░░░ $0.44│
+│recipes                 ◐ working                 running cargo test                                                                            ██████░░ $0.56│
+│review                  ○ idle                    waiting for input                                                                             ██████▏░ $0.58│
 ╰ Agent: research · State: ▲ blocked · Last line: needs a merge from main · Cost: $0.60 ───────────────────────────────────────────────────────────────────────╯
 
 

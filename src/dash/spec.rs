@@ -136,6 +136,10 @@ pub enum ColumnSpec {
         format: Option<Format>,
         prefix: Option<String>,
         suffix: Option<String>,
+        /// Narrow tables hide higher numbers first (default: the position).
+        priority: Option<usize>,
+        /// Draw a bar beside the number, scaled to the column's largest.
+        meter: Option<bool>,
     },
 }
 
@@ -287,6 +291,8 @@ pub struct Column {
     pub expr: Expr,
     pub title: String,
     pub fmt: NumFmt,
+    pub priority: Option<usize>,
+    pub meter: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -353,7 +359,7 @@ pub struct Dashboard {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhl@";
+pub const RESERVED_KEYS: &str = "qrR?jkhl@/";
 
 fn via(
     what: &str,
@@ -541,7 +547,7 @@ impl Dashboard {
                     _ => bail!("{what}: key must be one character"),
                 };
                 if RESERVED_KEYS.contains(key) {
-                    bail!("{what}: key {key:?} is taken (q r R ? j k h l are the dashboard's own)");
+                    bail!("{what}: key {key:?} is taken (q r R ? j k h l @ / are the dashboard's own)");
                 }
                 if actions.iter().any(|o| o.key == key) {
                     bail!("{what}: key {key:?} is used twice");
@@ -804,15 +810,25 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .columns
         .iter()
         .map(|c| {
-            let (path, title, format, prefix, suffix) = match c {
-                ColumnSpec::Path(path) => (path, None, None, None, None),
+            let (path, title, format, prefix, suffix, priority, meter) = match c {
+                ColumnSpec::Path(path) => (path, None, None, None, None, None, false),
                 ColumnSpec::Full {
                     path,
                     title,
                     format,
                     prefix,
                     suffix,
-                } => (path, title.clone(), *format, prefix.clone(), suffix.clone()),
+                    priority,
+                    meter,
+                } => (
+                    path,
+                    title.clone(),
+                    *format,
+                    prefix.clone(),
+                    suffix.clone(),
+                    *priority,
+                    meter.unwrap_or(false),
+                ),
             };
             let e = Expr::parse(path).map_err(|e| e.context(what.clone()))?;
             let title = title.unwrap_or_else(|| match e.alts[0].steps.last() {
@@ -827,6 +843,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     prefix: prefix.or_else(|| fmt.prefix.clone()),
                     suffix: suffix.or_else(|| fmt.suffix.clone()),
                 },
+                priority,
+                meter,
             })
         })
         .collect::<Result<Vec<_>>>()?;

@@ -7,6 +7,7 @@
 mod board;
 mod tree;
 mod cohort;
+mod month;
 mod groups;
 mod data_table;
 mod tool_calls;
@@ -75,6 +76,8 @@ impl Dash {
             // The header, the cohorts and the average, inside the border.
             Some(Card::Cohort(c)) => c.cohorts.len() as u16 + 4,
             Some(Card::Tree(t)) => self.tree_height(i, t),
+            // The weekdays, two lines a week and the month's line.
+            Some(Card::Month(mo)) => 2 * mo.weeks().max(5) as u16 + 4,
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -114,6 +117,7 @@ impl Dash {
             Card::Board(b) => self.draw_board(f, i, r, b, color, hovered),
             Card::Cohort(c) => self.draw_cohort(f, i, r, c, color, hovered),
             Card::Tree(t) => self.draw_tree(f, i, r, t, color, hovered),
+            Card::Month(mo) => self.draw_month(f, i, r, mo, color, hovered),
         }
     }
 
@@ -300,6 +304,7 @@ impl Dash {
             Card::Board(b) => self.board_line(i, b, w),
             Card::Cohort(c) => self.cohort_line(c, w),
             Card::Tree(t) => self.tree_line(i, t, w),
+            Card::Month(mo) => self.month_line(i, mo, w),
         }
     }
 
@@ -355,6 +360,7 @@ impl Dash {
             Card::Board(b) => self.board_line(i, b, 24),
             Card::Cohort(c) => self.cohort_line(c, 24),
             Card::Tree(t) => self.tree_line(i, t, 24),
+            Card::Month(mo) => self.month_line(i, mo, 24),
         }
     }
 
@@ -383,7 +389,7 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
-        self.tree_key(k).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
+        self.tree_key(k).or_else(|| self.month_key(k)).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
     }
 
     /// Keys the focused card answers, for help.
@@ -396,6 +402,11 @@ impl Dash {
                 ("←", "fold the node, or go to its parent"),
                 ("→", "open the node, or go to its first child"),
                 ("/", "filter by name, keeping ancestors"),
+            ],
+            Some(Kind::Calendar) if self.dash.panels.get(i).is_some_and(crate::dash::cards::is_month) => vec![
+                ("←→", "a day"),
+                ("↑↓", "a week"),
+                ("Enter", "the day's value and its rows"),
             ],
             Some(Kind::Heatmap) if self.dash.panels.get(i).is_some_and(crate::dash::cards::is_cohort) => vec![
                 ("↑↓", "a cohort"),
@@ -433,6 +444,7 @@ impl Dash {
     pub(super) fn card_mark(&self, i: usize, c: &Card) -> Option<String> {
         match c {
             Card::Tree(t) => self.tree_mark(i, t),
+            Card::Month(mo) => self.month_mark(i, mo),
             _ => None,
         }
     }

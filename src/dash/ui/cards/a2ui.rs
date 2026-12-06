@@ -209,12 +209,6 @@ impl Dash {
         let i = self.focus;
         let n = self.a2ui(i)?.buttons.len();
         let view = self.view(i) as i64;
-        // `g` and `G` are not reserved: a spec action on either wins.
-        if let KeyCode::Char(c @ ('g' | 'G')) = k.code
-            && self.dash.actions.iter().any(|a| a.key == c)
-        {
-            return None;
-        }
         match k.code {
             KeyCode::Down | KeyCode::Char('j') => self.a2ui_scroll(i, 1),
             KeyCode::Up | KeyCode::Char('k') => self.a2ui_scroll(i, -1),

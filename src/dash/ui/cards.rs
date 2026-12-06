@@ -17,7 +17,7 @@ mod data_table;
 mod tool_calls;
 mod tokens;
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -415,6 +415,13 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+        // `g` and `G` are not reserved: a spec action on either wins over
+        // any card's own top and bottom.
+        if let KeyCode::Char(c @ ('g' | 'G')) = k.code
+            && self.dash.actions.iter().any(|a| a.key == c)
+        {
+            return None;
+        }
         self.a2ui_key(k).or_else(|| self.tree_key(k)).or_else(|| self.month_key(k)).or_else(|| self.compare_key(k)).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
     }
 

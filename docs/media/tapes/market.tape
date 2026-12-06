@@ -14,21 +14,15 @@ Hide
 Type "source docs/media/tapes/setup.sh && clear"
 Enter
 Sleep 500ms
-Show
 Type "faceplate dash recipes/trading-desk.toml"
 Enter
+Sleep 700ms
+Show
 Sleep 2s
 Type "y"
-Sleep 4s
+Sleep 5500ms
 Screenshot docs/media/market.png
 Sleep 4s
-Type "q"
-Sleep 500ms
-
-# End on the empty prompt the GIF starts on, so it loops cleanly.
 Hide
-Type "clear"
-Enter
+Type "q"
 Sleep 300ms
-Show
-Sleep 1s

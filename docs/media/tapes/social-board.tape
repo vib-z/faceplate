@@ -14,7 +14,7 @@ Type "faceplate dash recipes/trading-desk.toml"
 Enter
 Sleep 2s
 Type "y"
-Sleep 4s
+Sleep 5500ms
 Show
 Sleep 200ms
 Screenshot "/tmp/faceplate-social-board.png"

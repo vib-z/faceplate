@@ -27,4 +27,4 @@ ffmpeg -i /tmp/faceplate-social-title.png -i /tmp/faceplate-social-board.png \
   -filter_complex "[0][1]vstack,pad=1280:640:0:(oh-ih)/2:color=0x1e1e2e" -y docs/media/social.png
 ```
 
-Each tape sources `tapes/setup.sh` first, out of frame. It sets `HOME` to a fresh `/tmp/faceplate-demo` and copies `gallery/` and `recipes/` there, so a recording never reads your own dashboards, caches or confirms, and never writes into the repo. The json tape runs tmux on its own socket (`-L faceplate-demo`) and kills only that server.
+Boards open minimal, as they do by default: about 3 s with chrome, then the content alone. Each tape types its command out of frame and starts recording once the board has opened, so no GIF starts on an empty terminal. Each tape sources `tapes/setup.sh` first, out of frame. It sets `HOME` to a fresh `/tmp/faceplate-demo` and copies `gallery/` and `recipes/` there, so a recording never reads your own dashboards, caches or confirms, and never writes into the repo. The json tape runs tmux on its own socket (`-L faceplate-demo`) and kills only that server.

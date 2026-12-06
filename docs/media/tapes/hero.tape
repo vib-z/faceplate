@@ -17,19 +17,13 @@ Sleep 500ms
 Type "(python3 gallery/sim.py --watch gallery/data >/dev/null 2>&1 &) && clear"
 Enter
 Sleep 1500ms
-Show
 
 Type "faceplate dash gallery/motion.toml"
 Sleep 400ms
 Enter
-Sleep 9s
-Type "q"
-Sleep 500ms
-
-# End on the empty prompt the GIF starts on, so it loops cleanly.
-Hide
-Type "clear"
-Enter
-Sleep 300ms
+Sleep 700ms
 Show
-Sleep 1s
+Sleep 9s
+Hide
+Type "q"
+Sleep 300ms

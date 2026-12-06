@@ -14,22 +14,16 @@ Hide
 Type "source docs/media/tapes/setup.sh && clear"
 Enter
 Sleep 500ms
-Show
 Type "faceplate dash recipes/ops.toml"
 Enter
+Sleep 700ms
+Show
 Sleep 2s
 Screenshot docs/media/confirm.png
 Type "y"
-Sleep 5s
+Sleep 6s
 Screenshot docs/media/board.png
 Sleep 2s
-Type "q"
-Sleep 500ms
-
-# End on the empty prompt the GIF starts on, so it loops cleanly.
 Hide
-Type "clear"
-Enter
+Type "q"
 Sleep 300ms
-Show
-Sleep 1s

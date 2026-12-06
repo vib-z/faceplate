@@ -14,10 +14,11 @@ Hide
 Type "source docs/media/tapes/setup.sh && clear"
 Enter
 Sleep 500ms
-Show
 Type "faceplate dash gallery/tasks.toml"
 Enter
-Sleep 2s
+Sleep 700ms
+Show
+Sleep 4500ms
 Type "f"
 Sleep 1s
 Type "f"
@@ -29,13 +30,6 @@ Sleep 2s
 Screenshot docs/media/table.png
 Escape
 Sleep 500ms
-Type "q"
-Sleep 500ms
-
-# End on the empty prompt the GIF starts on, so it loops cleanly.
 Hide
-Type "clear"
-Enter
+Type "q"
 Sleep 300ms
-Show
-Sleep 1s

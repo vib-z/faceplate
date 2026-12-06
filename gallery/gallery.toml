@@ -800,3 +800,13 @@ label = "channels[].week"
 series = ["channels[].organic", "channels[].paid", "channels[].social", "channels[].referral"]
 format = "int"
 size = "large"
+
+[[panel]]
+title = "radar · product scores, out of 10"
+source = "charts2"
+kind = "radar"
+label = "scores[].axis"
+series = ["scores[].ours", "scores[].rival"]
+max = 10
+format = "int"
+size = "large"

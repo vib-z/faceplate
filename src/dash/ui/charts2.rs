@@ -24,6 +24,7 @@ use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 use crate::motion::EIGHTHS_V as VB;
 
+mod radar;
 mod radial;
 mod sankey;
 mod share_area;
@@ -42,7 +43,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -74,6 +75,7 @@ impl Dash {
             Kind::Sankey => 14,
             Kind::Radial => 12,
             Kind::ShareArea => 12,
+            Kind::Radar => 16,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -90,6 +92,7 @@ impl Dash {
             PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => self.nothing(f, r),
             PanelData::Matrix(m) if kind == Kind::ColumnChart => self.draw_columns(f, i, r, m, hovered),
             PanelData::Matrix(m) if kind == Kind::ShareArea => self.draw_share_area(f, i, r, m, hovered),
+            PanelData::Matrix(m) if kind == Kind::Radar => self.draw_radar(f, i, r, m, hovered),
             PanelData::Series(pts) if kind == Kind::DivergingBar => self.draw_diverging(f, i, r, pts, hovered),
             PanelData::Charts2(Data::Combo(c)) => self.draw_combo(f, i, r, c, hovered),
             PanelData::Charts2(Data::Waterfall(w)) => self.draw_waterfall(f, i, r, w, hovered),
@@ -238,6 +241,7 @@ impl Dash {
                 }
                 ladder(forms)
             }
+            PanelData::Matrix(m) if p.kind == Kind::Radar => self.radar_line(i, m, w),
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
                 let first = self.share_legend(i, m, false, true).into_iter().take(4).collect();
                 ladder(vec![self.share_legend(i, m, false, true), self.share_legend(i, m, false, false), first])
@@ -322,6 +326,11 @@ impl Dash {
                 let rank = pts.iter().filter(|o| o.value > x.value).count() + 1;
                 Some(format!("{} {} {} · {} of {} by change", x.label, updown(x.value).0, c2::signed(x.value, &p.fmt), ordinal(rank), pts.len()))
             }
+            PanelData::Matrix(m) if p.kind == Kind::Radar => {
+                let label = m.labels.get(item)?;
+                let parts: Vec<String> = self.shown(i, m).iter().map(|s| format!("{} {}", m.series[*s], m.values[item][*s].map_or("—".into(), |v| fmt_num(v, &p.fmt)))).collect();
+                Some(format!("{label} · {}", parts.join(" · ")))
+            }
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
                 let label = m.labels.get(item)?;
                 let shown = self.shown(i, m);
@@ -342,6 +351,7 @@ impl Dash {
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
             Some(Kind::ShareArea) => vec![("← →", "walk the points; the edge gives every series' share there and the whole")],
+            Some(Kind::Radar) => vec![("← → / ↑ ↓", "walk the axes, clockwise from the top; the edge gives every series there")],
             Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
             Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
             _ => vec![],
@@ -2054,6 +2064,70 @@ pub(crate) mod tests {
         let still = one(spec, data(1.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 14)), body(&rest));
+    }
+
+    #[test]
+    fn a_radar_draws_a_shape_per_series_over_a_muted_web_with_every_value() {
+        let d = gallery("radar · product scores, out of 10");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("quality") && s.contains(" 9"), "{w}x{h}:\n{s}");
+        }
+        let wide = draw(&d, 90, 18);
+        for needle in ["quality", "support", "● ours", "▲ rival", "cost          3        6", "ours best quality 9 · worst cost 3"] {
+            assert!(wide.contains(needle), "{needle}:\n{wide}");
+        }
+        assert!(braille(&wide) > 80 && wide.contains('●') && wide.contains('▲'), "{wide}");
+        let narrow = draw(&d, 44, 18);
+        assert!(narrow.contains("● ours  ▲ rival") && narrow.contains("speed") && !narrow.contains("cost          3"), "{narrow}");
+        assert!(draw(&d, 60, 3).contains("best quality 9 · worst cost 3"), "{}", draw(&d, 60, 3));
+        // One series names each axis with its value; grids of every kind draw.
+        let spec = "kind = \"radar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"";
+        let rows = json!({"r": [{"k": "a", "v": 4}, {"k": "b", "v": 2}, {"k": "c", "v": 3}, {"k": "d", "v": 5}]});
+        let s = draw(&one(spec, rows.clone()), 50, 16);
+        assert!(s.contains("a 4") && s.contains("d 5"), "{s}");
+        for grid in ["circle", "none"] {
+            let g = one(&format!("{spec}\ngrid = \"{grid}\""), rows.clone());
+            assert!(braille(&draw(&g, 50, 16)) > 10, "{grid}");
+        }
+        // Odd data: two axes are a list, a negative is refused, empty, wide letters.
+        let two = one(spec, json!({"r": [{"k": "a", "v": 1}, {"k": "b", "v": 2}]}));
+        assert!(draw(&two, 50, 12).contains("a · v 1"), "{}", draw(&two, 50, 12));
+        assert!(draw(&one(spec, json!({"r": [{"k": "a", "v": -1}]})), 50, 8).contains("✕"));
+        assert!(draw(&one(spec, json!({"r": []})), 40, 8).contains("nothing to show"));
+        let odd = one(spec, json!({"r": [{"k": "東京", "v": 1e300}, {"k": "b", "v": 0}, {"k": "c", "v": 0}]}));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            assert!(!draw(&odd, w, h).contains("NaN"));
+        }
+    }
+
+    #[test]
+    fn a_radar_shows_its_web_first_then_grows_its_shapes_from_the_centre() {
+        let spec = "kind = \"radar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = 10";
+        let data = |a: f64| json!({"r": [{"k": "a", "v": a}, {"k": "b", "v": 8}, {"k": "c", "v": 6}, {"k": "d", "v": 9}, {"k": "e", "v": 7}]});
+        let mut d = one(spec, data(8.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 16);
+        at(&d, 100);
+        let first = draw(&d, 60, 16);
+        assert!(braille(&first) > 10 && !first.contains('●'), "the web stands, the shape waits: {first}");
+        // Growing: more of the shape a frame (the rest frame trades dots for vertex marks).
+        let ink: Vec<usize> = (100..=103).map(|f| { at(&d, f); filled_dots(&d, 60, 16) }).collect();
+        assert!(ink.windows(2).all(|w| w[0] < w[1]), "{ink:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 60, 16), rest);
+        at(&d, 200);
+        feed(&mut d, data(2.0));
+        at(&d, 1200);
+        let after = draw(&d, 60, 16);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 16)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 16)), body(&after));
+        let still = one(spec, data(8.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 16)), body(&rest));
     }
 
     #[test]

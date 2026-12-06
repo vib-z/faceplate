@@ -418,6 +418,7 @@ Chart fields, on top of the panel fields above:
 | `stack` | column_chart | `true` stacks the series in one column, with the total over it |
 | `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
 | `target` | combo | a number or a path read once: a threshold on the line's axis |
+| `grid` | radar | the web behind the shapes: `polygon` (default), `circle` or `none` |
 | `window` | depth | the price range either side of the mid, in percent of it (default: out to the farthest level) |
 
 A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
@@ -876,6 +877,22 @@ source = "analytics"
 kind = "share_area"
 label = "weeks[].week"
 series = ["weeks[].organic", "weeks[].paid", "weeks[].social", "weeks[].referral"]
+```
+
+### radar
+
+Several measures of one or more things side by side: product scores, a team's skills, a service's health on five fronts. One spoke per axis from a centre, clockwise from the top, over a muted, dotted web at a third, two thirds and the outside (`grid = "polygon"`, `"circle"` or `"none"`). Each series is a braille polygon in its own colour with a mark at every vertex (`● ▲ ◆ ■`), so series read apart without colour. Each axis names itself at its spoke's end; with one series the name carries the value (`quality 9`). From 60 columns a table beside the web gives every value, a row per axis and a column per series under its mark; narrower, a legend row names the series. The outside is `max` when it is a number, else a round number over the largest value. The last line reads `ours best quality 9 · worst cost 3 · rival best speed 8 · worst support 5 · 6 axes`. It reads data as `column_chart` does: `label` names the axes, with `value`, `series` or `split_by`. Fewer than three axes, or a box too small for the web, lists the axes: `quality · ours 9 · rival 7`. A negative value is a panel error (a radar measures out from its centre). In one row: the summary, then the first series' best and worst, then the count of axes. Arrows walk the axes; hovering a spoke, a name or a table row gives `quality · ours 9 · rival 7` and marks it. Clicking a series' number from 1 to 9 hides it.
+
+Motion: while the first data loads, a web skeleton in shades with the scan. Then the web stands, muted, from the first frame, and every shape grows out from the centre to its values on the board's entrance clock, within 500 ms; the vertex marks land with it. On a change each vertex settles to its new value in eighths within 300 ms; the rest stay still. At rest the shapes, names and table read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Product scores"
+source = "survey"
+kind = "radar"
+label = "scores[].axis"
+series = ["scores[].ours", "scores[].rival"]
+max = 10
 ```
 
 ## Mapping language

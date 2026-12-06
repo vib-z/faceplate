@@ -1747,6 +1747,15 @@ impl Dash {
             }
             push("  ·  ", self.st(pal.line), None);
         }
+        // First data: the entries arrive left to right, each in its place.
+        let landed = enter::arrived(items.len(), self.entrance(i));
+        let mut of = None;
+        for cell in strip.iter_mut() {
+            of = cell.2.or(of);
+            if of.is_some_and(|k| k >= landed) {
+                (cell.0, cell.1) = (" ".into(), Style::default());
+            }
+        }
         let w = r.width as usize;
         let fits = strip.len() - 5 <= w;
         if fits {

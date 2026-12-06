@@ -175,6 +175,9 @@ pub enum Kind {
     // Blocks, drawn in ui/blocks.rs.
     #[serde(rename = "metric_tabs")]
     MetricTabs,
+    /// Panels in one box, one at a time, under a row of tabs.
+    #[serde(rename = "tab_group")]
+    TabGroup,
     // Cards: data display, evaluated in cards.rs and drawn in ui/cards.rs.
     /// A KPI as a card: the value, its change as a badge, a trend and a note.
     #[serde(rename = "stat_card", alias = "statcard")]
@@ -370,6 +373,9 @@ pub struct PanelSpec {
     /// Metric tabs: the cards, when not one per series summed.
     #[serde(default)]
     pub cards: Vec<super::blocks::CardSpec>,
+    /// Tab group: the panels it holds, by id or title, one tab each.
+    #[serde(default)]
+    pub panels: Vec<String>,
     /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
     pub period: Option<String>,
     /// Stat card: a muted line under the trend ("Visitors for the last 6 months").
@@ -392,6 +398,9 @@ pub struct PanelSpec {
     pub alert: Option<f64>,
     /// Bar: rank the rows as a leaderboard, with moves and initials.
     pub rank: Option<bool>,
+    /// Heatmap: read rows as cohorts and columns as periods, each cell a
+    /// share of the cohort's first period.
+    pub cohort: Option<bool>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,
@@ -1105,7 +1114,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         None if p.kind == Kind::Image && p.src.is_some() => None,
         None if p.kind == Kind::Clock => None,
         None if p.kind == Kind::Typewriter && p.text.is_some() => None,
-        None if p.kind == Kind::MetricTabs => None,
+        None if matches!(p.kind, Kind::MetricTabs | Kind::TabGroup) => None,
         None => bail!("{what}: needs a source"),
     };
     let value = expr(&p.value)?;
@@ -1298,7 +1307,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
         // Checked by blocks::compile and blocks::link.
-        Kind::MetricTabs => {}
+        Kind::MetricTabs | Kind::TabGroup => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
         Kind::TokenMeter => {}
         // Checked by motion2::compile.

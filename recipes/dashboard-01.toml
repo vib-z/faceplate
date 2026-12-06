@@ -66,6 +66,12 @@ range_by = "days[].date"
 size = "full"
 
 [[panel]]
+title = "Proposal"
+kind = "tab_group"
+panels = ["outline", "past", "personnel", "documents"]
+size = "full"
+
+[[panel]]
 id = "outline"
 title = "Outline"
 source = "work"

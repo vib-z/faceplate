@@ -151,6 +151,11 @@ pub fn shape(kind: Kind, x: usize, y: usize, w: usize, h: usize) -> bool {
             !gap && y as f64 >= top
         }
         Kind::ShareArea | Kind::Bump => true,
+        // Bands of tiles, more of them a level down.
+        Kind::Icicle => {
+            let n = 1 << (y / 2).min(3);
+            y % 2 == 0 && (1..n).all(|k| x != w * k / n)
+        }
         Kind::Radial | Kind::Radar => {
             let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
             let r = cy.min(cx / 2.0).max(1.0);

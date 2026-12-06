@@ -271,7 +271,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. A KPI's big digits roll up from zero as an odometer's do, each in its own place, and its change line comes once they land. Every word and number is final from the first frame.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. A KPI's big digits roll up from zero as an odometer's do, each in its own place, and its change line comes once they land. A tape's entries arrive left to right, each in its place. A map's places land one a step, the selected place first and then the highest, each with its name where it rests; the land and the summary stand. Every word and number is final from the first frame.
 - New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive. The rows of a log, a feed, steps, calls and quota cascade in the same way.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
@@ -764,6 +764,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `heatmap` with `cohort = true` | a cohort table: a row per cohort with its size, a column per period, each cell a shade and a percent, a weighted average at the foot (see [cohort](#cohort)) | `cohort` |
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
@@ -798,6 +799,39 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### cohort
+
+After the retention tables of product analytics tools and shadcn's table blocks. A `heatmap` with `cohort = true` reads its rows (`group_by`) as cohorts and its columns (`split_by`) as periods since each cohort started:
+
+```text
+cohort         W0    W1    W2    W3
+W48 · 1,204  █100  ▓ 62  ▒ 41  ░ 18
+W49 ·   980  █100  ▓ 60  ▒ 39
+W50 · 1,110  █100  ▓ 58
+avg          █100  ▓ 60  ▒ 40  ░ 18
+```
+
+Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. A cohort's size is its first period's value. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
+
+It is a heatmap option rather than a kind of its own: it reads its data the way a heatmap does, long (`group_by`, `split_by`, `value`) or wide (`series`).
+
+- Keys: `↑↓` move by cohort, `←→` by period inside the row; Enter opens the cell.
+- One line: `W1 62% · W4 41% · W8 18% avg`, the averages at the second period, the middle one and the last, dropping from the right.
+- Hover a cell: `W48 · W3 · 41% · 494 of 1,204`, or `not reached yet`.
+- `--json`: `cohorts` (each with its `size`), `periods`, `cells` as percents with `null` for a period not reached, the raw `values` and the `average` row.
+- **Motion**: in, the periods reveal a column at a time, each cell's shade first and its number a step later. Update: a changed cell goes bold from its first changed digit; a new cohort's row arrives a cell a frame. Attention: none. Rest: the triangle and its average.
+
+```toml
+[[panel]]
+title = "Weekly retention"
+source = "product"
+kind = "heatmap"
+group_by = "retention[].cohort"
+split_by = "retention[].week"
+value = "retention[].active"
+cohort = true
 ```
 
 ### grouped_table
@@ -1372,6 +1406,21 @@ label = "latency[].svc"
 value = "latency[].ms"          # a list of samples per service
 ```
 
+### icicle
+
+A hierarchy as stacked rows, the way a terminal reads a sunburst: spend by team and service, disk use by folder, headcount by org. The top row names where you are (`all`, or `all › eng` once zoomed) and what it is worth. Under it is a band per level: a bar of tiles, each as wide as its share of the tile above it with a gap between tiles, and a row of names with shares (`eng 75%`, `infra 42%`) where they fit. A part's tiles take its colour all the way down, so a group reads as one. When the box has no room for a bar per level, each level is one row of names with `▏` between tiles; levels that still don't fit, and tiles too thin for a cell, are counted in the last line. A parent worth more than its parts leaves the rest of its span blank. The last line reads `12,380 in all · 3 levels · 20 parts · biggest eng 75%`. Rows come from `items`, each with a `path` (`eng/infra/compute`, split on `/`, `>` or `›`) or an `id` and `parent`, a `value` and an optional `label`; parents may come after their children and a loop falls back to the top. A negative part, or values too big to add, is a panel error. In one row: `eng 75% › infra 55% · +3 more`, then shorter. Arrows walk the tiles: ← → along a row, ↑ to the parent, ↓ to the biggest part. Enter zooms into a tile that has parts, so it fills the width with its own shares, and Esc goes back up; Enter on a part with nothing under it opens the inspector. Hovering a tile gives `all › eng › infra · 5,170 · 55% of eng · 42% of all`. `--json` lists every node with its path, depth, value and share of all.
+
+Motion: while the first data loads, a skeleton of bands in shades with the scan. Then the levels draw in from the top, one after another, each tile widening from its left edge in eighths, on the board's entrance clock, within 500 ms; names land once their band is whole. A zoom slides: the chosen tile widens to the full width in four steps (Esc slides it back). On a change the tile edges settle to their new places within 300 ms, and a share that changed goes bold from its first changed digit, unless most tiles changed at once. At rest the tiles hold their names, shares and the way down. `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Cloud spend by team"
+source = "billing"
+kind = "icicle"
+items = "spend"                 # rows of {path = "eng/infra/compute", value = 3100}
+format = "int"
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.
@@ -1688,6 +1737,32 @@ Choosing an option fills the sources that take that filter and refetches only th
 Under 80 columns the chip row folds into one header word, `filters 2`. `f` opens the first filter's options under its chip (or the word): `↑` `↓` move, `←` `→` go to the filter before or after, `Enter` chooses, `Esc` closes. A click on a chip opens it and a click on an option chooses it; a click anywhere else closes the options. Hovering a chip lists its options at the row's right end. An action on `f`, or a focused conversation panel (whose `f` follows), keeps the key; the chips still take clicks. `--print` writes `filters: Range 30d · Region all` under the header at any width, and `--json` adds `filters`, each with its id, title, value and options.
 
 Motion. In: the chips draw with the header. Update: a changed chip's value goes bold for 300 ms and the panels it feeds show the refresh needle until their data lands. Attention: none. Rest: the chips with their values; reduced motion and `--print` show it at once.
+
+### tab_group
+
+Panels in one box, one at a time, after shadcn's Tabs in its dashboard example (`Outline · Past Performance · Key Personnel`). A `tab_group` panel names the panels it shows, by id or title; each one stays a whole panel, with its own source, selection and scroll, and the group only chooses which one draws. The tabs sit in the top border where the title was, each with its item count when its panel holds rows: `╭[Outline 16]· Past performance 3 · Key personnel 2 ──`. The box is as tall as the tallest of them needs, so switching never moves the board.
+
+```toml
+[[panel]]
+title = "Proposal"
+kind = "tab_group"
+panels = ["outline", "past", "personnel"]
+size = "full"                  # optional: the first panel's size
+
+[[panel]]
+id = "outline"
+title = "Outline"
+source = "work"
+kind = "table"
+```
+
+The focus rests on the panel on show, so its own keys and clicks work as they would anywhere. `[` and `]` show the tab before or after, round, and a click on a tab shows it; a diff panel keeps `[` and `]` for its hunks, so there use the clicks. Tab walks the board past the hidden panels. Choosing a hidden panel by name (the palette, or anything that focuses it) brings its tab up. Hovering a tab gives that panel's one line in the bottom border (`Key personnel · 2 rows`).
+
+When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group is `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is named when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. `--json` gives the group `tabs` (each panel's id, title and count) and `active`.
+
+A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
+
+Motion. In: the tab row draws in from the corner over the first frames, then the panel on show makes its own entrance when its data lands. Update: switching slides the bracket to the new tab over four frames with a dim trail while the content swaps at once; a tab's count that changed goes bold from its first changed digit for 300 ms. Attention: a hidden tab whose panel failed shows `✕` before its name, breathing while motion runs. Rest: the tab on show in brackets; reduced motion and `--print` show it at once.
 
 ## Keys and mouse
 

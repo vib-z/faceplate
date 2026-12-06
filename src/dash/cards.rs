@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 mod board;
+pub mod cohort;
 pub mod groups;
 pub use board::Entry;
 
@@ -79,6 +80,13 @@ pub struct Config {
     pub good_down: bool,
     /// A bar panel ranked as a leaderboard (`rank = true`).
     pub rank: bool,
+    /// A heatmap read as cohorts (`cohort = true`).
+    pub cohort: bool,
+}
+
+/// A heatmap drawn as a cohort table.
+pub fn is_cohort(p: &Panel) -> bool {
+    p.kind == Kind::Heatmap && p.cards.as_ref().is_some_and(|c| c.cohort)
 }
 
 /// A bar panel drawn as a leaderboard.
@@ -94,6 +102,20 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
     };
     if p.rank.is_some() && p.kind != Kind::Bar {
         bail!("rank works on bar panels");
+    }
+    if p.cohort.is_some() && p.kind != Kind::Heatmap {
+        bail!("cohort works on heatmap panels");
+    }
+    if p.kind == Kind::Heatmap && p.cohort == Some(true) {
+        return Ok(Some(Config {
+            items: None,
+            fields: BTreeMap::new(),
+            period: None,
+            note: None,
+            good_down: false,
+            rank: false,
+            cohort: true,
+        }));
     }
     if p.kind == Kind::Bar && p.rank == Some(true) {
         if let Some(bad) = p.fields.keys().find(|k| *k != "detail") {
@@ -111,6 +133,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
             note: None,
             good_down: false,
             rank: true,
+            cohort: false,
         }));
     }
     if !p.kind.is_card() {
@@ -146,6 +169,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         note: p.note.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty()),
         good_down,
         rank: false,
+        cohort: false,
     }))
 }
 
@@ -164,6 +188,8 @@ pub enum Card {
     Tokens(Vec<Tokens>),
     /// A leaderboard: a bar panel with `rank = true`.
     Board(Vec<board::Entry>),
+    /// A cohort table: a heatmap with `cohort = true`.
+    Cohort(cohort::Cohort),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -406,6 +432,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             Ok(Card::Tokens(out))
         }
         Kind::Bar if cfg.rank => Ok(Card::Board(board::evaluate(panel, rows, skip, cfg.fields.get("detail")))),
+        Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
         k => Err(format!("{} is not a card", k.name())),
     }
 }
@@ -458,6 +485,7 @@ impl Card {
             Card::Stat(_) => 1,
             Card::Tokens(t) => t.len(),
             Card::Board(b) => b.len(),
+            Card::Cohort(c) => c.len(),
         }
     }
 
@@ -467,6 +495,7 @@ impl Card {
             Card::Stat(s) => s.number(),
             Card::Tokens(t) => t.first().map(Tokens::used),
             Card::Board(b) => b.first().map(|e| e.value),
+            Card::Cohort(c) => c.average(1),
         }
     }
 
@@ -477,6 +506,16 @@ impl Card {
             Card::Stat(_) => None,
             Card::Tokens(t) => t.get(i).map(tokens_json),
             Card::Board(b) => b.get(i).map(board::json),
+            Card::Cohort(c) => {
+                let (r, p) = c.at(i);
+                Some(json!({
+                    "cohort": c.cohorts.get(r)?,
+                    "period": c.periods.get(p)?,
+                    "share": c.share(r, p),
+                    "value": c.cells[r].get(p).copied().flatten(),
+                    "size": c.size(r),
+                }))
+            }
         }
     }
 
@@ -486,6 +525,10 @@ impl Card {
             Card::Stat(_) => None,
             Card::Tokens(t) => t.get(k).map(|t| t.label.clone().unwrap_or_default()),
             Card::Board(b) => b.get(k).map(|e| e.label.clone()),
+            Card::Cohort(c) => {
+                let (r, p) = c.at(k);
+                Some(format!("{} {}", c.cohorts.get(r)?, c.periods.get(p)?))
+            }
         }
     }
 
@@ -522,6 +565,7 @@ impl Card {
                 format!("{head} · {}{cost}", parts.join(" · "))
             }),
             Card::Board(b) => b.get(i).map(|e| board::caption(e, fmt)),
+            Card::Cohort(c) => c.caption(i, fmt),
         }
     }
 
@@ -540,6 +584,7 @@ impl Card {
                 Some(e) => format!("{} ranked, #1 {} {}", b.len(), e.label, fmt_num(e.value, fmt)),
                 None => "nothing to rank".into(),
             },
+            Card::Cohort(c) => format!("{} cohorts: {}", c.cohorts.len(), c.summary()),
         }
     }
 
@@ -570,6 +615,7 @@ impl Card {
                 many => json!({"rows": many.iter().map(tokens_json).collect::<Vec<_>>()}),
             },
             Card::Board(b) => json!({"rows": b.iter().map(board::json).collect::<Vec<_>>()}),
+            Card::Cohort(c) => c.json(),
         }
     }
 }
@@ -613,6 +659,7 @@ pub fn variant(p: &Panel) -> Option<&'static str> {
         Kind::Table if !p.facets.is_empty() || p.select => Some("data_table"),
         Kind::Calls if p.collab.as_ref().is_some_and(|c| c.tool_calls) => Some("tool_calls"),
         Kind::Bar if is_board(p) => Some("leaderboard"),
+        Kind::Heatmap if is_cohort(p) => Some("cohort"),
         Kind::Table if p.columns.iter().any(|c| c.spark.is_some() || c.delta || c.range) => Some("spark_table"),
         _ => None,
     }

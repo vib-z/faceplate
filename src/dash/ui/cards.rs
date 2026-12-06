@@ -5,6 +5,7 @@
 //! attention, rest) built on `ui/motion`.
 
 mod board;
+mod cohort;
 mod groups;
 mod data_table;
 mod tool_calls;
@@ -70,6 +71,8 @@ impl Dash {
             Some(Card::Stat(s)) => 2 + 3 + 1 + 1 + 1 + u16::from(s.note.is_some()),
             Some(Card::Tokens(_)) => self.tokens_height(i),
             Some(Card::Board(b)) => b.len() as u16 + 2,
+            // The header, the cohorts and the average, inside the border.
+            Some(Card::Cohort(c)) => c.cohorts.len() as u16 + 4,
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -106,6 +109,7 @@ impl Dash {
             Card::Stat(s) => self.draw_stat(f, i, r, s, color, hovered),
             Card::Tokens(t) => self.draw_tokens(f, i, r, t, color, hovered),
             Card::Board(b) => self.draw_board(f, i, r, b, color, hovered),
+            Card::Cohort(c) => self.draw_cohort(f, i, r, c, color, hovered),
         }
     }
 
@@ -290,6 +294,7 @@ impl Dash {
             Card::Stat(s) => self.stat_line(i, s, w),
             Card::Tokens(t) => self.tokens_line(i, t, w),
             Card::Board(b) => self.board_line(i, b, w),
+            Card::Cohort(c) => self.cohort_line(c, w),
         }
     }
 
@@ -343,6 +348,7 @@ impl Dash {
             }
             Card::Tokens(t) => self.tokens_line(i, t, 24),
             Card::Board(b) => self.board_line(i, b, 24),
+            Card::Cohort(c) => self.cohort_line(c, 24),
         }
     }
 
@@ -371,7 +377,7 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
-        self.group_key(k).or_else(|| self.data_key(k))
+        self.cohort_key(k).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
     }
 
     /// Keys the focused card answers, for help.
@@ -379,6 +385,11 @@ impl Dash {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
+            Some(Kind::Heatmap) if self.dash.panels.get(i).is_some_and(crate::dash::cards::is_cohort) => vec![
+                ("↑↓", "a cohort"),
+                ("←→", "a period"),
+                ("Enter", "the cell's share, its count and the cohort's size"),
+            ],
             Some(Kind::Table) if self.is_grouped(i) => vec![
                 ("←", "fold the selected row's group"),
                 ("→", "open a folded group"),

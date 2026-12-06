@@ -585,6 +585,7 @@ impl Data {
             Data::Ranges(r) => r.len(),
             // No periods, nothing ranked.
             Data::Bump(b) if b.m.labels.is_empty() => 0,
+            Data::Icicle(t) if t.nodes.len() == 1 => 0,
             Data::Bump(b) => b.m.series.len(),
             Data::Boxes(b) => b.len(),
             Data::Icicle(t) => t.order.len(),
@@ -1365,10 +1366,10 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
     // Sum up from the leaves: children always come after their parent.
     for k in (0..nodes.len()).rev() {
         let kids: f64 = nodes[k].children.iter().map(|&c| nodes[c].value).sum();
-        let v = own[k].map_or(kids, |o| o.max(kids));
-        if v < 0.0 {
-            return Err(format!("{} is {v}; a part of a whole cannot be negative", nodes[k].name));
+        if let Some(o) = own[k].filter(|o| *o < 0.0) {
+            return Err(format!("{} is {o}; a part of a whole cannot be negative", nodes[k].name));
         }
+        let v = own[k].map_or(kids, |o| o.max(kids));
         nodes[k].value = v;
     }
     if !nodes[0].value.is_finite() {

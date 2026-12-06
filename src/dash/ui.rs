@@ -90,8 +90,10 @@ pub enum Popup {
         action: usize,
         args: Value,
     },
+    /// Connector tools and commands the owner has not confirmed yet.
     ReadOnly {
         tools: Vec<String>,
+        commands: Vec<String>,
     },
     /// An action's `input`: a line of text, typed before the confirm.
     Input {
@@ -219,6 +221,8 @@ pub struct Dash {
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
     visible: RefCell<Vec<usize>>,
+    /// The last popup showed all of its text (no `y` on what is unseen).
+    popup_whole: Cell<bool>,
     pub charts: charts::ChartsState,
     /// Panels out of sight in the last frame: folded, or cut from the strip.
     hidden: RefCell<Vec<usize>>,
@@ -265,6 +269,7 @@ impl Dash {
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
+            popup_whole: Cell::new(true),
             charts: Default::default(),
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
@@ -626,6 +631,13 @@ impl Dash {
                 _ => None,
             },
             Popup::ReadOnly { .. } => match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') if !self.popup_whole.get() => {
+                    self.status = Some((
+                        "make the pane bigger to read the whole question first".into(),
+                        true,
+                    ));
+                    None
+                }
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     self.popup = None;
                     Some(Effect::ReadOnly(true))
@@ -2217,26 +2229,35 @@ impl Dash {
                     0,
                 )
             }
-            Popup::ReadOnly { tools } => {
-                let mut l = vec![
-                    Line::from(Span::styled(
+            Popup::ReadOnly { tools, commands } => {
+                let mut l = vec![];
+                let sections = [
+                    (
+                        tools,
                         "Refreshing calls these claude.ai connector tools through claude -p. \
                          Claude cannot see whether they only read.",
-                        self.st(pal.text),
-                    )),
-                    Line::from(""),
-                    Line::from(Span::styled(
-                        "Do they only read (never write, send or delete)?",
-                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                    )),
-                    Line::from(""),
+                    ),
+                    (
+                        commands,
+                        "Refreshing runs these commands on this computer, as you, with no shell. \
+                         Each argument is in quotes.",
+                    ),
                 ];
-                l.extend(tools.iter().map(|t| {
-                    Line::from(vec![
-                        Span::styled("• ", self.st(pal.accent)),
-                        Span::styled(t.clone(), self.st(pal.text)),
-                    ])
-                }));
+                for (items, intro) in sections.into_iter().filter(|(x, _)| !x.is_empty()) {
+                    l.push(Line::from(Span::styled(intro, self.st(pal.text))));
+                    l.push(Line::from(""));
+                    l.extend(items.iter().map(|t| {
+                        Line::from(vec![
+                            Span::styled("• ", self.st(pal.accent)),
+                            Span::styled(t.clone(), self.st(pal.text)),
+                        ])
+                    }));
+                    l.push(Line::from(""));
+                }
+                l.push(Line::from(Span::styled(
+                    "Do they only read (never write, send or delete)?",
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                )));
                 (
                     format!("{} check the sources", self.breathe()),
                     pal.warn,
@@ -2263,6 +2284,8 @@ impl Dash {
         let rows = body.line_count(w.saturating_sub(4)) as u16;
         let extra = if buttons.is_empty() { 2 } else { 4 };
         let h = (rows + extra).min(area.height.saturating_sub(2));
+        self.popup_whole
+            .set(rows + extra <= area.height.saturating_sub(2));
         let r = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,

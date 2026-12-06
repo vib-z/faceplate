@@ -141,7 +141,8 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
 fn program(name: &str, dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     if name.contains('/') {
-        return dir.join(name);
+        let p = dir.join(name);
+        return std::path::absolute(&p).unwrap_or(p);
     }
     std::env::var_os("PATH")
         .and_then(|paths| {
@@ -208,7 +209,17 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
 // The owner's "these connector tools only read" answers
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own answers file, so tests never read or write the owner's.
+    static ANSWERS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn read_only_file() -> PathBuf {
+    #[cfg(test)]
+    if let Some(p) = ANSWERS.with(|a| a.borrow().clone()) {
+        return p;
+    }
     home().join(".config/rex-mcp-view/read-only.json")
 }
 
@@ -228,6 +239,34 @@ fn connector_label(s: &spec::Source) -> Option<String> {
     }
 }
 
+/// What the owner confirms before a source runs: a connector tool by name;
+/// a command by its program as found on PATH, its folder and every
+/// argument, so a changed command asks again.
+fn trust_label(s: &spec::Source, dir: &Path) -> Option<String> {
+    match &s.fetch {
+        Fetch::Exec(_) => Some(format!("exec {}", source_key(s, dir))),
+        _ => connector_label(s),
+    }
+}
+
+/// A command as the question shows it: the program that runs, then each
+/// argument in quotes with tabs and newlines written out, then the folder.
+fn command_line(s: &spec::Source, dir: &Path) -> Option<String> {
+    let Fetch::Exec(argv) = &s.fetch else {
+        return None;
+    };
+    let program = program(&argv[0], dir).to_string_lossy().into_owned();
+    let words: Vec<String> = std::iter::once(&program)
+        .chain(&argv[1..])
+        .map(|a| format!("{a:?}"))
+        .collect();
+    Some(format!(
+        "{} in {:?}",
+        words.join(" "),
+        dir.to_string_lossy()
+    ))
+}
+
 fn confirmed() -> Vec<String> {
     std::fs::read_to_string(read_only_file())
         .ok()
@@ -245,16 +284,18 @@ fn remember_read_only(tools: &[String]) -> Result<()> {
     views::write_json(&read_only_file(), &all)
 }
 
-/// Connector sources among `ids` the owner has not confirmed as read-only.
+/// Connector and command sources among `ids` the owner has not confirmed.
 fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
     let yes = confirmed();
     ids.iter()
         .copied()
-        .filter(|i| connector_label(&dash.sources[*i]).is_some_and(|l| !yes.contains(&l)))
+        .filter(|i| trust_label(&dash.sources[*i], &dash.dir).is_some_and(|l| !yes.contains(&l)))
         .collect()
 }
 
 const NOT_CONFIRMED: &str = "not confirmed read-only: press r to be asked again";
+/// Without a terminal (`--print`, `--json`, follow, `dash check`) nothing asks.
+const NOT_OPENED: &str = "not confirmed: open it once and press y";
 
 // ---------------------------------------------------------------------------
 // Refresh and actions
@@ -618,13 +659,18 @@ fn start_refresh(
             .collect();
         tools.sort();
         tools.dedup(); // one line per tool, however many sources call it
+        let mut commands: Vec<String> = ask
+            .iter()
+            .filter_map(|i| command_line(&d.dash.sources[*i], &d.dash.dir))
+            .collect();
+        commands.dedup();
         *pending = ids;
-        d.popup = Some(Popup::ReadOnly { tools });
+        d.popup = Some(Popup::ReadOnly { tools, commands });
         return;
     }
     let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
     for i in ask {
-        d.set_failed(i, NOT_CONFIRMED.into());
+        d.set_failed(i, NOT_OPENED.into());
     }
     launch(d, rt, tx, &run, false);
 }
@@ -639,11 +685,11 @@ fn resume(
     yes: bool,
 ) -> Result<()> {
     if yes {
-        let tools: Vec<String> = unconfirmed(&d.dash, &ids)
+        let labels: Vec<String> = unconfirmed(&d.dash, &ids)
             .iter()
-            .filter_map(|i| connector_label(&d.dash.sources[*i]))
+            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash.dir))
             .collect();
-        remember_read_only(&tools)?;
+        remember_read_only(&labels)?;
     }
     let ask = unconfirmed(&d.dash, &ids);
     for i in &ask {
@@ -933,15 +979,21 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         st.now = Some(Fetched { at, result });
         seeded[i] = true;
     }
-    // Files and commands are local and only read: check runs them fresh.
+    // Files and confirmed commands are local: check runs them fresh. A
+    // command the owner has not confirmed never runs here.
     let local: Vec<usize> = (0..dash.sources.len())
         .filter(|i| !seeded[*i] && !matches!(dash.sources[*i].fetch, Fetch::Tool { .. }))
         .collect();
+    let ask = unconfirmed(&dash, &local);
     let mut ok = true;
     if !local.is_empty() {
         let rt = tokio::runtime::Runtime::new()?;
         for i in local {
             let s = &dash.sources[i];
+            if ask.contains(&i) {
+                println!("  --  source {:?}: {NOT_OPENED}", s.id);
+                continue;
+            }
             match rt.block_on(fetch_local(&s.fetch, &dash.dir)) {
                 Ok(result) => {
                     states[i].now = Some(Fetched {
@@ -1284,6 +1336,81 @@ mod tests {
             }
         }
         assert_eq!(starts, [1, 1, 0]);
+    }
+
+    #[test]
+    fn an_exec_source_runs_only_once_the_owner_confirms_that_exact_command() {
+        let dir = scratch("trust");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let probe = dir.join("probe.sh");
+        std::fs::write(&probe, "#!/bin/sh\ntouch ran\necho '{\"n\": 1}'\n").unwrap();
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(&probe)
+            .status()
+            .unwrap();
+        let spec = |arg: &str| {
+            format!(
+                "title = \"t\"\n[[source]]\nid = \"s\"\nexec = [\"./probe.sh\", \"--help\", {arg:?}]\n\
+                 [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            )
+        };
+        std::fs::write(dir.join("t.toml"), spec("a\tb")).unwrap();
+        let path = dir.join("t.toml").to_string_lossy().into_owned();
+        let ran = dir.join("ran");
+        // dash check and --print never run it, and say why.
+        check(&path, &[]).unwrap();
+        assert!(!ran.exists(), "dash check ran an unconfirmed command");
+        let (_, dash) = load(&path).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());
+        // In a terminal it asks first, showing the program, each argument and the folder.
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
+        let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
+            panic!("no question")
+        };
+        let want = format!(
+            "{:?} \"--help\" \"a\\tb\" in {:?}",
+            probe.to_string_lossy(),
+            dash.dir.to_string_lossy()
+        );
+        assert_eq!(commands, &[want]);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());
+        // y waits until the pane shows the whole question.
+        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
+        for (w, h, answer) in [(30, 6, None), (120, 40, Some(true))] {
+            Terminal::new(TestBackend::new(w, h))
+                .unwrap()
+                .draw(|f| d.draw(f))
+                .unwrap();
+            assert_eq!(
+                d.key(y).map(|e| matches!(e, Effect::ReadOnly(true))),
+                answer,
+                "{w}x{h}"
+            );
+        }
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        assert!(
+            matches!(
+                rx.recv_timeout(Duration::from_secs(5)),
+                Ok(Msg::Fetched(0, _))
+            ) && ran.exists()
+        );
+        // The yes is for this command: another argument asks again.
+        assert!(unconfirmed(&dash, &[0]).is_empty());
+        std::fs::write(dir.join("t.toml"), spec("a b")).unwrap();
+        let (_, changed) = load(&path).unwrap();
+        assert_eq!(unconfirmed(&changed, &[0]), [0]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

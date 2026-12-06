@@ -107,7 +107,7 @@ exec = ["gh", "pr", "list", "--json", "number,title,author"]
 - A file or a command's output is read up to 8 MB. Past that the panel says so, and a command is stopped.
 - `exec` only reads. A command that looks like it writes is refused when the spec loads: programs such as `rm`, `mv`, `cp`, `tee`, `kill` or `sudo`, and any word such as `push`, `delete`, `create`, `apply`, `post` or `run` (`--method=POST` counts too). The spec file is yours: anything it runs, you wrote.
 - A file or command source takes no `connector`, `command`, `url`, `tool` or `args`, and an `[[action]]` cannot reuse it.
-- `dash check` reads files and runs commands fresh (they only read), so a spec of local sources checks with no `--seed`.
+- `dash check` reads files and runs confirmed commands fresh, so a spec of local sources checks with no `--seed`. A command you have not confirmed is not run (see Safety).
 - `dash save` copies the spec into the library folder, and relative paths then start there. Give `~/...` or absolute paths for files kept elsewhere.
 
 ## Live refresh
@@ -785,7 +785,8 @@ Roles: `text`, `muted`, `line`, `background`, `accent` (focus, selection), `good
 
 ## Safety
 
-- Sources only read. An `exec` command that looks like it writes is refused (see Files and commands). A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, and remembers a yes in `~/.config/rex-mcp-view/read-only.json`.
+- An `exec` source runs a program on your computer, as you, so it runs only after you say yes. The first time a dashboard would run it, a question shows the program as found on PATH, each argument in quotes (tabs and newlines written out) and the folder it runs in; `y` is refused while the pane is too small to show all of it. A yes is remembered in `~/.config/rex-mcp-view/read-only.json` for exactly that program, those arguments and that folder, so a changed command asks again. `--print`, `--json`, `--follow` and `dash check` never run a command you have not confirmed; its panel says `not confirmed: open it once and press y`.
+- Sources only read. An `exec` command that looks like it writes is refused when the spec loads (see Files and commands). That word check is an early warning; your yes is the guard. A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, and remembers a yes in `~/.config/rex-mcp-view/read-only.json`.
 - Actions run only from their key or button, never during a refresh you started (a live fetch in the background does not block them), never in `--print` or without a terminal, and only after `y` on a confirm that shows the exact tool and final arguments.
 - Spec files never hold secrets: arguments, commands and URLs that look like keys or tokens are refused.
 - All connector sources refresh in one `claude -p` run (haiku), allowed only those tools. Each panel shows the tool's raw result, matched by its call id and checked against the arguments asked for. A connector action runs in its own `claude -p` allowed only that tool.

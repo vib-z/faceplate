@@ -865,6 +865,30 @@ alert = 10   # a toast at this size
 
 Motion: in: the rows cascade top down on the board's entrance clock · update: new prints come in at the top one a frame and push the others down (a few a frame when more than eight came); a large print is bold for 300 ms and keeps its `★`; the title's stats settle · attention: a print at least `alert` posts a toast · rest: the tape of prints.
 
+### beam
+
+Sources into a hub and the hub out to sinks: connectors into a board, webhooks into an app, MCP servers into an agent. Sources sit in a column on the left, the hub is a box in the middle and sinks are on the right, joined by rounded edges (`╮`, `╰`) that meet the hub at `┤` and `├`. Each edge's rate sits on it, short and in the panel's suffix (`42/min`). A failing edge is dashed (`╌`) and its node says `✕` in place of `●`. When the box is too small to draw it, it lists the edges, `✕ stripe → agent 42/min failing`; the one-line form is `4 in → agent → 2 out · ✕ 1 failing (stripe)`, dropping words to fit. Hovering an edge or its node gives `stripe → agent 42/min · 1,204 events · last 19:46:39 · ✕ 401 Unauthorized`; a click selects it.
+
+| Role | Names it looks for |
+|---|---|
+| `hub` | `hub`, `center`, `centre`, `app`, `agent` (beside the rows; a string or an object with `name`; default `hub`) |
+| `name`, `dir` | `name`, `label`, `id`, `title`, `source`; `dir`, `direction`, `side`, `flow` (`out`, `sink`, `to`, `egress`, `dest` and the like are sinks; anything else a source) |
+| `rate`, `count` | `rate`, `per_min`, `per_sec`, `rps`, `throughput`; `count`, `total`, `events`, `n` |
+| `state`, `error`, `at` | `state`, `status`, `health`; `error`, `last_error`, `err`, `message`; `at`, `last`, `last_event`, `updated`, `time` |
+
+`items` names the edges. A row that is not an object is left out; one with no name is `edge 3`. `--print` gives `4 in → agent → 2 out` and every edge.
+
+```toml
+[[panel]]
+title = "Connectors"
+source = "agent"
+kind = "beam"
+items = "edges"
+suffix = "/min"
+```
+
+Motion: in: the nodes and the hub draw, then the edges trace from the sources to the hub and on to the sinks · update: an edge whose `count` rose carries one pulse, `•` with a two-cell trail, along it in five steps; its rate flashes · attention: an edge that starts failing goes dashed with `✕`, sends one pulse back from the hub and posts a toast · rest: nodes, edges and rates.
+
 ### routes
 
 Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.

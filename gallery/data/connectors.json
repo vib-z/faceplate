@@ -1,0 +1,60 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "hub": "agent",
+ "edges": [
+  {
+   "name": "github",
+   "dir": "in",
+   "rate": 37.3,
+   "count": 22799,
+   "status": "ok",
+   "error": null,
+   "at": "2026-12-05T19:46:32Z"
+  },
+  {
+   "name": "stripe",
+   "dir": "in",
+   "rate": 43.8,
+   "count": 34193,
+   "status": "ok",
+   "error": null,
+   "at": "2026-12-05T19:46:34Z"
+  },
+  {
+   "name": "linear",
+   "dir": "in",
+   "rate": 8.5,
+   "count": 6429,
+   "status": "ok",
+   "error": null,
+   "at": "2026-12-05T19:46:34Z"
+  },
+  {
+   "name": "gmail",
+   "dir": "in",
+   "rate": 17.1,
+   "count": 14976,
+   "status": "ok",
+   "error": null,
+   "at": "2026-12-05T19:46:39Z"
+  },
+  {
+   "name": "slack",
+   "dir": "out",
+   "rate": 44.3,
+   "count": 28505,
+   "status": "ok",
+   "error": null,
+   "at": "2026-12-05T19:46:34Z"
+  },
+  {
+   "name": "postgres",
+   "dir": "out",
+   "rate": 91.7,
+   "count": 78342,
+   "status": "ok",
+   "error": null,
+   "at": "2026-12-05T19:46:40Z"
+  }
+ ]
+}

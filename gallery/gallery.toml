@@ -870,3 +870,15 @@ label = "channels[].week"
 series = ["channels[].organic", "channels[].paid", "channels[].social", "channels[].referral"]
 format = "int"
 size = "large"
+
+[[source]]
+id = "connectors"
+file = "data/connectors.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "beam · connectors into an agent (sim)"
+source = "connectors"
+kind = "beam"
+items = "edges"
+suffix = "/min"

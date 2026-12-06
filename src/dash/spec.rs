@@ -185,6 +185,8 @@ pub enum Kind {
     Routes,
     /// A time-and-sales tape: prints newest on top, side, size and price.
     Trades,
+    /// Sources into a hub and the hub out to sinks, with a pulse per event.
+    Beam,
 }
 
 impl Kind {
@@ -1208,7 +1210,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
         // Checked by motion2::compile.
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => {}
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => {}
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
@@ -1279,7 +1281,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades => Size::Medium,
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam => Size::Medium,
         Kind::Globe | Kind::Routes => Size::Large,
         k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),

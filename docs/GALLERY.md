@@ -7289,4 +7289,101 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### beam
+
+```toml
+[[source]]
+id = "connectors"
+file = "data/connectors.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "beam · connectors into an agent (sim)"
+source = "connectors"
+kind = "beam"
+items = "edges"
+suffix = "/min"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ beam · connectors into an a╮
+│● github → agent 37.3/min   │
+│+5 more                     │
+╰ github → agent 37.3/min… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ beam · connectors into an agent (sim) ───────── just now ╮
+│● github ─ 37.3/min ─╮ ╭───────╮                          │
+│                     ╰─┤       │ ╭─ 44.3/min ── ● slack   │
+│● stripe ── 43.8/min ──┤ agent ├─╯                        │
+│                   ╭───┤       │                          │
+│● linear ──────────╯ ╭─┤       ├─╮                        │
+│                     │ ╰───────╯ ╰─ 91.7/min ── ● postgres│
+│● gmail ─ 17.1/min ──╯                                    │
+╰ github → agent 37.3/min · 22,799 events · last… ─────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ beam · connectors into an agent (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│● github ────────────────────────── 37.3/min ──────────────────────────╮ ╭───────╮                                                                            │
+│                                                                       ╰─┤       │ ╭────────────────────────── 44.3/min ─────────────────────────── ● slack   │
+│● stripe ─────────────────────────── 43.8/min ───────────────────────────┤ agent ├─╯                                                                          │
+│                                                                     ╭───┤       │                                                                            │
+│● linear ───────────────────────── 8.5/min ──────────────────────────╯ ╭─┤       ├─╮                                                                          │
+│                                                                       │ ╰───────╯ ╰────────────────────────── 91.7/min ─────────────────────────── ● postgres│
+│● gmail ────────────────────────── 17.1/min ───────────────────────────╯                                                                                      │
+╰ github → agent 37.3/min · 22,799 events · last 19:46:32 ─────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

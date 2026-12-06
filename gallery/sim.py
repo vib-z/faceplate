@@ -654,9 +654,37 @@ def thinking():
     return {"updated": iso(NOW), "thought": out}
 
 
+CONNECTORS = [("github", "in", 32), ("stripe", "in", 48), ("linear", "in", 9), ("gmail", "in", 21),
+              ("slack", "out", 40), ("postgres", "out", 110)]
+
+
+def connectors():
+    """For beam: connectors into an agent and out of it. Each counts its
+    events since midnight, some rising every refresh; stripe fails for a
+    third of every minute."""
+    day = NOW % 86400
+    edges = []
+    for name, way, per_min in CONNECTORS:
+        tick = int(day // 2)
+        # Quiet edges skip some refreshes, so not every pulse fires at once.
+        busy = sum(1 for k in range(tick - 30, tick + 1) if noise(name, k) > 0.35)
+        count = int(per_min * day / 60 * 0.6) + busy
+        failing = name == "stripe" and int(NOW // 20) % 3 == 0
+        edges.append({
+            "name": name,
+            "dir": way,
+            "rate": round(per_min * (0.8 + 0.4 * noise("rate", name, int(NOW // 10))), 1),
+            "count": count,
+            "status": "error" if failing else "ok",
+            "error": "401 Unauthorized: the API key was revoked" if failing else None,
+            "at": iso(NOW - int(noise("at", name, tick) * 9)),
+        })
+    return {"updated": iso(NOW), "hub": "agent", "edges": edges}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, markets, inbox, thinking, edges]}
+                                  fleet, motion, markets, inbox, thinking, edges, connectors]}
 
 
 def write_all(folder):

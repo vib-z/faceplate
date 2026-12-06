@@ -270,6 +270,9 @@ pub struct Dash {
     hits: RefCell<Vec<(Rect, Hit)>>,
     /// The palette's matches as last drawn: what `Hit::Command(k)` runs.
     drawn_commands: RefCell<Vec<commands::Item>>,
+    /// Each table or list row hit as last drawn, (panel, index) to the row:
+    /// what `Hit::Item` selects, however the rows moved since.
+    drawn_rows: RefCell<std::collections::HashMap<(usize, usize), Value>>,
     visible: RefCell<Vec<usize>>,
     pub charts: charts::ChartsState,
     /// Panels out of sight in the last frame: folded, or cut from the strip.
@@ -332,6 +335,7 @@ impl Dash {
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             drawn_commands: RefCell::new(vec![]),
+            drawn_rows: RefCell::new(Default::default()),
             visible: RefCell::new(vec![8; n]),
             charts: Default::default(),
             hidden: RefCell::new(vec![]),
@@ -1048,6 +1052,7 @@ impl Dash {
             Hit::Tab(t) => self.go_tab(t),
             Hit::Choice(i, k) => self.choose(i, k),
             Hit::Item(i, j) => {
+                let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
                 self.select(i, j);
                 if double {
@@ -1084,7 +1089,25 @@ impl Dash {
     }
 
     fn hit(&self, r: Rect, h: Hit) {
+        if let Hit::Item(i, j) = h
+            && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List)
+            && let Some(row) = self.panels[i].data.as_ref().ok().and_then(|d| d.row(j))
+        {
+            self.drawn_rows.borrow_mut().insert((i, j), row);
+        }
         self.hits.borrow_mut().push((r, h));
+    }
+
+    /// Where the row drawn at `j` of panel `i` is now: a refresh or sort
+    /// since the draw may have moved it, or taken it away (`None`).
+    fn drawn_row(&self, i: usize, j: usize) -> Option<usize> {
+        let drawn = self.drawn_rows.borrow();
+        let Some(row) = drawn.get(&(i, j)) else { return Some(j) };
+        let d = self.panels[i].data.as_ref().ok()?;
+        if d.row(j).as_ref() == Some(row) {
+            return Some(j);
+        }
+        (0..d.len()).find(|&k| d.row(k).as_ref() == Some(row))
     }
 
     // -----------------------------------------------------------------------
@@ -1142,6 +1165,7 @@ impl Dash {
 
     fn draw_frame(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
+        self.drawn_rows.borrow_mut().clear();
         self.chrome_start();
         let area = f.area();
         if self.palette.background != Color::Reset {

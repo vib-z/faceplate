@@ -139,56 +139,52 @@ impl Dash {
         let input = self.batch_with(events, now, &mut |_, e| {
             effects.push(e);
             true
-        }, &mut |_| {});
+        });
         (effects, input)
     }
 
-    /// One drained batch of input, strictly in order. Each event's effect
-    /// goes to `apply` before the next event is handled (false: stop). Only
-    /// a run of consecutive wheel ticks, or of pointer moves, is coalesced;
-    /// any other event first applies the run. Hits are tested against the
-    /// frame on screen, so the batch draws once, after it, unless a popup
-    /// opened or closed or the zoom changed: then `redraw` draws before the
-    /// next event that tests a hit. Returns whether any of it was input.
-    pub fn batch_with(
-        &mut self,
-        events: &[Event],
-        now: Instant,
-        apply: &mut dyn FnMut(&mut Dash, Effect) -> bool,
-        redraw: &mut dyn FnMut(&Dash),
-    ) -> bool {
+    /// One drained batch of input, strictly in order. Every event in it was
+    /// read while one frame was on screen, and its presses and wheel ticks
+    /// are resolved against that frame's hits. Once an event may have
+    /// changed what is drawn under the pointer (a key, a press, a wheel
+    /// run that moved something), later presses and wheel ticks in the
+    /// batch are dropped, never remapped to a frame nobody saw; keys still
+    /// run. Each effect goes to `apply` before the next event is handled
+    /// (false: stop). A run of consecutive wheel ticks is summed; pointer
+    /// moves are only hover, so the last one is applied, after the rest,
+    /// unless focus went after it. The batch never draws: the loop draws
+    /// once, after it. Returns whether any of it was input.
+    pub fn batch_with(&mut self, events: &[Event], now: Instant, apply: &mut dyn FnMut(&mut Dash, Effect) -> bool) -> bool {
         let mut input = false;
         let mut moved: Option<MouseEvent> = None;
-        let mut drawn = self.shape();
+        // An earlier event may have changed the frame the presses aim at.
+        let mut stale = false;
         for ev in events {
             let mouse = match ev {
                 Event::Mouse(m) => Some(*m),
                 _ => None,
             };
             let tick = mouse.is_some_and(|m| ticks(&m).is_some());
-            let pointer = mouse.is_some_and(|m| m.kind == MouseEventKind::Moved);
             if !tick && !self.wheel.pending.is_empty() {
-                self.fresh(&mut drawn, redraw);
-                self.wheel_flush();
-            }
-            if !pointer && let Some(m) = moved.take() {
-                self.fresh(&mut drawn, redraw);
-                self.mouse(m);
+                stale |= self.wheel_flush();
             }
             let open = self.popup.is_some();
             let effect = match ev {
                 _ if tick => {
-                    self.wheel_tick(mouse.expect("a tick is a mouse event"), now);
+                    if !stale {
+                        self.wheel_tick(mouse.expect("a tick is a mouse event"), now);
+                    }
                     None
                 }
-                _ if pointer => {
-                    moved = mouse;
+                Event::Mouse(m) if m.kind == MouseEventKind::Moved => {
+                    moved = Some(*m);
                     None
                 }
                 Event::Key(k) => {
                     input = true;
                     if k.kind == KeyEventKind::Press {
                         self.wheel.latch = None;
+                        stale = true;
                         self.key(*k)
                     } else {
                         None
@@ -196,8 +192,12 @@ impl Dash {
                 }
                 Event::Mouse(m) => {
                     input = true;
-                    self.fresh(&mut drawn, redraw);
-                    self.mouse(*m)
+                    if stale {
+                        None
+                    } else {
+                        stale = matches!(m.kind, MouseEventKind::Down(_));
+                        self.mouse(*m)
+                    }
                 }
                 Event::FocusGained => {
                     input = true;
@@ -206,6 +206,7 @@ impl Dash {
                 }
                 Event::FocusLost => {
                     self.wheel.latch = None;
+                    moved = None;
                     self.pane_focus(false);
                     None
                 }
@@ -221,28 +222,12 @@ impl Dash {
             }
         }
         if !self.wheel.pending.is_empty() {
-            self.fresh(&mut drawn, redraw);
             self.wheel_flush();
         }
         if let Some(m) = moved {
-            self.fresh(&mut drawn, redraw);
             self.mouse(m);
         }
         input
-    }
-
-    /// What decides where hits are: the open popup's kind and the zoom.
-    fn shape(&self) -> (Option<std::mem::Discriminant<Popup>>, bool) {
-        (self.popup.as_ref().map(std::mem::discriminant), self.zoom)
-    }
-
-    /// Draw before a hit test when the frame on screen no longer has the
-    /// popup or zoom that is in place.
-    fn fresh(&self, drawn: &mut (Option<std::mem::Discriminant<Popup>>, bool), redraw: &mut dyn FnMut(&Dash)) {
-        if self.shape() != *drawn {
-            redraw(self);
-            *drawn = self.shape();
-        }
     }
 
     /// One wheel tick, queued for `wheel_flush`.
@@ -280,7 +265,10 @@ impl Dash {
     }
 
     /// Apply the queued ticks, each run once, and latch the gesture.
-    pub(super) fn wheel_flush(&mut self) {
+    /// Returns whether anything moved.
+    pub(super) fn wheel_flush(&mut self) -> bool {
+        let before = self.wheel.last.get();
+        self.wheel.last.set(None);
         for t in std::mem::take(&mut self.wheel.pending) {
             let target = match t.pick {
                 Pick::Held(target) => {
@@ -291,6 +279,11 @@ impl Dash {
             };
             self.wheel.latch = Some((target, t.axis, t.at));
         }
+        let moved = self.wheel.last.get().is_some();
+        if !moved {
+            self.wheel.last.set(before);
+        }
+        moved
     }
 
     /// A new gesture: the innermost thing under the pointer that can move
@@ -809,7 +802,6 @@ mod board_tests {
                 effects.push(e);
                 true
             },
-            &mut |_| {},
         );
         assert!(matches!(effects[..], [Effect::Run { .. }]), "{effects:?}");
     }
@@ -971,5 +963,75 @@ columns = [{path = "runs[].id", title = "Id"}]
                 assert_eq!(after(x, y), before(x, y + 3), "{x},{y}");
             }
         }
+    }
+
+    fn cell_of(d: &Dash, hit: Hit) -> (u16, u16) {
+        (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(hit)).unwrap()
+    }
+
+    #[test]
+    fn a_queued_board_click_cannot_approve_a_new_confirm() {
+        let sample = crate::dash::ui::tests::sample;
+        let mut preview = sample();
+        preview.hold_still();
+        preview.key(KeyEvent::from(KeyCode::Char('e')));
+        screen(&preview, 100, 50);
+        let at = (0..50).flat_map(|y| (0..100).map(move |x| (x, y))).find(|&(x, y)| preview.hit_at(x, y) == Some(Hit::Yes)).unwrap();
+        let mut d = sample();
+        d.hold_still();
+        screen(&d, 100, 50);
+        assert_ne!(d.hit_at(at.0, at.1), Some(Hit::Yes));
+        // No draw happens inside a batch: the click is the board's.
+        let (effects, _) = d.batch(&[key('e'), click(at)]);
+        assert!(effects.is_empty(), "the board click approved the new modal");
+    }
+
+    #[test]
+    fn escape_after_help_in_one_batch_leaves_the_board_on_screen() {
+        let mut d = long();
+        d.clock.set(Clock { now: Some(100), ..d.clock.get() });
+        for source in &mut d.sources {
+            source.done_at = None;
+        }
+        let mut term = Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(Vec::<u8>::new()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, W, H)) },
+        )
+        .unwrap();
+        let mut frames = super::super::Frames::default();
+        frames.draw(&mut term, &d).unwrap();
+        let drawn = frames.drawn;
+        let moved = ticks(MouseEventKind::Moved, (4, 4), 1)[0].clone();
+        frames.touch();
+        // The batch has no way to draw: Help never reaches the screen.
+        d.batch(&[key('?'), moved, Event::Key(KeyEvent::from(KeyCode::Esc))]);
+        assert!(d.popup.is_none(), "Esc closed Help in state");
+        assert_eq!(frames.drawn, drawn, "nothing drew during the batch");
+        frames.draw(&mut term, &d).unwrap();
+        assert_eq!(frames.drawn, drawn + 1, "one draw after it");
+        assert!(!screen(&d, W, H).contains("keys"), "the board, not Help");
+    }
+
+    #[test]
+    fn a_queued_sort_and_click_keep_the_visible_row_identity() {
+        let mut d = long();
+        let at = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| matches!(d.hit_at(x, y), Some(Hit::Item(0, 0)))).unwrap();
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(0).unwrap()["id"], 0);
+        d.batch(&[key('s'), click(at)]);
+        assert_eq!(d.selected_row(0).unwrap()["id"], 0, "row 0 on screen was id 0");
+    }
+
+    #[test]
+    fn a_refresh_that_reorders_rows_before_a_click_selects_the_row_on_screen() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Item(0, 2));
+        let drawn = d.panels[0].data.as_ref().unwrap().row(2).unwrap();
+        // New data lands between the draw and the click, rows reversed.
+        if let Ok(crate::dash::model::PanelData::Table { rows, cells, .. }) = &mut d.panels[0].data {
+            rows.reverse();
+            cells.reverse();
+        }
+        d.batch(&[click(at)]);
+        assert_eq!(d.selected_row(0), Some(drawn));
     }
 }

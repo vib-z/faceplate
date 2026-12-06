@@ -900,7 +900,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                 }
                 Ok(true)
             };
-            let (mut acted, mut quit, mut failed, mut unwritten) = (false, false, None, None);
+            let (mut acted, mut quit, mut failed) = (false, false, None);
             let input = d.batch_with(
                 &events,
                 Instant::now(),
@@ -917,18 +917,9 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                         }
                     }
                 },
-                &mut |d| {
-                    frames.touch();
-                    if let Err(e) = frames.draw(&mut term, d) {
-                        unwritten.get_or_insert(e);
-                    }
-                },
             );
             if let Some(e) = failed {
                 return Err(e);
-            }
-            if let Some(e) = unwritten {
-                return Err(e.into());
             }
             if quit {
                 return Ok(());

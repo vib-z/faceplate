@@ -18,6 +18,7 @@ use crate::dash::mapping::{NumFmt, display};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Item {
     Panel(usize),
+    Page(usize),
     Action(usize),
     Key(KeyCode),
 }
@@ -73,6 +74,18 @@ impl Dash {
                 kind: "panel",
                 name: plain(&p.title),
                 key: if hidden.contains(&i) { "m" } else { "Tab" }.into(),
+            });
+        }
+        for (t, tab) in self.tabs().iter().enumerate() {
+            all.push(Found {
+                item: Item::Page(t),
+                kind: "page",
+                name: plain(&tab.name),
+                key: if t < 9 {
+                    (t + 1).to_string()
+                } else {
+                    String::new()
+                },
             });
         }
         for (a, act) in self.dash.actions.iter().enumerate() {
@@ -137,6 +150,10 @@ impl Dash {
                 if hidden {
                     self.set_zoom(true);
                 }
+                None
+            }
+            Item::Page(t) => {
+                self.go_tab(t);
                 None
             }
             Item::Action(a) => {

@@ -30,6 +30,7 @@ mod compact;
 mod fresh;
 mod inspect;
 mod keys;
+mod pages;
 
 pub use inspect::copy;
 mod motion;
@@ -125,6 +126,8 @@ pub enum Hit {
     Press(KeyCode),
     /// A match in the command palette.
     Command(usize),
+    /// A page on the tab row (or its `← +N` and `+N →`).
+    Tab(usize),
     Yes,
     No,
     Close,
@@ -180,6 +183,9 @@ pub struct Dash {
     pub toasts: Vec<motion::Toast>,
     last_click: Option<(Instant, Hit)>,
     page: Cell<usize>,
+    /// The page on show, and the pages of the last frame.
+    tab: Cell<usize>,
+    tabs: RefCell<Vec<pages::Tab>>,
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
@@ -222,6 +228,8 @@ impl Dash {
             toasts: vec![],
             last_click: None,
             page: Cell::new(0),
+            tab: Cell::new(0),
+            tabs: RefCell::new(vec![]),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
@@ -398,6 +406,9 @@ impl Dash {
 
     /// Tab and Shift-Tab: the next panel in view (zoomed, every panel).
     fn cycle(&mut self, step: i64) {
+        if !self.zoom && !self.tabs().is_empty() {
+            return self.cycle_tabs(step);
+        }
         let n = self.panels.len() as i64;
         let hidden = if self.zoom { vec![] } else { self.hidden() };
         let next = (1..=n)
@@ -609,6 +620,12 @@ impl Dash {
             KeyCode::Tab => self.cycle(1),
             KeyCode::BackTab => self.cycle(-1),
             KeyCode::Char('z') => self.set_zoom(!self.zoom),
+            // Digits pick a page; a spec action on the digit wins.
+            KeyCode::Char(c @ '1'..='9')
+                if !self.tabs().is_empty() && !self.dash.actions.iter().any(|a| a.key == c) =>
+            {
+                self.go_tab(c as usize - '1' as usize)
+            }
             KeyCode::Char(':') => self.open_commands(),
             // `m` is not reserved: a spec action on `m` wins.
             KeyCode::Char('m') if !self.dash.actions.iter().any(|a| a.key == 'm') => {
@@ -736,6 +753,7 @@ impl Dash {
                 self.set_focus(i);
                 self.set_zoom(true);
             }
+            Hit::Tab(t) => self.go_tab(t),
             Hit::Item(i, j) => {
                 self.set_focus(i);
                 self.select(i, j);
@@ -918,6 +936,13 @@ impl Dash {
         }
         if self.more_below.get() || self.page.get() > 0 {
             hints.push(("↕ wheel for more", 5, None));
+        }
+        let pages = match self.tabs().len() {
+            0 => String::new(),
+            n => format!("1-{} pages", n.min(9)),
+        };
+        if !pages.is_empty() && !self.zoom {
+            hints.push((&pages, 3, None));
         }
         for b in keys::BINDINGS {
             if let (Some((hint, rank)), Some(k)) = (b.hint, b.press) {

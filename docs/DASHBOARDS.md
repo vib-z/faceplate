@@ -440,8 +440,26 @@ The header and footer give way too. The title shortens first (to 12 characters),
 
 Zoom: `z`, or a double-click on a panel's title, gives the focused panel the whole pane in its full form, with `zoom · Esc to go back` on its border. `z` or Esc goes back.
 
+### Pages
+
+A spec may split its panels into pages. Each `[[page]]` has a title and its panels, named by id or title. A panel may be on more than one page, and once a spec has pages, every panel must be on one.
+
+```toml
+[[page]]
+title = "Deploys"
+panels = ["Deploys today", "Deploy states", "Latest deploys"]
+
+[[page]]
+title = "Traffic"
+panels = ["Visitors", "Visits per day", "Deploys today"]
+```
+
+Without pages of its own, a dashboard pages itself when over a third of its panels would be out of sight at 40 columns or more: in order, each page holds as many panels as fit with nothing folded, and it is named after its first panel. Under 40 columns the numbers strip and one-line summaries already show the most at once, so there are no automatic pages there.
+
+A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
+
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.

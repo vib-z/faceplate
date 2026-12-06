@@ -66,6 +66,10 @@ pub(super) const BINDINGS: &[Binding] = &[
         "PgUp PgDn Home End",
         "move the selection a page, or to either end",
     ),
+    row(
+        "1-9",
+        "go to page N, when the dashboard has pages (a spec action on the digit wins)",
+    ),
     cmd(
         "Enter",
         "details of the selected item: [ ] walk the rows, c copies",

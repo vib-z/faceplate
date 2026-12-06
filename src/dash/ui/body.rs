@@ -12,24 +12,24 @@ use ratatui::{
 use serde_json::Value;
 
 use super::{Dash, Hit};
-use crate::dash::layout::{self, Mode, Need, Plan};
+use crate::dash::layout::{Mode, Need, Plan};
 use crate::dash::mapping::{NumFmt, display};
 
 impl Dash {
     pub(super) fn needs(&self) -> Vec<Need> {
-        (0..self.dash.panels.len())
-            .map(|i| {
-                let natural = self.natural_height(i);
-                Need {
-                    size: self.dash.panels[i].size,
-                    priority: self.dash.panels[i].priority,
-                    number: self.is_number(i),
-                    natural,
-                    min: self.min_height(i),
-                    max: self.max_height(i).max(natural),
-                }
-            })
-            .collect()
+        (0..self.dash.panels.len()).map(|i| self.need(i)).collect()
+    }
+
+    pub(super) fn need(&self, i: usize) -> Need {
+        let natural = self.natural_height(i);
+        Need {
+            size: self.dash.panels[i].size,
+            priority: self.dash.panels[i].priority,
+            number: self.is_number(i),
+            natural,
+            min: self.min_height(i),
+            max: self.max_height(i).max(natural),
+        }
     }
 
     fn mode(&self, w: u16, h: u16) -> Mode {
@@ -66,12 +66,20 @@ impl Dash {
             self.draw_panel(f, self.focus, body);
             return;
         }
-        let plan = layout::plan(
-            &self.needs(),
-            self.focus,
-            body.height,
-            self.mode(body.width, body.height),
-        );
+        let mode = self.mode(body.width, body.height);
+        let tabs = self.tabs_for(body.width, body.height, mode);
+        let mut body = body;
+        let ids: Vec<usize> = if tabs.is_empty() || body.height < 2 {
+            (0..self.dash.panels.len()).collect()
+        } else {
+            let t = self.current_tab(&tabs);
+            self.draw_tabs(f, &tabs, t, Rect::new(body.x, body.y, body.width, 1));
+            body.y += 1;
+            body.height -= 1;
+            tabs[t].panels.clone()
+        };
+        *self.tabs.borrow_mut() = tabs;
+        let plan = self.plan_of(&ids, body.height, mode);
         let mut top = body.y;
         let mut bottom = body.bottom();
         let mut hidden = vec![];
@@ -102,34 +110,59 @@ impl Dash {
         );
     }
 
-    /// `label value` pairs on one line; returns the panels that did not fit.
-    fn draw_strip(&self, f: &mut Frame, panels: &[usize], r: Rect) -> Vec<usize> {
-        let pal = &self.palette;
-        let mut x = r.x + 1;
-        let mut spans = vec![Span::raw(" ")];
-        let mut hidden = vec![];
+    /// The first number's label, shortened so its value always shows.
+    fn strip_label(&self, i: usize, room: usize) -> String {
+        let label = self.strip_pair(i).0;
+        match room {
+            _ if label.chars().count() <= room => label,
+            0..=3 => String::new(),
+            _ => label.chars().take(room - 1).chain(['…']).collect(),
+        }
+    }
+
+    /// How many of the strip's numbers fit in `width` columns.
+    pub(super) fn strip_cut(&self, panels: &[usize], width: u16) -> usize {
+        let mut x = 1;
         for (k, &i) in panels.iter().enumerate() {
-            let (mut label, value) = self.strip_pair(i);
-            let vw: u16 = value.iter().map(|s| s.width() as u16).sum();
-            if k == 0 {
-                // The first number always shows: its label gives way.
-                let room = r.right().saturating_sub(x + vw + 1) as usize;
-                if label.chars().count() > room {
-                    label = match room {
-                        0..=3 => String::new(),
-                        _ => label.chars().take(room - 1).chain(['…']).collect(),
-                    };
-                }
-            }
+            let vw: u16 = self.strip_pair(i).1.iter().map(|s| s.width() as u16).sum();
+            let label = if k == 0 {
+                self.strip_label(i, width.saturating_sub(x + vw + 1) as usize)
+            } else {
+                self.strip_pair(i).0
+            };
             let w = label.chars().count() as u16 + 1 + vw;
-            let sep = if k > 0 { 3 } else { 0 };
             let rest = (panels.len() - k) as u16;
             let more = if rest > 1 {
                 4 + rest.to_string().len() as u16
             } else {
                 0
             };
-            if k > 0 && x + sep + w + more > r.right() {
+            if k > 0 && x + 3 + w + more > width {
+                return k;
+            }
+            x += w + if k > 0 { 3 } else { 0 };
+        }
+        panels.len()
+    }
+
+    /// `label value` pairs on one line; returns the panels that did not fit.
+    fn draw_strip(&self, f: &mut Frame, panels: &[usize], r: Rect) -> Vec<usize> {
+        let pal = &self.palette;
+        let keep = self.strip_cut(panels, r.width);
+        let mut x = r.x + 1;
+        let mut spans = vec![Span::raw(" ")];
+        let mut hidden = vec![];
+        for (k, &i) in panels.iter().enumerate() {
+            let (label, value) = self.strip_pair(i);
+            let vw: u16 = value.iter().map(|s| s.width() as u16).sum();
+            let label = if k == 0 {
+                self.strip_label(i, r.right().saturating_sub(x + vw + 1) as usize)
+            } else {
+                label
+            };
+            let w = label.chars().count() as u16 + 1 + vw;
+            if k == keep {
+                let rest = panels.len() - k;
                 hidden.extend(&panels[k..]);
                 spans.push(Span::styled(format!("  +{rest}"), self.st(pal.muted)));
                 self.hit(
@@ -260,7 +293,7 @@ pub(super) mod tests {
     }
 
     /// The board, fetched `secs` ago (its source refreshes every minute).
-    fn board_aged(secs: i64) -> Dash {
+    pub(in crate::dash::ui) fn board_aged(secs: i64) -> Dash {
         let (_, dash) = crate::dash::load(&format!("{DIR}dash_board.toml")).unwrap();
         let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
         let text = std::fs::read_to_string(format!("{DIR}local/board.json")).unwrap();
@@ -311,13 +344,24 @@ pub(super) mod tests {
         d.key(crossterm::event::KeyEvent::from(c));
     }
 
-    /// Every panel in view is named on screen; the rest are counted on the
-    /// more line.
+    /// Every panel on the page in view is named on screen; the page's
+    /// folded panels are counted on the more line, and other pages on the
+    /// tab row.
     fn accounted(d: &Dash, s: &str) {
         let hidden = d.hidden();
+        let tabs = d.tabs();
+        if !tabs.is_empty() {
+            let tab_row = s.lines().nth(1).unwrap_or_default();
+            assert!(
+                tab_row.starts_with(" 1 ") || tab_row.starts_with("← +"),
+                "{s}"
+            );
+            assert!(s.contains(&format!("1-{} pages", tabs.len())), "{s}");
+        }
         for (i, p) in d.dash.panels.iter().enumerate() {
             let name: String = p.title.chars().take(10).collect();
-            if !hidden.contains(&i) {
+            let here = tabs.is_empty() || tabs[d.tab.get()].panels.contains(&i);
+            if here && !hidden.contains(&i) {
                 assert!(s.contains(&name), "{name:?} is in view but not named:\n{s}");
             }
         }

@@ -34,10 +34,20 @@ pub struct Spec {
     pub panels: Vec<PanelSpec>,
     #[serde(default, rename = "action")]
     pub actions: Vec<ActionSpec>,
+    #[serde(default, rename = "page")]
+    pub pages: Vec<PageSpec>,
     #[serde(default)]
     pub theme: ThemeSpec,
     /// `motion = false` rests every animation on its still frame.
     pub motion: Option<bool>,
+}
+
+/// A page of panels, named by id or title; digits and a tab row switch pages.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageSpec {
+    pub title: String,
+    pub panels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -312,9 +322,17 @@ pub struct Dashboard {
     pub sources: Vec<Source>,
     pub panels: Vec<Panel>,
     pub actions: Vec<Action>,
+    /// The spec's own pages; empty when it has none.
+    pub pages: Vec<Page>,
     pub theme: ThemeSpec,
     /// False rests every animation on its still frame (`motion = false`).
     pub motion: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub title: String,
+    pub panels: Vec<usize>,
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
@@ -496,6 +514,49 @@ impl Dashboard {
             }
         }
 
+        let mut pages: Vec<Page> = vec![];
+        for (k, pg) in spec.pages.iter().enumerate() {
+            let what = format!("page {} ({:?})", k + 1, pg.title);
+            let r = (|| {
+                if pg.title.trim().is_empty() {
+                    bail!("{what}: give it a title");
+                }
+                if pg.panels.is_empty() {
+                    bail!("{what}: list its panels by id or title");
+                }
+                let mut on = vec![];
+                for name in &pg.panels {
+                    let i = spec
+                        .panels
+                        .iter()
+                        .position(|p| p.id.as_deref() == Some(name.as_str()) || p.title == *name)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("{what}: no panel with id or title {name:?}")
+                        })?;
+                    if on.contains(&i) {
+                        bail!("{what}: {name:?} is listed twice");
+                    }
+                    on.push(i);
+                }
+                pages.push(Page {
+                    title: pg.title.clone(),
+                    panels: on,
+                });
+                Ok(())
+            })();
+            note(r);
+        }
+        if !spec.pages.is_empty() && pages.len() == spec.pages.len() {
+            for (i, p) in spec.panels.iter().enumerate() {
+                if !pages.iter().any(|pg| pg.panels.contains(&i)) {
+                    note(Err(anyhow::anyhow!(
+                        "panel {:?} is on no page: add it to a [[page]]",
+                        p.title
+                    )));
+                }
+            }
+        }
+
         let mut actions: Vec<Action> = vec![];
         for a in &spec.actions {
             let what = format!("action {:?}", a.label);
@@ -579,6 +640,7 @@ impl Dashboard {
             sources,
             panels,
             actions,
+            pages,
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
         })
@@ -1115,6 +1177,50 @@ tool = "x"
                 .to_string()
                 .contains("bogus")
         );
+    }
+
+    #[test]
+    fn pages_name_panels_by_id_or_title() {
+        let spec = |pages: &str| {
+            format!(
+                r#"
+title = "Pages"
+[[source]]
+id = "s"
+file = "s.json"
+[[panel]]
+title = "One"
+source = "s"
+kind = "kpi"
+value = "a"
+[[panel]]
+id = "two"
+title = "Two"
+source = "s"
+kind = "kpi"
+value = "b"
+{pages}"#
+            )
+        };
+        let d = Dashboard::parse(&spec(
+            "[[page]]\ntitle = \"A\"\npanels = [\"One\", \"two\"]\n[[page]]\ntitle = \"B\"\npanels = [\"two\"]",
+        ))
+        .unwrap();
+        assert_eq!(d.pages[0].panels, vec![0, 1]);
+        assert_eq!(d.pages[1].panels, vec![1], "a panel may be on two pages");
+        assert!(Dashboard::parse(&spec("")).unwrap().pages.is_empty());
+
+        let err = |pages: &str| Dashboard::parse(&spec(pages)).unwrap_err().to_string();
+        assert!(
+            err("[[page]]\ntitle = \"A\"\npanels = [\"two\"]")
+                .contains("panel \"One\" is on no page")
+        );
+        let e = err("[[page]]\ntitle = \"A\"\npanels = [\"One\", \"One\", \"Six\"]");
+        assert!(e.contains("\"One\" is listed twice"), "{e}");
+        let e = err("[[page]]\ntitle = \"\"\npanels = []");
+        assert!(e.contains("give it a title"), "{e}");
+        let e = err("[[page]]\ntitle = \"A\"\npanels = [\"Six\", \"One\", \"two\"]");
+        assert!(e.contains("no panel with id or title \"Six\""), "{e}");
     }
 
     #[test]

@@ -352,6 +352,23 @@ fn values_too_far_apart_to_chart_are_said_in_words() {
     assert!(two.contains("1.0e308") && !dots(&two), "two series: each last value in words, no chart\n{two}");
 }
 
+#[test]
+fn bars_at_the_ends_of_the_number_line_stay_full_and_say_their_values() {
+    // grouped floored its axis at f64::EPSILON, so values of 1e-308 drew
+    // empty bars beside "1.0e-308"; every bar equal to the largest is full.
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    let spec = "kind = \"grouped\"\ngroup_by = \"r[].d\"\nsplit_by = \"r[].p\"\nvalue = \"r[].n\"";
+    for n in [1e-308, 1e308] {
+        let mut d = board(spec);
+        let rows: Vec<Value> = ["Mon", "Tue"].iter().flat_map(|day| ["a", "b"].map(|p| json!({"d": day, "p": p, "n": n}))).collect();
+        feed(&mut d, 0, json!({ "r": rows }));
+        let s = shot(&d, 400, 40, 12);
+        let full: Vec<&str> = s.lines().filter(|l| l.contains("████")).collect();
+        assert_eq!(full.len(), 4, "four full bars at {n:e}\n{s}");
+        assert!(n < 1.0 || full.iter().all(|l| l.contains("1.0e308")), "each says its value\n{s}");
+    }
+}
+
 /// Known failures, by gallery title and hostile input: the sweep skips
 /// each, and each has an ignored test of its own that its owner turns on
 /// once it passes.
@@ -371,12 +388,8 @@ macro_rules! known {
 
 known! {
     share_area_wide_text: "share_area · visits by channel, share", WideText;
-    grouped_nan_text: "grouped · signups by weekday and plan", NanText;
-    grouped_min: "grouped · signups by weekday and plan", Min;
     depth_min: "depth · BTC-USD order book", Min;
-    grouped_zero: "grouped · signups by weekday and plan", Zero;
     waterfall_zero: "waterfall · MRR movement this month", Zero;
-    grouped_neg_zero: "grouped · signups by weekday and plan", NegZero;
     waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
     level_long_decor: "level · requests per second", LongDecor;
     tree_long_decor: "tree · a project by lines", LongDecor;
@@ -384,16 +397,9 @@ known! {
     waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;
     radar_long_decor: "radar · product scores, out of 10", LongDecor;
     range_bar_long_decor: "range_bar · 52-week range, last price", LongDecor;
-    bar_tiny: "bar · movers, change %", Tiny;
-    grouped_tiny: "grouped · signups by weekday and plan", Tiny;
     treemap_tiny: "treemap · pipeline value by stage", Tiny;
-    diverging_bar_tiny: "diverging_bar · movers, change %", Tiny;
     waterfall_tiny: "waterfall · MRR movement this month", Tiny;
-    bar_max: "bar · movers, change %", Max;
     diffstat_max: "diffstat · this branch", Max;
-    grouped_max: "grouped · signups by weekday and plan", Max;
-    diverging_bar_max: "diverging_bar · movers, change %", Max;
     gauge_inf_text: "gauge · spend against budget", InfText;
     diffstat_inf_text: "diffstat · this branch", InfText;
-    grouped_inf_text: "grouped · signups by weekday and plan", InfText;
 }

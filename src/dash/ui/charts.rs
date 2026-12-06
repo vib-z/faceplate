@@ -178,9 +178,12 @@ pub(super) fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
     }
 }
 
-/// A horizontal bar `cells` long in eighth blocks.
+/// A horizontal bar `cells` long in eighth blocks, never longer than a
+/// terminal is wide: a bar settling from a value far past its new axis
+/// stops there for its caller to clip, and one that is not a positive
+/// number is empty.
 pub(super) fn hbar(cells: f64) -> String {
-    let cells = cells.max(0.0);
+    let cells = if cells > 0.0 { cells.min(f64::from(u16::MAX)) } else { 0.0 };
     let full = cells.floor() as usize;
     let rem = ((cells - full as f64) * 8.0).round() as usize;
     let mut s = "█".repeat(full);
@@ -1134,8 +1137,7 @@ impl Dash {
         let max = (0..n)
             .flat_map(|l| shown.iter().map(move |s| (l, *s)))
             .map(|(l, s)| m.get(l, s))
-            .fold(0.0, f64::max)
-            .max(f64::EPSILON);
+            .fold(0.0, f64::max);
         let vw = (0..n)
             .flat_map(|l| shown.iter().map(move |s| (l, *s)))
             .map(|(l, s)| width(&fmt_num(m.get(l, s), fmt)))
@@ -4067,6 +4069,8 @@ value = "status"
     fn helpers_round_and_fit() {
         assert_eq!(hbar(2.5), "██▌");
         assert_eq!(hbar(0.0), "");
+        assert_eq!(hbar(f64::NAN), "");
+        assert_eq!(hbar(f64::INFINITY).chars().count(), usize::from(u16::MAX));
         assert_eq!(spark(&[0.0, 5.0, 10.0], 2), "▁█");
         assert_eq!(spark(&[3.0, 3.0], 2), "▁▁");
         assert_eq!(level(0.0, 10.0), 0);

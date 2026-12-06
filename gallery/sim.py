@@ -683,8 +683,8 @@ FEEDS.update({f.__name__: f for f in [agent_run]})
 
 def desk(focus="ACME", levels=10):
     """The prices feed plus one symbol's order book (sizes around the last
-    price), its cumulative depth, a tape of the last trades, and where each
-    symbol's last sits in its day range."""
+    price, as rows and as [price, size] levels), a tape of the last trades,
+    and where each symbol's last sits in its day range."""
     p = prices()
     s = next(x for x in p["symbols"] if x["symbol"] == focus)
     mid, step, at = s["last"], 0.05, int(NOW // 2)
@@ -692,14 +692,6 @@ def desk(focus="ACME", levels=10):
     bids = [(round(mid - step * (k + 0.5), 2), size("bid", k)) for k in range(levels)]
     asks = [(round(mid + step * (k + 0.5), 2), size("ask", k)) for k in range(levels)]
     book = [{"bid": b, "bid_size": bs, "ask": a, "ask_size": as_} for (b, bs), (a, as_) in zip(bids, asks)]
-    depth, cum = [], 0
-    for price, n in bids:
-        cum += n
-        depth.insert(0, {"price": f"{price:.2f}", "bids": cum, "asks": None})
-    cum = 0
-    for price, n in asks:
-        cum += n
-        depth.append({"price": f"{price:.2f}", "bids": None, "asks": cum})
     trades = []
     for k in range(24):
         t = int(NOW) - 3 * k - int(2 * noise("gap", k, int(NOW // 3)))
@@ -710,7 +702,8 @@ def desk(focus="ACME", levels=10):
         tr["what"] = f"{tr['size']} @ {tr['price']:.2f}"
     ranges = [{"symbol": x["symbol"], "where": round(100 * (x["last"] - x["low"]) / max(x["high"] - x["low"], 1e-9), 1),
                "open": round(100 * (x["open"] - x["low"]) / max(x["high"] - x["low"], 1e-9), 1)} for x in p["symbols"]]
-    return {**p, "focus": focus, "book": book, "spread": round(asks[0][0] - bids[0][0], 2), "depth": depth,
+    return {**p, "focus": focus, "book": book, "spread": round(asks[0][0] - bids[0][0], 2),
+            "levels": {"bids": [list(b) for b in bids], "asks": [list(a) for a in asks]},
             "trades": trades, "ranges": ranges}
 
 

@@ -59,12 +59,12 @@ columns = [
 ]
 
 [[panel]]
-title = "Depth · shares within reach of each price"
+title = "Depth · ACME"
 source = "desk"
-kind = "area"
-label = "depth[].price"
-series = ["depth[].bids", "depth[].asks"]
-format = "int"
+kind = "depth"
+items = "levels"
+format = "number"
+warn = 40
 size = "large"
 
 [[panel]]
@@ -86,10 +86,9 @@ size = "medium"
 [[panel]]
 title = "Movers today · change %"
 source = "desk"
-kind = "bar"
+kind = "diverging_bar"
 value = "symbols[].change_percent"
 label = "symbols[].symbol"
-sort = "desc"
 format = "number"
 suffix = "%"
 size = "medium"

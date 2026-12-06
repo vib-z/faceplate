@@ -24,16 +24,17 @@ use super::model::{PanelData, detail_lines, evaluate};
 use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
+mod agents;
 mod body;
 mod commands;
 mod compact;
 mod fresh;
 mod inspect;
 mod keys;
+mod motion;
 mod pages;
 
 pub use inspect::copy;
-mod motion;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -59,6 +60,8 @@ pub struct PanelState {
     pub prev_number: Option<f64>,
     pub selected: usize,
     pub offset: usize,
+    /// Collaboration panels: scroll, follow, filter and folding.
+    pub collab: agents::View,
     /// The frame the data last changed in a fetch, for one-shot motion.
     pub changed: Option<u64>,
     /// The data shown before that change: what a number settles from.
@@ -84,6 +87,11 @@ pub enum Popup {
     },
     ReadOnly {
         tools: Vec<String>,
+    },
+    /// An action's `input`: a line of text, typed before the confirm.
+    Input {
+        action: usize,
+        text: String,
     },
     Result {
         title: String,
@@ -148,6 +156,18 @@ pub enum Effect {
     Quit,
 }
 
+/// One argument as a shell would need it typed, so a confirm shows exactly
+/// what runs: plain words bare, the rest in single quotes.
+fn shell_word(w: &str) -> String {
+    let plain = !w.is_empty()
+        && w.chars().all(|c| c.is_alphanumeric() || "-_./:=@%+,".contains(c));
+    if plain {
+        w.to_string()
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
+}
+
 /// May an action run now? Only from a person at a terminal, never in
 /// `--print`, never while a refresh or another action runs.
 pub fn action_gate(interactive: bool, print: bool, busy: bool) -> Result<(), &'static str> {
@@ -209,6 +229,7 @@ impl Dash {
                     prev_number: None,
                     selected: 0,
                     offset: 0,
+                    collab: Default::default(),
                     changed: None,
                     before: None,
                     pinged: None,
@@ -276,8 +297,12 @@ impl Dash {
             ps.selected = ps.selected.min(len.saturating_sub(1));
             ps.offset = ps.offset.min(len.saturating_sub(1));
         }
+        for i in 0..self.panels.len() {
+            self.collab_settle(i);
+        }
         for i in news {
             self.toast_changes(i);
+            self.collab_toasts(i);
         }
     }
 
@@ -452,6 +477,7 @@ impl Dash {
     /// The wheel: move what is shown, not what is selected.
     fn scroll(&mut self, panel: usize, d: i64) {
         let max = match self.dash.panels[panel].kind {
+            k if k.is_collab() => return self.collab_scroll(panel, d),
             Kind::Text | Kind::Typewriter => 10_000,
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
@@ -469,6 +495,9 @@ impl Dash {
     }
 
     pub fn open_detail(&mut self, panel: usize) {
+        if self.collab_enter(panel) {
+            return;
+        }
         let p = &self.dash.panels[panel];
         let ps = &self.panels[panel];
         let (title, lines) = match &ps.data {
@@ -516,8 +545,29 @@ impl Dash {
             self.status = Some((why.into(), true));
             return;
         }
+        if self.dash.actions[a].input.is_some() {
+            self.popup = Some(Popup::Input {
+                action: a,
+                text: String::new(),
+            });
+            return;
+        }
+        self.confirm_action(a, None);
+    }
+
+    /// Fill the action from the selected row (and the typed input), then
+    /// ask y/N with the exact call.
+    fn confirm_action(&mut self, a: usize, input: Option<String>) {
         let action = &self.dash.actions[a];
-        let row = action.panel.and_then(|p| self.selected_row(p));
+        let mut row = action.panel.and_then(|p| self.selected_row(p));
+        if let Some(text) = input {
+            match &mut row {
+                Some(Value::Object(m)) => {
+                    m.insert("input".into(), Value::String(text));
+                }
+                _ => row = Some(serde_json::json!({ "input": text })),
+            }
+        }
         match super::spec::fill(&action.args, row.as_ref()) {
             Ok(args) => self.popup = Some(Popup::Confirm { action: a, args }),
             Err(e) => self.status = Some((format!("{}: {e:#}", action.label), true)),
@@ -594,6 +644,28 @@ impl Dash {
                 }
                 None
             }
+            Popup::Input { action, text } => {
+                match code {
+                    KeyCode::Char(c) => text.push(c),
+                    KeyCode::Backspace => {
+                        text.pop();
+                    }
+                    KeyCode::Enter if text.trim().is_empty() => {
+                        self.status = Some(("type something first, or Esc".into(), true));
+                    }
+                    KeyCode::Enter => {
+                        let (a, text) = (*action, std::mem::take(text));
+                        self.popup = None;
+                        self.confirm_action(a, Some(text));
+                    }
+                    KeyCode::Esc => {
+                        self.popup = None;
+                        self.status = Some(("cancelled; nothing was sent".into(), false));
+                    }
+                    _ => {}
+                }
+                None
+            }
         }
     }
 
@@ -613,6 +685,9 @@ impl Dash {
         }
         if self.popup.is_some() {
             return self.popup_key(k.code);
+        }
+        if let Some(effect) = self.collab_key(k) {
+            return effect;
         }
         match k.code {
             KeyCode::Esc if self.zoom => self.set_zoom(false),
@@ -701,7 +776,8 @@ impl Dash {
                 if matches!(
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
-                ) || motion::scrolls(self.dash.panels[i].kind) =>
+                ) || motion::scrolls(self.dash.panels[i].kind)
+                    || self.dash.panels[i].kind.is_collab() =>
             {
                 self.scroll(i, d.signum() * 3)
             }
@@ -732,7 +808,7 @@ impl Dash {
                 Some(Hit::Close | Hit::Outside)
                     if !matches!(
                         self.popup,
-                        Some(Popup::Confirm { .. } | Popup::ReadOnly { .. })
+                        Some(Popup::Confirm { .. } | Popup::ReadOnly { .. } | Popup::Input { .. })
                     ) =>
                 {
                     self.popup = None;
@@ -1062,6 +1138,23 @@ impl Dash {
             Kind::Table => (n + 3).clamp(6, 16),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
+            Kind::Agents
+            | Kind::Tasks
+            | Kind::JobProgress
+            | Kind::Log
+            | Kind::Feed
+            | Kind::Kanban
+            | Kind::Approvals
+            | Kind::Alert
+            | Kind::Clock
+            | Kind::Checks
+            | Kind::Inspect
+            | Kind::DiffStat
+            | Kind::Thread
+            | Kind::Needs
+            | Kind::Calls
+            | Kind::Quota
+            | Kind::Diff => self.collab_height(i),
             Kind::Progress
             | Kind::Steps
             | Kind::Meter
@@ -1189,6 +1282,7 @@ impl Dash {
                 self.draw_typewriter(f, i, inner, t)
             }
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
+            PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
         }
     }
@@ -1947,11 +2041,16 @@ impl Dash {
                     ))
                 };
                 let mut l: Vec<Line> = keys::BINDINGS.iter().map(|b| row(b.keys, b.what)).collect();
-                let local = self.panel_keys(self.focus);
+                let local = self.local_keys(self.focus);
                 if !local.is_empty() {
                     let title = &self.dash.panels[self.focus].title;
                     l.extend([Line::from(""), head(format!("In {title}"))]);
                     l.extend(local.iter().map(|(k, what)| row(k, what)));
+                }
+                let own = self.collab_help();
+                if !own.is_empty() {
+                    l.push(Line::from(""));
+                    l.extend(own.into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
                 }
                 if !self.dash.actions.is_empty() {
                     l.extend([Line::from(""), head("Actions (each asks first)".into())]);
@@ -1960,6 +2059,52 @@ impl Dash {
                     }
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
+            }
+            Popup::Input { action, text } => {
+                let a = &self.dash.actions[*action];
+                let ask = a.input.clone().unwrap_or_default();
+                let l = vec![
+                    Line::from(Span::styled(ask, Style::default().fg(pal.text).add_modifier(Modifier::BOLD))),
+                    Line::from(""),
+                    Line::from(vec![
+                        Span::styled("› ", self.st(pal.accent)),
+                        Span::styled(crate::translate::clean(text), self.st(pal.text)),
+                        Span::styled("▏", self.st(pal.accent)),
+                    ]),
+                    Line::from(""),
+                    Line::from(Span::styled(
+                        "Enter  show what will run · Esc  cancel",
+                        self.st(pal.muted),
+                    )),
+                ];
+                (a.label.clone(), pal.accent, l, vec![], 0)
+            }
+            Popup::Confirm { action, args } if self.dash.actions[*action].via == Via::Exec => {
+                let a = &self.dash.actions[*action];
+                let command = super::exec_argv(args)
+                    .iter()
+                    .map(|w| shell_word(&crate::translate::clean(w)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let l = vec![
+                    Line::from(Span::styled(
+                        a.confirm.clone(),
+                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(""),
+                    Line::from(Span::styled("runs, without a shell:", self.st(pal.muted))),
+                    Line::from(Span::styled(format!("  {command}"), self.st(pal.text))),
+                ];
+                (
+                    a.label.clone(),
+                    pal.warn,
+                    l,
+                    vec![
+                        ("y  Yes, run it".into(), Hit::Yes, pal.warn),
+                        ("n  No".into(), Hit::No, pal.text),
+                    ],
+                    0,
+                )
             }
             Popup::Confirm { action, args } => {
                 let a = &self.dash.actions[*action];

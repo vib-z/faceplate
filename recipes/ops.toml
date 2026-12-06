@@ -16,6 +16,11 @@ exec = ["python3", "../gallery/sim.py", "checks"]
 refresh_every = "5s"
 
 [[source]]
+id = "queues"
+exec = ["python3", "../gallery/sim.py", "motion"]
+refresh_every = "2s"
+
+[[source]]
 id = "deploys"
 exec = ["python3", "../gallery/sim.py", "deploys"]
 refresh_every = "30s"
@@ -30,11 +35,14 @@ format = "number"
 [[panel]]
 title = "p95 latency"
 source = "metrics"
-kind = "gauge"
+kind = "meter"
 value = "now.p95_ms"
-max = "targets.p95_ms"
-suffix = " ms"
+max = 600
+warn = 250
+bad = 400
 format = "int"
+suffix = " ms"
+size = "small"
 
 [[panel]]
 title = "Error rate"
@@ -70,15 +78,19 @@ size = "large"
 [[panel]]
 title = "Errors per second"
 source = "metrics"
-kind = "sparkline"
+kind = "level"
 value = "series[].errors"
+warn = 10
+bad = 25
 size = "large"
 
 [[panel]]
 title = "CPU % per second"
 source = "metrics"
-kind = "sparkline"
+kind = "level"
 value = "series[].cpu"
+warn = 70
+bad = 90
 size = "large"
 
 [[panel]]
@@ -106,3 +118,21 @@ columns = [
   { path = "deployments[].branch", title = "Branch" },
   { path = "deployments[].created | time", title = "At" },
 ]
+
+[[panel]]
+title = "Job queues"
+source = "queues"
+kind = "queue"
+label = "queues[].name"
+value = "queues[].backlog"
+rate = "queues[].per_sec"
+size = "large"
+
+[[panel]]
+title = "Last checked"
+source = "checks"
+kind = "heartbeat"
+label = "checks[].name"
+value = "checks[].checked"
+stale = "1m"
+size = "large"

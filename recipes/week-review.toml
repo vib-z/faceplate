@@ -35,7 +35,7 @@ kind = "kpi"
 value = "issues[]"
 
 [[panel]]
-title = "Deploys · latest 100"
+title = "Recent deploys"
 source = "deploys"
 kind = "kpi"
 value = "result.deployments.deployments[]"

@@ -35,20 +35,24 @@ agg = "last"
 format = "int"
 
 [[panel]]
-title = "Requests/s"
-source = "metrics"
-kind = "kpi"
-value = "now.rps"
-format = "number"
+title = "Launch"
+source = "funnel"
+kind = "countdown"
+value = "launch_at"
+max = "6h"
+size = "small"
 
 [[panel]]
 title = "p95 latency"
 source = "metrics"
-kind = "gauge"
+kind = "meter"
 value = "now.p95_ms"
-max = "targets.p95_ms"
-suffix = " ms"
+max = 600
+warn = 250
+bad = 400
 format = "int"
+suffix = " ms"
+size = "small"
 
 [[panel]]
 title = "Funnel"
@@ -61,9 +65,8 @@ format = "int"
 [[panel]]
 title = "Requests/s · last minute"
 source = "metrics"
-kind = "line"
+kind = "level"
 value = "series[].rps"
-label = "series[].t | time"
 
 [[panel]]
 title = "What just happened"

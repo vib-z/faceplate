@@ -32,13 +32,16 @@ agg = "avg"
 format = "money"
 
 [[panel]]
-title = "Highest frequency"
+title = "Frequency by ad"
 source = "ads"
-kind = "gauge"
+kind = "meter"
+label = "ad_entities[].name"
 value = "ad_entities[].frequency"
-agg = "max"
-max = 4
+max = 6
+warn = 3
+bad = 4
 format = "number"
+size = "large"
 
 [[panel]]
 title = "Spend by ad"

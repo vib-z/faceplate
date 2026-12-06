@@ -25,7 +25,7 @@ exec = ["python3", "../gallery/sim.py", "metrics"]
 refresh_every = "1s"
 
 [[panel]]
-title = "Errors · last 60 lines"
+title = "Error lines"
 source = "logs"
 kind = "kpi"
 value = "counts.error"
@@ -39,13 +39,16 @@ value = "counts.warn"
 color = "yellow"
 
 [[panel]]
-title = "p95 against target"
+title = "p95 vs target"
 source = "metrics"
-kind = "gauge"
+kind = "meter"
 value = "now.p95_ms"
-max = "targets.p95_ms"
-suffix = " ms"
+max = 600
+warn = 250
+bad = 400
 format = "int"
+suffix = " ms"
+size = "small"
 
 [[panel]]
 title = "Checks by status"

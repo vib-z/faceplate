@@ -29,13 +29,13 @@ kind = "kpi"
 value = "events[]"
 
 [[panel]]
-title = "Focus blocks · 7 days"
+title = "Focus · 7 days"
 source = "focus"
 kind = "kpi"
 value = "events[] ?? 0"
 
 [[panel]]
-title = "Meetings · next 72h"
+title = "Meetings · 72h"
 source = "upcoming"
 kind = "kpi"
 value = "events[]"
@@ -78,12 +78,10 @@ size = "large"
 [[panel]]
 title = "Coming up"
 source = "events"
-kind = "table"
+kind = "countdown"
+label = "events[].summary ?? \"(no title)\""
+value = "events[].start.dateTime ?? events[].start.date"
+max = "24h"
 size = "full"
 limit = 12
-columns = [
-  { path = "events[].start.dateTime ?? events[].start.date | day", title = "Day" },
-  { path = "events[].start.dateTime ?? \"all day\" | time", title = "UTC" },
-  { path = "events[].summary ?? \"(no title)\"", title = "Event" },
-  { path = "events[].status", title = "Status" },
-]
+

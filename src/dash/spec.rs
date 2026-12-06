@@ -78,6 +78,28 @@ pub enum Kind {
     Text,
     Gauge,
     Pie,
+    Agents,
+    Tasks,
+    JobProgress,
+    Log,
+    Feed,
+    Kanban,
+    Approvals,
+    Alert,
+    Clock,
+    Checks,
+    Inspect,
+    DiffStat,
+    Thread,
+    /// Blocked agents' questions, verbatim, with keys to answer or jump.
+    Needs,
+    /// Commands and tool calls with their exit and an output tail.
+    Calls,
+    /// Usage against a limit: context, tokens, spend, rate limits, with when
+    /// each resets. `meter` is the general one: any number against a max.
+    Quota,
+    /// A unified diff with hunks and line numbers.
+    Diff,
     // Motion kinds, drawn in ui/motion.rs.
     Progress,
     Steps,
@@ -166,6 +188,23 @@ pub struct PanelSpec {
     pub color: Option<String>,
     /// 1 always shown, 2 the default, 3 first to fold when space runs out.
     pub priority: Option<u8>,
+    /// Collaboration panels: the rows (default: the first list in the result).
+    pub items: Option<String>,
+    /// Collaboration panels: a path per role (`{ state = "status" }`).
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
+    /// Kanban: lane order.
+    #[serde(default)]
+    pub lanes: Vec<String>,
+    /// Clock: time zones ("local", "UTC", "America/New_York").
+    #[serde(default)]
+    pub zones: Vec<String>,
+    /// Clock: count down to this time.
+    pub until: Option<String>,
+    /// Clock: count up from this time.
+    pub since: Option<String>,
+    /// Log: wrap long lines instead of cutting them.
+    pub wrap: Option<bool>,
     /// Meter and level: a reading at or past `warn` (or `bad`) takes that tone.
     pub warn: Option<f64>,
     pub bad: Option<f64>,
@@ -192,12 +231,17 @@ pub struct ActionSpec {
     pub url: Option<String>,
     /// Reuse a source's server (connector, command or URL).
     pub source: Option<String>,
+    #[serde(default)]
     pub tool: String,
     #[serde(default = "empty")]
     pub args: Value,
     /// The panel whose selected row fills `{path}` templates in `args`.
     pub panel: Option<String>,
     pub confirm: Option<String>,
+    /// Run a command instead of a tool: argv, no shell, `{path}` templates.
+    pub exec: Option<Vec<String>>,
+    /// Ask for a line of text first; `{input}` in `exec` or `args` is it.
+    pub input: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +252,8 @@ pub struct ActionSpec {
 pub enum Via {
     Connector(String),
     Mcp(Target),
+    /// An action's `exec`: the filled argv is its args.
+    Exec,
 }
 
 impl Via {
@@ -218,6 +264,7 @@ impl Via {
             }
             Via::Mcp(Target::Stdio { command }) => format!("{tool} on {}", command.join(" ")),
             Via::Mcp(Target::Http { url }) => format!("{tool} on {url}"),
+            Via::Exec => "a command".into(),
         }
     }
 }
@@ -292,6 +339,8 @@ pub struct Panel {
     pub priority: u8,
     /// The rows every path of this panel walks (up to the first `[]`).
     pub rows: Option<Vec<Step>>,
+    /// Collaboration panels (agents, tasks, log...): rows, roles and options.
+    pub collab: Option<super::collab::Config>,
     pub warn: Option<f64>,
     pub bad: Option<f64>,
     pub stale_secs: Option<u64>,
@@ -311,6 +360,8 @@ pub struct Action {
     pub args: Value,
     pub panel: Option<usize>,
     pub confirm: String,
+    /// Asked for before the confirm; fills `{input}`.
+    pub input: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -336,7 +387,7 @@ pub struct Page {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhlz:@";
+pub const RESERVED_KEYS: &str = "qrR?jkhlz:/@";
 
 fn via(
     what: &str,
@@ -365,6 +416,7 @@ fn no_secrets(what: &str, via: &Via, args: &Value) -> Result<()> {
             }
             strings.push(url.clone());
         }
+        Via::Exec => {}
     }
     if let Some(s) = strings.iter().find(|s| views::looks_secret(s)) {
         bail!("{what}: {s:?} looks like it holds a secret, and spec files never hold secrets");
@@ -567,14 +619,34 @@ impl Dashboard {
                     _ => bail!("{what}: key must be one character"),
                 };
                 if RESERVED_KEYS.contains(key) {
-                    bail!(
-                        "{what}: key {key:?} is taken (q r R ? j k h l z : @ are the dashboard's own)"
-                    );
+                    let own: Vec<String> = RESERVED_KEYS.chars().map(String::from).collect();
+                    bail!("{what}: key {key:?} is taken ({} are the dashboard's own)", own.join(" "));
                 }
                 if actions.iter().any(|o| o.key == key) {
                     bail!("{what}: key {key:?} is used twice");
                 }
+                if let Some(argv) = &a.exec {
+                    let alone = a.connector.is_none()
+                        && a.command.is_none()
+                        && a.url.is_none()
+                        && a.source.is_none()
+                        && a.tool.is_empty()
+                        && a.args.as_object().is_some_and(|o| o.is_empty());
+                    if !alone {
+                        bail!("{what}: exec runs a command, so give no connector, command, url, source, tool or args");
+                    }
+                    if argv.is_empty() || argv[0].is_empty() {
+                        bail!("{what}: exec needs a program");
+                    }
+                } else if a.tool.is_empty() {
+                    bail!("{what}: give a tool, or exec to run a command");
+                }
+                let args = match &a.exec {
+                    Some(argv) => Value::from(argv.clone()),
+                    None => a.args.clone(),
+                };
                 let v = match &a.source {
+                    _ if a.exec.is_some() => Via::Exec,
                     Some(id) if a.connector.is_none() && a.command.is_none() && a.url.is_none() => {
                         match sources.iter().find(|s| &s.id == id).map(|s| &s.fetch) {
                             Some(Fetch::Tool { via, .. }) => via.clone(),
@@ -587,15 +659,23 @@ impl Dashboard {
                     Some(_) => bail!("{what}: give one of connector, command, url or source"),
                     None => via(&what, &a.connector, &a.command, &a.url)?,
                 };
-                if !a.args.is_object() {
+                if !args.is_object() && a.exec.is_none() {
                     bail!("{what}: args must be a table");
                 }
-                no_secrets(&what, &v, &a.args)?;
-                let mut uses_row = false;
-                walk_templates(&a.args, &mut |s| {
-                    uses_row |= !templates(s)?.is_empty();
+                no_secrets(&what, &v, &args)?;
+                let (mut uses_row, mut uses_input) = (false, false);
+                walk_templates(&args, &mut |s| {
+                    for (start, end, _) in templates(s)? {
+                        match &s[start + 1..end - 1] {
+                            "input" => uses_input = true,
+                            _ => uses_row = true,
+                        }
+                    }
                     Ok(())
                 })?;
+                if uses_input && a.input.is_none() {
+                    bail!("{what}: {{input}} needs input = \"what to ask\"");
+                }
                 let panel = match &a.panel {
                     Some(id) => Some(
                         panels
@@ -613,12 +693,13 @@ impl Dashboard {
                     label: a.label.clone(),
                     via: v,
                     tool: a.tool.clone(),
-                    args: a.args.clone(),
+                    args,
                     panel,
                     confirm: a
                         .confirm
                         .clone()
                         .unwrap_or_else(|| format!("Run {}?", a.label)),
+                    input: a.input.clone(),
                 });
                 Ok(())
             })();
@@ -806,6 +887,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 .ok_or_else(|| anyhow::anyhow!("{what}: no source {id:?}"))?,
         ),
         None if p.kind == Kind::Text && p.text.is_some() => None,
+        None if p.kind == Kind::Clock => None,
         None if p.kind == Kind::Typewriter && p.text.is_some() => None,
         None => bail!("{what}: needs a source"),
     };
@@ -895,9 +977,26 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             p.text.is_some() || value.is_some() || p.source.is_some(),
             "a text panel needs text, value or a source (its whole text)",
         )?,
+        Kind::Agents
+        | Kind::Tasks
+        | Kind::JobProgress
+        | Kind::Log
+        | Kind::Feed
+        | Kind::Kanban
+        | Kind::Approvals
+        | Kind::Alert
+        | Kind::Clock
+        | Kind::Checks
+        | Kind::Inspect
+        | Kind::DiffStat
+        | Kind::Thread
+        | Kind::Needs
+        | Kind::Calls
+        | Kind::Quota
+        | Kind::Diff => {}
         Kind::Typewriter => need(
-            p.text.is_some() || value.is_some(),
-            "a typewriter needs text or value",
+            p.text.is_some() || value.is_some() || p.source.is_some(),
+            "a typewriter needs text, value or a source (its whole text)",
         )?,
         Kind::Steps => need(
             value.is_some() && label.is_some(),
@@ -916,6 +1015,11 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Tape
         | Kind::Countdown => need(value.is_some(), "needs value")?,
     }
+    let collab = if p.kind.is_collab() {
+        Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
+    } else {
+        None
+    };
     if p.agg.is_some()
         && !matches!(
             p.kind,
@@ -972,6 +1076,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
+        k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,
         Kind::Progress
@@ -1009,6 +1114,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         color,
         priority,
         rows,
+        collab,
         warn: p.warn,
         bad: p.bad,
         stale_secs,

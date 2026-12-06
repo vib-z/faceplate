@@ -192,6 +192,152 @@ kind = "text"
 value = "text"
 size = "large"
 
+# Panels for people and agents working together (the agents lane).
+
+[[source]]
+id = "agents"
+file = "data/agents.json"
+refresh_every = "2s"
+
+[[source]]
+id = "tasks"
+file = "data/tasks.json"
+refresh_every = "5s"
+
+[[source]]
+id = "events"
+file = "data/events.json"
+refresh_every = "5s"
+
+[[source]]
+id = "approvals"
+file = "data/approvals.json"
+refresh_every = "5s"
+
+[[source]]
+id = "diff"
+file = "data/diff.json"
+refresh_every = "10s"
+
+[[source]]
+id = "thread"
+file = "data/thread.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "alert · the worst check"
+source = "checks"
+kind = "alert"
+fields = { severity = "status", message = "name", since = "checked" }
+
+[[panel]]
+title = "agents · the board"
+source = "agents"
+kind = "agents"
+
+[[panel]]
+title = "approvals · waiting on you"
+source = "approvals"
+kind = "approvals"
+size = "large"
+
+[[panel]]
+title = "tasks · the plan"
+source = "tasks"
+kind = "tasks"
+size = "medium"
+
+[[panel]]
+title = "jobprogress · a build"
+source = "jobs"
+kind = "jobprogress"
+size = "medium"
+
+[[panel]]
+title = "checks · services"
+source = "checks"
+kind = "checks"
+size = "medium"
+
+[[panel]]
+title = "log · follows the newest line"
+source = "logs"
+kind = "log"
+size = "large"
+
+[[panel]]
+title = "feed · team activity"
+source = "events"
+kind = "feed"
+size = "medium"
+
+[[panel]]
+title = "kanban · tasks by status"
+source = "tasks"
+kind = "kanban"
+lanes = ["todo", "doing", "done"]
+
+[[panel]]
+title = "clock · here and elsewhere"
+kind = "clock"
+zones = ["UTC", "America/New_York", "Asia/Kolkata"]
+size = "medium"
+
+[[panel]]
+title = "diffstat · this branch"
+source = "diff"
+kind = "diffstat"
+size = "medium"
+
+[[panel]]
+title = "thread · owner and agents"
+source = "thread"
+kind = "thread"
+size = "medium"
+
+[[panel]]
+title = "inspect · the fleet file"
+source = "fleet"
+kind = "inspect"
+size = "medium"
+
+[[source]]
+id = "calls"
+file = "data/calls.json"
+refresh_every = "5s"
+
+[[source]]
+id = "usage"
+file = "data/usage.json"
+refresh_every = "5s"
+
+[[source]]
+id = "patch"
+file = "data/patch.json"
+refresh_every = "10s"
+
+[[panel]]
+title = "needs · waiting on you"
+source = "agents"
+kind = "needs"
+size = "medium"
+
+[[panel]]
+title = "calls · what the agent ran"
+source = "calls"
+kind = "calls"
+size = "large"
+
+[[panel]]
+title = "quota · context and limits"
+source = "usage"
+kind = "quota"
+size = "medium"
+
+[[panel]]
+title = "diff · the change itself"
+source = "patch"
+kind = "diff"
 [[panel]]
 title = "progress · build steps"
 source = "jobs"

@@ -1,7 +1,7 @@
 //! Every key the dashboard answers, in one table. The help overlay prints
 //! it, the footer takes its hints from it, and the command palette offers
 //! the commands it can press. A new dashboard-wide key gets a row here; a
-//! key that only one kind of panel answers goes in `panel_keys`.
+//! key that only one kind of panel answers goes in `local_keys`.
 
 use crossterm::event::KeyCode;
 
@@ -66,6 +66,7 @@ pub(super) const BINDINGS: &[Binding] = &[
         "PgUp PgDn Home End",
         "move the selection a page, or to either end",
     ),
+    row("/", "filter the focused panel, where it lists items"),
     row(
         "1-9",
         "go to page N, when the dashboard has pages (a spec action on the digit wins)",
@@ -105,7 +106,7 @@ pub(super) const BINDINGS: &[Binding] = &[
 impl Dash {
     /// Keys the focused panel answers beyond the table above, for help. A
     /// new kind with keys of its own adds an arm.
-    pub(super) fn panel_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
+    pub(super) fn local_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::Table | Kind::List) => vec![
                 ("↑ ↓", "select a row"),

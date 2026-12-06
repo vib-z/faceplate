@@ -285,7 +285,8 @@ def funnel():
                        ("Verified email", 0.71), ("Created project", 0.55), ("Paid", 0.18)]:
         n = int(n * rate * (0.97 + 0.06 * noise("rate", name, int(NOW // 60))))
         steps.append({"step": name, "people": n})
-    return {"steps": steps}
+    # Launch is at the next six-hour mark, so the countdown always runs.
+    return {"steps": steps, "launch_at": iso((NOW // 21600 + 1) * 21600)}
 
 
 def activity(days=182):

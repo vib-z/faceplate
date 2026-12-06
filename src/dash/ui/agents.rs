@@ -398,7 +398,14 @@ impl Dash {
             }
             Kind::Checks => (n.div_ceil(2) + 2).clamp(4, 12),
             Kind::DiffStat => (n + 3).clamp(5, 14),
-            Kind::Needs => (n * 4 + 2).clamp(4, 16),
+            // Per card: its head, the question's lines (up to 8), keys, a gap.
+            Kind::Needs => match data {
+                Some(PanelData::Collab(Collab::Needs(a))) => {
+                    a.iter().map(|x| 3 + x.last.lines().count().clamp(1, 8) as u16).sum::<u16>() + 2
+                }
+                _ => n * 4 + 2,
+            }
+            .clamp(4, 20),
             Kind::Calls => (n * 3 + 2).clamp(6, 16),
             Kind::Quota => (n + 2).clamp(3, 10),
             Kind::Diff => (n + 2).clamp(6, 30),
@@ -1831,9 +1838,19 @@ impl Dash {
             rows.push((Line::from(head), Some(j)));
             // The question verbatim, wrapped; a very long one shows its start.
             let text = if x.last.is_empty() { "(no message)" } else { x.last.as_str() };
-            let mut lines = wrap(text, w.saturating_sub(2));
-            if lines.len() > 6 {
-                lines.truncate(6);
+            // Each line wrapped, blank runs kept to one.
+            let mut lines: Vec<String> = vec![];
+            for l in text.lines() {
+                if l.trim().is_empty() {
+                    if lines.last().is_some_and(|p| !p.is_empty()) {
+                        lines.push(String::new());
+                    }
+                } else {
+                    lines.extend(wrap(l, w.saturating_sub(2)));
+                }
+            }
+            if lines.len() > 8 {
+                lines.truncate(8);
                 if let Some(l) = lines.last_mut() {
                     *l = fit(&format!("{l} …"), w.saturating_sub(2));
                 }
@@ -2641,6 +2658,52 @@ mod tests {
         let d = dash(&all);
         let (t, _) = render(&d, 160, 60);
         assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+    }
+
+    #[test]
+    fn the_job_board_reads_a_made_up_job_folder() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let job = format!("{root}/tests/fixtures/job");
+        let out = std::process::Command::new("python3")
+            .args([format!("{root}/gallery/job.py"), job.clone(), "--panes".into(), format!("{job}/panes.json")])
+            .output()
+            .expect("python3");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let lanes = v["lanes"].as_array().unwrap();
+        let get = |k: &str| lanes.iter().map(|l| l[k].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        assert_eq!(get("lane"), ["alpha", "beta", "delta", "gamma"], "bin has no BRIEF.md");
+        assert_eq!(get("state"), ["done", "blocked", "blocked", "working"]);
+        assert_eq!(get("pane"), ["none", "idle", "blocked", "working"], "gamma-preview is not gamma's pane");
+        assert_eq!(get("report"), ["yes", "no", "no", "no"]);
+        assert_eq!(get("asking"), ["no", "yes", "no", "no"], "an answered question is closed");
+        let asked = std::fs::read_to_string(format!("{job}/beta/QUESTION.md")).unwrap();
+        assert_eq!(lanes[1]["question"].as_str(), Some(asked.trim()), "verbatim");
+        assert_eq!(lanes[2]["question"], "Run the migration now?", "a blocked pane's message");
+        let head = std::process::Command::new("git").args(["-C", root, "rev-parse", "--short", "HEAD"]).output();
+        if let Some(h) = head.ok().filter(|h| h.status.success()) {
+            let sha = String::from_utf8_lossy(&h.stdout).trim().to_string();
+            assert!(get("commit")[0].starts_with(&sha), "alpha names this repo as its worktree");
+        }
+        assert_eq!(get("commit")[3], "", "gamma's worktree does not exist");
+
+        let (_, spec) = crate::dash::load(&format!("{root}/gallery/job.toml")).unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        let text = String::from_utf8(out.stdout).unwrap();
+        d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": text}]}) });
+        let (_, s) = render(&d, 100, 40);
+        for want in [
+            "▲ blocked beta · QUESTION.md",
+            "  Should the widget sort by date or by name?",
+            "  Date matches the old screen; name is easier to scan.",
+            "▲ blocked delta",
+            "  Run the migration now?",
+            "✓ done    alpha",
+            "◐ working gamma",
+            "f Jump to pane",
+        ] {
+            assert!(s.contains(want), "{want:?} missing:\n{s}");
+        }
     }
 
     #[test]

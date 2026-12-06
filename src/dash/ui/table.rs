@@ -45,14 +45,16 @@ pub struct Arrange {
     /// Each meter column's largest value before the filter, so bars keep
     /// their length while the user types.
     pub tops: Vec<Option<f64>>,
-    /// A data table's facet filter: a column and the value its rows show.
-    pub facet: Option<(usize, String)>,
-    /// Each facet column's values with their counts, most first, from the
-    /// rows the text filter keeps.
-    pub counts: Vec<(usize, Vec<(String, usize)>)>,
+    /// A data table's facet filter: a column and the value its rows hold,
+    /// as typed, so a refresh that adds a look-alike (1 beside "1") never
+    /// moves it; its chip's text is worked out again on each arrange.
+    pub facet: Option<(usize, Value)>,
+    /// Each facet column's values as typed, with their chip text and
+    /// counts, most first, from the rows the text filter keeps.
+    pub counts: Vec<(usize, Vec<(Value, String, usize)>)>,
     /// The counts before the last arrange: a chip whose count changed on
     /// an update goes bold for a moment.
-    pub was: Vec<(usize, Vec<(String, usize)>)>,
+    pub was: Vec<(usize, Vec<(Value, String, usize)>)>,
     /// Ticked rows, by their record ids (`record_ids`).
     pub ticked: std::collections::BTreeSet<String>,
     /// A table that selects: each record the filters keep, folded ones
@@ -295,14 +297,13 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
             a.counts = named
                 .iter()
                 .map(|(j, n)| {
-                    let mut n: Vec<(String, usize)> = n.iter().map(|x| (x.1.clone(), x.2)).collect();
-                    n.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| natural(&x.0, &y.0)));
+                    let mut n = n.clone();
+                    n.sort_by(|x, y| y.2.cmp(&x.2).then_with(|| natural(&x.1, &y.1)));
                     (*j, n)
                 })
                 .collect();
             if let Some((j, v)) = &a.facet {
-                let want: Vec<&Value> = named.iter().filter(|x| x.0 == *j).flat_map(|x| &x.1).filter(|x| x.1 == *v).map(|x| &x.0).collect();
-                both.retain(|(_, r, _)| want.contains(&&raw(*j, r)));
+                both.retain(|(_, r, _)| raw(*j, r) == *v);
             }
             if let Some((j, desc)) = a.sort.filter(|(j, _)| *j < headers.len()) {
                 let keys: Vec<_> = both.iter().map(|(c, r, _)| key(p, j, skip, r, &c[j])).collect();

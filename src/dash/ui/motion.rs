@@ -74,12 +74,17 @@ const ONE_SHOT: u64 = 24;
 /// frame; more arrive a few a frame.
 const CASCADE: usize = 8;
 
-/// A row's identity for the cascade: its first text.
-fn row_key(d: &PanelData, k: usize) -> Option<&str> {
+/// A row's identity for the cascade: its first text, or for a log, feed or
+/// thread its whole line.
+fn row_key(d: &PanelData, k: usize) -> Option<String> {
+    use crate::dash::collab::Collab;
     match d {
-        PanelData::List(items) => items.get(k).map(|x| x.0.as_str()),
-        PanelData::Table { cells, .. } => cells.get(k)?.first().map(String::as_str),
-        PanelData::Motion(items) => items.get(k).map(|x| x.label.as_str()),
+        PanelData::List(items) => items.get(k).map(|x| x.0.clone()),
+        PanelData::Table { cells, .. } => cells.get(k)?.first().cloned(),
+        PanelData::Motion(items) => items.get(k).map(|x| x.label.clone()),
+        PanelData::Collab(Collab::Log(x)) => x.get(k).map(|x| format!("{} {}", x.time, x.text)),
+        PanelData::Collab(Collab::Feed(x)) => x.get(k).map(|x| format!("{} {} {}", x.when, x.who, x.what)),
+        PanelData::Collab(Collab::Thread(x)) => x.get(k).map(|x| format!("{:?} {} {}", x.at, x.who, x.text)),
         _ => None,
     }
 }
@@ -309,14 +314,14 @@ impl Dash {
         if s >= CASCADE as u64 {
             return vec![];
         }
-        let mut old: std::collections::HashMap<&str, usize> = Default::default();
+        let mut old: std::collections::HashMap<String, usize> = Default::default();
         for k in 0..before.len() {
             if let Some(key) = row_key(before, k) {
                 *old.entry(key).or_default() += 1;
             }
         }
         let new: Vec<bool> = (0..now.len())
-            .map(|k| match row_key(now, k).map(|key| old.get_mut(key)) {
+            .map(|k| match row_key(now, k).map(|key| old.get_mut(&key)) {
                 Some(Some(n)) if *n > 0 => {
                     *n -= 1;
                     false
@@ -1896,6 +1901,32 @@ mod tests {
         d.hold_still();
         let still = screen(&d, 160, 40);
         assert!(still.contains("ledger") && still.contains("ZETA"), "{still}");
+    }
+
+    #[test]
+    fn new_log_lines_cascade_in_at_the_bottom() {
+        let mut d = load("gallery/gallery.toml", 100, &["log · follows the newest line"]);
+        let s = d.dash.sources.iter().position(|x| x.id == "logs").unwrap();
+        let mut next = d.sources[s].now.clone().unwrap();
+        let lines = next.result["structuredContent"]["lines"].as_array_mut().unwrap();
+        for m in ["first new line", "second new line", "third new line"] {
+            lines.push(json!({"time": "2026-12-05T19:46:41Z", "level": "info", "source": "api", "message": m}));
+        }
+        d.set_fetched(s, next);
+        let at = |d: &mut Dash, frame: u64| {
+            d.clock.set(Clock { pinned: Some(frame), ..d.clock.get() });
+            screen(d, 120, 30)
+        };
+        // Rows only: the caption on the border names the newest line at once.
+        let shown = |t: &str| {
+            ["first", "second", "third"]
+                .map(|w| t.lines().any(|l| l.starts_with('│') && l.contains(&format!("{w} new line"))))
+        };
+        assert_eq!(shown(&at(&mut d, 100)), [true, false, false]);
+        assert_eq!(shown(&at(&mut d, 101)), [true, true, false]);
+        assert_eq!(shown(&at(&mut d, 102)), [true, true, true]);
+        d.hold_still();
+        assert_eq!(shown(&at(&mut d, 100)), [true, true, true], "reduced motion: all at once");
     }
 
     #[test]

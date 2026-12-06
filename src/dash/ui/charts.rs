@@ -1338,9 +1338,16 @@ impl Dash {
         let (sel, hov) = self.picks(i, hovered);
         let picked = hov.or(sel);
         let total: f64 = observed().map(|c| c.2).sum();
-        let summary = match observed().max_by(|a, b| a.2.total_cmp(&b.2)) {
-            Some((l, s, v)) => format!("max {} at {} · {} · total {}", fmt_num(v, fmt), m.labels[l], m.series[s], fmt_num(total, fmt)),
-            None => "no values".into(),
+        // The peak, then the total beside it, or on a row of its own when
+        // there is one: never half a number.
+        let (summary, total_text) = match observed().max_by(|a, b| a.2.total_cmp(&b.2)) {
+            Some((l, s, v)) => {
+                let peak = format!("max {} at {} · {}", fmt_num(v, fmt), m.labels[l], m.series[s]);
+                let total_text = format!("total {}", fmt_num(total, fmt));
+                let full = format!("{peak} · {total_text}");
+                if cells(&full) <= r.width as usize { (full, String::new()) } else { (peak, total_text) }
+            }
+            None => ("no values".into(), String::new()),
         };
         let yw = m.series.iter().map(|s| width(s)).max().unwrap_or(1).min(10) + 1;
         let fit_x = r.width.saturating_sub(yw) as usize;
@@ -1367,6 +1374,9 @@ impl Dash {
             }
             let y = r.y + u16::from(r.height >= 2);
             put(f.buffer_mut(), r.x, y, &summary, r.width, self.st(pal.muted));
+            if y + 1 < r.bottom() {
+                put(f.buffer_mut(), r.x, y + 1, &total_text, r.width, self.st(pal.muted));
+            }
             return;
         }
         let cw = (fit_x / nx).clamp(1, 6) as u16;
@@ -1437,6 +1447,9 @@ impl Dash {
                 spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
             } else {
                 put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
+                if rows_left >= 4 {
+                    put(f.buffer_mut(), r.x, y + 2, &total_text, r.width, self.st(pal.muted));
+                }
             }
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
         }
@@ -2308,14 +2321,38 @@ impl Dash {
         let conv = |k: usize| cm::conversion_text(if k == 0 { first } else { pts[k - 1].value }, pts[k].value);
         let (sel, hov) = self.picks(i, hovered);
         if (r.height as usize) < n {
-            let mut spans = vec![];
-            for (k, p) in pts.iter().enumerate() {
-                if k > 0 {
-                    spans.push(Span::styled(format!(" → {} → ", conv(k)), self.st(pal.muted)));
-                }
-                spans.push(Span::styled(format!("{} {}", p.label, axis(p.value, fmt)), self.st(pal.text)));
+            if r.height == 1 {
+                return f.render_widget(Paragraph::new(self.compact_line(i, r.width)), r);
             }
-            return self.text_lines(f, r, vec![Line::from(spans)]);
+            // A conversion travels with the step it leads to, so no row ends
+            // on an arrow; a long name is cut, never a number; steps past the
+            // last row are counted.
+            let (w, most) = (r.width as usize, r.height as usize);
+            let unit = |k: usize, room: usize| {
+                let head = if k == 0 { String::new() } else { format!("→ {} → ", conv(k)) };
+                let v = axis(pts[k].value, fmt);
+                format!("{head}{} {v}", trunc(&pts[k].label, room.saturating_sub(cells(&head) + 1 + cells(&v))))
+            };
+            let more = |k: usize| if k < n { format!(" +{}", n - k) } else { String::new() };
+            let mut rows: Vec<String> = vec![];
+            for k in 0..n {
+                // The last row keeps room to count what is left after it.
+                let keep = |rows: usize| if rows == most { cells(&more(k + 1)) } else { 0 };
+                let fits = rows.last().is_some_and(|row| cells(row) + 1 + cells(&unit(k, w)) + keep(rows.len()) <= w);
+                if let (true, Some(row)) = (fits, rows.last_mut()) {
+                    row.push(' ');
+                    row.push_str(&unit(k, w));
+                } else if rows.len() < most {
+                    rows.push(unit(k, w - keep(rows.len() + 1)));
+                } else {
+                    if let Some(row) = rows.last_mut() {
+                        row.push_str(&more(k));
+                    }
+                    break;
+                }
+            }
+            let lines = rows.into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))).collect();
+            return self.text_lines(f, r, lines);
         }
         let gaps = r.height as usize >= 2 * n - 1;
         let vals: Vec<String> = pts.iter().map(|p| fmt_num(p.value, fmt)).collect();
@@ -3324,13 +3361,124 @@ mod tests {
         assert!(text(&panel(&d, 0, 60, 6)).contains("3×1"), "{}", text(&panel(&d, 0, 60, 6)));
     }
 
+    /// Every hit a draw of panel `i` at w x h registered lies on the screen.
+    fn hits_inside(d: &Dash, i: usize, w: u16, h: u16) {
+        d.hits.borrow_mut().clear();
+        let _ = panel(d, i, w, h);
+        let area = Rect::new(0, 0, w, h);
+        for (r, hit) in d.hits.borrow().iter() {
+            assert!(r.area() == 0 || area.contains(r.as_position()) && r.right() <= area.right() && r.bottom() <= area.bottom(), "{hit:?} at {r:?} outside {w}x{h}");
+        }
+    }
+
     #[test]
     fn tiny_panels_never_panic() {
+        let sizes = [(0, 0), (40, 0), (0, 10), (1, 1), (2, 1), (1, 2), (3, 3), (20, 3), (12, 4), (200, 3), (8, 60)];
         let d = gallery(&[]);
         for i in 0..d.dash.panels.len() {
-            for (w, h) in [(1, 1), (3, 3), (20, 3), (12, 4), (200, 3), (8, 60)] {
-                panel(&d, i, w, h);
+            for (w, h) in sizes {
+                hits_inside(&d, i, w, h);
             }
+        }
+        // Data at its edges: one point, nothing above zero, one step.
+        use serde_json::json;
+        let edges = [
+            ("kind = \"line\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 1}]})),
+            ("kind = \"pie\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 0}, {"t": "b", "v": 0}]})),
+            ("kind = \"treemap\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 0}]})),
+            ("kind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 0}, {"t": "b", "v": 0}]})),
+            ("kind = \"histogram\"\nvalue = \"r[].v\"", json!({"r": [{"v": 5}]})),
+            ("kind = \"heatmap\"\ngroup_by = \"r[].x\"\nsplit_by = \"r[].y\"\nvalue = \"r[].v\"", json!({"r": [{"x": "a", "y": "p", "v": -1}]})),
+            ("kind = \"scatter\"\nx = \"r[].x\"\ny = \"r[].y\"", json!({"r": [{"x": 1, "y": 1}]})),
+            ("kind = \"flow\"", json!({"jobs": [{"name": "only"}]})),
+            ("kind = \"timeline\"", json!({"spans": [{"name": "now", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:00:00Z"}]})),
+            ("kind = \"uptime\"", json!({"services": [{"name": "api", "days": [{"date": "2026-12-05", "uptime": 100}]}]})),
+            ("kind = \"map\"", json!({"r": [{"name": "Lima", "lat": -12, "lon": -77}]})),
+        ];
+        for (spec, data) in edges {
+            let d = adhoc(&format!("[[panel]]\ntitle = \"e\"\nsource = \"s\"\n{spec}\n"), data);
+            assert!(d.panels[0].data.is_ok(), "{spec}: {:?}", d.panels[0].data);
+            for (w, h) in sizes {
+                hits_inside(&d, 0, w, h);
+            }
+        }
+        // Tiny forms say what they mean, row by row.
+        let d = adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"\n", json!({"r": [{"t": "Seen", "v": 1000}, {"t": "Paid", "v": 9}]}));
+        assert_eq!(text(&panel(&d, 0, 24, 3)), "╭ f ───────── just now ╮\n│0.9% Seen → Paid      │\n╰ Seen · 1,000 ────────╯");
+        let d = adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"\n", json!({"r": [{"t": "Seen", "v": 1000}, {"t": "Tried", "v": 120}, {"t": "Kept", "v": 40}, {"t": "Paid", "v": 9}]}));
+        assert_eq!(
+            text(&panel(&d, 0, 30, 4)),
+            "╭ f ─────────────── just now ╮\n│Seen 1,000 → 12% → Tried 120│\n│→ 33% → Kept 40 +1          │\n╰ Seen · 1,000 ──────────────╯"
+        );
+        let d = adhoc("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\ngroup_by = \"r[].x\"\nsplit_by = \"r[].y\"\nvalue = \"r[].v\"\n", json!({"r": [{"x": "a", "y": "p", "v": 2}, {"x": "b", "y": "q", "v": 4}]}));
+        assert_eq!(text(&panel(&d, 0, 24, 4)), "╭ h ───────── just now ╮\n│▒█                    │\n│max 4 at b · q        │\n╰ a · p · 2 ───────────╯");
+    }
+
+    #[test]
+    fn half_block_pictures_paint_only_their_own_cells() {
+        use crate::dash::images;
+        let d = {
+            let mut d = gallery(&["image · a picture from a data URI"]);
+            d.charts.picker = Some(ratatui_image::picker::Picker::halfblocks());
+            d
+        };
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        for (w, h) in [(30, 6), (13, 5), (60, 20), (161, 41)] {
+            let t = panel(&d, 0, w, h);
+            // Inside the border, above the line that names the picture.
+            let pic = Rect::new(1, 1, w - 2, h - 3);
+            let mut painted = 0;
+            let buf = t.backend().buffer();
+            for y in 0..h {
+                for x in 0..w {
+                    let c = &buf[(x, y)];
+                    if matches!(c.bg, Color::Rgb(..)) || matches!(c.fg, Color::Rgb(..)) {
+                        painted += 1;
+                        assert!(pic.contains(ratatui::layout::Position { x, y }), "{w}x{h}: a coloured cell at {x},{y}:\n{}", text(&t));
+                    }
+                }
+            }
+            assert!(painted > 0, "{w}x{h}: no picture drawn:\n{}", text(&t));
+            assert!(text(&t).lines().nth(h as usize - 2).unwrap().contains("A sunset"), "{}", text(&t));
+        }
+    }
+
+    #[test]
+    fn hot_redraws_of_big_kinds_stay_within_a_frame_budget() {
+        use serde_json::json;
+        // Debug builds run about ten times slower than release.
+        let budget = std::time::Duration::from_millis(if cfg!(debug_assertions) { 20 } else { 3 });
+        let parts: Vec<serde_json::Value> = (0..60).map(|k| json!({"g": format!("part {k}"), "v": 1 + (k * 37) % 500})).collect();
+        let jobs: Vec<serde_json::Value> = (0..30)
+            .map(|k| json!({"name": format!("job {k}"), "needs": if k == 0 { vec![] } else { vec![format!("job {}", (k - 1) / 3)] }, "status": if k == 7 { "running" } else { "success" }, "duration": 10 + k}))
+            .collect();
+        let rows: Vec<serde_json::Value> = (0..500).map(|k| json!({"name": format!("row {k}"), "note": "a note", "cost": (k * 13 % 1000) as f64 / 10.0})).collect();
+        let cases = [
+            ("treemap", adhoc("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"treemap\"\ngroup_by = \"p[].g\"\nvalue = \"p[].v\"\nagg = \"sum\"\n", json!({ "p": parts }))),
+            ("flow", adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"flow\"\n", json!({ "jobs": jobs }))),
+            (
+                "table",
+                adhoc(
+                    "[[panel]]\ntitle = \"tb\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].note\", title = \"Note\" }, { path = \"r[].cost\", title = \"Cost\", format = \"money\", meter = true }]\n",
+                    json!({ "r": rows }),
+                ),
+            ),
+        ];
+        for (name, mut d) in cases {
+            let mut t = Terminal::new(TestBackend::new(160, 48)).unwrap();
+            t.draw(|f| d.draw(f)).unwrap();
+            // A pointer moving over the panel: each frame redraws all of it.
+            let best = (0..7)
+                .map(|k| {
+                    mouse(&mut d, MouseEventKind::Moved, (20 + k * 9, 10 + k * 3));
+                    let t0 = std::time::Instant::now();
+                    t.draw(|f| d.draw(f)).unwrap();
+                    t0.elapsed()
+                })
+                .min()
+                .unwrap();
+            assert!(best <= budget, "{name}: a hot redraw took {best:?}, over {budget:?}");
         }
     }
 

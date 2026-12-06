@@ -2983,7 +2983,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ heatmap · activity by hour ╮
 │░░░░░░░░▓█▓█▓▓▓█████░░░░    │
-│max 39 at 16 · Tue · total 1│
+│max 39 at 16 · Tue          │
 ╰ 0 · Mon · 3 ───────────────╯
   : commands  ? help  q quit
 ```
@@ -3575,8 +3575,8 @@ size = "large"
 ```text
  ◆ Gallery · eve…  ⟳ refresh
 ╭ funnel · signup funnel ────╮
-│Visited 12.1k → 31% → Viewed│
-│pricing 3,770 → 42% →       │
+│Visited 12.1k               │
+│→ 31% → Viewed pri… 3,770 +4│
 ╰ Visited · 12,132 ──────────╯
   : commands  ? help  q quit
 ```

@@ -346,6 +346,10 @@ impl Dash {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
         let focused = i == self.focus;
+        // No room at all: nothing to draw, and nothing to click.
+        if r.is_empty() {
+            return;
+        }
         self.hit(r, Hit::Panel(i));
         self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
         let title = display(&Value::String(p.title.clone()), &NumFmt::default());

@@ -564,7 +564,7 @@ agg = "sum"
 
 ### funnel
 
-Steps in the data's order, each bar sized against the first, with the share of the first on the right and the step-to-step conversion between rows. Every size says a conversion the same way: a decimal under 10% (`0.9%`), `—` after a step of zero, since nothing converts from nothing, and never `0%` or `100%` unless it is exact. A negative step is a panel error, as is a negative part in a waffle or treemap. Shares of a whole in pies, waffles and treemaps round too, but a part above nothing says `<1%` and a part short of the whole says `>99%`.
+Steps in the data's order, each bar sized against the first, with the share of the first on the right and the step-to-step conversion between rows. Every size says a conversion the same way: a decimal under 10% (`0.9%`), `—` after a step of zero, since nothing converts from nothing, and never `0%` or `100%` unless it is exact. A negative step is a panel error, as is a negative part in a waffle or treemap. Without a row per step, the steps run on in words, each conversion with the step it leads to (`→ 31% → Viewed pricing 3,770`); a long name is cut before a number is, and steps past the last row are counted (`+4`). One row says the first and last steps and the conversion between them. Shares of a whole in pies, waffles and treemaps round too, but a part above nothing says `<1%` and a part short of the whole says `>99%`.
 
 ```toml
 [[panel]]

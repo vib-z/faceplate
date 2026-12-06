@@ -136,11 +136,14 @@ value = "queues[].backlog"
 rate = "queues[].per_sec"
 size = "large"
 
-[[panel]]
-title = "Last checked"
-source = "checks"
-kind = "heartbeat"
-label = "checks[].name"
-value = "checks[].checked"
-stale = "1m"
-size = "large"
+# Two pages (1 and 2): the live numbers, then history and regions, so the
+# map and every service's uptime have room to draw.
+[[page]]
+title = "Now"
+panels = ["Requests/s", "p95 latency", "Error rate", "Checks up", "Requests/s · last minute",
+          "p95 ms · last minute", "Errors per second", "CPU and memory % · last minute",
+          "Health checks", "Job queues"]
+
+[[page]]
+title = "History and regions"
+panels = ["Uptime · 90 days", "p95 by region", "Health checks", "Deploys"]

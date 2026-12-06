@@ -238,7 +238,7 @@ fields = { name = "label", state = "conclusion", secs = "took" }
 | `thread` | a conversation, oldest first, under day headings; follows the newest | `who`, `text`, `at` |
 | `kanban` | cards in lanes; columns when wide, one lane with tabs when narrow | `status`, `title`, `owner`; `lanes = [...]` sets the order |
 | `approvals` | requests waiting on you, pending first, with risk and age | `what`, `who`, `risk`, `at`, `status` |
-| `alert` | the worst open condition in large type, then the rest | `severity`, `message`, `since` |
+| `alert` | the open conditions, worst first, each with its level in capitals and how long it has been open | `severity`, `message`, `since` |
 | `checks` | a grid of health checks: `✕ search down timeout` | `name`, `status`, `latency_ms`, `last` |
 | `quota` | usage against a limit: a bar, the percent with a word at 80% (`high`) and 100% (`full`), the amounts and when it resets | `name`, `used`, `limit`, `unit`, `resets` |
 | `diffstat` | files changed with `+added −removed`; reads `git diff --numstat` output as it is | `path`, `added`, `removed` |

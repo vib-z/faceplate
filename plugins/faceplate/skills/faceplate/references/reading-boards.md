@@ -6,7 +6,6 @@
 
 ```sh
 faceplate --json dash NAME      # NAME is a saved board, or a path to a .toml
-faceplate --json agents         # the board of local coding agents
 ```
 
 Stale sources refresh first. The result has the board's title, when the data was fetched, and each panel's `id`, `title`, `kind`, `data`, `summary`, `caption`, `error` and `source_error`. Each source has its `fetched_at`, `age`, `refresh_every` and `error`.
@@ -46,4 +45,4 @@ Other words map to the closest one and print as written: `succeeded` is done, `n
 
 ## Acting on what you read
 
-A board's actions belong to the user. They run only from their key, after a y/N that shows the exact command or tool call. If what you read calls for an action, tell the user which key and what it will run; do not press it for them.
+A board's actions belong to the user. They run only when the user picks one on purpose (its key, a click or the command palette), after a y/N that shows the exact command or tool call. If what you read calls for an action, tell the user which key and what it will run; do not press it for them.

@@ -30,10 +30,10 @@ Paths read into the source's result: `a.b` is a field, `rows[].x` is a field of 
 
 ## Sources
 
-- `file = "data.json"`: read, never written. Relative paths are from the spec's folder (for a saved board, the library folder).
-- `exec = ["program", "arg"]`: run with no shell, no stdin and a 20 second limit, from the spec's folder. It must only read. It runs only after the user's y/N for that exact program, arguments and folder.
-- `command = ["server", "args"]` and `tool = "name"`: a local MCP server over stdio. `url = "http://..."` with `tool` for streamable HTTP.
-- `connector = "Name"` and `tool = "name"`: a claude.ai connector, called through one `claude -p` run limited to that tool. Each refresh costs a Claude call, so keep `stale_after` long.
+- `file = "data.json"`: read, never written. Relative paths are from the spec's folder, and for a saved board that is the library folder, so `dash save` breaks them unless the data sits there too. Write paths in full for a board you will save. A file whose name looks like it holds a secret is refused; that is a filename check only.
+- `exec = ["program", "arg"]`: run with no shell, no stdin and a 20 second limit, from the spec's folder. It must only read. It runs only after the user's y/N for that exact program, arguments and folder. A program or argument named like a writer is refused, but that is a name check, not a sandbox.
+- `command = ["server", "args"]` and `tool = "name"`: a local MCP server over stdio. `url = "http://..."` with `tool` for streamable HTTP. No prompt: the tool is called only if the server marks it `readOnlyHint: true`, and declined otherwise.
+- `connector = "Name"` and `tool = "name"`: a claude.ai connector, called through one `claude -p` run limited to that tool. The user confirms each connector and tool once. Each refresh costs a Claude call, so keep `stale_after` long.
 - `args = { ... }` passes arguments to a tool. `refresh_every = "2s"` makes a file or exec source live; others refresh when `stale_after` passes.
 
 To learn a tool's result shape before writing panels, call it once and save the result, or browse it with `faceplate connect -- SERVER ARGS`.

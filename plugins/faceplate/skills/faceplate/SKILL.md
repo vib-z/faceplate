@@ -19,19 +19,25 @@ cargo install --git https://github.com/vib-z/faceplate --locked   # Rust 1.90 or
 
 The recipes and community boards read files from the repo, so clone `https://github.com/vib-z/faceplate` to use them.
 
+This skill ships in the faceplate Claude Code plugin. To add it to another Claude Code, the user types these two commands inside Claude Code, in this order:
+
+```text
+/plugin marketplace add vib-z/faceplate
+/plugin install faceplate@faceplate
+```
+
 ## Start from something that exists
 
-- `faceplate agents`: the user's own Claude Code and Codex sessions on this machine, with no setup. It reads local session files only and sends nothing anywhere.
 - `faceplate dash gallery`: every panel kind on made-up data. `docs/GALLERY.md` has each kind's snippet.
 - `recipes/` (33 boards) and `boards/` (community boards). `docs/RECIPES.md` lists each recipe and the source it was checked against.
 
 ## Write a board
 
 1. Copy the nearest recipe or board. Never start from a blank file.
-2. Point its sources at real data. Each source is one of: `file = "data.json"`, `exec = ["program", "arg"]` (no shell, read-only, 20 s limit), `command = [...]` or `url = "..."` with a `tool` (an MCP server), or `connector` with a `tool` (a claude.ai connector). `refresh_every = "2s"` makes a source live.
+2. Point its sources at real data. Each source is one of: `file = "data.json"`, `exec = ["program", "arg"]` (no shell, no stdin, 20 s limit; it must only read), `command = [...]` or `url = "..."` with a `tool` (an MCP server), or `connector` with a `tool` (a claude.ai connector). `refresh_every = "2s"` makes a source live.
 3. Pick each panel's kind by the question it answers. The catalogue is in [references/building-boards.md](references/building-boards.md).
 4. Check it: `faceplate dash check board.toml`. Every panel must say `ok`. `--seed ID=result.json` stands in for a source you cannot call yet.
-5. Open it: `faceplate dash board.toml`. To keep it, `faceplate dash save NAME board.toml` copies it to `~/.config/faceplate/dashboards/`; then `faceplate dash NAME` opens it. Do not overwrite a saved board the user made without asking.
+5. Open it: `faceplate dash board.toml`. To keep it, `faceplate dash save NAME board.toml` copies the TOML, and only the TOML, to `~/.config/faceplate/dashboards/`; then `faceplate dash NAME` opens it. A saved board resolves relative paths from that folder: `file` paths, and the folder an `exec` source runs in. Before you save, write the board's data paths in full, or put its data files in that folder beside the saved board. Do not overwrite a saved board the user made without asking.
 
 The full spec is `docs/DASHBOARDS.md` in the repo.
 
@@ -43,22 +49,25 @@ faceplate --json --follow dash NAME     # then one line per change, until killed
 faceplate --print --width 100 dash NAME # the board drawn once as plain text
 ```
 
-- Read each panel's `summary` first: one line with numbers printed and states written as a glyph plus a word (`▲ blocked`, `◐ working`, `✓ done`). Use `data` for exact values.
+- Read each panel's `summary` first: the panel in one line, with numbers printed. Panels that show work states (`agents`, `status`, `steps`, `flow`, `calls`, `tasks`) write each state as a word, most beside a glyph (`▲ 2 blocked · 4 working · 1 idle`). Use `data` for exact values.
 - Run `--follow` in the background or under a timeout and read lines as they come. Do not poll in a loop of your own.
-- `faceplate --json agents` gives the agents board the same way.
 
 Shapes, events and state words: [references/reading-boards.md](references/reading-boards.md).
 
 ## Safety rules
 
-- Sources only read. A program, argument or tool named like a writer (`rm`, `send_*`, `delete`) is refused when the spec loads.
-- The first time a board would run a command or a tool not marked read-only, faceplate asks the user y/N and shows the exact program, arguments and folder. That answer is the user's: tell them to press `y`, never send it for them.
-- `--json`, `--print`, `--follow` and `dash check` never run a command the user has not confirmed. If a panel reports it is waiting for a yes, say so and stop.
-- Add an action only when the user asks for one. Actions run only from their key, after a y/N; never press those keys for the user.
+Each kind of source has its own gate. Say what each one does, and no more:
+
+- `exec` sources: the first time, faceplate asks the user y/N and shows the exact program, arguments and folder. A changed command asks again. A program or argument named like a writer (`rm`, `send_*`, `delete`) is refused when the spec loads, but that is a check on names, not a sandbox: a confirmed program runs with the user's permissions.
+- Connector sources ask once per connector and tool.
+- Direct MCP sources (`command` or `url`) ask nothing. faceplate starts or connects to the server and calls the tool only if the server marks it `readOnlyHint: true`; any other tool is declined without a prompt.
+- `file` sources refuse a file whose name looks like it holds a secret (`token`, `password`, `.env` and the like). That is a filename check, not a scan of the contents.
+- The y/N answers are the user's: tell them to press `y`, never send it for them. `--json`, `--print`, `--follow` and `dash check` never ask; they run only `exec` sources and connector tools the user has already confirmed, and if a panel reports it is waiting for a yes, say so and stop. They do start direct MCP servers.
+- Add an action only when the user asks for one. Actions run only when the user picks one on purpose (its key, a click or the command palette) and then answers y/N; never do either for them.
 - Specs never hold secrets, tokens or real account IDs. Keep them in the user's config folder, never in a repo; shared boards use placeholders or made-up data.
 
-## In any terminal, and inside Rex
+## In a terminal, and inside Rex
 
-faceplate runs in any terminal: it draws in the current one and uses its colours.
+faceplate runs on macOS and Linux. In an interactive terminal it draws live in the current one and uses its colours. Outside Rex, with its output piped, it prints the board once as text.
 
-Inside [Rex](https://www.superlogical.com/rex) (`$REX_BLOCK` is set), `faceplate` opens in a new pane to the right instead; `--inline` keeps it in the current pane and `--float` opens a floating layer. `faceplate rex-status --json` lists the session's panes and their states, and `rex capture -b BLOCK --trim` reads what a pane shows as text. Never type into a pane the user did not ask you to.
+Inside [Rex](https://www.superlogical.com/rex) (`$REX_BLOCK` is set), `faceplate` opens in a new pane to the right instead, unless you pass `--print` or `--json`; `--inline` keeps it in the current pane and `--float` opens a floating layer. `faceplate rex-status --json` lists the session's panes and their states, and `rex capture -b BLOCK --trim` reads what a pane shows as text. Never type into a pane the user did not ask you to.

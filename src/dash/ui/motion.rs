@@ -25,6 +25,9 @@ use crate::dash::model::motion::Item;
 use crate::dash::spec::Kind;
 use crate::motion as m;
 
+mod frames;
+pub use frames::Frames;
+
 /// What a drawing reads the time from.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clock {
@@ -34,6 +37,10 @@ pub struct Clock {
     pub still: bool,
     /// A fixed wall clock in Unix seconds (tests); None reads the system.
     pub now: Option<i64>,
+    /// Set while drawing when anything on screen animates, so the next tick
+    /// draws again; otherwise the dashboard waits for data, input or the
+    /// next second.
+    pub moving: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +68,8 @@ pub struct Toast {
 
 /// Four seconds of frames.
 const TOAST_FRAMES: u64 = 40;
+/// Every one-shot effect after a change ends within this many frames.
+const ONE_SHOT: u64 = 24;
 /// The log keeps this many.
 const TOAST_LOG: usize = 500;
 
@@ -231,14 +240,25 @@ impl Dash {
         self.clock.get().now.unwrap_or_else(crate::views::now)
     }
 
+    /// This frame animates: draw again on the next tick.
+    fn moving(&self) {
+        let mut c = self.clock.get();
+        c.moving = true;
+        self.clock.set(c);
+    }
+
     /// Frames since panel `i`'s data last changed; None when still or never.
+    /// The one-shot effects that read it (ping, settle, flash, check,
+    /// cascade, typewriter, alarm) all finish within `ONE_SHOT` frames.
     pub(super) fn since(&self, i: usize, tick: Tick) -> Option<u64> {
         if tick.still {
             return None;
         }
-        self.panels[i]
-            .changed
-            .map(|c| tick.frame.saturating_sub(c))
+        let s = tick.frame.saturating_sub(self.panels[i].changed?);
+        if s < ONE_SHOT {
+            self.moving();
+        }
+        Some(s)
     }
 
     /// The refresh needle: Cursor's two-cell needle, a step a frame.
@@ -247,6 +267,7 @@ impl Dash {
         if t.still {
             "⠒⠤".into()
         } else {
+            self.moving();
             m::needle(t.t(), 0.8, 8, 1)
         }
     }
@@ -256,7 +277,9 @@ impl Dash {
     pub(super) fn ping(&self, i: usize) -> Option<&'static str> {
         let tick = self.tick();
         let at = self.panels[i].pinged.filter(|_| !tick.still)?;
-        m::ping_glyph(tick.frame.saturating_sub(at))
+        let g = m::ping_glyph(tick.frame.saturating_sub(at))?;
+        self.moving();
+        Some(g)
     }
 
     /// A shade breathing at 0.4 Hz: something waits for the owner.
@@ -265,6 +288,7 @@ impl Dash {
         if t.still {
             "▓"
         } else {
+            self.moving();
             m::breathe_text(m::breathe(t.t(), 2.5))
         }
     }
@@ -466,6 +490,8 @@ impl Dash {
         if live.is_empty() {
             return;
         }
+        // Drawn until each one's four seconds are up.
+        self.moving();
         let pal = &self.palette;
         let inner_w = live.iter().map(|t| t.text.chars().count() + 2).max().unwrap_or(0).max(7);
         let w = (inner_w as u16 + 2).min(area.width);
@@ -529,7 +555,12 @@ impl Dash {
         let pal = &self.palette;
         let tick = self.tick();
         let w = r.width as usize;
-        let t = if tick.still { 0.4 } else { tick.t() };
+        let t = if tick.still {
+            0.4
+        } else {
+            self.moving();
+            tick.t()
+        };
         let sweep = m::scan(t, w, 1.6);
         if r.height < 3 {
             let line = Line::from(vec![
@@ -883,6 +914,9 @@ impl Dash {
                     // Rest with the pulse in the middle of the line.
                     period * (cells as f64 / 2.0 + 3.0) / (cells as f64 + 3.0)
                 } else {
+                    if age < stale {
+                        self.moving();
+                    }
                     tick.t()
                 };
                 let c = if age >= stale { pal.line } else { color };
@@ -939,6 +973,7 @@ impl Dash {
         };
         let head = match it.other {
             Some(r) if r > 0.0 && !tick.still => {
+                self.moving();
                 let q = m::queue(tick.t(), r.min(3.0));
                 ["·", "∙", "•", "●"][(q * 3.0).round() as usize]
             }
@@ -1458,7 +1493,12 @@ impl Dash {
         let held = tick.still
             || fits
             || matches!(self.hover, Some(Hit::Item(h, _) | Hit::Panel(h)) if h == i);
-        let offset = if held { 0 } else { m::marquee(strip.len(), w, tick.frame) };
+        let offset = if held {
+            0
+        } else {
+            self.moving();
+            m::marquee(strip.len(), w, tick.frame)
+        };
         let y = r.y + r.height.saturating_sub(1) / 2;
         let mut spans = vec![];
         let mut x = r.x;
@@ -1518,13 +1558,13 @@ mod tests {
     /// The time gallery/data was frozen at: 2026-12-05 19:46:40 UTC.
     pub const NOW: i64 = 1_796_500_000;
 
-    fn gallery() -> Dashboard {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/gallery/motion.toml"
-        ))
-        .unwrap();
+    fn spec(path: &str) -> Dashboard {
+        let text = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap();
         Dashboard::parse(&text).unwrap()
+    }
+
+    fn gallery() -> Dashboard {
+        spec("gallery/motion.toml")
     }
 
     fn data(name: &str) -> Value {
@@ -1540,7 +1580,13 @@ mod tests {
 
     /// The same, with only the panels titled `keep` (all when empty).
     fn sample_of(frame: u64, keep: &[&str]) -> Dash {
-        let mut dash = gallery();
+        load("gallery/motion.toml", frame, keep)
+    }
+
+    /// A spec whose sources are files in gallery/data, at a pinned frame and
+    /// time, with only the panels titled `keep` (all when empty).
+    pub fn load(path: &str, frame: u64, keep: &[&str]) -> Dash {
+        let mut dash = spec(path);
         if !keep.is_empty() {
             dash.panels.retain(|p| keep.contains(&p.title.as_str()));
         }
@@ -1571,8 +1617,8 @@ mod tests {
         );
         d.clock.set(Clock {
             pinned: Some(frame),
-            still: false,
             now: Some(NOW),
+            ..Clock::default()
         });
         d
     }

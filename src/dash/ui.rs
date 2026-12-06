@@ -25,6 +25,7 @@ use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
 mod motion;
+pub use motion::Frames;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {

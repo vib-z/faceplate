@@ -154,7 +154,7 @@ pub(super) fn part_rows(s: &str, w: usize, rows: usize) -> Vec<String> {
         }
         out.push(line);
     }
-    if k < parts.len() {
+    if k < parts.len() && rows > 0 {
         // Drop whole parts from the end of the last row until "· …" fits.
         let last = out.pop().unwrap_or_default();
         let mut kept: Vec<&str> = if last.is_empty() { vec![] } else { last.split(" · ").collect() };
@@ -3688,6 +3688,7 @@ mod tests {
         assert_eq!(part_rows("18 points · x 6–57 · y 2,015–43.2k · r 0.42", 38, 1), ["18 points · x 6–57 · y 2,015–43.2k · …"]);
         assert_eq!(part_rows("18 points · x 6–57 · y 2,015–43.2k · r 0.42", 24, 2), ["18 points · x 6–57", "y 2,015–43.2k · r 0.42"]);
         assert_eq!(part_rows("a · b · c", 0, 1), ["…"]);
+        assert!(part_rows("a · b · c", 10, 0).is_empty(), "no rows asked, none given");
     }
 
     #[test]

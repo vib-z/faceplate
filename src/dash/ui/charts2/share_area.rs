@@ -96,7 +96,7 @@ impl Dash {
         let sh = shares(m, &shown, |l, s| m.values[l][s].map_or(0.0, |v| motion.settle(prior(before, &m.labels[l], &m.series[s]), v)));
         // The legend, latest shares and their moves, flashing the shares that changed.
         let legend = Line::from(fit_spans(self.share_legend(i, m, true, true), r.width));
-        f.buffer_mut().set_line(r.x, r.y, &legend, r.width);
+        put_line(f.buffer_mut(), r.x, r.y, &legend, r.width);
         // Each entry hides its series when clicked.
         let said: String = legend.spans.iter().map(|s| s.content.as_ref()).collect();
         for &s in &shown {
@@ -147,9 +147,10 @@ impl Dash {
         let picked = hov.or(sel).filter(|l| *l < n);
         let mut taken: Vec<(u16, u16)> = vec![];
         for l in picked.into_iter().chain([0, n - 1]) {
-            let text = &m.labels[l];
+            // A label wider than the plot is cut to it first.
+            let text = &trunc(&m.labels[l], usize::from(g.width));
             let tw = width(text);
-            let x = x_of(l).saturating_sub(tw / 2).clamp(g.x, g.right().saturating_sub(tw));
+            let x = x_of(l).saturating_sub(tw / 2).clamp(g.x, g.right() - tw);
             if taken.iter().any(|(a, z)| x < *z + 1 && x + tw + 1 > *a) {
                 continue;
             }
@@ -160,7 +161,7 @@ impl Dash {
         self.unveil(f, i, g);
         if foot > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 }

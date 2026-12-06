@@ -243,7 +243,7 @@ impl Dash {
         }
         if sh > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 

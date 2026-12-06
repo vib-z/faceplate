@@ -149,20 +149,24 @@ impl Dash {
                 Span::styled(format!("{name} "), self.label_style(s, sel, hov)),
                 Span::styled(mv, self.st(role.pick(pal))),
             ]);
-            f.buffer_mut().set_line(nx, y, &line, r.right().saturating_sub(nx));
+            put_line(f.buffer_mut(), nx, y, &line, r.right().saturating_sub(nx));
             self.hit(Rect::new(nx, y, r.right().saturating_sub(nx), 1), Hit::Item(i, s));
         }
         // Periods under the plot: the first and the last.
         let ly = g.bottom();
         let buf = f.buffer_mut();
-        let (first, last) = (&m.labels[0], &m.labels[n - 1]);
-        put(buf, g.x, ly, first, width(first), self.st(pal.muted));
-        put(buf, g.right().saturating_sub(width(last)), ly, last, width(last), self.st(pal.muted));
+        // Each in at most half the plot, so the two never meet.
+        let half = usize::from(g.width.saturating_sub(1) / 2);
+        let (first, last) = (trunc(&m.labels[0], half), trunc(&m.labels[n - 1], half));
+        put(buf, g.x, ly, &first, width(&first), self.st(pal.muted));
+        if n > 1 {
+            put(buf, g.right() - width(&last), ly, &last, width(&last), self.st(pal.muted));
+        }
         // In: the lines trace period by period, left to right.
         self.unveil(f, i, g);
         if sh > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 
@@ -187,7 +191,7 @@ impl Dash {
                 Span::styled(mv, self.st(role.pick(pal))),
                 Span::styled(from, self.st(pal.muted)),
             ]);
-            f.buffer_mut().set_line(r.x, y, &Line::from(fit_spans(line.spans, r.width)), r.width);
+            put_line(f.buffer_mut(), r.x, y, &Line::from(fit_spans(line.spans, r.width)), r.width);
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, s));
         }
         if sh > 0 {

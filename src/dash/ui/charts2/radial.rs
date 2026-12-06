@@ -153,12 +153,12 @@ impl Dash {
             if ring.max > 0.0 && ring.value >= ring.max {
                 spans.push(Span::styled(" ✓", self.st(pal.good)));
             }
-            f.buffer_mut().set_line(lx, y, &Line::from(fit_spans(spans, room)), room);
+            put_line(f.buffer_mut(), lx, y, &Line::from(fit_spans(spans, room)), room);
             self.hit(Rect::new(lx, y, room, 1), Hit::Item(i, k));
         }
         if sh > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 
@@ -201,7 +201,7 @@ impl Dash {
             let tx = r.x + lw + 1 + cells as u16;
             let before = was(k).map(|o| if whole { format!(" {} / {} {}", fmt_num(o.value, fmt), fmt_num(o.max, fmt), o.pct()) } else { format!(" {}", o.pct()) });
             let spans = self.flash(i, before.as_deref().filter(|_| few), tail, self.st(pal.text));
-            buf.set_line(tx, y, &Line::from(spans), r.right().saturating_sub(tx));
+            put_line(buf, tx, y, &Line::from(spans), r.right().saturating_sub(tx));
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
         }
         if sh > 0 {

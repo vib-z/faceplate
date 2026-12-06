@@ -7,8 +7,11 @@ use anyhow::{Result, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
+use std::collections::BTreeMap;
+
 use super::mapping::{Agg, Expr, Format, NumFmt};
-use super::spec::{Kind, Panel, PanelSpec, Size};
+use super::spec::{Dashboard, Fetch, Kind, Panel, PanelSpec, Size, Source};
+use crate::views;
 
 /// One choice of a range toggle: its name as written (`30d`) and its span
 /// in seconds; `None` is `all`.
@@ -372,6 +375,201 @@ fn pct_text(p: f64) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Board filters
+// ---------------------------------------------------------------------------
+
+/// `[[filter]]`: a choice the board's sources take as `{filter.<id>}`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilterSpec {
+    pub id: String,
+    pub title: Option<String>,
+    pub options: Vec<String>,
+    pub default: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Filter {
+    pub id: String,
+    pub title: String,
+    pub options: Vec<String>,
+    pub active: usize,
+}
+
+impl Filter {
+    pub fn value(&self) -> &str {
+        &self.options[self.active]
+    }
+}
+
+/// The board's filters, and each source that takes one: its index, its
+/// fetch as written (the `{filter.…}` left in) and the filters it names.
+#[derive(Debug, Clone, Default)]
+pub struct Filters {
+    pub list: Vec<Filter>,
+    pub takers: Vec<(usize, Fetch, Vec<usize>)>,
+}
+
+impl Filters {
+    /// The sources that take filter `f`.
+    pub fn takers_of(&self, f: usize) -> Vec<usize> {
+        self.takers.iter().filter(|t| t.2.contains(&f)).map(|t| t.0).collect()
+    }
+
+    /// The chosen value of each filter, by id: what persists per board.
+    pub fn saved(&self) -> BTreeMap<String, String> {
+        self.list.iter().map(|f| (f.id.clone(), f.value().to_string())).collect()
+    }
+
+    /// Choose saved values again; one no longer among a filter's options
+    /// is dropped and the default stays.
+    pub fn restore(&mut self, saved: &BTreeMap<String, String>) {
+        for f in &mut self.list {
+            if let Some(k) = saved.get(&f.id).and_then(|v| f.options.iter().position(|o| o == v)) {
+                f.active = k;
+            }
+        }
+    }
+}
+
+const MAX_OPTIONS: usize = 20;
+
+/// The filter ids a string names, in order.
+fn named(s: &str) -> Vec<&str> {
+    s.match_indices("{filter.")
+        .filter_map(|(at, open)| {
+            let rest = &s[at + open.len()..];
+            rest.find('}').map(|end| &rest[..end])
+        })
+        .collect()
+}
+
+fn strings(fetch: &Fetch) -> Vec<String> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    match fetch {
+        Fetch::Exec(argv) => argv.clone(),
+        Fetch::File(p) => vec![p.to_string_lossy().into_owned()],
+        Fetch::Tool { args, .. } => {
+            let mut out = vec![];
+            walk(args, &mut out);
+            out
+        }
+    }
+}
+
+fn fill_str(s: &str, list: &[Filter]) -> String {
+    list.iter().fold(s.to_string(), |s, f| s.replace(&format!("{{filter.{}}}", f.id), f.value()))
+}
+
+fn fill_value(v: &Value, list: &[Filter]) -> Value {
+    match v {
+        Value::String(s) => Value::String(fill_str(s, list)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| fill_value(x, list)).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), fill_value(x, list))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// A fetch with every `{filter.<id>}` replaced by the filter's value.
+pub fn fill(fetch: &Fetch, list: &[Filter]) -> Fetch {
+    match fetch {
+        Fetch::Exec(argv) => Fetch::Exec(argv.iter().map(|a| fill_str(a, list)).collect()),
+        Fetch::File(p) => Fetch::File(fill_str(&p.to_string_lossy(), list).into()),
+        Fetch::Tool { via, tool, args } => Fetch::Tool { via: via.clone(), tool: tool.clone(), args: fill_value(args, list) },
+    }
+}
+
+/// Compile the board's filters and fill the sources that take them with
+/// each filter's default. Every problem goes to `note`.
+pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnMut(Result<()>)) -> Filters {
+    let mut list: Vec<Filter> = vec![];
+    for (k, f) in specs.iter().enumerate() {
+        let what = format!("filter {} ({:?})", k + 1, f.id);
+        let r = (|| {
+            if !views::valid_name(&f.id) {
+                bail!("{what}: id must be 1-64 letters, digits, - or _");
+            }
+            if list.iter().any(|o| o.id == f.id) {
+                bail!("{what}: the id is used twice");
+            }
+            if f.options.is_empty() || f.options.len() > MAX_OPTIONS {
+                bail!("{what}: give 1 to {MAX_OPTIONS} options");
+            }
+            for (j, o) in f.options.iter().enumerate() {
+                if o.trim().is_empty() {
+                    bail!("{what}: an option is empty");
+                }
+                if f.options[..j].contains(o) {
+                    bail!("{what}: {o:?} is an option twice");
+                }
+                if views::looks_secret(o) {
+                    bail!("{what}: {o:?} looks like it holds a secret, and spec files never hold secrets");
+                }
+            }
+            let active = match &f.default {
+                Some(d) => f.options.iter().position(|o| o == d).ok_or_else(|| anyhow::anyhow!("{what}: the default {d:?} is not one of its options"))?,
+                None => 0,
+            };
+            let title = f.title.clone().unwrap_or_else(|| {
+                let mut c = f.id.chars();
+                c.next().map(|h| h.to_uppercase().chain(c).collect()).unwrap_or_default()
+            });
+            list.push(Filter { id: f.id.clone(), title, options: f.options.clone(), active });
+            Ok(())
+        })();
+        note(r);
+    }
+    let mut takers = vec![];
+    for (i, s) in sources.iter_mut().enumerate() {
+        let what = format!("source {:?}", s.id);
+        let texts = strings(&s.fetch);
+        let mut uses = vec![];
+        for id in texts.iter().flat_map(|t| named(t)) {
+            match list.iter().position(|f| f.id == id) {
+                Some(f) if !uses.contains(&f) => uses.push(f),
+                Some(_) => {}
+                None => note(Err(anyhow::anyhow!("{what}: no filter {id:?} (filters: {})", list.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", ")))),
+            }
+        }
+        if uses.is_empty() {
+            continue;
+        }
+        if matches!(&s.fetch, Fetch::Exec(argv) if argv.first().is_some_and(|p| !named(p).is_empty())) {
+            note(Err(anyhow::anyhow!("{what}: the program cannot be a {{filter}}")));
+        }
+        takers.push((i, s.fetch.clone(), uses));
+        s.fetch = fill(&s.fetch, &list);
+    }
+    for (k, f) in list.iter().enumerate() {
+        if !takers.iter().any(|t| t.2.contains(&k)) {
+            note(Err(anyhow::anyhow!("filter {:?}: no source takes it; put {{filter.{}}} in a source's args, exec or file", f.id, f.id)));
+        }
+    }
+    Filters { list, takers }
+}
+
+/// Fill the sources that take filter `f` (every taker when `None`) with the
+/// filters' values. The sources filled; an exec source's command must be
+/// resolved again before it runs.
+pub fn apply(dash: &mut Dashboard, f: Option<usize>) -> Vec<usize> {
+    let mut out = vec![];
+    for (s, fetch, uses) in &dash.filters.takers {
+        if f.is_none_or(|f| uses.contains(&f)) {
+            dash.sources[*s].fetch = fill(fetch, &dash.filters.list);
+            out.push(*s);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,4 +640,24 @@ mod tests {
         assert_eq!(delta(-50.0, Some(-100.0)).unwrap().0, "▲ +50.0%", "against the size of the base");
         assert_eq!(delta(30_000.0, Some(1.0)).unwrap().0, "▲ +2,999,900%");
     }
+
+    #[test]
+    fn filters_fill_tool_arguments_deep_and_leave_other_braces_alone() {
+        let list = vec![
+            Filter { id: "range".into(), title: "Range".into(), options: vec!["7d".into(), "30d".into()], active: 1 },
+            Filter { id: "region".into(), title: "Region".into(), options: vec!["eu".into()], active: 0 },
+        ];
+        let tool = Fetch::Tool {
+            via: super::super::spec::Via::Exec,
+            tool: "report".into(),
+            args: json!({"window": "{filter.range}", "where": ["region={filter.region}", "{a: .b}"], "n": 3}),
+        };
+        let Fetch::Tool { args, .. } = fill(&tool, &list) else { unreachable!() };
+        assert_eq!(args, json!({"window": "30d", "where": ["region=eu", "{a: .b}"], "n": 3}));
+        assert_eq!(named("{filter.range}-{filter.region}.json {x}"), ["range", "region"]);
+        let mut f = Filters { list, takers: vec![] };
+        f.restore(&[("range".to_string(), "7d".to_string()), ("region".to_string(), "gone".to_string())].into());
+        assert_eq!((f.list[0].value(), f.list[1].value()), ("7d", "eu"));
+    }
+
 }

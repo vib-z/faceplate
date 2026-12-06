@@ -62,6 +62,7 @@ impl Dash {
             self.hidden.borrow_mut().clear();
             return;
         }
+        let body = self.draw_chips(f, body);
         if self.zoom {
             self.more_below.set(false);
             self.draw_panel(f, self.focus, body);

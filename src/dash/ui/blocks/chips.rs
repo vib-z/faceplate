@@ -1,0 +1,486 @@
+//! Board filters: a chip row under the header, `Range [30d] · Region
+//! [all]`, folded into the header word `filters 2` under 80 columns. A
+//! click on a chip or `f` opens its options; choosing one fills the
+//! sources that take it and refetches only those, with the refresh needle
+//! on the panels they feed until their data lands.
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Paragraph},
+};
+use serde_json::{Value, json};
+
+use super::{cells, fit_parts};
+use crate::dash::blocks as b;
+use crate::dash::ui::{Dash, Effect, Hit};
+use crate::motion as m;
+
+/// Narrower than this, the chip row folds into the header word.
+const CHIPS_MIN: u16 = 80;
+
+impl Dash {
+    fn chips_wide(&self, width: u16) -> bool {
+        self.print || width >= CHIPS_MIN
+    }
+
+    /// A chip's value goes bold for 300 ms after it changes.
+    fn chip_changed(&self, f: usize) -> bool {
+        self.blocks.chip_at.get(&f).and_then(|&at| self.running(at, m::SETTLE)).is_some()
+    }
+
+    /// The header word that stands for the chip row on a narrow board:
+    /// `filters 2`. A click opens the first filter.
+    pub(in crate::dash::ui) fn filters_word(&self, width: u16) -> Option<Span<'static>> {
+        let list = &self.dash.filters.list;
+        if list.is_empty() || self.chips_wide(width) {
+            return None;
+        }
+        let pal = &self.palette;
+        let style = match () {
+            _ if self.blocks.menu.is_some() => self.st(pal.accent),
+            _ if self.hover == Some(Hit::Chip(0)) => self.st(pal.accent).add_modifier(Modifier::UNDERLINED),
+            _ => self.st(pal.muted),
+        };
+        let changed = (0..list.len()).any(|f| self.chip_changed(f));
+        Some(Span::styled(format!("filters {}", list.len()), style.add_modifier(if changed { Modifier::BOLD } else { Modifier::empty() })))
+    }
+
+    /// The chip row at the top of `body`, and the body left under it.
+    pub(in crate::dash::ui) fn draw_chips(&self, f: &mut Frame, body: Rect) -> Rect {
+        let list = &self.dash.filters.list;
+        if list.is_empty() || body.height < 2 || !self.chips_wide(body.width) {
+            return body;
+        }
+        let pal = &self.palette;
+        let row = Rect::new(body.x, body.y, body.width, 1);
+        let rest = Rect::new(body.x, body.y + 1, body.width, body.height - 1);
+        if self.print {
+            let parts = list.iter().map(|f| format!("{} {}", f.title, f.value())).collect();
+            let text = fit_parts(parts, body.width.saturating_sub(11) as usize);
+            let line = Line::from(vec![Span::styled(" filters: ", self.st(pal.muted)), Span::styled(text, self.st(pal.text))]);
+            f.render_widget(Paragraph::new(line), row);
+            return rest;
+        }
+        let sep = Span::styled(" · ", self.st(pal.muted));
+        let mut spans = vec![Span::raw(" ")];
+        let mut x = body.x + 1;
+        let right = body.right().saturating_sub(1);
+        for (k, filt) in list.iter().enumerate() {
+            let hovered = self.hover == Some(Hit::Chip(k));
+            let open = self.blocks.menu.is_some_and(|m| m.0 == k);
+            let title = match () {
+                _ if hovered => self.st(pal.accent).add_modifier(Modifier::UNDERLINED),
+                _ if open => self.st(pal.accent),
+                _ => self.st(pal.muted),
+            };
+            let bold = if self.chip_changed(k) || open { Modifier::BOLD } else { Modifier::empty() };
+            let chip = vec![
+                Span::styled(filt.title.clone(), title),
+                Span::raw(" "),
+                Span::styled("[", self.st(pal.accent)),
+                Span::styled(filt.value().to_string(), self.st(pal.text).add_modifier(bold)),
+                Span::styled("]", self.st(pal.accent)),
+            ];
+            let gap = if k > 0 { 3 } else { 0 };
+            let cw: u16 = chip.iter().map(|s| s.width() as u16).sum();
+            let more = list.len() - k;
+            // The chips that do not fit fold into `+2`, which opens the first of them.
+            let tail = if more > 1 { 3 + cells(&format!("+{}", more - 1)) } else { 0 };
+            if x + gap + cw + tail > right {
+                let label = format!("+{more}");
+                if k > 0 {
+                    spans.push(sep.clone());
+                    x += 3;
+                }
+                self.hit(Rect::new(x, row.y, cells(&label), 1), Hit::Chip(k));
+                let style = if hovered { self.st(pal.accent).add_modifier(Modifier::UNDERLINED) } else { self.st(pal.muted) };
+                spans.push(Span::styled(label, style));
+                break;
+            }
+            if k > 0 {
+                spans.push(sep.clone());
+                x += 3;
+            }
+            self.hit(Rect::new(x, row.y, cw, 1), Hit::Chip(k));
+            spans.extend(chip);
+            x += cw;
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), row);
+        // Hovering a chip lists its options at the row's right end.
+        if let Some(Hit::Chip(k)) = self.hover
+            && let Some(filt) = list.get(k)
+        {
+            let hint = format!("{} · click to choose ", filt.options.join(" · "));
+            let w = cells(&hint);
+            if x + 2 + w <= body.right() {
+                let r = Rect::new(body.right() - w, row.y, w, 1);
+                f.render_widget(Paragraph::new(Span::styled(hint, self.st(pal.muted))), r);
+            }
+        }
+        rest
+    }
+
+    /// Where filter `fi`'s options open: under its chip, else under what
+    /// stands for it (`+2`, the header word).
+    fn menu_anchor(&self, fi: usize, area: Rect) -> Rect {
+        let hits = self.hits.borrow();
+        let chip = |want: &dyn Fn(usize) -> bool| hits.iter().rev().find(|(_, h)| matches!(h, Hit::Chip(k) if want(*k))).map(|(r, _)| *r);
+        chip(&|k| k == fi).or_else(|| chip(&|k| k < fi)).unwrap_or(Rect::new(area.x, area.y, 1, 1))
+    }
+
+    /// The open filter's options, in a box under its chip: the value on
+    /// show marked `●`, the one the keys are on reversed.
+    pub(in crate::dash::ui) fn draw_menu(&self, f: &mut Frame, area: Rect) {
+        let Some((fi, at)) = self.blocks.menu else { return };
+        let Some(filt) = self.dash.filters.list.get(fi) else { return };
+        let pal = &self.palette;
+        let on = match self.hover {
+            Some(Hit::ChipOption(h, k)) if h == fi => k,
+            _ => at,
+        };
+        let anchor = self.menu_anchor(fi, area);
+        let inner = filt.options.iter().map(|o| cells(o)).max().unwrap_or(1) + 4;
+        let w = (inner + 2).max(cells(&filt.title) + 6).min(area.width);
+        let x = anchor.x.min(area.right().saturating_sub(w));
+        let y = anchor.y + 1;
+        let room = area.bottom().saturating_sub(y);
+        if room < 3 {
+            return;
+        }
+        let rows = (filt.options.len() as u16).min(room - 2);
+        let r = Rect::new(x, y, w, rows + 2);
+        self.clear(f, r);
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.st(pal.accent))
+            .title(Span::styled(format!(" {} ", filt.title), self.st(pal.text).add_modifier(Modifier::BOLD)));
+        if self.dash.filters.list.len() > 1 && w >= 8 {
+            block = block.title_bottom(Span::styled(" ← → ", self.st(pal.muted)));
+        }
+        f.render_widget(block, r);
+        self.hit(r, Hit::Popup);
+        let top = on.saturating_sub(rows as usize - 1);
+        for (row, k) in (top..filt.options.len()).take(rows as usize).enumerate() {
+            let line_r = Rect::new(x + 1, y + 1 + row as u16, w - 2, 1);
+            let o = &filt.options[k];
+            let base = if k == on { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
+            let mark = if k == filt.active { Span::styled(" ● ", base.fg(pal.accent)) } else { Span::styled("   ", base) };
+            let pad = " ".repeat((w - 2).saturating_sub(3 + cells(o)) as usize);
+            let text = Span::styled(format!("{o}{pad}"), base.fg(pal.text));
+            f.render_widget(Paragraph::new(Line::from(vec![mark, text])), line_r);
+            self.hit(line_r, Hit::ChipOption(fi, k));
+        }
+    }
+
+    fn open_menu(&mut self, fi: usize) {
+        let at = self.dash.filters.list[fi].active;
+        self.blocks.menu = Some((fi, at));
+    }
+
+    /// A click on a chip, one of its options, or anywhere while the
+    /// options are open (which closes them).
+    pub(in crate::dash::ui) fn chips_click(&mut self, hit: Option<Hit>) -> Option<Option<Effect>> {
+        match hit {
+            Some(Hit::Chip(k)) => {
+                if self.blocks.menu.is_some_and(|m| m.0 == k) {
+                    self.blocks.menu = None;
+                } else {
+                    self.open_menu(k);
+                }
+                Some(None)
+            }
+            Some(Hit::ChipOption(fi, k)) => Some(self.choose_filter(fi, k)),
+            Some(Hit::Popup) if self.blocks.menu.is_some() => Some(None),
+            _ if self.blocks.menu.is_some() => {
+                self.blocks.menu = None;
+                Some(None)
+            }
+            _ => None,
+        }
+    }
+
+    /// `f` opens the filters (unless an action or a collaboration panel
+    /// takes it); while they are open, every key is theirs.
+    pub(super) fn chips_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+        let n = self.dash.filters.list.len();
+        let Some((fi, at)) = self.blocks.menu else {
+            let free = !self.dash.actions.iter().any(|a| a.key == 'f')
+                && !self.dash.panels.get(self.focus).is_some_and(|p| p.kind.is_collab());
+            if k.code == KeyCode::Char('f') && n > 0 && free {
+                self.open_menu(0);
+                return Some(None);
+            }
+            return None;
+        };
+        let options = self.dash.filters.list[fi].options.len();
+        match k.code {
+            KeyCode::Up | KeyCode::Char('k') => self.blocks.menu = Some((fi, at.saturating_sub(1))),
+            KeyCode::Down | KeyCode::Char('j') => self.blocks.menu = Some((fi, (at + 1).min(options - 1))),
+            KeyCode::Left | KeyCode::Char('h') => self.open_menu((fi + n - 1) % n),
+            KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => self.open_menu((fi + 1) % n),
+            KeyCode::Enter | KeyCode::Char(' ') => return Some(self.choose_filter(fi, at)),
+            KeyCode::Esc | KeyCode::Char('f') | KeyCode::Char('q') => self.blocks.menu = None,
+            _ => {}
+        }
+        Some(None)
+    }
+
+    /// Choose option `k` of filter `fi`: fill the sources that take it,
+    /// resolve their commands again (a new command asks once, as any new
+    /// command does) and refetch only them. What they held answered the
+    /// old value: it shows under the needle until the new data lands, but
+    /// it is no longer cached and no change line compares across values.
+    fn choose_filter(&mut self, fi: usize, k: usize) -> Option<Effect> {
+        self.blocks.menu = None;
+        let filt = self.dash.filters.list.get(fi)?;
+        if k >= filt.options.len() || k == filt.active {
+            return None;
+        }
+        let takers = self.dash.filters.takers_of(fi);
+        if self.busy() || takers.iter().any(|&s| self.sources[s].refreshing) {
+            self.status = Some(("a refresh is running; choose again when it lands".into(), false));
+            return None;
+        }
+        self.dash.filters.list[fi].active = k;
+        for s in b::apply(&mut self.dash, Some(fi)) {
+            crate::dash::prepare(&mut self.dash.sources[s], &self.dash.dir);
+            self.sources[s].now = None;
+            self.sources[s].prev = None;
+        }
+        self.blocks.chip_at.insert(fi, self.tick().frame);
+        Some(Effect::Refresh(takers))
+    }
+
+    pub(in crate::dash) fn filters_json(&self) -> Value {
+        self.dash
+            .filters
+            .list
+            .iter()
+            .map(|f| json!({"id": f.id, "title": f.title, "value": f.value(), "options": f.options}))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dash::spec::{Dashboard, Fetch};
+    use crate::dash::ui::blocks::tests::{at, key};
+    use crate::dash::ui::body::tests::screen;
+    use crate::dash::ui::Fetched;
+    use crate::dash::ui::motion::Clock;
+    use crate::theme::{Palette, Preset};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    const BOARD: &str = r#"title = "Revenue"
+[[filter]]
+id = "region"
+options = ["all", "north", "south"]
+
+[[filter]]
+id = "plan"
+options = ["Free", "Pro", "Team"]
+default = "Pro"
+
+[[source]]
+id = "mrr"
+file = "{filter.region}.json"
+
+[[source]]
+id = "plan"
+exec = ["echo", "--plan={filter.plan}"]
+
+[[source]]
+id = "fixed"
+file = "fixed.json"
+
+[[panel]]
+title = "MRR"
+source = "mrr"
+kind = "kpi"
+value = "n"
+
+[[panel]]
+title = "Plan"
+source = "plan"
+kind = "kpi"
+value = "n"
+
+[[panel]]
+title = "Fixed"
+source = "fixed"
+kind = "kpi"
+value = "n"
+"#;
+
+    fn board(spec: &str) -> Dash {
+        let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        d.clock.set(Clock { pinned: Some(100), ..Clock::default() });
+        for s in 0..d.dash.sources.len() {
+            let result = json!({"content": [{"type": "text", "text": "{\"n\": 7}"}]});
+            d.set_fetched(s, Fetched { at: crate::views::now(), result });
+        }
+        d
+    }
+
+    fn line(d: &Dash, w: u16, h: u16, y: usize) -> String {
+        screen(d, w, h).lines().nth(y).unwrap_or_default().trim_end().to_string()
+    }
+
+    /// Whether the cells of `text` on row `y` are bold.
+    fn bold(d: &Dash, y: u16, text: &str) -> bool {
+        let mut t = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let buf = t.backend().buffer();
+        let row: String = (0..160).map(|x| buf[(x, y)].symbol().to_string()).collect();
+        let x = row.find(text).unwrap() as u16;
+        buf[(x, y)].modifier.contains(Modifier::BOLD)
+    }
+
+    #[test]
+    fn the_chips_sit_under_the_header_and_fold_into_one_word_when_narrow() {
+        let mut d = board(BOARD);
+        assert_eq!(line(&d, 160, 40, 1), " Region [all] · Plan [Pro]");
+        let narrow = screen(&d, 60, 20);
+        assert!(narrow.lines().next().unwrap().contains("filters 2"), "{narrow}");
+        assert!(narrow.lines().nth(1).unwrap().starts_with('╭'), "no chip row: {narrow}");
+        // The word is what a click opens.
+        let x = narrow.lines().next().unwrap().chars().position(|c| c == 'f').unwrap() as u16;
+        assert_eq!(d.hit_at(x, 0), Some(Hit::Chip(0)));
+        // Hovering a chip lists its options at the row's end.
+        screen(&d, 160, 40);
+        d.hover = Some(Hit::Chip(0));
+        assert!(line(&d, 160, 40, 1).ends_with("all · north · south · click to choose"));
+        // --print names the active filters above the panels, at any width.
+        d.hover = None;
+        d.print = true;
+        for w in [100, 40] {
+            let printed = crate::dash::print(&d, w);
+            assert_eq!(printed.lines().nth(1), Some(" filters: Region all · Plan Pro"), "{printed}");
+        }
+        assert_eq!(d.filters_json()[1], json!({"id": "plan", "title": "Plan", "value": "Pro", "options": ["Free", "Pro", "Team"]}));
+        // Chips that do not fit fold into `+N`.
+        let many = BOARD.replace("options = [\"Free\", \"Pro\", \"Team\"]", "title = \"A plan with a very long name indeed, far too long for one row\"\noptions = [\"Free\", \"Pro\", \"Team\"]");
+        let d = board(&many);
+        assert_eq!(line(&d, 80, 20, 1), " Region [all] · +1");
+    }
+
+    #[test]
+    fn a_choice_fills_only_its_sources_and_refetches_them_under_the_needle() {
+        let mut d = board(BOARD);
+        screen(&d, 160, 40);
+        key(&mut d, KeyCode::Char('f'));
+        let open = screen(&d, 160, 40);
+        assert!(open.contains("╭ Region ") && open.contains("│ ● all") && open.contains("│   north"), "{open}");
+        key(&mut d, KeyCode::Down);
+        let effect = d.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(effect, Some(Effect::Refresh(vec![0])), "only the source that takes it");
+        assert!(matches!(&d.dash.sources[0].fetch, Fetch::File(p) if p.to_str() == Some("north.json")));
+        assert!(matches!(&d.dash.sources[2].fetch, Fetch::File(p) if p.to_str() == Some("fixed.json")));
+        assert!(d.sources[0].now.is_none() && d.sources[0].prev.is_none(), "the old value's data is no longer cached");
+        assert!(d.panels[0].data.is_ok(), "it still shows until the new data lands");
+        d.start_refresh(&[0]);
+        let shown = screen(&d, 160, 40);
+        assert!(shown.lines().nth(1).unwrap().contains("Region [north]"), "{shown}");
+        let corners: Vec<&str> = shown.lines().nth(2).unwrap().split('╮').collect();
+        assert!(corners[0].contains("refreshing") && !corners[1].contains("refreshing"), "{shown}");
+        // The changed chip is bold for 300 ms, then rests.
+        assert!(bold(&d, 1, "north"));
+        at(&d, 100 + m::SETTLE);
+        assert!(!bold(&d, 1, "north"));
+        // Another choice waits for the refresh to land.
+        key(&mut d, KeyCode::Char('f'));
+        key(&mut d, KeyCode::Down);
+        assert_eq!(d.key(KeyEvent::from(KeyCode::Enter)), None);
+        assert!(d.status.as_ref().is_some_and(|s| s.0.contains("a refresh is running")));
+        // Reduced motion: the rest frame at once.
+        let mut still = board(BOARD);
+        still.hold_still();
+        key(&mut still, KeyCode::Char('f'));
+        key(&mut still, KeyCode::Up);
+        key(&mut still, KeyCode::Right);
+        key(&mut still, KeyCode::Down);
+        assert_eq!(still.key(KeyEvent::from(KeyCode::Enter)), Some(Effect::Refresh(vec![1])));
+        assert!(!bold(&still, 1, "Team"));
+    }
+
+    #[test]
+    fn clicks_open_choose_and_close_and_a_command_is_resolved_again() {
+        let mut d = board(BOARD);
+        screen(&d, 160, 40);
+        d.click(Some(Hit::Chip(1)));
+        assert_eq!(d.blocks.menu, Some((1, 1)));
+        screen(&d, 160, 40);
+        d.hover = Some(Hit::ChipOption(1, 2));
+        assert!(screen(&d, 160, 40).contains("│ ● Pro"));
+        assert_eq!(d.click(Some(Hit::ChipOption(1, 2))), Some(Effect::Refresh(vec![1])));
+        assert!(matches!(&d.dash.sources[1].run, Some(Ok(c)) if c.args == ["--plan=Team"]), "{:?}", d.dash.sources[1].run);
+        // Choosing what is already chosen closes and fetches nothing.
+        d.click(Some(Hit::Chip(1)));
+        assert_eq!(d.click(Some(Hit::ChipOption(1, 2))), None);
+        // A click anywhere else closes the options and does nothing more.
+        d.click(Some(Hit::Chip(0)));
+        let focus = d.focus;
+        assert_eq!(d.click(Some(Hit::Panel(2))), None);
+        assert_eq!((d.blocks.menu, d.focus), (None, focus));
+        // Esc, f and q close; ← → go round the filters.
+        key(&mut d, KeyCode::Char('f'));
+        key(&mut d, KeyCode::Left);
+        assert_eq!(d.blocks.menu, Some((1, 2)));
+        key(&mut d, KeyCode::Esc);
+        assert_eq!(d.blocks.menu, None);
+        // On a narrow board the options open under the header word, and
+        // still fit a short one.
+        key(&mut d, KeyCode::Char('f'));
+        let small = screen(&d, 30, 8);
+        assert!(small.contains("● all"), "{small}");
+    }
+
+    #[test]
+    fn an_action_on_f_keeps_it_and_odd_filters_give_words() {
+        let with = format!("{BOARD}\n[[action]]\nkey = \"f\"\nlabel = \"Flag\"\nexec = [\"echo\", \"hi\"]\n");
+        let mut d = board(&with);
+        key(&mut d, KeyCode::Char('f'));
+        assert_eq!(d.blocks.menu, None);
+        let problem = |spec: String| Dashboard::parse(&spec).err().map(|e| format!("{e:#}")).unwrap_or_default();
+        for (bad, why) in [
+            (BOARD.replace("{filter.region}.json", "{filter.zone}.json"), "no filter \"zone\" (filters: region, plan)"),
+            (BOARD.replace("file = \"{filter.region}.json\"", "file = \"all.json\""), "filter \"region\": no source takes it"),
+            (BOARD.replace("default = \"Pro\"", "default = \"Gold\""), "the default \"Gold\" is not one of its options"),
+            (BOARD.replace("[\"all\", \"north\", \"south\"]", "[\"all\", \"all\"]"), "\"all\" is an option twice"),
+            (BOARD.replace("[\"all\", \"north\", \"south\"]", "[]"), "give 1 to 20 options"),
+            (BOARD.replace("id = \"plan\"\noptions", "id = \"region\"\noptions"), "the id is used twice"),
+            (BOARD.replace("[\"echo\", \"--plan={filter.plan}\"]", "[\"{filter.plan}\"]"), "the program cannot be a {filter}"),
+            (BOARD.replace("\"south\"]", "\"bearer-made-up\"]"), "looks like it holds a secret"),
+        ] {
+            let e = problem(bad);
+            assert!(e.contains(why), "{why}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_choice_persists_per_board() {
+        let dir = std::env::temp_dir().join(format!("mcpv-filters-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, n) in [("all", 3), ("north", 1), ("south", 2), ("fixed", 0)] {
+            std::fs::write(dir.join(format!("{f}.json")), format!("{{\"n\": {n}}}")).unwrap();
+        }
+        std::fs::write(dir.join("board.toml"), BOARD).unwrap();
+        let path = dir.join("board.toml");
+        let (name, dash) = crate::dash::load(path.to_str().unwrap()).unwrap();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.click(Some(Hit::Chip(0)));
+        d.click(Some(Hit::ChipOption(0, 2)));
+        crate::dash::write_cache(&name, &d.dash, &d.sources).unwrap();
+        let (_, again) = crate::dash::load(path.to_str().unwrap()).unwrap();
+        assert_eq!(again.filters.list[0].value(), "south");
+        assert!(matches!(&again.sources[0].fetch, Fetch::File(p) if p.to_str() == Some("south.json")));
+        assert_eq!(again.filters.list[1].value(), "Pro", "untouched filters keep their default");
+        let _ = std::fs::remove_file(crate::dash::cache_file(&name, &again));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -72,6 +72,9 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
     dash.dir = std::path::absolute(dir.unwrap_or(Path::new(".")))?;
     dash.spec = std::fs::canonicalize(&path)?;
+    let saved = read_cache(&name, &dash).filters;
+    dash.filters.restore(&saved);
+    blocks::apply(&mut dash, None);
     for s in &mut dash.sources {
         prepare(s, &dash.dir);
     }
@@ -81,7 +84,7 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
 /// An exec source's command, resolved once against the spec's folder. The
 /// question shows this record, the owner's yes and the cache name it, and
 /// it is what runs: nothing looks the program up again.
-fn prepare(s: &mut spec::Source, dir: &Path) {
+pub(super) fn prepare(s: &mut spec::Source, dir: &Path) {
     if let Fetch::Exec(argv) = &s.fetch {
         s.run = Some(command::Command::resolve(argv, dir).map_err(|e| format!("{e:#}")));
     }
@@ -97,6 +100,9 @@ struct CacheFile {
     #[serde(default)]
     spec: String,
     sources: BTreeMap<String, CachedSource>,
+    /// Each board filter's chosen value, by id.
+    #[serde(default)]
+    filters: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -196,6 +202,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
                 )
             })
             .collect(),
+        filters: dash.filters.saved(),
     };
     views::write_json(&cache_file(name, dash), &file)
 }
@@ -954,6 +961,7 @@ pub fn json_view(d: &Dash) -> Value {
         "live_every": d.live_every(),
         "panels": panels,
         "sources": sources,
+        "filters": d.filters_json(),
     })
 }
 

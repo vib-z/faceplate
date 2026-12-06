@@ -1022,6 +1022,33 @@ A card names a series by its legend name and may set `title`, `agg` (`sum` by de
 
 Motion. In: the numbers settle up in eighths, then the underline draws in under the chosen card from the left. Update: a new choice slides the underline in four steps with its last place dim for a frame, the chart retraces from the left within 300 ms, and the others go muted in its legend at once; new data settles each number and bolds it from the first changed digit for 300 ms, and its `▲` or `▼` stays. Attention: none of its own. Rest: the chosen card bracketed and underlined; `--print`, `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` switch at once.
 
+### board filters
+
+Choices the whole board takes, after the date range picker in shadcn's dashboard example and Tremor's filter bars. Each `[[filter]]` is a list of options; a source takes one by naming it as `{filter.<id>}` in its `exec` arguments, its tool `args` or its `file` path. The chips sit in a row under the header: `Region [all] · Plan [Pro]`.
+
+```toml
+[[filter]]
+id = "range"
+options = ["7d", "30d", "90d"]
+default = "30d"                # optional: the first option
+
+[[filter]]
+id = "region"
+title = "Region"               # optional: the id, capitalised
+options = ["all", "eu", "us"]
+
+[[source]]
+id = "revenue"
+exec = ["./revenue.sh", "--since", "{filter.range}", "--region={filter.region}"]
+refresh_every = "5m"
+```
+
+Choosing an option fills the sources that take that filter and refetches only those; every other source keeps its data. A filled command is a new command, so the first time each one runs it asks to be confirmed like any other. The panels those sources feed keep their numbers under the refresh needle until the new data lands; what they held is not cached under the new choice, and no change line compares one choice with another. The choice persists per board, in the board's cache. A filter no source takes, a source that names a filter the board lacks, a default that is not an option and a program made of a filter are all spec errors.
+
+Under 80 columns the chip row folds into one header word, `filters 2`. `f` opens the first filter's options under its chip (or the word): `↑` `↓` move, `←` `→` go to the filter before or after, `Enter` chooses, `Esc` closes. A click on a chip opens it and a click on an option chooses it; a click anywhere else closes the options. Hovering a chip lists its options at the row's right end. An action on `f`, or a focused conversation panel (whose `f` follows), keeps the key; the chips still take clicks. `--print` writes `filters: Range 30d · Region all` under the header at any width, and `--json` adds `filters`, each with its id, title, value and options.
+
+Motion. In: the chips draw with the header. Update: a changed chip's value goes bold for 300 ms and the panels it feeds show the refresh needle until their data lands. Attention: none. Rest: the chips with their values; reduced motion and `--print` show it at once.
+
 ## Keys and mouse
 
 Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. A long value wraps under its value column; a list of numbers shows its shape and range (`▁▂▄▆█ 20 values · 23.03–25.26`) above every number; a list of objects shows one item a row (`• symbol ACME · last 176.83`). From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

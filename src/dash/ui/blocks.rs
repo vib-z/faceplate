@@ -3,6 +3,7 @@
 //! chart's series (`tabs.rs`). The hooks the rest of the screen calls are
 //! here; each asks every block in turn.
 
+mod chips;
 mod range;
 mod tabs;
 
@@ -33,6 +34,11 @@ pub struct State {
     traced: HashMap<usize, u64>,
     /// Each metric tabs panel's chosen card.
     tab: HashMap<usize, usize>,
+    /// The board filter whose options are open, and the option the keys
+    /// are on.
+    menu: Option<(usize, usize)>,
+    /// When each board filter last changed.
+    chip_at: HashMap<usize, u64>,
 }
 
 /// Cells a string takes.
@@ -154,6 +160,9 @@ impl Dash {
     /// Keys the blocks answer on the focused panel; a spec action on the
     /// same key wins.
     pub(super) fn blocks_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+        if let Some(effect) = self.chips_key(k) {
+            return Some(effect);
+        }
         if let crossterm::event::KeyCode::Char(c) = k.code
             && self.dash.actions.iter().any(|a| a.key == c)
         {
@@ -169,6 +178,9 @@ impl Dash {
             keys.push(("← →", "the card before or after, and the series its chart shows (or click one)"));
         } else if p.blocks.range.is_some() {
             keys.push(("< >", "the range before or after (or click one in the top border)"));
+        }
+        if !self.dash.filters.list.is_empty() && !p.kind.is_collab() && !self.dash.actions.iter().any(|a| a.key == 'f') {
+            keys.push(("f", "the board's filters: ↑ ↓ an option, ← → a filter, Enter to choose (or click a chip)"));
         }
         keys
     }

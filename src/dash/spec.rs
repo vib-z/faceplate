@@ -36,6 +36,8 @@ pub struct Spec {
     pub actions: Vec<ActionSpec>,
     #[serde(default, rename = "page")]
     pub pages: Vec<PageSpec>,
+    #[serde(default, rename = "filter")]
+    pub filters: Vec<super::blocks::FilterSpec>,
     #[serde(default)]
     pub theme: ThemeSpec,
     /// `motion = false` rests every animation on its still frame.
@@ -460,6 +462,8 @@ pub struct Dashboard {
     pub theme: ThemeSpec,
     /// False rests every animation on its still frame (`motion = false`).
     pub motion: bool,
+    /// `[[filter]]`: choices the sources take as `{filter.<id>}`.
+    pub filters: super::blocks::Filters,
 }
 
 #[derive(Debug, Clone)]
@@ -641,6 +645,8 @@ impl Dashboard {
             note(r);
         }
 
+        let filters = super::blocks::filters(&spec.filters, &mut sources, &mut note);
+
         let mut panels: Vec<Panel> = vec![];
         for (i, p) in spec.panels.iter().enumerate() {
             match compile_panel(i, p, &sources, &panels) {
@@ -814,6 +820,7 @@ impl Dashboard {
             pages,
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
+            filters,
         })
     }
 }

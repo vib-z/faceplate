@@ -176,6 +176,10 @@ pub enum Hit {
     /// A choice in a panel's own chrome (panel, choice): a range, a card,
     /// a tab of a group.
     Choice(usize, usize),
+    /// A board filter's chip (or what stands for it): a click opens it.
+    Chip(usize),
+    /// An option in an open filter (filter, option).
+    ChipOption(usize, usize),
     Yes,
     No,
     Close,
@@ -939,6 +943,11 @@ impl Dash {
     fn click(&mut self, hit: Option<Hit>) -> Option<Effect> {
         let double = matches!((self.last_click, hit), (Some((t, h)), Some(now)) if h == now && t.elapsed() < Duration::from_millis(400));
         self.last_click = hit.map(|h| (Instant::now(), h));
+        if self.popup.is_none()
+            && let Some(effect) = self.chips_click(hit)
+        {
+            return effect;
+        }
         if self.popup.is_some() {
             return match hit {
                 Some(Hit::Command(k)) => {
@@ -1077,6 +1086,7 @@ impl Dash {
         self.draw_body(f, body);
         self.draw_footer(f, foot);
         self.draw_toasts(f, body);
+        self.draw_menu(f, area);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
@@ -1122,7 +1132,9 @@ impl Dash {
         });
         let muted = |t: String| Span::styled(t, self.st(p.muted));
         // Richest first. The title shortens before the age does, and the
-        // refresh button always stays.
+        // refresh button always stays; the filters word goes last but one.
+        let word = self.filters_word(r.width);
+        let lead = || word.iter().flat_map(|w| [w.clone(), Span::raw("  ")]).collect::<Vec<_>>();
         let mut candidates: Vec<Vec<Span>> = vec![];
         for (long, age) in [
             (
@@ -1132,7 +1144,7 @@ impl Dash {
             ),
             (false, ago.clone().unwrap_or_else(|| "never".into())),
         ] {
-            let mut c = vec![];
+            let mut c = lead();
             if let Some((every, (dot, style))) = live {
                 c.push(Span::styled(dot, style));
                 if long {
@@ -1142,6 +1154,7 @@ impl Dash {
             c.extend([muted(age), Span::raw("  ")]);
             candidates.push(c);
         }
+        candidates.push(lead());
         candidates.push(vec![]);
         let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
         let keep = full.chars().count().min(12) as u16 + glyph.width() as u16 + 1;
@@ -1150,11 +1163,15 @@ impl Dash {
             .into_iter()
             .find(|c| keep + width(c) <= r.width)
             .unwrap_or_default();
+        let word_w = word.as_ref().filter(|w| spans.first().is_some_and(|s| s.content == w.content)).map(|w| w.width() as u16);
         spans.extend([button, Span::raw(" ")]);
         let line = Line::from(spans);
         let w = (line.width() as u16).min(r.width);
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
         f.render_widget(Paragraph::new(line).right_aligned(), right);
+        if let Some(ww) = word_w {
+            self.hit(Rect::new(right.x, r.y, ww, 1), Hit::Chip(0));
+        }
         // The title takes what is left, shortened with … when it runs out.
         let room = r.width.saturating_sub(w + 1 + glyph.width() as u16) as usize;
         let shown = if full.chars().count() > room {

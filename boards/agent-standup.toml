@@ -1,0 +1,62 @@
+# Agent standup: a smaller agent board than recipes/agent-fleet.toml, for a
+# quick look between tasks. Who is working or blocked, what waits on you,
+# and what each agent has cost so far.
+#
+# Data: the gallery's made-up fleet (gallery/data/fleet.json). Make it move
+# with `python3 gallery/sim.py --watch gallery/data`, or point `file` at a
+# JSON file your own agents write in the same shape (see agent-fleet.toml).
+# Made from: recipes/agent-fleet.toml
+title = "Agent standup"
+stale_after = "10s"
+
+[[source]]
+id = "fleet"
+file = "../gallery/data/fleet.json"
+refresh_every = "1s"
+
+[[panel]]
+title = "Working"
+source = "fleet"
+kind = "kpi"
+value = "counts.working"
+
+[[panel]]
+title = "Blocked"
+source = "fleet"
+kind = "kpi"
+value = "counts.blocked"
+
+[[panel]]
+title = "Budget"
+source = "fleet"
+kind = "quota"
+items = "quota"
+size = "small"
+
+[[panel]]
+title = "Agents"
+source = "fleet"
+kind = "agents"
+items = "agents"
+fields = { last = "last_line" }
+size = "full"
+priority = 1
+
+[[panel]]
+title = "Waiting on you"
+source = "fleet"
+kind = "needs"
+items = "agents"
+fields = { question = "last_line" }
+size = "large"
+priority = 1
+
+[[panel]]
+title = "Cost by agent"
+source = "fleet"
+kind = "bar"
+value = "agents[].cost_usd"
+label = "agents[].label"
+sort = "desc"
+format = "money"
+size = "large"

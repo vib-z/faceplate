@@ -1,0 +1,24 @@
+{
+ "goals": [
+  {
+   "name": "Revenue",
+   "pct": 87,
+   "target": 100
+  },
+  {
+   "name": "New customers",
+   "pct": 104,
+   "target": 100
+  },
+  {
+   "name": "Retention",
+   "pct": 93,
+   "target": 95
+  },
+  {
+   "name": "Support SLA",
+   "pct": 71,
+   "target": 90
+  }
+ ]
+}

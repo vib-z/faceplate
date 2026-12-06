@@ -1,0 +1,48 @@
+{
+ "meetings": [
+  {
+   "title": "Incident review",
+   "start": "2026-12-02T11:00:00Z"
+  },
+  {
+   "title": "Team lunch",
+   "start": "2026-12-04T12:30:00Z"
+  },
+  {
+   "title": "Stand-up",
+   "start": "2026-12-05T09:00:00Z"
+  },
+  {
+   "title": "Deploy window",
+   "start": "2026-12-05T21:00:00Z"
+  },
+  {
+   "title": "Planning",
+   "start": "2026-12-07T09:30:00Z"
+  },
+  {
+   "title": "Design review",
+   "start": "2026-12-07T14:00:00Z"
+  },
+  {
+   "title": "Release notes due",
+   "start": "2026-12-09"
+  },
+  {
+   "title": "Release 0.9",
+   "start": "2026-12-11T16:00:00Z"
+  },
+  {
+   "title": "Quarterly review",
+   "start": "2026-12-15T10:00:00Z"
+  },
+  {
+   "title": "Holiday freeze starts",
+   "start": "2026-12-21"
+  },
+  {
+   "title": "Kickoff",
+   "start": "2027-01-05T09:00:00Z"
+  }
+ ]
+}

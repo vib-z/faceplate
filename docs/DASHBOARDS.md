@@ -57,7 +57,7 @@ Panel fields:
 | `label` | bar, line, sparkline, pie, list | each item's name |
 | `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
-| `columns` | table | paths, or `{ path, title, format }` |
+| `columns` | table | paths, or `{ path, title, format, priority, meter }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
 | `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
@@ -67,6 +67,25 @@ Panel fields:
 | `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
+
+A pie is a donut with a legend of names, values and shares. When the panel is narrow the legend drops the share first, then the donut, before it cuts a name. Under five rows a donut cannot be read, so the pie draws as a composition bar: one bar split into its parts, each in its own fill (`█ ▓ ▒ ░`) as well as its colour, with the names and shares underneath (`█ info 61%  ▓ debug 21%  +2 more`). Give a pie `height = 4` to get the bar on purpose.
+
+### Tables
+
+The header stays put while the rows scroll. Number columns sit at the right edge, and long text ends in `…`.
+
+```toml
+columns = [
+  { path = "agents[].label", title = "Agent" },
+  { path = "agents[].last_line", title = "Last line", priority = 9 },
+  { path = "agents[].cost_usd", title = "Cost", format = "money", meter = true },
+]
+```
+
+- `meter = true` draws a bar in eighths beside the number, scaled to the column's largest value. The number is always printed too.
+- `priority` decides which columns stay when the panel is narrow. Higher numbers go first; without it a column's number is its position, so columns go from the right. The header shows how many are hidden (`+2`), and the details (Enter) still show them all.
+- `s` sorts by the first column, then turns it around, then moves to the next column. After the last, the source's order comes back. A click on a header sorts by that column, and a second click turns it around. Numbers sort high to low first, text A to Z, names with numbers in number order (`web-2` before `web-10`), and empty cells always last. The header marks the column with `▲` or `▼`.
+- `/` filters the focused table or list: type, and only rows containing the text (in any column, any case) stay. Enter keeps the filter, Esc clears it. The bottom line shows the filter and how many rows match (`/ web  3 of 12`).
 
 ## Files and commands
 
@@ -369,13 +388,264 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
 
 What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
 
+## Chart kinds
+
+Sixteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 227 · p99 570` and then `p50 180 · p99 570`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`. A gauge with a target joins the number strip.
+
+Chart fields, on top of the panel fields above:
+
+| Field | For | Meaning |
+|---|---|---|
+| `series` | line, bar, area, stacked, grouped, heatmap, multiples | several numbers per row: paths, or `{ path, title }`. A bar with several series draws as grouped |
+| `split_by` | the same | long data: one series per distinct value of this path; needs `group_by` or `label` for the other axis |
+| `bins` | histogram | how many bins; without it the bins are picked on round edges |
+| `x`, `y` | scatter | the two numbers per point (`value` sizes the dot, `label` names it) |
+| `open`, `high`, `low`, `close` | candles | the four prices per row |
+| `target` | line, gauge, bullet, scorecard | a number or a path: a threshold line, the gauge's and bullet's marker, the scorecard's goal |
+| `compare` | scorecard | what the change is measured against: a number or a path (default: the previous point) |
+| `bands` | gauge, bullet | the edges of the poor, fair and good ranges: rising, `bands = [70, 90]`, or falling when lower is better, `bands = [500, 300]` (the target then counts as met at or below it) |
+| `dial` | gauge | `true` draws a half-circle dial instead of a bar |
+| `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
+
+Series show their own glyph as well as their colour: stacked bars fill with `█ ▓ ▒ ░`, the others mark with `■ ● ▲ ◆ ▼ ★`. Click a legend entry, or press its number 1 to 9, to hide or show that series. A spec action on the same key wins.
+
+### histogram
+
+How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it.
+
+```toml
+[[panel]]
+title = "Request latency (ms)"
+source = "latency"
+kind = "histogram"
+value = "requests[].ms"
+```
+
+### stacked and grouped
+
+Several numbers per label, as one bar of parts (`stacked`, total on the right) or side by side (`grouped`, a value per bar). Wide data uses `series`; long data uses `group_by` and `split_by`.
+
+```toml
+[[panel]]
+title = "Signups by plan"
+source = "signups"
+kind = "stacked"               # or grouped
+group_by = "days[].date | day"
+split_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+```
+
+### line with several series, and area
+
+`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value, on a plain one-series line too. `area` stacks the series as filled bands, each with its own texture.
+
+```toml
+[[panel]]
+title = "Requests per hour"
+source = "traffic"
+kind = "line"                  # or area
+label = "hours[].t | hour"
+series = ["hours[].web", "hours[].api", { path = "hours[].jobs", title = "background jobs" }]
+target = 900
+```
+
+### heatmap
+
+A grid of shades in one colour: `·` for nothing, then `░ ▒ ▓ █`. The legend says what each shade covers. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
+
+```toml
+[[panel]]
+title = "Tickets opened"
+source = "tickets"
+kind = "heatmap"
+group_by = "tickets[].opened | hour"      # columns
+split_by = "tickets[].opened | weekday"   # rows
+```
+
+### calendar
+
+A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. Left and right move a week.
+
+```toml
+[[panel]]
+title = "Commits this year"
+source = "commits"
+kind = "calendar"
+label = "days[].date"
+value = "days[].n"             # or group_by = "events[].at | date" to count rows per day
+size = "full"
+```
+
+### scatter
+
+Points on two axes, with the correlation written out. `value` sizes each dot.
+
+```toml
+[[panel]]
+title = "Deals"
+source = "deals"
+kind = "scatter"
+x = "deals[].days"
+y = "deals[].value"
+value = "deals[].seats"
+label = "deals[].name"
+```
+
+### candles
+
+Open, high, low and close per row. Rising candles are hollow (`║`), falling ones solid (`┃`), so direction reads without colour. The header gives the last close and its change, and a tag marks it on the price axis.
+
+```toml
+[[panel]]
+title = "Daily prices"
+source = "prices"
+kind = "candles"
+label = "bars[].date"
+open = "bars[].open"
+high = "bars[].high"
+low = "bars[].low"
+close = "bars[].close"
+format = "money"
+```
+
+### bullet
+
+Actual against target on bands of shade (`▓` poor, `▒` fair, `░` good). The value is a bar, the target a `┃`, and the text says `87 / 100`, with `✓` once the target is met.
+
+```toml
+[[panel]]
+title = "Quarter goals"
+source = "goals"
+kind = "bullet"
+label = "goals[].name"
+value = "goals[].pct"
+target = "goals[].target"
+max = 120
+bands = [70, 90]
+```
+
+### gauge with a target, bands or a dial
+
+A gauge with `target`, `bands` or `dial = true` draws the bands as shades along its bar (`▓` poor, `▒` fair, `░` good), the value in eighths, and the target as `┃`. With `dial = true` and five rows or more, it is a half-circle in braille: the value fills the arc from the left, band edges are gaps in it, a needle points at the value and a tick marks the target. The words are always printed under it: `570 ms of 1,000 ms`, then `57% · poor · 320 ms over target 250 ms`. When the panel is narrow that line drops the band, then the long target words (`320 ms over`), so it is never cut mid-word. In one row the gauge is a short bar followed by the value and its status.
+
+```toml
+[[panel]]
+title = "p95 latency"
+source = "metrics"
+kind = "gauge"
+value = "now.p95_ms"
+max = 1000
+target = "targets.p95_ms"
+bands = [500, 300]             # falling: lower is better
+dial = true
+suffix = " ms"
+```
+
+### waffle
+
+A 10 by 10 grid of a hundred cells. With `max` it shows one share (`■` filled, `□` empty, and the percent beside it). With `group_by` or `label` it splits the cells between categories, each with its own glyph and a legend.
+
+```toml
+[[panel]]
+title = "Signup share by plan"
+source = "signups"
+kind = "waffle"
+group_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+```
+
+### funnel
+
+Steps in the data's order, each bar sized against the first, with the share of the first on the right and the step-to-step conversion between rows.
+
+```toml
+[[panel]]
+title = "Signup funnel"
+source = "funnel"
+kind = "funnel"
+label = "steps[].step"
+value = "steps[].n"
+```
+
+### treemap
+
+Parts of a whole as tiles, largest first (squarified). Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
+
+```toml
+[[panel]]
+title = "Disk use (GB)"
+source = "disk"
+kind = "treemap"
+label = "folders[].name"
+value = "folders[].gb"
+```
+
+### scorecard
+
+One number in big digits (and as text), its change against `compare` or the previous point, a sparkline of its history and, with `target`, a dotted target line and how far along it is.
+
+```toml
+[[panel]]
+title = "MRR"
+source = "mrr"
+kind = "scorecard"
+value = "months[].mrr"
+label = "months[].month"
+target = 60000
+format = "money"
+```
+
+### multiples
+
+One small sparkline per series on a shared scale, each with its name and last value.
+
+```toml
+[[panel]]
+title = "CPU % by host"
+source = "hosts"
+kind = "multiples"
+label = "samples[].t"
+split_by = "samples[].host"
+value = "samples[].cpu"
+```
+
+### agenda
+
+A month and the events coming up. The month grid starts on Monday, shows today reversed, and marks each day with an event in bold with a `•`. Beside it (or above it, in a tall narrow panel) the upcoming events are listed from the start of today: the day's name on its first event, then the time (or `all day` for an event given as a date) and the title. Events already over are dimmed. The last line names the next one: `next: Deploy window · Today 21:00 · in 1h 13m`. Arrows walk the events and the month follows the selection; a click on a marked day picks its first event. In a short panel only the list and that line show, and in one row only the line.
+
+```toml
+[[panel]]
+title = "This month"
+source = "meetings"
+kind = "agenda"
+label = "meetings[].title"     # each event's title
+value = "meetings[].start"     # a time (ISO or epoch) or a date (2026-12-09)
+```
+
+### image
+
+A picture from a file, a URL or a `data:` URI (`src`), or from a path in the result (`value`). With `src` the panel needs no source. `label` gives its alt text; a literal works too: `label = 'alt ?? "A sunset"'`. The line under it always gives the alt text, the size and how it was drawn, because a screen capture holds no pictures.
+
+The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
+
+```toml
+[[panel]]
+title = "Photo"
+source = "photos"
+kind = "image"
+value = "photos[].file"         # or src = "data/sunset.png"
+label = "photos[].caption"
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.
 
 - `a.b` reads a key, `a[0]` an index, `a[]` every item. The part up to the first `[]` is the panel's rows: one table row, list item or bar input each.
 - `x ?? y` takes the first that is not missing. Every path in it walks the same rows. A literal can come last: `resultCountEstimate ?? 0`.
-- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
+- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30), `| hour` (09) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
 - A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
 - A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
 
@@ -612,4 +882,4 @@ A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

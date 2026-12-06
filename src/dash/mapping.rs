@@ -37,6 +37,8 @@ pub enum Transform {
     Len,
     /// "2026-12-07T09:30:00Z" or epoch -> "09:30" (as written, or UTC)
     Time,
+    /// "2026-12-07T09:30:00Z" -> "09" (the hour as written; epochs in UTC)
+    Hour,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,8 +131,9 @@ impl Expr {
                     "month" => Transform::Month,
                     "len" => Transform::Len,
                     "time" => Transform::Time,
+                    "hour" => Transform::Hour,
                     other => bail!(
-                        "unknown transform {other:?} in {s:?}: use date, day, weekday, month, time or len"
+                        "unknown transform {other:?} in {s:?}: use date, day, weekday, month, time, hour or len"
                     ),
                 })
             })
@@ -330,6 +333,18 @@ fn transform(t: Transform, v: Value) -> Value {
             _ => v,
         };
     }
+    if t == Transform::Hour {
+        return match (v.as_f64(), v.as_str()) {
+            (Some(n), _) if n > 1e9 => {
+                let secs = if n > 1e11 { n / 1000.0 } else { n };
+                Value::String(format!("{:02}", (secs / 3600.0).floor().rem_euclid(24.0) as u8))
+            }
+            (_, Some(s)) if s.len() >= 13 && ymd(s).is_some() && s[11..13].bytes().all(|b| b.is_ascii_digit()) => {
+                Value::String(s[11..13].to_string())
+            }
+            _ => v,
+        };
+    }
     // Epoch numbers (seconds or milliseconds) become their UTC date.
     let v = match v.as_f64() {
         Some(n) if n > 1e9 => Value::String(epoch_date(n)),
@@ -346,7 +361,7 @@ fn transform(t: Transform, v: Value) -> Value {
         ),
         Transform::Weekday => weekday(y, m, d).to_string(),
         Transform::Month => s[..7].to_string(),
-        Transform::Len | Transform::Time => unreachable!(),
+        Transform::Len | Transform::Time | Transform::Hour => unreachable!(),
     })
 }
 

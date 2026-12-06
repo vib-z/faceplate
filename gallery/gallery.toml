@@ -33,6 +33,42 @@ file = "data/logs.json"
 refresh_every = "2s"
 
 [[source]]
+id = "activity"
+file = "data/activity.json"
+
+[[source]]
+id = "funnel"
+file = "data/funnel.json"
+
+[[source]]
+id = "pipeline"
+file = "data/pipeline.json"
+
+[[source]]
+id = "signups"
+file = "data/signups.json"
+
+[[source]]
+id = "traffic"
+file = "data/traffic.json"
+
+[[source]]
+id = "deals"
+file = "data/deals.json"
+
+[[source]]
+id = "goals"
+file = "data/goals.json"
+
+[[source]]
+id = "hosts"
+file = "data/hosts.json"
+
+[[source]]
+id = "meetings"
+file = "data/meetings.json"
+
+[[source]]
 id = "jobs"
 file = "data/jobs.json"
 refresh_every = "2s"
@@ -68,11 +104,14 @@ format = "money"
 size = "medium"
 
 [[panel]]
-title = "gauge · p95 ms against target"
+title = "gauge · p95 ms as a dial: lower is better, target 250 ms"
 source = "metrics"
 kind = "gauge"
 value = "now.p95_ms"
-max = "targets.p95_ms"
+max = 1000
+target = "targets.p95_ms"
+bands = [500, 300]
+dial = true
 format = "int"
 suffix = " ms"
 size = "large"
@@ -175,8 +214,8 @@ size = "large"
 columns = [
   { path = "agents[].label", title = "Agent" },
   { path = "agents[].shown", title = "State" },
-  { path = "agents[].last_line", title = "Last line" },
-  { path = "agents[].cost_usd", title = "Cost", format = "money" },
+  { path = "agents[].last_line", title = "Last line", priority = 9 },
+  { path = "agents[].cost_usd", title = "Cost", format = "money", meter = true },
 ]
 
 [[panel]]
@@ -338,6 +377,162 @@ size = "medium"
 title = "diff · the change itself"
 source = "patch"
 kind = "diff"
+[[panel]]
+title = "histogram · p95 latency over the last minute (ms)"
+source = "metrics"
+kind = "histogram"
+value = "series[].p95_ms"
+size = "medium"
+
+[[panel]]
+title = "stacked · signups by day and plan"
+source = "signups"
+kind = "stacked"
+group_by = "days[].date | day"
+split_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+size = "large"
+
+[[panel]]
+title = "grouped · signups by weekday and plan"
+source = "signups"
+kind = "grouped"
+group_by = "days[].date | weekday"
+split_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+sort = "label"
+size = "large"
+
+[[panel]]
+title = "line · p50 and p95 latency with a 500 ms threshold"
+source = "metrics"
+kind = "line"
+label = "series[].t | time"
+series = [{ path = "series[].p50_ms", title = "p50" }, { path = "series[].p95_ms", title = "p95" }]
+target = 500
+size = "large"
+
+[[panel]]
+title = "area · requests per hour by service"
+source = "traffic"
+kind = "area"
+label = "hours[].t | hour"
+series = ["hours[].web", "hours[].api", "hours[].jobs"]
+size = "large"
+
+[[panel]]
+title = "heatmap · activity by hour and weekday"
+source = "activity"
+kind = "heatmap"
+group_by = "hourly[].hour"
+split_by = "hourly[].weekday"
+value = "hourly[].count"
+agg = "sum"
+size = "large"
+
+[[panel]]
+title = "calendar · daily activity"
+source = "activity"
+kind = "calendar"
+label = "daily[].date"
+value = "daily[].count"
+size = "large"
+
+[[panel]]
+title = "scatter · deals by days open and value (dot size: seats)"
+source = "deals"
+kind = "scatter"
+x = "deals[].days"
+y = "deals[].value"
+value = "deals[].seats"
+label = "deals[].name"
+size = "large"
+
+[[panel]]
+title = "candles · ACME one-minute bars"
+source = "prices"
+kind = "candles"
+label = "bars.ACME[].time | time"
+open = "bars.ACME[].open"
+high = "bars.ACME[].high"
+low = "bars.ACME[].low"
+close = "bars.ACME[].close"
+format = "money"
+size = "large"
+
+[[panel]]
+title = "bullet · quarter goals, % of plan"
+source = "goals"
+kind = "bullet"
+label = "goals[].name"
+value = "goals[].pct"
+target = "goals[].target"
+max = 120
+bands = [70, 90]
+size = "large"
+
+[[panel]]
+title = "waffle · signup share by plan"
+source = "signups"
+kind = "waffle"
+group_by = "days[].plan"
+value = "days[].n"
+agg = "sum"
+size = "medium"
+
+[[panel]]
+title = "funnel · signup funnel"
+source = "funnel"
+kind = "funnel"
+label = "steps[].step"
+value = "steps[].people"
+size = "large"
+
+[[panel]]
+title = "treemap · pipeline value by stage"
+source = "pipeline"
+kind = "treemap"
+group_by = "deals[].stage"
+value = "deals[].amount"
+agg = "sum"
+format = "money"
+size = "large"
+
+[[panel]]
+title = "scorecard · requests per second against a target of 150"
+source = "metrics"
+kind = "scorecard"
+value = "series[].rps"
+label = "series[].t | time"
+target = 150
+size = "medium"
+
+[[panel]]
+title = "multiples · CPU % by host"
+source = "hosts"
+kind = "multiples"
+label = "samples[].t"
+split_by = "samples[].host"
+value = "samples[].cpu"
+size = "large"
+
+[[panel]]
+title = "agenda · this month and what is next"
+source = "meetings"
+kind = "agenda"
+label = "meetings[].title"
+value = "meetings[].start"
+size = "large"
+
+[[panel]]
+title = "image · a picture from a data URI"
+kind = "image"
+src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAA0klEQVR42u3RwQoBcRTF4fMk8xDWHkQTIVLTlAgZIjXRRIiU55I0SSRJEkmSZMNilsS/K3UWU9/61+le3Ic6FdwGYSq49qJUcOnEqeDcSlLByUlRwbFhUMHBNqlgX0tTwa6SoYJtKUcFm2KBCtZ5iwpW2TIVLNPVXzxc69UvQSzMmtjbNR5xE3PDlvmwxiPLYpaqC3xd4xGUMU04AoqDBGW4saaA4iBBGZNIW0BxkKCMsd4VUBwkKGMU6gsoDhKUoQV0KtCCOhXCC/kv81/mv+y/nqrVMypkVj30AAAAAElFTkSuQmCC"
+label = 'alt ?? "A sunset, drawn by code"'
+size = "medium"
+
 [[panel]]
 title = "progress · build steps"
 source = "jobs"

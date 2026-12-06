@@ -11,8 +11,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{
         canvas::{Canvas, Points},
-        Axis, Bar, BarChart, BarGroup, Block, BorderType, Chart, Clear, Dataset, GraphType,
-        LineGauge, Paragraph, Row, Sparkline, SparklineBar, Table, TableState, Wrap,
+        Axis, Block, BorderType, Chart, Clear, Dataset, GraphType,
+        LineGauge, Paragraph, Sparkline, SparklineBar, Wrap,
     },
 };
 use serde_json::Value;
@@ -24,6 +24,7 @@ use super::model::{PanelData, detail_lines, evaluate};
 use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
+pub mod charts;
 mod agents;
 mod body;
 mod commands;
@@ -33,6 +34,7 @@ mod inspect;
 mod keys;
 mod markdown;
 mod motion;
+mod table;
 mod pages;
 
 pub use inspect::copy;
@@ -123,6 +125,10 @@ type PopupParts<'a> = (
 pub enum Hit {
     Panel(usize),
     Item(usize, usize),
+    /// A chart's legend entry (panel, series): a click hides or shows it.
+    Series(usize, usize),
+    /// A table's column header (panel, column): a click sorts by it.
+    Column(usize, usize),
     Refresh,
     Action(usize),
     Help,
@@ -212,6 +218,7 @@ pub struct Dash {
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
     visible: RefCell<Vec<usize>>,
+    pub charts: charts::ChartsState,
     /// Panels out of sight in the last frame: folded, or cut from the strip.
     hidden: RefCell<Vec<usize>>,
     /// The title column of stacked one-line panels, so they line up.
@@ -257,6 +264,7 @@ impl Dash {
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
+            charts: Default::default(),
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
             last_mode: Cell::new(None),
@@ -281,7 +289,8 @@ impl Dash {
             let now = st.and_then(|s| s.now.as_ref()).map(|f| &f.result);
             let prev = st.and_then(|s| s.prev.as_ref()).map(|f| &f.result);
             let ps = &mut self.panels[i];
-            let old = std::mem::replace(&mut ps.data, evaluate(p, now));
+            let data = evaluate(p, now).map(|d| table::arrange(&mut self.charts.arrange, i, p, d));
+            let old = std::mem::replace(&mut ps.data, data);
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
                 // The first data is not news; a change after a quiet spell is.
@@ -484,6 +493,7 @@ impl Dash {
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
             }
+            k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             k if motion::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             _ => 0,
         };
@@ -688,6 +698,11 @@ impl Dash {
         if self.popup.is_some() {
             return self.popup_key(k.code);
         }
+        if let Some(i) = self.charts.typing
+            && self.filter_key(i, k)
+        {
+            return None;
+        }
         if let Some(effect) = self.collab_key(k) {
             return effect;
         }
@@ -695,6 +710,7 @@ impl Dash {
             return effect;
         }
         match k.code {
+            KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
             KeyCode::Tab => self.cycle(1),
@@ -716,6 +732,11 @@ impl Dash {
                     }
                     None => self.status = Some(("every panel is in view".into(), false)),
                 }
+            }
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l')
+                if self.grid_stride(self.focus).is_some() =>
+            {
+                self.grid_move(matches!(k.code, KeyCode::Right | KeyCode::Char('l')))
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Right | KeyCode::Char('l') => {
                 self.move_by(1)
@@ -741,6 +762,12 @@ impl Dash {
             KeyCode::Char(c) => {
                 if let Some(a) = self.dash.actions.iter().position(|a| a.key == c) {
                     self.request_action(a);
+                } else if let Some(d) = c.to_digit(10) {
+                    self.toggle_series_key(d as usize);
+                } else if c == 's' {
+                    self.sort_next(self.focus);
+                } else if c == '/' {
+                    self.start_filter(self.focus);
                 }
             }
             _ => {}
@@ -777,12 +804,17 @@ impl Dash {
             return;
         }
         match hit {
-            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i))
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _) | Hit::Title(i))
                 if matches!(
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
                 ) || motion::scrolls(self.dash.panels[i].kind)
                     || self.dash.panels[i].kind.is_collab() =>
+            {
+                self.scroll(i, d.signum() * 3)
+            }
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Series(i, _))
+                if charts::scrolls(self.dash.panels[i].kind) =>
             {
                 self.scroll(i, d.signum() * 3)
             }
@@ -845,6 +877,14 @@ impl Dash {
             Hit::Refresh => return self.refresh_all(),
             Hit::Action(a) => self.request_action(a),
             Hit::Help => self.popup = Some(Popup::Help),
+            Hit::Series(i, s) => {
+                self.set_focus(i);
+                self.toggle_series(i, s);
+            }
+            Hit::Column(i, j) => {
+                self.set_focus(i);
+                self.sort_column(i, j);
+            }
             Hit::Press(k) => return self.key(KeyEvent::from(k)),
             _ => {}
         }
@@ -1139,14 +1179,32 @@ impl Dash {
         let n = self.len(i) as u16;
         match p.kind {
             Kind::Kpi => 6,
+            Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
             Kind::Line => 12,
+            Kind::Bar if super::charts_model::is_multi(p) => self.chart_height(i),
             Kind::Bar => (n + 2).clamp(5, 14),
             Kind::Pie => (n + 2).clamp(9, 12),
             Kind::Table => (n + 3).clamp(6, 16),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
+            Kind::Histogram
+            | Kind::Stacked
+            | Kind::Grouped
+            | Kind::Area
+            | Kind::Heatmap
+            | Kind::Calendar
+            | Kind::Scatter
+            | Kind::Candles
+            | Kind::Bullet
+            | Kind::Waffle
+            | Kind::Funnel
+            | Kind::Treemap
+            | Kind::Scorecard
+            | Kind::Multiples
+            | Kind::Image
+            | Kind::Agenda => self.chart_height(i),
             Kind::Agents
             | Kind::Tasks
             | Kind::JobProgress
@@ -1241,6 +1299,7 @@ impl Dash {
             f.buffer_mut()
                 .set_style(inner, Style::default().add_modifier(Modifier::DIM));
         }
+        let inner = self.filter_bar(f, i, inner);
         let data = match &ps.data {
             Ok(d) => d,
             Err(e) => {
@@ -1275,24 +1334,41 @@ impl Dash {
         let color = self.panel_color(i);
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
+            PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
+                self.draw_waffle_ratio(f, inner, *value, *max, color, &p.fmt)
+            }
             PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
             PanelData::Series(pts) => match p.kind {
                 Kind::Bar => self.draw_bars(f, i, inner, pts, color, hovered),
+                // Under five rows a donut cannot be read: a composition bar.
+                Kind::Pie if inner.height < 5 => self.draw_parts(f, i, inner, pts, hovered),
                 Kind::Pie => self.draw_pie(f, i, inner, pts, hovered),
                 Kind::Line => self.draw_line(f, i, inner, pts, color),
+                Kind::Calendar => self.draw_calendar(f, i, inner, pts, color, hovered),
+                Kind::Funnel => self.draw_funnel(f, i, inner, pts, color, hovered),
+                Kind::Treemap => self.draw_treemap(f, i, inner, pts, hovered),
+                Kind::Waffle => self.draw_waffle(f, i, inner, pts, hovered),
                 _ => self.draw_sparkline(f, i, inner, pts, color),
             },
             PanelData::Table {
                 headers,
                 right,
                 cells,
-                ..
-            } => self.draw_table(f, i, inner, headers, right, cells, hovered),
+                rows,
+            } => self.draw_table(f, i, inner, headers, right, cells, rows, hovered),
             PanelData::List(items) => self.draw_list(f, i, inner, items, color, hovered),
             PanelData::Text(t) if p.kind == Kind::Typewriter => {
                 self.draw_typewriter(f, i, inner, t)
             }
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
+            d @ (PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Image { .. }
+            | PanelData::Agenda { .. }) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
         }
@@ -1314,6 +1390,11 @@ impl Dash {
             _ => None,
         };
         let error = p.source.and_then(|s| self.sources[s].error.as_ref());
+        if let Some(Hit::Series(h, s)) = self.hover
+            && h == i
+        {
+            return self.legend_caption(i, s);
+        }
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => d
                 .caption(hovered.unwrap_or(0), &p.fmt)
@@ -1341,6 +1422,10 @@ impl Dash {
             (None, Value::Null) => "—".into(),
             (None, other) => display(other, &p.fmt),
         };
+        // Big digits are for numbers; a word ("ERROR") reads as plain text.
+        if to_number(v).is_none() && !v.is_null() {
+            return (vec![exact], None);
+        }
         let fits = |t: &str| big_text(t)[0].chars().count() as u16 <= width;
         if fits(&exact) {
             return (big_text(&exact).to_vec(), None);
@@ -1509,44 +1594,34 @@ impl Dash {
         let shown = &pts[offset..(offset + view).min(pts.len())];
         let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
         let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1) as u16;
-        let label_w = (r.width / 3).clamp(4, 24) as usize;
+        let longest = pts.iter().map(|x| x.label.chars().count()).max().unwrap_or(1);
+        let label_w = longest.clamp(1, (r.width / 3).clamp(4, 24) as usize);
         let max = pts.iter().map(|x| x.value).fold(0.0_f64, f64::max);
-        let scale = |v: f64| (v.max(0.0) * 100.0).round() as u64;
         let focused = i == self.focus;
-        let bars: Vec<Bar> = shown
-            .iter()
-            .enumerate()
-            .map(|(j, x)| {
-                let idx = offset + j;
-                let mut ls = self.st(pal.text);
-                if focused && idx == ps.selected {
-                    ls = ls.add_modifier(Modifier::REVERSED);
-                }
-                if hovered == Some(idx) {
-                    ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-                }
-                let label: String = x.label.chars().take(label_w).collect();
-                Bar::default()
-                    .value(scale(x.value))
-                    .text_value(String::new())
-                    .label(Line::from(Span::styled(format!("{label:<label_w$}"), ls)))
-                    .style(
-                        self.st(if hovered == Some(idx) || (focused && idx == ps.selected) {
-                            pal.accent
-                        } else {
-                            color
-                        }),
-                    )
-            })
-            .collect();
         let chart_w = r.width.saturating_sub(vw + 1);
-        let chart = BarChart::default()
-            .direction(ratatui::layout::Direction::Horizontal)
-            .bar_width(1)
-            .bar_gap(0)
-            .max(scale(max).max(1))
-            .data(BarGroup::default().bars(&bars));
-        f.render_widget(chart, Rect::new(r.x, r.y, chart_w, shown.len() as u16));
+        // Bars in eighths of a cell; a value above zero always shows a sliver.
+        let bar_w = chart_w.saturating_sub(label_w as u16 + 1);
+        for (j, x) in shown.iter().enumerate() {
+            let idx = offset + j;
+            let y = r.y + j as u16;
+            let mut ls = self.st(pal.text);
+            if focused && idx == ps.selected {
+                ls = ls.add_modifier(Modifier::REVERSED);
+            }
+            if hovered == Some(idx) {
+                ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            }
+            let label = charts::trunc(&x.label, label_w);
+            let picked = hovered == Some(idx) || (focused && idx == ps.selected);
+            let cells = if max > 0.0 { x.value.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
+            let mut bar = charts::hbar(cells);
+            if bar.is_empty() && x.value > 0.0 && bar_w > 0 {
+                bar.push('▏');
+            }
+            let buf = f.buffer_mut();
+            buf.set_stringn(r.x, y, format!("{label:<label_w$}"), chart_w as usize, ls);
+            buf.set_stringn(r.x + label_w as u16 + 1, y, bar, bar_w as usize, self.st(if picked { pal.accent } else { color }));
+        }
         for (j, _) in shown.iter().enumerate() {
             let idx = offset + j;
             let y = r.y + j as u16;
@@ -1601,7 +1676,20 @@ impl Dash {
 
         // A cell is about twice as tall as wide: two columns per row is round.
         let disc_h = r.height;
-        let disc_w = (disc_h * 2).min(r.width / 2).max(2);
+        let mut disc_w = (disc_h * 2).min(r.width / 2).max(2);
+        // Legend rows: "● label value pct". When narrow, the percent goes
+        // first, then the donut, so the words stay readable.
+        let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
+        let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1);
+        let want = pts.iter().map(|x| x.label.chars().count().max(6)).max().unwrap_or(6).min(10);
+        let room = |disc: u16, pct: bool| {
+            (r.width.saturating_sub(if disc > 0 { disc + 1 } else { 0 }) as usize)
+                .saturating_sub(3 + vw + if pct { 5 } else { 0 })
+        };
+        let show_pct = room(disc_w, true) >= want;
+        if room(disc_w, show_pct) < want {
+            disc_w = 0;
+        }
         let disc = Rect::new(r.x, r.y, disc_w, disc_h);
         let (w, h) = (f64::from(disc_w) * 2.0, f64::from(disc_h) * 4.0);
         let (cx, cy) = (w / 2.0, h / 2.0);
@@ -1636,14 +1724,16 @@ impl Dash {
                     });
                 }
             });
-        f.render_widget(canvas, disc);
+        if disc_w > 0 {
+            f.render_widget(canvas, disc);
+        }
         // The hole holds the total, or the picked slice's share.
         let centre = match picked {
             Some(j) if j < pts.len() => format!("{:.0}%", pts[j].value.max(0.0) / total * 100.0),
             _ => fmt_num(total, &p.fmt),
         };
         let cw = centre.chars().count() as u16;
-        if disc_h >= 5 && cw + 2 <= (hole as u16) {
+        if disc_w > 0 && disc_h >= 5 && cw + 2 <= (hole as u16) {
             f.render_widget(
                 Paragraph::new(Span::styled(
                     centre,
@@ -1654,26 +1744,17 @@ impl Dash {
             );
         }
 
-        let legend = Rect::new(
-            r.x + disc_w + 1,
-            r.y,
-            r.width.saturating_sub(disc_w + 1),
-            r.height,
-        );
+        let gap = if disc_w > 0 { disc_w + 1 } else { 0 };
+        let legend = Rect::new(r.x + gap, r.y, r.width.saturating_sub(gap), r.height);
         let view = legend.height as usize;
         let offset = ps.offset.min(pts.len().saturating_sub(view));
-        let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
-        let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1);
         // Rows sit in the middle of the legend when they all fit.
         let top = legend.y + (legend.height.saturating_sub(pts.len() as u16)) / 2;
         for (k, x) in pts.iter().enumerate().skip(offset).take(view) {
             let y = top + (k - offset) as u16;
-            let pct = format!("{:>3.0}%", x.value.max(0.0) / total * 100.0);
-            let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 4);
-            let label: String = if x.label.is_empty() { "(none)" } else { &x.label }
-                .chars()
-                .take(label_w)
-                .collect();
+            let pct = if show_pct { format!(" {:>3.0}%", x.value.max(0.0) / total * 100.0) } else { String::new() };
+            let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 3);
+            let label = charts::trunc(if x.label.is_empty() { "(none)" } else { &x.label }, label_w);
             let mut ls = self.st(pal.text);
             if focused && k == ps.selected {
                 ls = ls.add_modifier(Modifier::REVERSED);
@@ -1685,7 +1766,7 @@ impl Dash {
                 Span::styled("● ", self.st(slice_color(k))),
                 Span::styled(format!("{label:<label_w$}"), ls),
                 Span::styled(format!(" {:>vw$}", values[k]), self.st(pal.text)),
-                Span::styled(format!(" {pct}"), self.st(pal.muted)),
+                Span::styled(pct, self.st(pal.muted)),
             ]);
             let row = Rect::new(legend.x, y, legend.width, 1);
             f.render_widget(Paragraph::new(line), row);
@@ -1865,74 +1946,6 @@ impl Dash {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_table(
-        &self,
-        f: &mut Frame,
-        i: usize,
-        r: Rect,
-        headers: &[String],
-        right: &[bool],
-        cells: &[Vec<String>],
-        hovered: Option<usize>,
-    ) {
-        let pal = &self.palette;
-        let ps = &self.panels[i];
-        let view = r.height.saturating_sub(1) as usize;
-        self.visible.borrow_mut()[i] = view.max(1);
-        let offset = ps.offset.min(cells.len().saturating_sub(view));
-        let widths: Vec<Constraint> = (0..headers.len())
-            .map(|j| {
-                let w = cells
-                    .iter()
-                    .map(|c| c[j].chars().count())
-                    .chain([headers[j].chars().count()])
-                    .max()
-                    .unwrap_or(4);
-                if right[j] {
-                    Constraint::Length(w as u16)
-                } else {
-                    Constraint::Fill(w.clamp(4, 60) as u16)
-                }
-            })
-            .collect();
-        let align = |j: usize, s: String| {
-            let l = Line::from(s);
-            if right[j] { l.right_aligned() } else { l }
-        };
-        let header = Row::new(headers.iter().enumerate().map(|(j, h)| align(j, h.clone())))
-            .style(self.st(pal.muted).add_modifier(Modifier::BOLD));
-        let arriving = self.arriving(i);
-        let rows = cells.iter().enumerate().map(|(k, c)| {
-            if arriving.get(k) == Some(&true) {
-                return Row::default().height(1);
-            }
-            let row = Row::new(c.iter().enumerate().map(|(j, s)| align(j, s.clone())));
-            if hovered == Some(k) {
-                row.style(Style::default().add_modifier(Modifier::BOLD))
-            } else {
-                row
-            }
-        });
-        let focused = i == self.focus;
-        let selected = (focused && ps.selected >= offset && ps.selected < offset + view)
-            .then_some(ps.selected);
-        let mut state = TableState::default()
-            .with_offset(offset)
-            .with_selected(selected);
-        let t = Table::new(rows, widths)
-            .header(header)
-            .column_spacing(2)
-            .style(self.st(pal.text))
-            .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-        f.render_stateful_widget(t, r, &mut state);
-        for k in 0..view.min(cells.len().saturating_sub(offset)) {
-            self.hit(
-                Rect::new(r.x, r.y + 1 + k as u16, r.width, 1),
-                Hit::Item(i, offset + k),
-            );
-        }
-    }
-
     fn draw_list(
         &self,
         f: &mut Frame,

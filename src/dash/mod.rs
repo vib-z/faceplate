@@ -3,9 +3,11 @@
 //! `model` turn results into panel data, `ui` is the screen; this module owns
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
+pub mod charts_model;
 pub mod collab;
 mod follow;
 pub mod gallery;
+pub mod images;
 pub mod layout;
 pub mod library;
 pub mod mapping;
@@ -526,6 +528,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     let mut d = Dash::new(dash, palette, cached);
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    images::prefetch(&d);
     if o.follow {
         return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), |_| true);
     }
@@ -543,6 +546,8 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             }
         }
         write_cache(&name, &d.dash, &d.sources)?;
+        images::prefetch(&d);
+        images::settle(Duration::from_secs(20));
         if o.json {
             println!("{}", serde_json::to_string_pretty(&json_view(&d))?);
         } else {
@@ -556,6 +561,9 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         start_refresh(&mut d, &rt, &tx, stale, &mut pending);
     }
     let mut term = crate::ui::init_terminal();
+    if d.dash.panels.iter().any(|p| p.kind == spec::Kind::Image) {
+        d.charts.picker = Some(images::probe());
+    }
     let mut frames = ui::Frames::default();
     let mut last_state = String::new();
     let result = (|| -> Result<()> {
@@ -568,6 +576,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             }
             if fetched {
                 write_cache(&name, &d.dash, &d.sources)?;
+                images::prefetch(&d);
             }
             start_live(&mut d, &rt, &tx);
             let state = if d.busy() {
@@ -792,6 +801,10 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
     for (i, p) in dash.panels.iter().enumerate() {
         let head = format!("panel {} {:?} ({:?})", i + 1, p.title, p.kind).to_lowercase();
         let Some(s) = p.source else {
+            if let Ok(d @ model::PanelData::Image { .. }) = model::evaluate(p, None) {
+                println!("  ok  {head}: {}", charts_model::summary(&d, &p.fmt));
+                continue;
+            }
             println!("  ok  {head}: static text");
             continue;
         };
@@ -832,6 +845,14 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             }
             model::PanelData::List(items) => format!("{} items", items.len()),
             model::PanelData::Text(t) => format!("{} characters of text", t.chars().count()),
+            other @ (model::PanelData::Matrix(_)
+            | model::PanelData::Histogram { .. }
+            | model::PanelData::Scatter(_)
+            | model::PanelData::Candles(_)
+            | model::PanelData::Bullets(_)
+            | model::PanelData::Scorecard(_)
+            | model::PanelData::Image { .. }
+            | model::PanelData::Agenda { .. }) => charts_model::summary(other, &p.fmt),
             model::PanelData::Collab(c) => c.summary(views::now()),
             model::PanelData::Motion(items) => format!(
                 "{} {}: {}",

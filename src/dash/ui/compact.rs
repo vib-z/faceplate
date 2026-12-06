@@ -134,6 +134,9 @@ impl Dash {
                 return fit(vec![Span::styled(t, self.st(c))], w);
             }
         };
+        if let Some(spans) = self.chart_line(i, data, w) {
+            return fit(spans, w);
+        }
         #[allow(unreachable_patterns)] // new kinds land in the last arm
         let spans: Vec<Span<'static>> = match data {
             PanelData::Kpi(v) => {
@@ -317,6 +320,7 @@ impl Dash {
                 format!("{}/{}", fmt_num(*value, &p.fmt), fmt_num(*max, &p.fmt)),
                 strong,
             )],
+            Ok(d @ PanelData::Bullets(_)) => self.chart_line(i, d, 12).unwrap_or_default().into_iter().take(1).collect(),
             Ok(_) => vec![Span::styled("—", self.st(pal.muted))],
             Err(_) if p.source.is_some_and(|s| self.sources[s].error.is_some()) => {
                 vec![Span::styled("✕", self.st(pal.bad))]

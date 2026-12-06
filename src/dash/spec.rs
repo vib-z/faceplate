@@ -78,6 +78,23 @@ pub enum Kind {
     Text,
     Gauge,
     Pie,
+    Histogram,
+    Stacked,
+    Grouped,
+    Area,
+    Heatmap,
+    Calendar,
+    Scatter,
+    Candles,
+    Bullet,
+    Waffle,
+    Funnel,
+    Treemap,
+    Scorecard,
+    Multiples,
+    Image,
+    /// A month calendar beside the upcoming events.
+    Agenda,
     Agents,
     Tasks,
     JobProgress,
@@ -155,6 +172,10 @@ pub enum ColumnSpec {
         format: Option<Format>,
         prefix: Option<String>,
         suffix: Option<String>,
+        /// Narrow tables hide higher numbers first (default: the position).
+        priority: Option<usize>,
+        /// Draw a bar beside the number, scaled to the column's largest.
+        meter: Option<bool>,
     },
 }
 
@@ -188,6 +209,31 @@ pub struct PanelSpec {
     pub size: Option<Size>,
     pub height: Option<u16>,
     pub color: Option<String>,
+    // Chart fields, compiled by charts_model::compile.
+    /// Several numbers per row or label: paths, or `{ path, title }`.
+    #[serde(default)]
+    pub series: Vec<ColumnSpec>,
+    /// With `group_by`: one series per distinct value of this path.
+    pub split_by: Option<String>,
+    /// Histogram bins (default: Sturges' rule).
+    pub bins: Option<usize>,
+    pub x: Option<String>,
+    pub y: Option<String>,
+    pub open: Option<String>,
+    pub high: Option<String>,
+    pub low: Option<String>,
+    pub close: Option<String>,
+    /// A number or a path (bullet, scorecard).
+    pub target: Option<MaxSpec>,
+    /// A number or a path the value is compared with (scorecard).
+    pub compare: Option<MaxSpec>,
+    /// Qualitative band edges, ascending (bullet).
+    #[serde(default)]
+    pub bands: Vec<f64>,
+    /// A picture: a file path, an http(s) URL or a data: URI (image).
+    pub src: Option<String>,
+    /// Gauge: draw a dial instead of a bar.
+    pub dial: Option<bool>,
     /// 1 always shown, 2 the default, 3 first to fold when space runs out.
     pub priority: Option<u8>,
     /// Collaboration panels: the rows (default: the first list in the result).
@@ -310,6 +356,8 @@ pub struct Column {
     pub expr: Expr,
     pub title: String,
     pub fmt: NumFmt,
+    pub priority: Option<usize>,
+    pub meter: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -341,6 +389,7 @@ pub struct Panel {
     pub priority: u8,
     /// The rows every path of this panel walks (up to the first `[]`).
     pub rows: Option<Vec<Step>>,
+    pub chart: super::charts_model::Chart,
     /// Collaboration panels (agents, tasks, log...): rows, roles and options.
     pub collab: Option<super::collab::Config>,
     pub warn: Option<f64>,
@@ -889,6 +938,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 .ok_or_else(|| anyhow::anyhow!("{what}: no source {id:?}"))?,
         ),
         None if p.kind == Kind::Text && p.text.is_some() => None,
+        None if p.kind == Kind::Image && p.src.is_some() => None,
         None if p.kind == Kind::Clock => None,
         None if p.kind == Kind::Typewriter && p.text.is_some() => None,
         None => bail!("{what}: needs a source"),
@@ -916,15 +966,25 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .columns
         .iter()
         .map(|c| {
-            let (path, title, format, prefix, suffix) = match c {
-                ColumnSpec::Path(path) => (path, None, None, None, None),
+            let (path, title, format, prefix, suffix, priority, meter) = match c {
+                ColumnSpec::Path(path) => (path, None, None, None, None, None, false),
                 ColumnSpec::Full {
                     path,
                     title,
                     format,
                     prefix,
                     suffix,
-                } => (path, title.clone(), *format, prefix.clone(), suffix.clone()),
+                    priority,
+                    meter,
+                } => (
+                    path,
+                    title.clone(),
+                    *format,
+                    prefix.clone(),
+                    suffix.clone(),
+                    *priority,
+                    meter.unwrap_or(false),
+                ),
             };
             let e = Expr::parse(path).map_err(|e| e.context(what.clone()))?;
             let title = title.unwrap_or_else(|| match e.alts[0].steps.last() {
@@ -939,6 +999,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     prefix: prefix.or_else(|| fmt.prefix.clone()),
                     suffix: suffix.or_else(|| fmt.suffix.clone()),
                 },
+                priority,
+                meter,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -955,6 +1017,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             Expr::parse(s).map_err(|e| e.context(what.clone()))?,
         )),
     };
+    let chart = super::charts_model::compile(&what, p, &fmt)?;
 
     let need = |ok: bool, msg: &str| {
         if ok {
@@ -970,7 +1033,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             "a gauge needs value and max",
         )?,
         Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => need(
-            value.is_some() || group_by.is_some(),
+            value.is_some() || group_by.is_some() || !p.series.is_empty(),
             "needs value (one bar or point per row) or group_by",
         )?,
         Kind::Table => need(!columns.is_empty(), "a table needs columns")?,
@@ -979,6 +1042,23 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             p.text.is_some() || value.is_some() || p.source.is_some(),
             "a text panel needs text, value or a source (its whole text)",
         )?,
+        // Checked by charts_model::compile.
+        Kind::Histogram
+        | Kind::Stacked
+        | Kind::Grouped
+        | Kind::Area
+        | Kind::Heatmap
+        | Kind::Calendar
+        | Kind::Scatter
+        | Kind::Candles
+        | Kind::Bullet
+        | Kind::Waffle
+        | Kind::Funnel
+        | Kind::Treemap
+        | Kind::Scorecard
+        | Kind::Multiples
+        | Kind::Image
+        | Kind::Agenda => {}
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress
@@ -1038,6 +1118,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 | Kind::Queue
                 | Kind::Transfer
         )
+        && !super::charts_model::takes_agg(p.kind)
     {
         bail!(
             "{what}: agg works on kpi, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
@@ -1046,6 +1127,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
 
     let mut all: Vec<&Expr> = [&value, &label, &group_by].into_iter().flatten().collect();
     all.extend(columns.iter().map(|c| &c.expr));
+    all.extend(chart.exprs());
     all.extend([&delta, &rate, &up, &down, &elapsed].into_iter().flatten());
     if let Some(Max::Expr(e)) = &max {
         all.push(e);
@@ -1067,6 +1149,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     {
         bail!("{what}: needs rows: put [] in the paths, e.g. issues[].status");
     }
+    if super::charts_model::needs_rows(p.kind, &chart) && rows.is_none() {
+        bail!("{what}: needs rows: put [] in the paths, e.g. prices[].close");
+    }
     let color = p
         .color
         .as_deref()
@@ -1080,6 +1165,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
+        Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
+        Kind::Agenda => Size::Large,
         k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,
@@ -1120,6 +1207,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         color,
         priority,
         rows,
+        chart,
         collab,
         warn: p.warn,
         bad: p.bad,

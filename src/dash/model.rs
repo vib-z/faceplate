@@ -35,6 +35,26 @@ pub enum PanelData {
     },
     List(Vec<(String, String, Value)>),
     Text(String),
+    // Chart kinds (charts_model).
+    Matrix(super::charts_model::Matrix),
+    Histogram {
+        edges: Vec<f64>,
+        bins: Vec<Point>,
+    },
+    Scatter(Vec<super::charts_model::Dot>),
+    Candles(Vec<super::charts_model::Candle>),
+    Bullets(Vec<super::charts_model::BulletRow>),
+    Scorecard(super::charts_model::Scorecard),
+    Image {
+        src: String,
+        alt: String,
+    },
+    /// Upcoming events in time order, and the start of every event (past
+    /// ones too) to mark days on the month.
+    Agenda {
+        events: Vec<super::charts_model::Event>,
+        days: Vec<i64>,
+    },
     /// Agents, tasks, log, kanban and the other collaboration panels.
     Collab(super::collab::Collab),
     /// Motion kinds: one item per row, or one for the whole result.
@@ -48,6 +68,13 @@ impl PanelData {
             PanelData::Series(p) => p.len(),
             PanelData::Table { rows, .. } => rows.len(),
             PanelData::List(items) => items.len(),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Agenda { .. } => super::charts_model::len(self),
             PanelData::Collab(c) => c.len(),
             PanelData::Motion(items) => items.len(),
             _ => 0,
@@ -58,6 +85,7 @@ impl PanelData {
         match self {
             PanelData::Kpi(v) => to_number(v),
             PanelData::Gauge { value, .. } => Some(*value),
+            PanelData::Scorecard(s) => Some(s.value),
             _ => None,
         }
     }
@@ -72,6 +100,13 @@ impl PanelData {
             }),
             PanelData::Table { rows, .. } => rows.get(i).cloned(),
             PanelData::List(items) => items.get(i).map(|x| x.2.clone()),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Agenda { .. } => super::charts_model::row(self, i),
             PanelData::Collab(c) => c.row(i),
             PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             _ => None,
@@ -100,6 +135,14 @@ impl PanelData {
                 "detail": detail,
             })).collect::<Vec<_>>()}),
             PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Image { .. }
+            | PanelData::Agenda { .. } => super::charts_model::json(self, fmt),
             PanelData::Collab(c) => c.json(crate::views::now()),
             PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
                 "label": x.label,
@@ -139,6 +182,13 @@ impl PanelData {
                     format!("{l} · {d}")
                 }
             }),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Agenda { .. } => super::charts_model::caption(self, i, fmt),
             PanelData::Collab(c) => c.caption(i, crate::views::now()),
             PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             _ => None,
@@ -180,7 +230,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
     out
 }
 
-fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
+pub(super) fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
     let values: Vec<Value> = rows
         .iter()
         .map(|r| e.at(r, skip))
@@ -194,7 +244,7 @@ fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
     aggregate(agg, &values).unwrap_or(Value::Null)
 }
 
-fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
+pub(super) fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
     let plain = NumFmt::default();
     let mut pts: Vec<Point> = match &panel.group_by {
         Some(g) => {
@@ -265,6 +315,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     let Some(result) = result else {
         return match (&panel.text, panel.source) {
             (Some(t), None) => Ok(PanelData::Text(t.clone())),
+            (None, None) if panel.kind == Kind::Image => super::charts_model::evaluate(panel, &[], 0),
             _ => Err("no data yet".into()),
         };
     };
@@ -292,6 +343,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             &rows,
             skip,
         )),
+        Kind::Gauge if super::charts_model::is_gauge_v2(panel) => {
+            super::charts_model::evaluate(panel, &rows, skip)?
+        }
         Kind::Gauge => {
             let value = to_number(&reduce(
                 panel,
@@ -308,6 +362,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 (Some(value), Some(max)) => PanelData::Gauge { value, max },
                 _ => return Err("the value or max is not a number".into()),
             }
+        }
+        Kind::Bar | Kind::Line if super::charts_model::is_multi(panel) => {
+            super::charts_model::evaluate(panel, &rows, skip)?
         }
         Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => {
             PanelData::Series(series(panel, &rows, skip))
@@ -383,6 +440,22 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             },
         }),
+        Kind::Histogram
+        | Kind::Stacked
+        | Kind::Grouped
+        | Kind::Area
+        | Kind::Heatmap
+        | Kind::Calendar
+        | Kind::Scatter
+        | Kind::Candles
+        | Kind::Bullet
+        | Kind::Waffle
+        | Kind::Funnel
+        | Kind::Treemap
+        | Kind::Scorecard
+        | Kind::Multiples
+        | Kind::Image
+        | Kind::Agenda => super::charts_model::evaluate(panel, &rows, skip)?,
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress

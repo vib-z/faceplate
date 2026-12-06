@@ -107,6 +107,12 @@ impl Dash {
     /// Keys the focused panel answers beyond the table above, for help. A
     /// new kind with keys of its own adds an arm.
     pub(super) fn local_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
+        let mut keys = self.core_keys(i);
+        keys.extend(self.chart_keys(i));
+        keys
+    }
+
+    fn core_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::Table | Kind::List) => vec![
                 ("↑ ↓", "select a row"),

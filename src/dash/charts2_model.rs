@@ -977,14 +977,25 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
                     let mut have: Vec<usize> = (0..m.series.len()).filter(|&s| m.values[l][s].is_some()).collect();
                     // By the exact totals when every cell has one, so 0.3 ties 0.1 + 0.2.
                     let whole = have.iter().all(|&s| exact[l][s].is_some());
-                    have.sort_by(|&a, &b| {
-                        let ord = |a: usize, b: usize| match exact[l][a].zip(exact[l][b]).and_then(|(x, y)| aligned(x, y)).filter(|_| whole) {
-                            Some((x, y, _)) => x.cmp(&y),
-                            // Adding 0 makes -0 a plain 0, so the two tie.
-                            None => (m.get(l, a) + 0.0).total_cmp(&(m.get(l, b) + 0.0)),
-                        };
-                        (if asc { ord(a, b) } else { ord(b, a) }).then(m.series[a].cmp(&m.series[b]))
-                    });
+                    let ord = |a: usize, b: usize| match exact[l][a].zip(exact[l][b]).and_then(|(x, y)| aligned(x, y)).filter(|_| whole) {
+                        Some((x, y, _)) => x.cmp(&y),
+                        // Adding 0 makes -0 a plain 0, so the two tie.
+                        None => (m.get(l, a) + 0.0).total_cmp(&(m.get(l, b) + 0.0)),
+                    };
+                    have.sort_by(|&a, &b| if asc { ord(a, b) } else { ord(b, a) });
+                    // Equal totals tie: exactly, or within a billionth where a
+                    // float had to stand in (an average, 1e-1 as text). A tie
+                    // keeps the source order.
+                    let tie = |a: usize, b: usize| {
+                        let (x, y) = (m.get(l, a), m.get(l, b));
+                        if whole { ord(a, b).is_eq() } else { (x - y).abs() <= 1e-9 * x.abs().max(y.abs()) }
+                    };
+                    let mut k = 0;
+                    while k < have.len() {
+                        let end = (k + 1..have.len()).find(|&e| !tie(have[k], have[e])).unwrap_or(have.len());
+                        have[k..end].sort_unstable();
+                        k = end;
+                    }
                     let mut r = vec![None; m.series.len()];
                     for (k, s) in have.into_iter().enumerate() {
                         r[s] = Some(k + 1);
@@ -2016,7 +2027,21 @@ mod tests {
         let rows = json!({"r": [{"t": "W1", "k": "a", "v": 0.3}, {"t": "W1", "k": "b", "v": 0.1}, {"t": "W1", "k": "b", "v": 0.2}]});
         let Data::Bump(b) = c2(split, rows) else { panic!() };
         assert_eq!((b.ranks[0].clone(), b.m.values[0].clone()), (vec![Some(1), Some(2)], vec![Some(0.3), Some(0.3)]));
-        // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
+        // Last fix: an average of 0.6, 0.7 and 0.8 is 0.7000000000000001 in a
+        // float, and B ranked over A's 0.7; equal totals tie, in source order.
+        let avg = format!("{split}\nagg = \"avg\"");
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": 0.7}, {"t": "W1", "k": "b", "v": 0.6}, {"t": "W1", "k": "b", "v": 0.7}, {"t": "W1", "k": "b", "v": 0.8}]});
+        let Data::Bump(b) = c2(&avg, rows) else { panic!() };
+        assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+        // Last fix: "1e-1" and "2e-1" add up to 0.30000000000000004 and ranked over 0.3.
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": 0.3}, {"t": "W1", "k": "b", "v": "1e-1"}, {"t": "W1", "k": "b", "v": "2e-1"}]});
+        let Data::Bump(b) = c2(split, rows) else { panic!() };
+        assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+        // A tie keeps the source order, whatever the names.
+        let rows = json!({"r": [{"t": "W1", "k": "z", "v": 0.3}, {"t": "W1", "k": "a", "v": "3e-1"}]});
+        let Data::Bump(b) = c2(split, rows) else { panic!() };
+        assert_eq!((b.m.series.clone(), b.ranks[0].clone()), (vec!["z".to_string(), "a".to_string()], vec![Some(1), Some(2)]));
+        // Review 10: -0.0 and 0.0 are equal, so they tie.
         let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);
     }

@@ -999,6 +999,28 @@ The bottom border gives the window, its total, its change against the window bef
 
 Motion. In: as its chart. Update: on a switch the bracket slides to the new range a tab a frame, its last place dim for a frame (four steps at most), the chart retraces from the left within 300 ms with a two-column dim edge, and the window total settles in eighths. New data from a refresh moves as the chart does, with no retrace. Attention: none of its own. Rest: the range on show bracketed and the bottom border reading `last 30 days · total …`; `--print`, `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` switch at once.
 
+### metric_tabs
+
+A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
+
+```toml
+[[panel]]
+title = "Traffic"
+kind = "metric_tabs"
+drives = "visitors"            # the id or title of a line, area, bar, stacked or grouped chart
+cards = [                      # optional: one card per series, summed
+  { series = "desktop", title = "Desktop" },
+  { series = "mobile", title = "Mobile" },
+  { series = "mobile", title = "Busiest mobile day", agg = "max", format = "int" },
+]
+```
+
+A card names a series by its legend name and may set `title`, `agg` (`sum` by default, or `avg`, `min`, `max`, `first`, `last`, `count`) and `format`, `prefix`, `suffix`. Cards narrower than 14 columns stack as rows, `▌[Desktop]  7,455 ▲ +9.9%`, and a one-row box reads `● Desktop 7,455 ▲ · Mobile 6,455 ▲`, whole cards only. With no rows in the window a card says `—`.
+
+`←` and `→` choose the card before or after on the focused strip, and a click chooses one. Hovering a card gives its exact number and the window before: `Mobile · 6,455 · ▲ +9.2% vs prior 30d (5,909) · last 30 days · click to show`; the bottom border says the same of the chosen card. `--print` draws the chosen card bracketed and its chart with that series alone; `--json` adds `cards` (each title, series, value, prior and change), `selected` and `drives`.
+
+Motion. In: the numbers settle up in eighths, then the underline draws in under the chosen card from the left. Update: a new choice slides the underline in four steps with its last place dim for a frame, the chart retraces from the left within 300 ms, and the others go muted in its legend at once; new data settles each number and bolds it from the first changed digit for 300 ms, and its `▲` or `▼` stays. Attention: none of its own. Rest: the chosen card bracketed and underlined; `--print`, `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` switch at once.
+
 ## Keys and mouse
 
 Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

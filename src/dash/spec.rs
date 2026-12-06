@@ -139,6 +139,9 @@ pub enum Kind {
     Typewriter,
     Toggle,
     Listening,
+    // Blocks, drawn in ui/blocks.rs.
+    #[serde(rename = "metric_tabs")]
+    MetricTabs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -283,6 +286,11 @@ pub struct PanelSpec {
     pub range_by: Option<String>,
     /// The range shown first (default: the last of `ranges`).
     pub range: Option<String>,
+    /// Metric tabs: the chart whose series the cards choose.
+    pub drives: Option<String>,
+    /// Metric tabs: the cards, when not one per series summed.
+    #[serde(default)]
+    pub cards: Vec<super::blocks::CardSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -640,6 +648,9 @@ impl Dashboard {
                 Err(e) => note(Err(e)),
             }
         }
+        if panels.len() == spec.panels.len() {
+            note(super::blocks::link(&spec.panels, &mut panels));
+        }
 
         let mut pages: Vec<Page> = vec![];
         for (k, pg) in spec.pages.iter().enumerate() {
@@ -969,6 +980,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         None if p.kind == Kind::Image && p.src.is_some() => None,
         None if p.kind == Kind::Clock => None,
         None if p.kind == Kind::Typewriter && p.text.is_some() => None,
+        None if p.kind == Kind::MetricTabs => None,
         None => bail!("{what}: needs a source"),
     };
     let value = expr(&p.value)?;
@@ -1131,6 +1143,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
+        // Checked by blocks::compile and blocks::link.
+        Kind::MetricTabs => {}
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)

@@ -1356,6 +1356,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
+            Kind::MetricTabs => 5,
         }
     }
 
@@ -1482,6 +1483,7 @@ impl Dash {
                 self.draw_typewriter(f, i, inner, t)
             }
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
+            PanelData::Matrix(_) if p.kind == Kind::MetricTabs => self.draw_metric_tabs(f, i, inner),
             d @ (PanelData::Matrix(_)
             | PanelData::Histogram { .. }
             | PanelData::Scatter(_)
@@ -1535,8 +1537,8 @@ impl Dash {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
             (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
-            // A range's window and total, until the owner picks a point.
-            (Ok(_), None) if (i != self.focus || ps.selected == 0) && p.blocks.range.is_some() => {
+            // A block's own words: a range's window, a metric tab.
+            (Ok(_), None) if self.block_caption_wins(i) => {
                 self.block_caption(i, width).map(|c| (c, pal.muted))
             }
             (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),

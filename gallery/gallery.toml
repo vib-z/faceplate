@@ -447,6 +447,7 @@ series = ["hours[].web", "hours[].api", "hours[].jobs"]
 size = "large"
 
 [[panel]]
+id = "visitors_area"
 title = "area · visitors by device, with a range toggle"
 source = "visitors"
 kind = "area"
@@ -455,6 +456,16 @@ series = ["days[].desktop", "days[].mobile"]
 ranges = ["7d", "30d", "90d"]
 range_by = "days[].date"
 size = "large"
+
+[[panel]]
+title = "metric_tabs · desktop or mobile on the area above"
+kind = "metric_tabs"
+drives = "visitors_area"
+cards = [
+  { series = "desktop", title = "Desktop" },
+  { series = "mobile", title = "Mobile" },
+  { series = "mobile", title = "Busiest mobile day", agg = "max" },
+]
 
 [[panel]]
 title = "heatmap · activity by hour and weekday"

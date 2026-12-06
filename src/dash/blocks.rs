@@ -4,10 +4,11 @@
 //! once here; everything here is pure. Drawing is in `ui/blocks.rs`.
 
 use anyhow::{Result, bail};
+use serde::Deserialize;
 use serde_json::Value;
 
-use super::mapping::Expr;
-use super::spec::{Kind, PanelSpec};
+use super::mapping::{Agg, Expr, Format, NumFmt};
+use super::spec::{Kind, Panel, PanelSpec, Size};
 
 /// One choice of a range toggle: its name as written (`30d`) and its span
 /// in seconds; `None` is `all`.
@@ -55,10 +56,46 @@ impl Range {
     }
 }
 
+/// A metric tab as written: the series it picks, and how to show it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardSpec {
+    pub series: String,
+    pub title: Option<String>,
+    pub agg: Option<Agg>,
+    pub format: Option<Format>,
+    pub prefix: Option<String>,
+    pub suffix: Option<String>,
+}
+
+/// A metric tab: a series of the driven chart reduced to one number.
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub series: String,
+    pub title: String,
+    pub agg: Agg,
+    pub fmt: Option<NumFmt>,
+}
+
+/// Metric tabs: cards that choose which series a chart shows. The panel
+/// evaluates as the chart does (`kind`), on a copy of its data paths.
+#[derive(Debug, Clone)]
+pub struct Tabs {
+    pub drives: usize,
+    /// The driven panel's title, so a board cut down to fewer panels (the
+    /// gallery's captures) never drives the wrong one.
+    pub driven: String,
+    pub kind: Kind,
+    pub cards: Vec<Card>,
+    name: String,
+    specs: Vec<CardSpec>,
+}
+
 /// The blocks part of a compiled panel.
 #[derive(Debug, Clone, Default)]
 pub struct PanelCfg {
     pub range: Option<Range>,
+    pub tabs: Option<Tabs>,
 }
 
 impl PanelCfg {
@@ -102,6 +139,21 @@ fn windows(kind: Kind) -> bool {
 }
 
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
+    let tabs = match (p.kind, &p.drives) {
+        (Kind::MetricTabs, None) => bail!("{what}: metric tabs need drives, the id of the chart they choose for"),
+        (Kind::MetricTabs, Some(name)) => {
+            if p.source.is_some() || p.value.is_some() || p.label.is_some() || !p.ranges.is_empty() {
+                bail!("{what}: metric tabs read the chart they drive; give no source, value, label or ranges");
+            }
+            Some(Tabs { drives: usize::MAX, driven: String::new(), kind: Kind::Line, cards: vec![], name: name.clone(), specs: p.cards.clone() })
+        }
+        (_, Some(_)) => bail!("{what}: drives is for metric_tabs"),
+        (_, None) if !p.cards.is_empty() => bail!("{what}: cards are for metric_tabs"),
+        _ => None,
+    };
+    if let Some(t) = &tabs {
+        return Ok(PanelCfg { range: None, tabs: Some(t.clone()) });
+    }
     let range = match (&p.range_by, p.ranges.is_empty()) {
         (None, true) if p.range.is_none() => None,
         (None, _) => bail!("{what}: ranges need range_by, the time of each row (days[].date)"),
@@ -130,7 +182,115 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
             Some(Range { spans, by, active })
         }
     };
-    Ok(PanelCfg { range })
+    Ok(PanelCfg { range, tabs })
+}
+
+/// Kinds a metric tab can drive: charts with a series per legend entry.
+fn drivable(kind: Kind) -> bool {
+    matches!(kind, Kind::Line | Kind::Area | Kind::Bar | Kind::Stacked | Kind::Grouped)
+}
+
+/// After every panel compiled: each metric tabs panel takes a copy of the
+/// data paths of the chart it drives (its source, rows, series and range),
+/// so it evaluates on its own and its cards cover what the chart shows.
+pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
+    for i in 0..panels.len() {
+        let Some(tabs) = panels[i].blocks.tabs.clone() else { continue };
+        let what = format!("panel {} {:?}", i + 1, panels[i].title);
+        let d = specs
+            .iter()
+            .position(|s| s.id.as_deref() == Some(tabs.name.as_str()) || s.title == tabs.name)
+            .ok_or_else(|| anyhow::anyhow!("{what}: drives {:?}, and no panel has that id or title", tabs.name))?;
+        let driven = &panels[d];
+        if d == i || !drivable(driven.kind) {
+            bail!("{what}: drives {:?}, a {:?} panel; metric tabs drive a line, area, bar, stacked or grouped chart", tabs.name, driven.kind);
+        }
+        if driven.chart.series.len() < 2 && driven.chart.split_by.is_none() {
+            bail!("{what}: {:?} shows one series; give it series or split_by so the cards have something to choose", tabs.name);
+        }
+        if panels.iter().enumerate().any(|(o, p)| o != i && p.blocks.tabs.as_ref().is_some_and(|t| t.drives == d)) {
+            bail!("{what}: {:?} is driven by two metric tabs panels", tabs.name);
+        }
+        let names: Vec<&str> = driven.chart.series.iter().map(|(_, n)| n.as_str()).collect();
+        let cards = tabs
+            .specs
+            .iter()
+            .map(|c| {
+                if driven.chart.split_by.is_none() && !names.contains(&c.series.as_str()) {
+                    bail!("{what}: card {:?} names no series of {:?} ({})", c.series, tabs.name, names.join(", "));
+                }
+                let fmt = (c.format.is_some() || c.prefix.is_some() || c.suffix.is_some()).then(|| NumFmt {
+                    format: c.format.unwrap_or_default(),
+                    prefix: c.prefix.clone(),
+                    suffix: c.suffix.clone(),
+                });
+                Ok(Card { series: c.series.clone(), title: c.title.clone().unwrap_or_else(|| c.series.clone()), agg: c.agg.unwrap_or(Agg::Sum), fmt })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let own = panels[i].clone();
+        let mut t = driven.clone();
+        t.id = own.id;
+        t.title = own.title;
+        t.kind = Kind::MetricTabs;
+        t.size = if specs[i].size.is_none() { Size::Full } else { own.size };
+        t.height = own.height;
+        t.color = own.color;
+        t.priority = own.priority;
+        t.warn = own.warn;
+        t.bad = own.bad;
+        if specs[i].format.is_some() || specs[i].prefix.is_some() || specs[i].suffix.is_some() {
+            t.fmt = own.fmt;
+        }
+        t.blocks.tabs = Some(Tabs { drives: d, driven: driven.title.clone(), kind: driven.kind, cards, ..tabs });
+        panels[i] = t;
+    }
+    Ok(())
+}
+
+/// A metric tabs panel as the chart it copies, for evaluation.
+pub fn as_driven(panel: &Panel) -> Option<Panel> {
+    let t = panel.blocks.tabs.as_ref()?;
+    (panel.kind == Kind::MetricTabs).then(|| Panel { kind: t.kind, ..panel.clone() })
+}
+
+/// One card as shown: its title, its number over the window and over the
+/// window before (when there is one), and how to write them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Metric {
+    pub title: String,
+    pub series: String,
+    pub value: Option<f64>,
+    pub prior: Option<f64>,
+    pub fmt: NumFmt,
+}
+
+/// The cards of a metric tabs panel from its data (a chart's matrix): the
+/// spec's cards, or one per series summed.
+pub fn metrics(tabs: &Tabs, fmt: &NumFmt, now: &super::model::PanelData, prior: Option<&super::model::PanelData>) -> Vec<Metric> {
+    use super::model::PanelData;
+    let PanelData::Matrix(m) = now else { return vec![] };
+    let cards: Vec<Card> = if tabs.cards.is_empty() {
+        m.series.iter().map(|s| Card { series: s.clone(), title: s.clone(), agg: Agg::Sum, fmt: None }).collect()
+    } else {
+        tabs.cards.clone()
+    };
+    let reduce = |d: Option<&PanelData>, c: &Card| -> Option<f64> {
+        let Some(PanelData::Matrix(m)) = d else { return None };
+        let s = m.series.iter().position(|n| *n == c.series)?;
+        let vals: Vec<Value> = (0..m.labels.len()).filter_map(|l| m.values[l][s]).map(Value::from).collect();
+        let v = super::mapping::aggregate(c.agg, &vals)?;
+        super::mapping::to_number(&v).filter(|v| v.is_finite())
+    };
+    cards
+        .iter()
+        .map(|c| Metric {
+            title: c.title.clone(),
+            series: c.series.clone(),
+            value: reduce(Some(now), c),
+            prior: reduce(prior, c),
+            fmt: c.fmt.clone().unwrap_or_else(|| fmt.clone()),
+        })
+        .collect()
 }
 
 /// Which window a ranged panel is evaluated in: a range (None: the one on
@@ -224,6 +384,7 @@ mod tests {
                 by: Expr::parse("days[].date").unwrap(),
                 active,
             }),
+            tabs: None,
         }
     }
 

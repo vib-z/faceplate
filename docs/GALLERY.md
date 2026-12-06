@@ -2870,6 +2870,7 @@ id = "visitors"
 file = "data/visitors.json"
 
 [[panel]]
+id = "visitors_area"
 title = "area · visitors by device, with a range toggle"
 source = "visitors"
 kind = "area"
@@ -2932,6 +2933,105 @@ size = "large"
 │  0┤⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪│
 │    Mon 7 Sep                                                                                                                                        Sat 5 Dec│
 ╰ last 90 days · total 38,531 · 7d 3,255 · 30d 13,910 ─────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### metrictabs
+
+```toml
+[[source]]
+id = "visitors"
+file = "data/visitors.json"
+
+[[panel]]
+title = "metric_tabs · desktop or mobile on the area above"
+kind = "metric_tabs"
+drives = "visitors_area"
+cards = [
+  { series = "desktop", title = "Desktop" },
+  { series = "mobile", title = "Mobile" },
+  { series = "mobile", title = "Busiest mobile day", agg = "max" },
+]
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ metric_tabs · desktop or mo╮
+│▌[Desktop]            20,596│
+│  Mobile              17,935│
+╰ Desktop · 20,596 ──────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ metric_tabs · desktop or mobile on the area above ───────╮
+│ [Desktop]         │ Mobile           │ Busiest mobile…   │
+│  20,596           │ 17,935           │ 426               │
+│ ━━━━━━━━━━━━━━━━━                                        │
+╰ Desktop · 20,596 · last 90 days ─────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ metric_tabs · desktop or mobile on the area above ───────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│ [Desktop]                                          │ Mobile                                            │ Busiest mobile day                                  │
+│  20,596                                            │ 17,935                                            │ 426                                                 │
+│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━                                                                                                           │
+╰ Desktop · 20,596 · last 90 days ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
 
 
 

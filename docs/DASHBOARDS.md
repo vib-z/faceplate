@@ -766,6 +766,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
 | `calendar` with `month = true` | a month grid: the latest month as seven columns of days, each its number and value, today reversed, a total per week and the month in one line (see [month_grid](#month_grid)) | `month`, `warn`, `bad`, `format` |
 | `heatmap` with `cohort = true` | a cohort table: a row per cohort with its size, a column per period, each cell a shade and a percent, a weighted average at the foot (see [cohort](#cohort)) | `cohort` |
+| `table` with `versus = true` | a compare table: options across, features down under their groups, `✓` and `—`, the starred option bold, `▲ best` on each number row's best; narrow, one option at a time (see [compare_table](#compare_table)) | `versus`, `recommend`, column `group` and `good` |
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
@@ -801,6 +802,44 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### compare_table
+
+After shadcn's pricing and comparison tables. A `table` with `versus = true` turns its rows into options across and its columns into features down. The first column names the options:
+
+```text
+          Free           ★ Pro           Team
+Billing
+  Price   $0 ▲ best      $12             $30
+Usage
+  Seats   1              10 ▲ best       10 ▲ best
+  API     1,000          50,000 ▲ best   40,000
+Security
+  SSO     —              ✓               ✓
+```
+
+A column's `group` puts its feature under a subheading, and `good = "down"` makes the lowest number best (a price). `true` reads `✓` in the good role; `false`, null or empty read `—`; numbers and words read in the column's format. A cell written as `{"value": true, "note": "Google only"}` carries a note that hover shows. In a row of numbers the best gets `▲ best`, every one of a tie, none when all are equal; a row with a word in it (`unlimited`) has no best, since the word may beat every number. `recommend = "Pro"` stars an option: `★` in its header and its cells bold. Columns keep room for a mark beside every number that could be best, so a mark that moves never moves the columns. Tighter, the mark is `▲` alone; narrower still, one option at a time with `‹2/3›` beside it.
+
+- Keys: `←→` an option (narrow, the option shown), `↑↓` a feature. A click selects a cell and its column.
+- One line: `3 options · ★ Pro · 9 features`, or `best value Pro` (the option most often best) without a star.
+- Hover a cell: `Pro · Single sign-on · included · Google only`.
+- `--json`: `options`, `recommended`, and per feature its `name`, `group`, `values`, `notes` and `best`.
+- **Motion**: in, the rows arrive top down, a few a frame, and the best marks draw once they have all arrived. Update: a changed cell flashes from its first changed character; a best mark that moves steps across the options between, a column a frame. Attention: none. Rest: the table.
+
+```toml
+[[panel]]
+title = "Plans"
+source = "plans"
+kind = "table"
+versus = true
+recommend = "Pro"
+columns = [
+  { path = "plans[].name", title = "Plan" },
+  { path = "plans[].price", title = "Price a month", format = "int", prefix = "$", good = "down", group = "Billing" },
+  { path = "plans[].seats", title = "Seats", format = "int", group = "Usage" },
+  { path = "plans[].sso", title = "Single sign-on", group = "Security" },
+]
 ```
 
 ### month_grid

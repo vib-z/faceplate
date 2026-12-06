@@ -10,6 +10,7 @@ mod board;
 pub mod tree;
 pub mod cohort;
 pub mod month;
+pub mod compare;
 pub mod groups;
 pub use board::Entry;
 
@@ -71,7 +72,7 @@ fn items(e: Option<&Expr>, root: &Value) -> Vec<Value> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Config {
     pub items: Option<Expr>,
     pub fields: BTreeMap<&'static str, Expr>,
@@ -86,6 +87,15 @@ pub struct Config {
     pub cohort: bool,
     /// A calendar drawn as a month grid (`month = true`).
     pub month: bool,
+    /// A table drawn as a compare table (`versus = true`), and the option
+    /// it stars.
+    pub versus: bool,
+    pub recommend: Option<String>,
+}
+
+/// A table drawn as a compare table.
+pub fn is_versus(p: &Panel) -> bool {
+    p.kind == Kind::Table && p.cards.as_ref().is_some_and(|c| c.versus)
 }
 
 /// A calendar drawn as a month grid.
@@ -119,19 +129,23 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         bail!("month works on calendar panels");
     }
     if p.kind == Kind::Calendar && p.month == Some(true) {
-        return Ok(Some(Config { items: None, fields: BTreeMap::new(), period: None, note: None, good_down: false, rank: false, cohort: false, month: true }));
+        return Ok(Some(Config { month: true, ..Config::default() }));
+    }
+    if p.versus.is_some() && p.kind != Kind::Table {
+        bail!("versus works on table panels");
+    }
+    if p.recommend.is_some() && p.versus != Some(true) {
+        bail!("recommend works on a compare table (a table with versus = true)");
+    }
+    if p.kind == Kind::Table && p.versus == Some(true) {
+        if p.columns.len() < 2 {
+            bail!("a compare table needs columns: the first names the options, the rest are features");
+        }
+        let recommend = p.recommend.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty());
+        return Ok(Some(Config { versus: true, recommend, ..Config::default() }));
     }
     if p.kind == Kind::Heatmap && p.cohort == Some(true) {
-        return Ok(Some(Config {
-            items: None,
-            fields: BTreeMap::new(),
-            period: None,
-            note: None,
-            good_down: false,
-            rank: false,
-            cohort: true,
-            month: false,
-        }));
+        return Ok(Some(Config { cohort: true, ..Config::default() }));
     }
     if p.kind == Kind::Tree {
         if let Some(bad) = p.fields.keys().find(|k| !["id", "parent", "state"].contains(&k.as_str())) {
@@ -147,7 +161,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         if fields.contains_key("id") && !fields.contains_key("parent") {
             bail!("fields: id needs parent: a tree reads either paths, or id and parent");
         }
-        return Ok(Some(Config { items: None, fields, period: None, note: None, good_down: false, rank: false, cohort: false, month: false }));
+        return Ok(Some(Config { fields, ..Config::default() }));
     }
     if p.kind == Kind::Bar && p.rank == Some(true) {
         if let Some(bad) = p.fields.keys().find(|k| *k != "detail") {
@@ -158,15 +172,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         if let Some(d) = p.fields.get("detail") {
             fields.insert("detail", Expr::parse(d)?);
         }
-        return Ok(Some(Config {
-            items: None,
-            fields,
-            period: None,
-            note: None,
-            good_down: false,
-            rank: true,
-            cohort: false, month: false,
-        }));
+        return Ok(Some(Config { fields, rank: true, ..Config::default() }));
     }
     if !p.kind.is_card() {
         for (set, field) in [(p.period.is_some(), "period"), (p.note.is_some(), "note")] {
@@ -200,8 +206,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         period: p.period.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty()),
         note: p.note.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty()),
         good_down,
-        rank: false,
-        cohort: false, month: false,
+        ..Config::default()
     }))
 }
 
@@ -225,6 +230,8 @@ pub enum Card {
     Tree(Vec<tree::Node>),
     /// A month grid: a calendar with `month = true`.
     Month(month::Month),
+    /// A compare table: a table with `versus = true`.
+    Compare(compare::Compare),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -470,6 +477,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
         Kind::Tree => Ok(Card::Tree(tree::evaluate(panel, rows, skip, &cfg.fields))),
         Kind::Calendar if cfg.month => Ok(Card::Month(month::evaluate(panel, rows, skip))),
+        Kind::Table if cfg.versus => Ok(Card::Compare(compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()))),
         k => Err(format!("{} is not a card", k.name())),
     }
 }
@@ -534,6 +542,7 @@ impl Card {
             Card::Cohort(c) => c.len(),
             Card::Tree(t) => t.len(),
             Card::Month(m) => m.len(),
+            Card::Compare(c) => c.len(),
         }
     }
 
@@ -546,6 +555,7 @@ impl Card {
             Card::Cohort(c) => c.average(1),
             Card::Tree(t) => t.first().map(|n| n.value),
             Card::Month(m) => Some(m.total()).filter(|_| m.len() > 0),
+            Card::Compare(_) => None,
         }
     }
 
@@ -570,6 +580,11 @@ impl Card {
                 json!({"path": n.path, "value": n.value, "state": n.word, "row": n.row})
             }),
             Card::Month(m) => (i < m.len()).then(|| json!({"date": m.iso(i), "value": m.values[i], "events": m.events[i]})),
+            Card::Compare(c) => {
+                let (f, o) = c.at(i);
+                let ft = c.features.get(f)?;
+                Some(json!({"option": c.options.get(o)?, "feature": ft.name, "value": ft.cells.get(o)?.text(), "best": ft.best.contains(&o), "note": ft.notes.get(o)?}))
+            }
         }
     }
 
@@ -585,6 +600,10 @@ impl Card {
             }
             Card::Tree(t) => t.get(k).map(|n| n.path.clone()),
             Card::Month(m) => (k < m.len()).then(|| m.iso(k)),
+            Card::Compare(c) => {
+                let (f, o) = c.at(k);
+                Some(format!("{} {}", c.features.get(f)?.name, c.options.get(o)?))
+            }
         }
     }
 
@@ -624,6 +643,7 @@ impl Card {
             Card::Cohort(c) => c.caption(i, fmt),
             Card::Tree(t) => tree::caption(t, i, fmt),
             Card::Month(m) => m.caption(i, fmt),
+            Card::Compare(c) => c.caption(i),
         }
     }
 
@@ -645,6 +665,7 @@ impl Card {
             Card::Cohort(c) => format!("{} cohorts: {}", c.cohorts.len(), c.summary()),
             Card::Tree(t) => tree::summary(t, fmt),
             Card::Month(m) => m.summary(fmt),
+            Card::Compare(c) => c.parts().join(" · "),
         }
     }
 
@@ -678,6 +699,7 @@ impl Card {
             Card::Cohort(c) => c.json(),
             Card::Tree(t) => tree::json(t),
             Card::Month(m) => m.json(),
+            Card::Compare(c) => c.json(),
         }
     }
 }
@@ -717,6 +739,7 @@ pub fn stat_text(s: &Stat, fmt: &NumFmt) -> String {
 /// delta or range columns is a spark table.
 pub fn variant(p: &Panel) -> Option<&'static str> {
     match p.kind {
+        Kind::Table if is_versus(p) => Some("compare_table"),
         Kind::Table if groups::is_grouped(p) => Some("grouped_table"),
         Kind::Table if !p.facets.is_empty() || p.select => Some("data_table"),
         Kind::Calls if p.collab.as_ref().is_some_and(|c| c.tool_calls) => Some("tool_calls"),

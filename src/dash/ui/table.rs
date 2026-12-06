@@ -220,7 +220,8 @@ impl Dash {
     }
 
     fn filters(&self, i: usize) -> bool {
-        matches!(self.dash.panels.get(i).map(|p| p.kind), Some(Kind::Table | Kind::List | Kind::Tree))
+        // A compare table's features are few and fixed: nothing to filter.
+        self.dash.panels.get(i).is_some_and(|p| matches!(p.kind, Kind::Table | Kind::List | Kind::Tree) && !crate::dash::cards::is_versus(p))
     }
 
     /// `/`: start typing a filter for the focused table or list.

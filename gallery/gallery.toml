@@ -876,6 +876,24 @@ fields = { state = "files[].status" }
 format = "int"
 
 [[panel]]
+title = "compare_table · plans"
+source = "cards"
+kind = "table"
+versus = true
+recommend = "Pro"
+columns = [
+  { path = "plans[].name", title = "Plan" },
+  { path = "plans[].price", title = "Price a month", format = "int", prefix = "$", good = "down", group = "Billing" },
+  { path = "plans[].seats", title = "Seats", format = "int", group = "Usage" },
+  { path = "plans[].storage", title = "Storage", format = "int", suffix = " GB", group = "Usage" },
+  { path = "plans[].api", title = "API calls a month", format = "int", group = "Usage" },
+  { path = "plans[].sso", title = "Single sign-on", group = "Security" },
+  { path = "plans[].audit", title = "Audit log", group = "Security" },
+  { path = "plans[].support", title = "Support", group = "Support" },
+  { path = "plans[].sla", title = "Uptime SLA", format = "number", suffix = "%", group = "Support" },
+]
+
+[[panel]]
 title = "month_grid · net sales by day"
 source = "cards"
 kind = "calendar"

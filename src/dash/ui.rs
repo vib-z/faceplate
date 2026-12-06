@@ -1373,6 +1373,8 @@ impl Dash {
             Kind::Bar if super::charts_model::is_multi(p) => self.chart_height(i),
             Kind::Bar => (n + 2).clamp(5, 14),
             Kind::Pie => (n + 2).clamp(9, 12),
+            // A compare table.
+            Kind::Table if matches!(self.panels[i].data, Ok(PanelData::Card(_))) => self.card_height(i),
             Kind::Table => (n + 3).clamp(6, 16) + self.data_rows(i),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,

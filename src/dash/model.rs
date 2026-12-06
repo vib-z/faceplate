@@ -385,7 +385,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         None => vec![&root],
     };
     let rows = super::blocks::window(&panel.blocks, rows, skip, at);
-    if panel.kind.is_card() || super::cards::is_board(panel) || super::cards::is_cohort(panel) || super::cards::is_month(panel) {
+    if panel.kind.is_card() || super::cards::is_board(panel) || super::cards::is_cohort(panel) || super::cards::is_month(panel) || super::cards::is_versus(panel) {
         return super::cards::evaluate(panel, &root, &rows, skip).map(PanelData::Card);
     }
     if panel.kind.is_charts2() {

@@ -52,7 +52,7 @@ impl Dash {
         let mut k = 0;
         while k < t.len() {
             out.push(k);
-            k = if a.is_some_and(|a| a.folded.contains(&t[k].path)) { t[k].end } else { k + 1 };
+            k = if a.is_some_and(|a| a.folded.contains(&t[k].key)) { t[k].end } else { k + 1 };
         }
         out
     }
@@ -68,7 +68,7 @@ impl Dash {
     /// first one's name.
     fn tree_hidden(&self, i: usize, t: &[Node]) -> Option<(usize, String, usize)> {
         let a = self.charts.arrange.get(&i)?;
-        let shut: Vec<usize> = self.tree_visible(i, t).into_iter().filter(|&k| t[k].hides > 0 && a.folded.contains(&t[k].path)).collect();
+        let shut: Vec<usize> = self.tree_visible(i, t).into_iter().filter(|&k| t[k].hides > 0 && a.folded.contains(&t[k].key)).collect();
         let first = shut.first()?;
         Some((shut.iter().map(|&k| t[k].hides).sum(), t[*first].name.clone(), shut.len()))
     }
@@ -137,10 +137,17 @@ impl Dash {
         let tick = self.tick();
         let since = self.since(i, tick);
         let before: Option<HashMap<&str, f64>> = match (&ps.before, self.updating(i, tick)) {
-            (Some(PanelData::Card(Card::Tree(b))), Some(_)) => Some(b.iter().map(|n| (n.path.as_str(), n.value)).collect()),
+            (Some(PanelData::Card(Card::Tree(b))), Some(_)) => Some(b.iter().map(|n| (n.key.as_str(), n.value)).collect()),
             _ => None,
         };
-        let opened = self.charts.arrange.get(&i).and_then(|a| a.opened.clone()).filter(|_| !tick.still);
+        // The node last opened, by place: its descendants run to its end.
+        let opened = self
+            .charts
+            .arrange
+            .get(&i)
+            .and_then(|a| a.opened.clone())
+            .filter(|_| !tick.still)
+            .and_then(|(g, t0)| t.iter().position(|n| n.key == g).map(|o| (o, t0)));
         let mut new_seen = 0;
         let mut opened_seen = 0;
         let buf = f.buffer_mut();
@@ -150,7 +157,7 @@ impl Dash {
             if row >= landed {
                 break;
             }
-            let fresh = before.as_ref().is_some_and(|b| !b.contains_key(n.path.as_str()));
+            let fresh = before.as_ref().is_some_and(|b| !b.contains_key(n.key.as_str()));
             if fresh {
                 new_seen += 1;
                 if since.is_none_or(|s| (s as usize) < new_seen) {
@@ -158,8 +165,9 @@ impl Dash {
                     continue;
                 }
             }
-            if let Some((g, t0)) = &opened
-                && n.path.starts_with(&format!("{g}/"))
+            if let Some((o, t0)) = &opened
+                && k > *o
+                && k < t[*o].end
             {
                 opened_seen += 1;
                 if (tick.frame.saturating_sub(*t0) as usize) < opened_seen {
@@ -224,7 +232,7 @@ impl Dash {
             let end = buf.set_stringn(vx, y, v, vw, st).0;
             // A changed value: bold from its first changed digit.
             if vw > 0
-                && let Some(was) = before.as_ref().and_then(|b| b.get(n.path.as_str())).filter(|&&o| o != n.value)
+                && let Some(was) = before.as_ref().and_then(|b| b.get(n.key.as_str())).filter(|&&o| o != n.value)
             {
                 let old = fmt_num(*was, fmt);
                 let same = old.chars().zip(v.chars()).take_while(|(a, b)| a == b).count();
@@ -270,16 +278,16 @@ impl Dash {
             KeyCode::Home | KeyCode::Char('g') => vis[0],
             KeyCode::End | KeyCode::Char('G') => vis[vis.len() - 1],
             KeyCode::Left | KeyCode::Char('h') if node.folder(vis[p]) && open => {
-                let path = node.path.clone();
-                self.charts.arrange.entry(i).or_default().folded.insert(path);
+                let key = node.key.clone();
+                self.charts.arrange.entry(i).or_default().folded.insert(key);
                 vis[p]
             }
             KeyCode::Left | KeyCode::Char('h') => node.parent.unwrap_or(vis[p]),
             KeyCode::Right | KeyCode::Char('l') if node.folder(vis[p]) && !open => {
-                let path = node.path.clone();
+                let key = node.key.clone();
                 let a = self.charts.arrange.entry(i).or_default();
-                a.folded.remove(&path);
-                a.opened = Some((path, frame));
+                a.folded.remove(&key);
+                a.opened = Some((key, frame));
                 vis[p]
             }
             KeyCode::Right | KeyCode::Char('l') => vis.get(p + 1).copied().filter(|_| open).unwrap_or(vis[p]),
@@ -485,6 +493,28 @@ fields = { id = "n[].id", parent = "n[].up" }
         // Wide enough: the value, then the bar too.
         assert!(rows(&d, 160, 12)[0].ends_with(&format!("{long}2,750{long}")));
         assert!(rows(&d, 200, 12)[0].contains("██████████"));
+    }
+
+    /// Review finding 6: two roots of one name, and ids 1 and "1".
+    #[test]
+    fn nodes_are_known_by_their_ids_not_their_names() {
+        let spec = "[[panel]]\ntitle = \"Org\"\nsource = \"s\"\nkind = \"tree\"\nlabel = \"n[].name\"\nvalue = \"n[].v\"\nfields = { id = \"n[].id\", parent = \"n[].up\" }\n";
+        let mut d = fed(spec, json!({"n": [
+            {"id": "a", "name": "Same", "v": 1}, {"id": "a1", "name": "kid", "up": "a", "v": 1},
+            {"id": "b", "name": "Same", "v": 1}, {"id": "b1", "name": "kid", "up": "b", "v": 1},
+        ]}), 100);
+        d.hold_still();
+        assert_eq!(rows(&d, 40, 8).iter().filter(|r| r.contains("kid")).count(), 2);
+        key(&mut d, KeyCode::Left);
+        let r = rows(&d, 40, 8);
+        assert_eq!(r.iter().filter(|r| r.contains("kid")).count(), 1, "one Same folds:\n{r:#?}");
+        // 1 and "1" are two nodes; the child names the number.
+        let d = fed(spec, json!({"n": [
+            {"id": 1, "name": "One", "v": 3}, {"id": "1", "name": "Uno", "v": 4}, {"id": 2, "name": "kid", "up": 1, "v": 2},
+        ]}), 100);
+        let t = nodes(&d);
+        let v = |name: &str| t.iter().find(|n| n.name == name).unwrap().value;
+        assert_eq!((t.len(), v("One"), v("Uno")), (3, 5.0, 4.0));
     }
 
     /// Review finding 1: an empty search, kept with Enter, then `j`.

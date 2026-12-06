@@ -611,12 +611,12 @@ impl Card {
         match self {
             Card::Stat(_) => None,
             Card::Tokens(t) => t.get(k).map(|t| t.label.clone().unwrap_or_default()),
-            Card::Board(b) => b.get(k).map(|e| e.label.clone()),
+            Card::Board(b) => b.get(k).map(|e| e.key.clone()),
             Card::Cohort(c) => {
                 let (r, p) = c.at(k);
                 Some(format!("{} {}", c.cohorts.get(r)?, c.periods.get(p)?))
             }
-            Card::Tree(t) => t.get(k).map(|n| n.path.clone()),
+            Card::Tree(t) => t.get(k).map(|n| n.key.clone()),
             Card::Month(m) => (k < m.len()).then(|| m.iso(k)),
             Card::Compare(c) => {
                 let (f, o) = c.at(k);

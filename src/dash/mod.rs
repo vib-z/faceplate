@@ -803,6 +803,8 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         start_refresh(&mut d, &rt, &tx, stale, &mut pending);
     }
     let mut term = crate::ui::init_terminal();
+    // Panels that open on cached data draw in once, as on their first data.
+    d.enter();
     if d.dash.panels.iter().any(|p| p.kind == spec::Kind::Image) {
         d.charts.picker = Some(images::probe());
     }

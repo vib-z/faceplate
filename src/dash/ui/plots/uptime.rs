@@ -99,6 +99,10 @@ impl Dash {
             }
             self.hit(Rect::new(r.x, y, nw, 1), Hit::Item(i, (u.width - 1) * ns + s));
         }
+        // Entrance: the buckets draw in left to right, oldest first.
+        let rows = (ns - offset).min(view) as u16;
+        self.unveil(f, i, Rect::new(bx, r.y, cells as u16, rows));
+        let buf = f.buffer_mut();
         // Under the bars: the oldest and newest buckets' names.
         if axis {
             let y = r.y + (ns - offset).min(view) as u16;

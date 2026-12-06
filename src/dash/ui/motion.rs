@@ -27,9 +27,11 @@ use crate::dash::spec::Kind;
 use crate::motion as m;
 
 mod alarm;
+pub(crate) mod enter;
 mod frames;
 mod line;
 mod pace;
+mod reshape;
 mod switches;
 pub(super) mod wipe;
 pub use frames::Frames;
@@ -311,17 +313,27 @@ impl Dash {
     /// Cascade: the rows of panel `i` that came with its last change and
     /// have not arrived yet, by row index. New rows arrive top down, one a
     /// frame (a few a frame when many came), within `CASCADE` frames. Rows
-    /// already there keep their place throughout. The first data and
-    /// reduced motion draw every row at once. A list, table, log or feed
-    /// drawer skips the rows marked here.
+    /// already there keep their place throughout. On first data (and when
+    /// the board opens on data it had) a list and the people and agents
+    /// kinds cascade every row in the same way. Reduced motion draws every
+    /// row at once. A list, table, log or feed drawer skips the rows marked
+    /// here.
     pub(crate) fn arriving(&self, i: usize) -> Vec<bool> {
         let ps = &self.panels[i];
-        let (Some(s), Some(before), Ok(now)) = (self.since(i, self.tick()), &ps.before, &ps.data) else {
+        let (Some(s), Ok(now)) = (self.since(i, self.tick()), &ps.data) else {
             return vec![];
         };
         if s >= CASCADE as u64 {
             return vec![];
         }
+        let Some(before) = &ps.before else {
+            use crate::dash::spec::Kind::*;
+            let rows = matches!(
+                self.dash.panels[i].kind,
+                List | Agents | Tasks | Approvals | Alert | Checks | Needs | Kanban | Thread | DiffStat
+            );
+            return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
+        };
         let mut old: std::collections::HashMap<String, usize> = Default::default();
         for k in 0..before.len() {
             if let Some(key) = row_key(before, k) {
@@ -338,6 +350,11 @@ impl Dash {
                 None => false,
             })
             .collect();
+        Self::cascade(new, s)
+    }
+
+    /// Of the `new` rows, those not yet arrived `s` frames in.
+    fn cascade(new: Vec<bool>, s: u64) -> Vec<bool> {
         let per = new.iter().filter(|n| **n).count().div_ceil(CASCADE).max(1);
         let shown = (s as usize + 1) * per;
         let mut rank = 0;
@@ -742,11 +759,9 @@ impl Dash {
         color: Color,
         hovered: Option<usize>,
     ) {
-        let pal = &self.palette;
         let kind = self.dash.panels[i].kind;
         if items.is_empty() {
-            f.render_widget(Paragraph::new("nothing to show").style(self.st(pal.muted)), r);
-            return;
+            return self.draw_empty(f, r);
         }
         let tick = self.tick();
         match kind {

@@ -545,6 +545,36 @@ def plans(s):
     ]
 
 
+def changes(s):
+    """A made-up product's changelog. An incident opens every minute at
+    twenty seconds in, moves a stage every ten and is gone at the minute,
+    so the changelog shows a new entry, an open incident and its stages."""
+    day = 86400
+    d = lambda n: iso((s // day - n) * day + 15 * 3600)
+    out = [
+        {"version": "v4.2", "date": d(1), "tag": "New", "title": "Saved views and a faster board",
+         "body": "- **Saved views**: keep a filter and its columns under a name\n- Boards open in half the time\n"
+                 "- `--print` keeps colours with `--color always`\n- Export a view as CSV\n"
+                 "- Keyboard help lists every panel's keys\n- Fewer redraws while idle"},
+        {"title": "Webhook deliveries delayed", "date": d(4), "status": "resolved",
+         "body": "Deliveries ran up to **12 minutes** late from 09:10 to 09:52 UTC.\n\n"
+                 "- A queue worker stalled after a deploy\n- We rolled it back and drained the queue\n"
+                 "- No events were lost"},
+        {"version": "v4.1.3", "date": d(6), "tag": "Fix",
+         "body": "- Sparklines no longer drop the last point\n- A tree keeps its selection across a refresh"},
+        {"version": "v4.1", "date": d(17), "tag": "Improved", "title": "Calendars and month grids",
+         "body": "1. A month grid shows each day's value\n2. Weeks total on the right\n3. Today is marked"},
+        {"version": "v4.0", "date": d(33), "tag": "Breaking", "title": "A new config format",
+         "body": "- Panels are `[[panel]]` tables\n- Old configs convert with `mcp-view migrate`"},
+    ]
+    phase = s % 60
+    if phase >= 20:
+        stage = ["investigating", "identified", "monitoring", "resolved"][(phase - 20) // 10]
+        out.append({"title": "Search results slow", "date": iso(s - (phase - 20)), "status": stage,
+                    "body": "Search takes up to 8 s for some workspaces.\n\n- Updates follow here"})
+    return out
+
+
 def cards():
     """For the card kinds: section stats with last month's figures (they
     tick every few seconds, so a stat card's change line moves)."""
@@ -662,7 +692,7 @@ def cards():
             net.append({"date": date, "net": -round(500 + 900 * noise("refund", d, 1))})
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
             "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention,
-            "files": files, "net": net, "plans": plans(s)}
+            "files": files, "net": net, "plans": plans(s), "changes": changes(s)}
 
 
 def markets():

@@ -143,7 +143,7 @@ impl Dash {
         };
         let tw = usize::from(r.width.saturating_sub(fixed(show_ends, show_place, show_delta))).min(48);
         let tx = r.x + lw + 1 + vw + 1 + if show_ends && !shared { ew.0 + 1 } else { 0 };
-        let cell = |v: f64, a: f64, b: f64| (((v - a) / (b - a).max(f64::EPSILON)) * (tw - 1) as f64).round().clamp(0.0, (tw - 1) as f64) as usize;
+        let cell = |v: f64, a: f64, b: f64| (c2::along(v, a, b) * (tw - 1) as f64).round().clamp(0.0, (tw - 1) as f64) as usize;
         // In: the tracks trace left to right, then the markers slide from the low to their value.
         let drawn = (grow::stage(motion.entering(), 0.0, 0.6) * tw as f64).ceil() as usize;
         let slide = grow::stage(motion.entering(), 0.4, 1.0);
@@ -159,7 +159,7 @@ impl Dash {
             let y = r.y + head + row as u16;
             let (a, b) = if shared { (lo, hi) } else { (x.low, x.high) };
             let shown = if motion.entering() < grow::ENTRANCE {
-                x.low + (x.value - x.low) * slide
+                x.low * (1.0 - slide) + x.value * slide
             } else {
                 motion.settle(was(x).map(|w| w.value), x.value)
             };

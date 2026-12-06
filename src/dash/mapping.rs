@@ -487,6 +487,15 @@ pub fn fmt_num(n: f64, f: &NumFmt) -> String {
             }
         }
     };
+    // Too small for its places, a number is not zero: 1e-308 reads 1.0e-308.
+    // An integer format asked for the rounding.
+    let zero = !body.chars().any(|c| c.is_ascii_digit() && c != '0');
+    let body = if zero && a > 0.0 && f.format != Format::Int {
+        let s = format!("{a:.1e}");
+        if f.format == Format::Percent { format!("{s}%") } else { s }
+    } else {
+        body
+    };
     let prefix = f.prefix.clone().unwrap_or_else(|| {
         if f.format == Format::Money {
             "$".into()
@@ -861,6 +870,15 @@ mod tests {
         assert_eq!(f(Format::Number, f64::NAN), "—");
         assert_eq!(f(Format::Int, f64::INFINITY), "∞");
         assert_eq!(f(Format::Int, f64::NEG_INFINITY), "-∞");
+        // Too small for its places is still not zero; Int asked to round.
+        assert_eq!(f(Format::Number, 1e-308), "1.0e-308");
+        assert_eq!(f(Format::Money, -0.001), "-$1.0e-3");
+        assert_eq!(f(Format::Percent, 0.04), "4.0e-2%");
+        assert_eq!(f(Format::Compact, 0.04), "4.0e-2");
+        assert_eq!(f(Format::Number, 0.004), "4.0e-3");
+        assert_eq!(f(Format::Number, 0.005), "0.01");
+        assert_eq!(f(Format::Number, -0.0), "0");
+        assert_eq!(f(Format::Int, 0.4), "0");
         let back = |s: &str| s.trim_start_matches('-').trim_start_matches('$').trim_end_matches(['%', 'k', 'M', 'B', 'T']).replace(',', "").parse::<f64>().unwrap();
         let unit = |s: &str| match s.chars().last() {
             Some('k') => 1e3, Some('M') => 1e6, Some('B') => 1e9, Some('T') => 1e12, _ => 1.0,

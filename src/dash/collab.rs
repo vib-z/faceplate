@@ -334,6 +334,22 @@ pub fn level(word: &str) -> Level {
 
 /// Unix seconds from epoch seconds or milliseconds, RFC 3339, or a civil
 /// date-time without an offset (read in the local time zone).
+/// `epoch` to the millisecond, for ordering: two events in one second
+/// keep the order their times give.
+pub fn epoch_ms(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => {
+            let n = n.as_f64()?;
+            (n > 1e8).then(|| if n > 1e11 { n } else { n * 1000.0 } as i64)
+        }
+        Value::String(s) => match s.trim().parse::<Timestamp>() {
+            Ok(t) => Some(t.as_millisecond()),
+            Err(_) => epoch(v).map(|t| t * 1000),
+        },
+        _ => None,
+    }
+}
+
 pub fn epoch(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => {
@@ -883,22 +899,18 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                 .collect(),
         ),
         Kind::Feed => {
-            let mut ev: Vec<Event> = rows(items(cfg, root))
+            let mut ev: Vec<(Option<i64>, Event)> = rows(items(cfg, root))
                 .into_iter()
                 .map(|r| {
                     let at = f("at", &r);
-                    Event {
-                        at: epoch(&at),
-                        when: text(&at),
-                        who: s("who", &r),
-                        what: s("what", &r),
-                        row: r,
-                    }
+                    let ms = epoch_ms(&at);
+                    (ms, Event { at: epoch(&at), when: text(&at), who: s("who", &r), what: s("what", &r), row: r })
                 })
                 .collect();
-            // Newest first; events without a time keep their order at the end.
-            ev.sort_by_key(|e| std::cmp::Reverse(e.at.unwrap_or(i64::MIN)));
-            Collab::Feed(ev)
+            // Newest first, to the millisecond; events without a time keep
+            // their order at the end.
+            ev.sort_by_key(|(ms, _)| std::cmp::Reverse(ms.unwrap_or(i64::MIN)));
+            Collab::Feed(ev.into_iter().map(|(_, e)| e).collect())
         }
         Kind::Kanban => {
             let mut lanes = cfg.lanes.clone();
@@ -1389,7 +1401,7 @@ impl Collab {
             Collab::Diff(x) => {
                 let d = x.get(i)?;
                 match (d.added, d.removed) {
-                    (Some(a), Some(r)) => format!("{} · +{a} −{r}", d.path),
+                    (Some(a), Some(r)) => format!("{} · +{} −{}", d.path, lines(a), lines(r)),
                     _ => format!("{} · binary", d.path),
                 }
             }
@@ -1551,7 +1563,7 @@ impl Collab {
             },
             Collab::Diff(x) => {
                 let (a, r) = diff_totals(x);
-                format!("{} · +{a} −{r}", count(x.len(), "file", "files"))
+                format!("{} · +{} −{}", count(x.len(), "file", "files"), lines(a), lines(r))
             }
             Collab::Thread(x) => match x.last() {
                 Some(m) => format!(
@@ -1777,10 +1789,14 @@ pub fn pending(status: &str) -> bool {
 }
 
 pub fn diff_totals(x: &[FileStat]) -> (u64, u64) {
-    (
-        x.iter().filter_map(|d| d.added).sum(),
-        x.iter().filter_map(|d| d.removed).sum(),
-    )
+    let sum = |n: fn(&FileStat) -> Option<u64>| x.iter().filter_map(n).fold(0, u64::saturating_add);
+    (sum(|d| d.added), sum(|d| d.removed))
+}
+
+/// A line count as text. One that reached u64::MAX, a total or a count too
+/// large to hold, is at least that many and says so.
+pub fn lines(n: u64) -> String {
+    if n == u64::MAX { format!("≥{n}") } else { n.to_string() }
 }
 
 /// How long a step took or has run (None when it has not started).
@@ -1885,6 +1901,16 @@ mod tests {
     use super::*;
     use crate::dash::model::{PanelData, evaluate as eval_panel};
     use crate::dash::spec::Dashboard;
+
+    #[test]
+    fn line_counts_past_u64_saturate_and_say_so() {
+        let stat = |a, r| FileStat { path: "a".into(), added: Some(a), removed: Some(r), row: Value::Null };
+        let x = [stat(u64::MAX, 2), stat(7, 3)];
+        assert_eq!(diff_totals(&x), (u64::MAX, 5));
+        assert_eq!(Collab::Diff(x.to_vec()).caption(0, 0).unwrap(), "a · +≥18446744073709551615 −2");
+        assert_eq!(Collab::Diff(x.to_vec()).summary(0), "2 files · +≥18446744073709551615 −5");
+        assert_eq!(lines(12), "12");
+    }
 
     fn data(kind: &str, extra: &str, v: Value) -> Collab {
         let text = format!(
@@ -2009,6 +2035,20 @@ mod tests {
         assert_eq!((l[2].level, l[2].text.as_str()), (Level::None, "plain line"));
         assert_eq!(l[3].level, Level::Error);
         assert_eq!(c.summary(0), "4 lines · 1 error");
+    }
+
+    /// Review finding 4: two events in one second, sent oldest first.
+    #[test]
+    fn feed_orders_events_in_one_second_by_their_milliseconds() {
+        let c = data(
+            "feed",
+            "",
+            json!([{"at": "2026-12-05T05:00:00.100Z", "who": "ci", "what": "started"}, {"at": "2026-12-05T05:00:00.900Z", "who": "ci", "what": "passed"}]),
+        );
+        let Collab::Feed(e) = &c else { panic!() };
+        assert_eq!(e[0].what, "passed");
+        assert_eq!(c.summary(0), "2 events · latest: ci · passed");
+        assert_eq!((epoch_ms(&json!(1796500000.25)), epoch_ms(&json!(1796500000250i64))), (Some(1796500000250), Some(1796500000250)));
     }
 
     #[test]

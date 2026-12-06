@@ -294,6 +294,24 @@ exec = ["true"]
     }
 
     #[test]
+    fn the_selected_call_stays_put_when_a_call_is_inserted_above_or_finishes() {
+        let mut d = fed(SPEC, parts("approval-requested"), 100);
+        let id = |d: &crate::dash::ui::Dash| d.panels[0].data.as_ref().ok().and_then(|x| x.row(d.panels[0].selected)).map(|r| r["toolCallId"].clone());
+        // Up from the newest call: the owner looks at b, and following pauses.
+        d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Up));
+        assert_eq!(id(&d), Some(json!("b")));
+        let mut more = parts("approval-requested");
+        more["parts"].as_array_mut().unwrap().insert(0, json!({"toolCallId": "z", "toolName": "fetch", "state": "input-streaming", "input": {}}));
+        feed(&mut d, more);
+        assert_eq!(id(&d), Some(json!("b")), "still b, now below the new call");
+        // Its neighbours change (c is approved and done): still b.
+        let mut done = parts("output-available");
+        done["parts"].as_array_mut().unwrap().insert(0, json!({"toolCallId": "z", "toolName": "fetch", "state": "input-streaming", "input": {}}));
+        feed(&mut d, done);
+        assert_eq!(id(&d), Some(json!("b")));
+    }
+
+    #[test]
     fn tool_calls_draw_a_card_per_call_at_every_size() {
         let d = fed(SPEC, parts("approval-requested"), 100);
         d.hold_still();

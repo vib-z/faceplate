@@ -199,6 +199,9 @@ pub enum Kind {
     /// Rows as a tree, from paths or id and parent: guides, folds, a state
     /// glyph per node, and a size bar with folder subtotals.
     Tree,
+    /// Releases and incidents newest first along a rail: a header, notes in
+    /// Markdown, an incident's stage.
+    Changelog,
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
@@ -411,6 +414,9 @@ pub struct PanelSpec {
     pub facets: Vec<String>,
     /// A data table: space ticks rows, the footer counts them.
     pub select: Option<bool>,
+    /// The field that tells one row from another across refreshes, when
+    /// rows have no `id`: a selection stays on its row by it.
+    pub key: Option<String>,
     /// Order book: bucket prices to this step (0.5 groups 62,874.3 into 62,874.0).
     pub group: Option<f64>,
     /// Routes: draw the land as a lattice of dots.
@@ -595,6 +601,8 @@ pub struct Panel {
     /// A data table's facet columns and whether rows tick.
     pub facets: Vec<usize>,
     pub select: bool,
+    /// What tells rows apart across refreshes, when they have no `id`.
+    pub key: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -1409,7 +1417,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         // Checked by blocks::compile and blocks::link.
         Kind::MetricTabs | Kind::TabGroup => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
-        Kind::TokenMeter => {}
+        Kind::TokenMeter | Kind::Changelog => {}
         Kind::Tree => need(label.is_some(), "a tree needs label: a path such as files[].path, or a name with fields.parent")?,
         // Checked by motion2::compile.
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => {}
@@ -1547,6 +1555,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         cards,
         facets,
         select: p.select.unwrap_or(false),
+        key: p.key.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?,
     })
 }
 

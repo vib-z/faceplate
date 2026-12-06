@@ -1685,13 +1685,23 @@ impl Dash {
         let tone = self.tone(i, newest);
         let (now, was) = self.newest(i, items);
         let al = self.alarm(i, now, was, tick);
-        let mut label = vec![Span::styled(
-            fmt_num(newest, &p.fmt),
-            Style::default().fg(tone.map_or(color, |t| t.0)).add_modifier(Modifier::BOLD | al),
-        )];
-        if let Some((c, w)) = tone {
-            label.push(Span::styled(format!(" {w}"), self.st(c).add_modifier(al)));
-        }
+        // The number with its prefix and suffix; when that is wider than the
+        // panel, the number alone, so decoration never pushes it out.
+        let bare = NumFmt { prefix: Some(String::new()), suffix: Some(String::new()), ..p.fmt.clone() };
+        let label = [&p.fmt, &bare]
+            .map(|fmt| {
+                let mut l = vec![Span::styled(
+                    fmt_num(newest, fmt),
+                    Style::default().fg(tone.map_or(color, |t| t.0)).add_modifier(Modifier::BOLD | al),
+                )];
+                if let Some((c, w)) = tone {
+                    l.push(Span::styled(format!(" {w}"), self.st(c).add_modifier(al)));
+                }
+                l
+            })
+            .into_iter()
+            .find(|l| width(l) < usize::from(r.width))
+            .unwrap_or_default();
         let lw = width(&label) as u16 + 1;
         let cols = r.width.saturating_sub(lw).max(1) as usize;
         let n = items.len().min(cols);

@@ -93,14 +93,20 @@ impl Dash {
             land
         });
         let mut dots = (*land).clone();
+        let cell = |(x, y): (f64, f64)| (mr.x + (x / 2.0) as u16, mr.y + (y / 4.0) as u16);
+        // The map wraps: one turn of the globe is this many dots across.
+        let turn = dw - 1.0;
         let entrance = self.entry(i);
         let since = self.since(i, self.tick());
         // The frame of the entrance each endpoint arrives on.
         let mut lands: Vec<Option<u64>> = vec![None; g.places.len()];
         let mut paths = vec![];
         for (k, rt) in g.routes.iter().enumerate() {
+            // The shorter way round, wrapping at the seam.
             let (a, b) = (&g.places[rt.from], &g.places[rt.to]);
-            let pts = arc(to_dot(a.lon, a.lat), to_dot(b.lon, b.lat), 64);
+            let blon = a.lon + (b.lon - a.lon + 180.0).rem_euclid(360.0) - 180.0;
+            let pts: Vec<(f64, f64)> =
+                arc(to_dot(a.lon, a.lat), to_dot(blon, b.lat), 64).into_iter().map(|(x, y)| (x.rem_euclid(turn), y)).collect();
             // One after another on the way in; a new route traces on its own.
             let delay = k.min(2) as u64;
             let shown = match (entrance, self.route_was(i, g, rt).is_some() || self.old_routes(i).is_none()) {
@@ -112,6 +118,11 @@ impl Dash {
                 lands[end] = Some(lands[end].map_or(at, |a| a.min(at)));
             }
             for (j, &(x, y)) in pts.iter().enumerate().take(shown) {
+                // The arc's own cells take the pointer, whatever its label does.
+                if j % 4 == 0 && j > 0 && j + 1 < pts.len() {
+                    let (cx, cy) = cell((x, y));
+                    self.hit(Rect::new(cx, cy, 1, 1), Hit::Item(i, k));
+                }
                 if rt.failed() && j % 6 >= 3 {
                     continue;
                 }
@@ -124,7 +135,6 @@ impl Dash {
             ARC => self.st(color),
             _ => self.st(pal.muted),
         });
-        let cell = |(x, y): (f64, f64)| (mr.x + (x / 2.0) as u16, mr.y + (y / 4.0) as u16);
 
         // The routes whose count rose: each carries a pulse.
         let rose: Vec<bool> = g
@@ -213,12 +223,6 @@ impl Dash {
                 cx += n;
             }
             self.hit(spot, Hit::Item(i, k));
-            for (j, &p) in pts.iter().enumerate().step_by(4) {
-                let (x, y) = cell(p);
-                if j > 0 && j + 1 < pts.len() {
-                    self.hit(Rect::new(x, y, 1, 1), Hit::Item(i, k));
-                }
-            }
             taken.push(spot);
         }
 
@@ -336,6 +340,32 @@ mod tests {
                 {"from": "Tokyo", "to": "London", "rate": 300, "count": 10, "status": if failed { "failed" } else { "ok" }},
             ],
         })
+    }
+
+    /// The columns where route `k` takes the pointer.
+    fn arc_columns(d: &Dash, w: u16, h: u16, k: usize) -> Vec<u16> {
+        draw(d, 100, w, h);
+        let mut cols: Vec<u16> = (0..w).filter(|&x| (0..h).any(|y| d.hit_at(x, y) == Some(Hit::Item(0, k)))).collect();
+        cols.dedup();
+        cols
+    }
+
+    #[test]
+    fn a_route_across_the_antimeridian_goes_the_short_way() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lon: f64| json!({"name": n, "lat": 0.0, "lon": lon});
+        feed(&mut d, 0, json!({"places": [p("East", 170.0), p("West", -170.0)], "routes": [{"from": "East", "to": "West", "rate": 7}]}));
+        let cols = arc_columns(&d, 100, 14, 0);
+        assert!(!cols.is_empty() && cols.iter().all(|&x| !(15..85).contains(&x)), "near the seam only: {cols:?}\n{}", shot(&d, 100, 100, 14));
+    }
+
+    #[test]
+    fn an_arc_takes_the_pointer_without_a_rate() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lat: f64, lon: f64| json!({"name": n, "lat": lat, "lon": lon});
+        feed(&mut d, 0, json!({"places": [p("London", 51.5, -0.1), p("New York", 40.7, -74.0)], "routes": [{"from": "London", "to": "New York", "count": 4}]}));
+        let cols = arc_columns(&d, 80, 12, 0);
+        assert!(cols.len() >= 5, "the arc's cells: {cols:?}\n{}", shot(&d, 100, 80, 12));
     }
 
     #[test]

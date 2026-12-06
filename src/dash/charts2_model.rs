@@ -837,7 +837,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
                 return Err(format!("{} at {} is {v}, not a number a chart can draw", m.series[s], m.labels[l]));
             }
         }
-        Ok(())
+        unreadable(panel, m, skip)
     };
     let no_negatives = |m: &Matrix, why: &str| -> Result<(), String> {
         for (l, row) in m.values.iter().enumerate() {
@@ -1020,6 +1020,42 @@ fn number(cfg: &Config, r: &str, row: &Value, at: &str) -> Result<Option<f64>, S
 fn decimals(v: f64) -> usize {
     let s = format!("{v}");
     s.split_once('.').map_or(0, |(_, frac)| frac.len())
+}
+
+/// What a matrix kind's rows give that it cannot draw, said before the
+/// shared aggregate leaves it as a gap: a value there but not a finite
+/// number, or a cell whose rows add up past what a number holds.
+fn unreadable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
+    let c = &panel.chart;
+    let plain = NumFmt::default();
+    let agg = panel.agg.unwrap_or(super::mapping::Agg::Sum);
+    if agg == super::mapping::Agg::Count {
+        return Ok(());
+    }
+    for (l, rows) in m.rows.iter().enumerate() {
+        for (s, name) in m.series.iter().enumerate() {
+            let e = if c.split_by.is_none() && !c.series.is_empty() { c.series.get(s).map(|x| &x.0) } else { panel.value.as_ref() };
+            let Some(e) = e else { continue };
+            let mut sum = 0.0f64;
+            for r in rows {
+                if c.split_by.as_ref().is_some_and(|k| display(&k.at(r, skip), &plain) != *name) {
+                    continue;
+                }
+                let v = e.at(r, skip);
+                if v.is_null() {
+                    continue;
+                }
+                match to_number(&v).filter(|x| x.is_finite()) {
+                    Some(x) => sum += x,
+                    None => return Err(format!("{name} at {} is {}, not a number a chart can draw", m.labels[l], text(&v))),
+                }
+            }
+            if !sum.is_finite() && matches!(agg, super::mapping::Agg::Sum | super::mapping::Agg::Avg) {
+                return Err(format!("{name} at {} adds up past what a number holds", m.labels[l]));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whole numbers in a row a float cannot hold exactly: the field each sat
@@ -1544,6 +1580,24 @@ mod tests {
         assert!(err("kind = \"column_chart\"\nvalue = \"m[].v\"\nstack = true").contains("stack needs several series"));
         assert_eq!(Kind::ColumnChart.name(), "column_chart");
         assert_eq!(Kind::Waterfall.name(), "waterfall");
+    }
+
+    #[test]
+    fn matrix_kinds_say_what_they_cannot_read_rather_than_leave_a_gap() {
+        // Review 12: "NaN", "inf" and "oops" became gaps that read as zeros.
+        let spec = "kind = \"column_chart\"\nlabel = \"r[].m\"\nvalue = \"r[].v\"";
+        let e = eval(spec, json!({"r": [{"m": "Jan", "v": "NaN"}, {"m": "Feb", "v": "inf"}, {"m": "Mar", "v": "oops"}]})).unwrap_err();
+        assert!(e.contains("at Jan") && e.contains("NaN") && e.contains("not a number"), "{e}");
+        // Parts that add up past a number, before the aggregate drops them.
+        let spec = "kind = \"column_chart\"\nlabel = \"r[].m\"\nsplit_by = \"r[].k\"\nvalue = \"r[].v\"";
+        let e = eval(spec, json!({"r": [{"m": "Jan", "k": "a", "v": 1e308}, {"m": "Jan", "k": "a", "v": 1e308}]})).unwrap_err();
+        assert!(e.contains("a at Jan") && e.contains("past what a number holds"), "{e}");
+        // The same holds for every matrix kind.
+        for kind in ["share_area", "radar", "bump", "combo"] {
+            let spec = format!("kind = \"{kind}\"\nlabel = \"r[].m\"\nseries = [\"r[].a\", \"r[].b\"]");
+            let e = eval(&spec, json!({"r": [{"m": "Jan", "a": 1, "b": "oops"}, {"m": "Feb", "a": 2, "b": 3}, {"m": "Mar", "a": 2, "b": 3}]})).unwrap_err();
+            assert!(e.contains("b at Jan"), "{kind}: {e}");
+        }
     }
 
     #[test]

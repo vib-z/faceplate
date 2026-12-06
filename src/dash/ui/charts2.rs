@@ -524,7 +524,7 @@ impl Dash {
                 .count()
         });
         let few = grow::few_changed(changed, n * shown.len());
-        let tone_last = self.tone(i, m.total_of(n - 1, &shown));
+        let tone_last = known_total(m, n - 1, &shown).and_then(|t| self.tone(i, t));
         for (slot, l) in (start..start + view).enumerate() {
             let x0 = g.x + slot as u16 * gw;
             let grow_k = grow::wave(entering, slot, view);
@@ -566,10 +566,12 @@ impl Dash {
             // The value over its column, once the column has landed.
             let total = if stack { m.total_of(l, &shown) } else { f64::NAN };
             let group_w = usize::from(gw - gap);
+            // A cell with no value says so: `—`, never a 0 it was not given.
+            let said = |v: Option<f64>| v.map_or((0.0, "—".to_string()), |v| (v, axis(v, fmt)));
             let tops_here: Vec<(f64, String)> = if stack {
-                vec![(total, axis(total, fmt))]
+                vec![said(known_total(m, l, &shown).map(|_| total))]
             } else {
-                shown.iter().map(|s| (m.get(l, *s), axis(m.get(l, *s), fmt))).collect()
+                shown.iter().map(|s| said(m.values[l][*s])).collect()
             };
             let text_w: usize = if stack || tops_here.len() == 1 { cells(&tops_here[0].1) } else { usize::MAX };
             if grow_k >= 1.0 && text_w <= group_w {
@@ -650,21 +652,22 @@ impl Dash {
     fn column_summary(&self, i: usize, m: &Matrix, shown: &[usize]) -> String {
         let fmt = &self.dash.panels[i].fmt;
         let n = |v: f64| fmt_num(v, fmt);
-        let totals: Vec<f64> = (0..m.labels.len()).map(|l| m.total_of(l, shown)).collect();
-        let (hi, lo) = extremes(&totals);
+        // Columns with no value are left out of every figure, and the last
+        // one, missing, reads `—`.
+        let totals: Vec<Option<f64>> = (0..m.labels.len()).map(|l| known_total(m, l, shown)).collect();
         let last = totals.len() - 1;
-        let word = self.tone(i, totals[last]).map_or(String::new(), |t| format!(" {}", t.1));
-        format!(
-            "last {} {}{word} · total {} · max {} {} · min {} {} · {} columns",
-            m.labels[last],
-            n(totals[last]),
-            n(totals.iter().sum()),
-            m.labels[hi],
-            n(totals[hi]),
-            m.labels[lo],
-            n(totals[lo]),
-            totals.len(),
-        )
+        let word = totals[last].and_then(|t| self.tone(i, t)).map_or(String::new(), |t| format!(" {}", t.1));
+        let mut parts = vec![format!("last {} {}{word}", m.labels[last], totals[last].map_or("—".into(), n))];
+        let known: Vec<(usize, f64)> = totals.iter().enumerate().filter_map(|(l, t)| t.map(|t| (l, t))).collect();
+        if !known.is_empty() {
+            let vals: Vec<f64> = known.iter().map(|k| k.1).collect();
+            let (hi, lo) = extremes(&vals);
+            parts.push(format!("total {}", n(vals.iter().sum())));
+            parts.push(format!("max {} {}", m.labels[known[hi].0], n(known[hi].1)));
+            parts.push(format!("min {} {}", m.labels[known[lo].0], n(known[lo].1)));
+        }
+        parts.push(format!("{} columns", totals.len()));
+        parts.join(" · ")
     }
 
     /// A summary of " · " parts on one row, muted, whole parts only; the part
@@ -1462,6 +1465,11 @@ fn vspan(lo: usize, hi: usize, rows: usize, fill: &'static str) -> Vec<(usize, &
             (row, glyph)
         })
         .collect()
+}
+
+/// The shown series' total at a label, or None when none of them has a value.
+fn known_total(m: &Matrix, l: usize, shown: &[usize]) -> Option<f64> {
+    shown.iter().any(|s| m.values[l][*s].is_some()).then(|| m.total_of(l, shown))
 }
 
 /// Spans cut to `w` cells, whole spans first, the last one cut with `…`.
@@ -2748,6 +2756,19 @@ pub(crate) mod tests {
         for (w, h) in [(20, 3), (30, 6), (60, 12)] {
             assert!(!draw(&wide, w, h).contains("NaN"));
         }
+    }
+
+    #[test]
+    fn a_column_with_no_value_reads_as_missing_not_zero() {
+        // Review 12: a missing cell was labelled 0, and the last line said `last Mar 0`.
+        let d = one("kind = \"column_chart\"\nlabel = \"r[].m\"\nvalue = \"r[].v\"", json!({"r": [{"m": "Jan", "v": 4}, {"m": "Feb", "v": 3}, {"m": "Mar"}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert!(s.contains("last Mar —") && s.contains("total 7") && s.contains("min Feb 3"), "{s}");
+        assert!(!s.contains(" 0 ") && !s.contains("Mar 0"), "{s}");
+        let data = d.panels[0].data.clone().unwrap();
+        let cap = d.data_caption(0, &data, 2).unwrap();
+        assert!(!cap.contains('0'), "{cap}");
     }
 
     #[test]

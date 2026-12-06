@@ -138,8 +138,15 @@ impl Dash {
             put(buf, r.x, y, &format!("{label:>4}"), yw, self.st(pal.muted));
             put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
         }
+        // A point with no total has no shares: the columns nearest it stay
+        // empty, however few fall to it, so the gap never rounds away.
+        let empty: Vec<bool> = (0..n).map(|l| shown.iter().all(|&s| sh[l][s] <= 0.0)).collect();
         for x in 0..g.width {
             let t = at(x);
+            self.hit(Rect::new(g.x + x, g.y, 1, g.height), Hit::Item(i, t.round() as usize));
+            if empty[t.round() as usize] {
+                continue;
+            }
             let (l0, fr) = (t.floor() as usize, t.fract());
             let l1 = (l0 + 1).min(n - 1);
             // Bottom to top in the series' order, each cell to the series
@@ -160,7 +167,6 @@ impl Dash {
                 let style = self.st(self.series_color(i, m, s));
                 put(buf, g.x + x, g.y + (ph - 1 - row) as u16, self.series_mark(i, s), 1, style);
             }
-            self.hit(Rect::new(g.x + x, g.y, 1, g.height), Hit::Item(i, t.round() as usize));
         }
         // Labels under the plot: the first, the last and the one picked.
         let ly = g.bottom();

@@ -63,10 +63,11 @@ impl Dash {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
         let x = &rows[0];
-        let head = vec![
-            Span::styled(format!("{} ", x.label), self.st(pal.text)),
-            Span::styled(fmt_num(x.value, fmt), self.st(self.panel_color(i)).add_modifier(Modifier::BOLD)),
-        ];
+        let mut head = vec![Span::styled(format!("{} ", x.label), self.st(pal.text))];
+        match self.tone(i, x.value) {
+            Some((c, word)) => head.push(Span::styled(format!("{} {word}", fmt_num(x.value, fmt)), self.st(c).add_modifier(Modifier::BOLD))),
+            None => head.push(Span::styled(fmt_num(x.value, fmt), self.st(self.panel_color(i)).add_modifier(Modifier::BOLD))),
+        }
         let mini: String = {
             let at = |v: f64| ((v - x.low) / (x.high - x.low).max(f64::EPSILON) * 9.0).round().clamp(0.0, 9.0) as usize;
             track(10, 0, 9, &[], None, Some(at(x.value)), 10).concat()
@@ -127,7 +128,9 @@ impl Dash {
         let offset = self.panels[i].offset.min(n - view);
         // Columns: label, value, own ends (unless shared), the track, where it sits and its move.
         let lw = rows.iter().map(|x| width(&x.label)).max().unwrap_or(0).min(r.width / 4);
-        let vw = rows.iter().map(|x| width(&fmt_num(x.value, fmt))).max().unwrap_or(1);
+        // A column for `warn` or `bad` when any row is past a line, so values stay aligned.
+        let ww = rows.iter().filter_map(|x| self.tone(i, x.value)).map(|t| width(t.1) + 1).max().unwrap_or(0);
+        let vw = rows.iter().map(|x| width(&fmt_num(x.value, fmt))).max().unwrap_or(1) + ww;
         let ends = |x: &c2::Range| (fmt_num(x.low, fmt), fmt_num(x.high, fmt));
         let ew = if shared { (0, 0) } else { rows.iter().map(|x| ends(x)).fold((0, 0), |(a, b), (l, h)| (a.max(width(&l)), b.max(width(&h)))) };
         let places: Vec<(String, bool)> = rows.iter().map(|x| place(x, was(x))).collect();
@@ -168,8 +171,13 @@ impl Dash {
             let cells = track(tw, cell(x.low, a, b), cell(x.high, a, b), &bands, x.mark.map(|m| cell(m, a, b)), marker, drawn.min(tw));
             put(buf, r.x, y, &format!("{:<w$}", trunc(&x.label, lw as usize), w = lw as usize), lw, self.label_style(k, sel, hov));
             let value = fmt_num(x.value, fmt);
-            let mut spans = vec![Span::raw(" ".repeat(usize::from(vw - width(&value))))];
-            spans.extend(self.flash(i, was(x).map(|w| fmt_num(w.value, fmt)).as_deref().filter(|_| few), &value, self.st(pal.text)));
+            // Past a line: the value in its colour, the word beside it, held at rest.
+            let tone = self.tone(i, x.value).map(|(c, word)| (self.st(c).add_modifier(self.alarm(i, Some(x.value), was(x).map(|w| w.value), self.tick())), word));
+            let mut spans = vec![Span::raw(" ".repeat(usize::from(vw - ww - width(&value))))];
+            spans.extend(self.flash(i, was(x).map(|w| fmt_num(w.value, fmt)).as_deref().filter(|_| few), &value, tone.map_or(self.st(pal.text), |t| t.0)));
+            if let Some((style, word)) = tone {
+                spans.push(Span::styled(format!(" {word:<w$}", w = usize::from(ww - 1)), style));
+            }
             put_line(buf, r.x + lw + 1, y, &Line::from(spans), vw);
             if show_ends && !shared {
                 let (l, h) = ends(x);

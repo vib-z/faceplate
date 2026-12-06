@@ -44,7 +44,7 @@ const BLANK: border::Set = border::Set {
     horizontal_bottom: " ",
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Show {
     Hidden,
     /// Fading in or out.
@@ -60,6 +60,8 @@ pub struct State {
     until: Option<u64>,
     /// The frame chrome last appeared, for the fade in.
     since: Cell<u64>,
+    /// How much chrome the frame on screen shows (none drawn yet: `None`).
+    drawn: Cell<Option<Show>>,
     /// Chrome rows of the last frame: header, footer, control rows.
     rows: RefCell<Vec<Rect>>,
     /// Each boxed panel's rect and its bare frame (dim title, trouble).
@@ -159,7 +161,8 @@ impl Dash {
             K::Moved | K::Drag(_) if moves => self.reveal(HOVER),
             // A click acts as it would with chrome always on.
             K::Down(_) if !clicks => {}
-            K::Down(_) if self.chrome_show() == Show::Hidden => {
+            // Reveal-only follows the frame on screen, not one not yet drawn.
+            K::Down(_) if self.chrome.drawn.get().unwrap_or_else(|| self.chrome_show()) == Show::Hidden => {
                 self.reveal(TAP);
                 return true;
             }
@@ -271,24 +274,27 @@ impl Dash {
     pub(super) fn draw_chrome(&self, f: &mut Frame) {
         let rows = self.chrome.rows.take();
         let boxes = self.chrome.boxes.take();
-        self.chrome_apply(f, rows, boxes);
+        self.chrome.drawn.set(Some(self.chrome_show()));
+        self.chrome_apply(f, rows, boxes, 0);
     }
 
     /// How much chrome is recorded so far, for `chrome_since`.
-    pub(super) fn chrome_mark(&self) -> (usize, usize) {
-        (self.chrome.rows.borrow().len(), self.chrome.boxes.borrow().len())
+    pub(super) fn chrome_mark(&self) -> (usize, usize, usize) {
+        (self.chrome.rows.borrow().len(), self.chrome.boxes.borrow().len(), self.hits.borrow().len())
     }
 
     /// Hide or dim the chrome recorded since `mark` on `f` now: a page
     /// drawn off screen (cut by the wheel) gets its chrome there, in its
     /// own rows, before its part in view is copied in.
-    pub(super) fn chrome_since(&self, f: &mut Frame, mark: (usize, usize)) {
+    pub(super) fn chrome_since(&self, f: &mut Frame, mark: (usize, usize, usize)) {
         let rows = self.chrome.rows.borrow_mut().split_off(mark.0);
         let boxes = self.chrome.boxes.borrow_mut().split_off(mark.1);
-        self.chrome_apply(f, rows, boxes);
+        self.chrome_apply(f, rows, boxes, mark.2);
     }
 
-    fn chrome_apply(&self, f: &mut Frame, rows: Vec<Rect>, boxes: Vec<(usize, Rect, Block<'static>)>) {
+    /// Hits from `hits` on are in `f`'s cells: a control in a hidden row
+    /// is erased, and so is its hit.
+    fn chrome_apply(&self, f: &mut Frame, rows: Vec<Rect>, boxes: Vec<(usize, Rect, Block<'static>)>, hits: usize) {
         // In the frame that drew the lone panel, whichever page that was.
         self.erase_lone_box(f);
         if self.dash.chrome == Chrome::Always {
@@ -311,6 +317,14 @@ impl Dash {
                         self.clear(f, e);
                     }
                     f.render_widget(bare, r);
+                    // A control drawn into the border (a range, a tab) goes
+                    // with it; the dim title and the body keep their hits.
+                    let mut all = self.hits.borrow_mut();
+                    let kept: Vec<_> = all
+                        .drain(hits..)
+                        .filter(|(h, hit)| matches!(hit, Hit::Title(_)) || !edges.iter().any(|e| h.intersection(*e) == *h))
+                        .collect();
+                    all.extend(kept);
                 }
                 Show::Full if self.lead_panel(i) => {}
                 _ => edges.into_iter().for_each(|e| f.buffer_mut().set_style(e, dim)),
@@ -319,7 +333,12 @@ impl Dash {
         for r in rows {
             let r = r.intersection(area);
             match show {
-                Show::Hidden => self.clear(f, r),
+                Show::Hidden => {
+                    self.clear(f, r);
+                    let mut all = self.hits.borrow_mut();
+                    let kept: Vec<_> = all.drain(hits..).filter(|(h, _)| h.intersection(r) != *h).collect();
+                    all.extend(kept);
+                }
                 Show::Dim => f.buffer_mut().set_style(r, dim),
                 Show::Full => {}
             }

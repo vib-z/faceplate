@@ -157,8 +157,15 @@ fn on_path(name: &str) -> Option<PathBuf> {
 /// The most rows a confirm can be scrolled through.
 pub const MOST_ROWS: usize = u16::MAX as usize;
 
+/// How long a confirm must have been on screen before it takes an answer:
+/// input already queued when it appeared can never approve it.
+pub const GUARD: std::time::Duration = std::time::Duration::from_millis(250);
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Review {
+    /// When the first frame holding it reached the terminal: set by the
+    /// frame writer after the write and flush succeed.
+    pub shown: Option<std::time::Instant>,
     width: u16,
     /// Rows the popup shows at once; 0 when it cannot show any.
     pub page: usize,
@@ -171,7 +178,7 @@ pub struct Review {
 impl Review {
     /// After a draw at `width`, showing `page` of `rows` rows from `top`.
     pub fn saw(self, width: u16, page: usize, rows: usize, top: usize) -> Review {
-        let mut r = if self.width == width { self } else { Review { width, ..Review::default() } };
+        let mut r = if self.width == width { self } else { Review { width, shown: self.shown, ..Review::default() } };
         (r.page, r.rows) = (page, rows);
         if page > 0 && top <= r.seen {
             r.seen = r.seen.max(top + page);
@@ -183,6 +190,14 @@ impl Review {
     /// scrolls by u16 rows, so a longer preview never counts as read.
     pub fn complete(&self) -> bool {
         self.page > 0 && self.rows <= MOST_ROWS && self.seen >= self.rows
+    }
+
+    /// Why an answer waits: on screen for less than `GUARD`.
+    pub fn too_soon(&self) -> Option<&'static str> {
+        match self.shown {
+            Some(t) if t.elapsed() >= GUARD => None,
+            _ => Some("the confirm just appeared: look, then answer"),
+        }
     }
 
     /// Why `y` waits, or nothing when it may run.

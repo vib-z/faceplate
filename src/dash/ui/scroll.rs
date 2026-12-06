@@ -125,65 +125,144 @@ fn ticks(m: &MouseEvent) -> Option<(Axis, i64)> {
 }
 
 impl Dash {
-    /// One drained batch of input, in order: wheel ticks summed per target,
-    /// keys and clicks one by one, only the last pointer move. Returns the
-    /// effects, and whether any of it was input for the stale check (wheel
-    /// ticks and pointer moves are not).
+    /// One drained batch of input, collecting its effects: see `batch_with`.
+    /// Returns the effects, and whether any of it was input for the stale
+    /// check (wheel ticks and pointer moves are not).
+    #[cfg(test)]
     pub fn batch(&mut self, events: &[Event]) -> (Vec<Effect>, bool) {
         self.batch_at(events, Instant::now())
     }
 
+    #[cfg(test)]
     pub(super) fn batch_at(&mut self, events: &[Event], now: Instant) -> (Vec<Effect>, bool) {
         let mut effects = vec![];
+        let input = self.batch_with(events, now, &mut |_, e| {
+            effects.push(e);
+            true
+        });
+        (effects, input)
+    }
+
+    /// One drained batch of input, strictly in order. Every event in it was
+    /// read while one frame was on screen, and its presses and wheel ticks
+    /// are resolved against that frame's hits. Once an event may have
+    /// changed what is drawn under the pointer (a key, a press, a wheel
+    /// run that moved something), later presses and wheel ticks in the
+    /// batch are dropped, never remapped to a frame nobody saw; keys still
+    /// run. Each effect goes to `apply` before the next event is handled
+    /// (false: stop). A run of consecutive wheel ticks is summed; pointer
+    /// moves are only hover, so the last one is applied, after the rest,
+    /// unless focus went after it. The batch never draws: the loop draws
+    /// once, after it. Returns whether any of it was input.
+    pub fn batch_with(&mut self, events: &[Event], now: Instant, apply: &mut dyn FnMut(&mut Dash, Effect) -> bool) -> bool {
         let mut input = false;
-        let mut moved = None;
+        let mut moved: Option<MouseEvent> = None;
+        // An earlier event may have changed the frame the presses aim at.
+        let mut stale = false;
         for ev in events {
-            if let Event::Mouse(m) = ev {
-                if ticks(m).is_some() {
-                    self.wheel_tick(*m, now);
-                    continue;
-                }
-                if m.kind == MouseEventKind::Moved {
-                    moved = Some(*m);
-                    continue;
-                }
+            let mouse = match ev {
+                Event::Mouse(m) => Some(*m),
+                _ => None,
+            };
+            let tick = mouse.is_some_and(|m| ticks(&m).is_some());
+            if !tick && !self.wheel.pending.is_empty() {
+                stale |= self.wheel_flush();
             }
-            self.wheel_flush();
-            match ev {
+            let open = self.popup.is_some();
+            let effect = match ev {
+                _ if tick => {
+                    if !stale {
+                        self.wheel_tick(mouse.expect("a tick is a mouse event"), now);
+                    }
+                    None
+                }
+                Event::Mouse(m) if m.kind == MouseEventKind::Moved => {
+                    moved = Some(*m);
+                    None
+                }
                 Event::Key(k) => {
                     input = true;
                     if k.kind == KeyEventKind::Press {
                         self.wheel.latch = None;
-                        effects.extend(self.key(*k));
+                        // Only a key that changed what the hits mean makes
+                        // them stale: an unbound one keeps the click after it.
+                        let before = self.view_sig();
+                        let effect = self.key(*k);
+                        stale |= self.popup.is_some() || self.view_sig() != before;
+                        effect
+                    } else {
+                        None
                     }
                 }
                 Event::Mouse(m) => {
                     input = true;
-                    effects.extend(self.mouse(*m));
+                    if stale {
+                        None
+                    } else {
+                        stale = matches!(m.kind, MouseEventKind::Down(_));
+                        self.mouse(*m)
+                    }
                 }
                 Event::FocusGained => {
                     input = true;
                     self.pane_focus(true);
+                    None
                 }
                 Event::FocusLost => {
                     self.wheel.latch = None;
+                    moved = None;
                     self.pane_focus(false);
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            let go = effect.is_none_or(|e| apply(self, e));
+            // A popup opening or closing ends the gesture behind or in it.
+            if self.popup.is_some() != open {
+                self.wheel.latch = None;
+            }
+            if !go {
+                return input;
             }
         }
-        self.wheel_flush();
+        if !self.wheel.pending.is_empty() {
+            self.wheel_flush();
+        }
         if let Some(m) = moved {
             self.mouse(m);
         }
-        (effects, input)
+        input
+    }
+
+    /// What the frame's hits mean, in a number: the popup's kind, zoom,
+    /// focus, page, scroll offsets, selection, sort, filter, row order and
+    /// whether chrome shows. Equal before and after a key: its hits stand.
+    fn view_sig(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.popup.as_ref().map(std::mem::discriminant).hash(&mut h);
+        (self.zoom, self.focus, self.page.get(), self.tab.get(), self.chrome_show()).hash(&mut h);
+        for ps in &self.panels {
+            (ps.offset, ps.selected, ps.unpicked, ps.rev).hash(&mut h);
+        }
+        let mut pan: Vec<_> = self.wheel.pan.iter().collect();
+        pan.sort();
+        pan.hash(&mut h);
+        let mut arrange: Vec<_> = self.charts.arrange.iter().map(|(i, a)| (*i, a.sort, &a.filter)).collect();
+        arrange.sort();
+        arrange.hash(&mut h);
+        self.charts.typing.hash(&mut h);
+        h.finish()
     }
 
     /// One wheel tick, queued for `wheel_flush`.
     pub(super) fn wheel_tick(&mut self, m: MouseEvent, now: Instant) {
         let Some((axis, n)) = ticks(&m) else { return };
+        // A held target never bypasses the popup: a gesture on the board
+        // ends when one opens, and one in a popup when it closes.
+        let popup = self.popup.is_some();
         let w = &mut self.wheel;
-        let live = w.latch.filter(|l| now.saturating_duration_since(l.2) < LATCH);
+        let live = w.latch.filter(|l| now.saturating_duration_since(l.2) < LATCH && (l.0 == Target::Popup) == popup);
         let pick = match live {
             // A gesture keeps the axis it began on: a trackpad's drift
             // sideways never pans a table under a vertical swipe.
@@ -211,7 +290,10 @@ impl Dash {
     }
 
     /// Apply the queued ticks, each run once, and latch the gesture.
-    pub(super) fn wheel_flush(&mut self) {
+    /// Returns whether anything moved.
+    pub(super) fn wheel_flush(&mut self) -> bool {
+        let before = self.wheel.last.get();
+        self.wheel.last.set(None);
         for t in std::mem::take(&mut self.wheel.pending) {
             let target = match t.pick {
                 Pick::Held(target) => {
@@ -222,6 +304,11 @@ impl Dash {
             };
             self.wheel.latch = Some((target, t.axis, t.at));
         }
+        let moved = self.wheel.last.get().is_some();
+        if !moved {
+            self.wheel.last.set(before);
+        }
+        moved
     }
 
     /// A new gesture: the innermost thing under the pointer that can move
@@ -334,9 +421,13 @@ impl Dash {
         })
     }
 
-    /// The bar on whatever scrolled last, for about a second.
-    pub(super) fn draw_scrollbar(&self, f: &mut Frame) {
+    /// The bar on whatever scrolled last, for about a second: a popup's
+    /// when `popup`, else the board's or a panel's.
+    pub(super) fn draw_scrollbar(&self, f: &mut Frame, popup: bool) {
         let Some((target, axis, at)) = self.wheel.last.get() else { return };
+        if (target == Target::Popup) != popup {
+            return;
+        }
         let tick = self.tick();
         let age = tick.frame.saturating_sub(at);
         if age >= SHOWN || self.print {
@@ -352,8 +443,10 @@ impl Dash {
                 (bar, (total, self.page.get(), r.height as usize), ScrollbarOrientation::VerticalRight)
             }
             (Target::Popup, _) => {
+                // Inside the border, in the column the body leaves free.
                 let Some(r) = rect_of(Hit::Popup) else { return };
-                (inset(r), self.wheel.popup.get(), ScrollbarOrientation::VerticalRight)
+                let bar = Rect::new(r.right().saturating_sub(2), r.y + 1, 1, r.height.saturating_sub(2));
+                (bar, self.wheel.popup.get(), ScrollbarOrientation::VerticalRight)
             }
             (Target::Panel(i), Axis::Rows) => {
                 let (Some(r), Some(e)) = (rect_of(Hit::Panel(i)), self.extent_of(i)) else { return };
@@ -417,8 +510,18 @@ mod board_tests {
     use crate::dash::ui::body::tests::screen;
     use crate::dash::ui::motion::Clock;
     use crossterm::event::{KeyCode, KeyEvent};
+    use crate::dash::spec::Chrome;
+    use crossterm::event::MouseButton;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
+
+    fn key(c: char) -> Event {
+        Event::Key(KeyEvent::from(KeyCode::Char(c)))
+    }
+
+    fn click(at: (u16, u16)) -> Event {
+        ticks(MouseEventKind::Down(MouseButton::Left), at, 1)[0].clone()
+    }
 
     const W: u16 = 80;
     const H: u16 = 24;
@@ -690,5 +793,410 @@ mod board_tests {
         d.batch_at(&down(at, 1), t0 + LATCH * 6);
         d.batch_at(&ticks(MouseEventKind::ScrollLeft, at, 1), t0 + LATCH * 6 + Duration::from_millis(20));
         assert_eq!(d.wheel.pan(0), 1);
+    }
+
+    #[test]
+    fn palette_click_uses_the_command_on_screen() {
+        let mut d = long();
+        d.batch(&[key(':')]);
+        screen(&d, W, H);
+        let at = (0..H)
+            .flat_map(|y| (0..W).map(move |x| (x, y)))
+            .find(|&(x, y)| matches!(d.hit_at(x, y), Some(Hit::Command(0))))
+            .unwrap();
+        let (effects, _) = d.batch(&[key('q'), click(at)]);
+        assert!(!effects.contains(&Effect::Quit), "the visible row was Runs, not Quit");
+    }
+
+    #[test]
+    fn a_refresh_queued_behind_an_action_sees_it_running() {
+        let mut d = crate::dash::ui::tests::sample();
+        d.key(KeyEvent::from(KeyCode::Char('e')));
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        // Drawn whole, so the confirmation has been read, a while ago.
+        screen(&d, 100, 50);
+        d.a_moment_later();
+        let mut effects = vec![];
+        d.batch_with(
+            &[key('y'), key('r')],
+            Instant::now(),
+            &mut |d, e| {
+                // As the loop does: a run marks the board busy at once.
+                if matches!(e, Effect::Run { .. }) {
+                    d.action_running = true;
+                }
+                effects.push(e);
+                true
+            },
+        );
+        assert!(matches!(effects[..], [Effect::Run { .. }]), "{effects:?}");
+    }
+
+    #[test]
+    fn pointer_move_before_focus_lost_stays_hidden() {
+        let mut d = long();
+        d.dash.chrome = Chrome::Minimal;
+        // Moves reveal only when the board says so.
+        d.reveal = crate::dash::spec::Reveal::Hover;
+        d.clock.set(Clock { still: false, ..d.clock.get() });
+        let moved = ticks(MouseEventKind::Moved, (4, 4), 1)[0].clone();
+        d.batch(&[Event::FocusGained, moved, Event::FocusLost]);
+        assert!(!screen(&d, W, H).contains('╭'));
+    }
+
+    fn refresh_button(d: &Dash) -> (u16, u16) {
+        (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(Hit::Refresh)).unwrap()
+    }
+
+    #[test]
+    fn hidden_refresh_cant_be_clicked() {
+        let mut d = long();
+        let at = refresh_button(&d);
+        d.dash.chrome = Chrome::None;
+        screen(&d, W, H);
+        let (effects, _) = d.batch(&[click(at)]);
+        assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    #[test]
+    fn a_press_on_a_blank_hover_frame_only_reveals_even_after_focus_in_the_same_batch() {
+        let mut d = long();
+        let at = refresh_button(&d);
+        d.dash.chrome = Chrome::Minimal;
+        assert!(!screen(&d, W, H).contains("refresh"));
+        let (effects, _) = d.batch(&[Event::FocusGained, click(at)]);
+        assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    #[test]
+    fn modal_stops_the_latched_table() {
+        let mut d = long();
+        let at = on(&d, 0, 0.5);
+        let t = Instant::now();
+        d.batch_at(&down(at, 1), t);
+        let before = d.panels[0].offset;
+        let help = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(Hit::Help)).unwrap();
+        d.batch_at(&[click(help)], t + Duration::from_millis(20));
+        screen(&d, W, H);
+        assert!(matches!(d.popup, Some(Popup::Help)));
+        d.batch_at(&down((W / 2, H / 2), 1), t + Duration::from_millis(40));
+        assert_eq!(d.panels[0].offset, before);
+    }
+
+    #[test]
+    fn board_bar_cannot_cover_a_confirmation() {
+        let spec = r#"[[panel]]
+title = "Left"
+source = "s"
+kind = "table"
+size = "small"
+columns = [{path = "runs[].id", title = "Id"}]
+[[panel]]
+title = "Right"
+source = "s"
+kind = "table"
+size = "small"
+columns = [{path = "runs[].id", title = "Id"}]
+"#;
+        let runs: Vec<_> = (0..100).map(|id| json!({"id": id})).collect();
+        let mut d = fed(spec, json!({"runs": runs}), 100);
+        d.hold_still();
+        screen(&d, W, H);
+        let at = on(&d, 0, 0.5);
+        d.batch(&down(at, 1));
+        assert!(d.panels[0].offset > 0);
+        d.popup = Some(Popup::ReadOnly {
+            tools: vec!["long-tool-name-with-a-long-description".into(); 8],
+            commands: vec![],
+            scroll: 0,
+            review: Default::default(),
+        });
+        let with_bar = screen(&d, W, H);
+        d.wheel.last.set(None);
+        let without_bar = screen(&d, W, H);
+        for y in 0..H {
+            for x in 0..W {
+                if d.hit_at(x, y) == Some(Hit::Popup) {
+                    let cell = |s: &str| s.lines().nth(y as usize).unwrap().chars().nth(x as usize);
+                    assert_eq!(cell(&with_bar), cell(&without_bar), "popup cell {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_popup_bar_stays_inside_its_border() {
+        let mut d = long();
+        let lines: Vec<String> = (0..200).map(|n| format!("line {n}")).collect();
+        d.popup = Some(Popup::Detail { title: "Log".into(), lines, scroll: 0, panel: None });
+        screen(&d, W, H);
+        d.batch(&down(on_popup(&d), 1));
+        let s = screen(&d, W, H);
+        let rows: Vec<Vec<char>> = s.lines().map(|l| l.chars().collect()).collect();
+        let bar: Vec<(usize, usize)> = (0..H as usize)
+            .flat_map(|y| (0..W as usize).map(move |x| (x, y)))
+            .filter(|&(x, y)| rows[y].get(x) == Some(&'┃'))
+            .collect();
+        assert!(!bar.is_empty(), "{s}");
+        for (x, y) in bar {
+            assert_eq!(rows[y].get(x + 1).copied().unwrap_or(' '), '│', "the border at {},{y} stays:\n{s}", x + 1);
+        }
+    }
+
+    fn rewrap(kind: &str) {
+        let spec = format!("[[panel]]\ntitle = \"Notes\"\nsource = \"s\"\nkind = \"{kind}\"\nvalue = \"body\"\n");
+        let body = format!("{}ENDMARKER", "word ".repeat(160));
+        let mut d = fed(&spec, json!({"body": body}), 100);
+        d.hold_still();
+        d.set_zoom(true);
+        assert!(screen(&d, 24, 10).contains("word"));
+        for _ in 0..100 {
+            d.key(KeyEvent::from(KeyCode::Down));
+        }
+        assert!(screen(&d, 24, 10).contains("ENDMARKER"));
+        assert!(screen(&d, 120, 18).contains("ENDMARKER"));
+    }
+
+    #[test]
+    fn text_rewrap_keeps_the_last_lines_visible() {
+        rewrap("text");
+    }
+
+    #[test]
+    fn typewriter_rewrap_keeps_the_last_lines_visible() {
+        rewrap("typewriter");
+    }
+
+    #[test]
+    fn a_page_cut_by_the_wheel_keeps_the_board_background() {
+        use crate::theme::{Palette, Preset};
+        let mut d = long();
+        d.palette = Palette::preset(Preset::TokensLight);
+        let bg = d.palette.background;
+        assert_ne!(bg, ratatui::style::Color::Reset);
+        let bgs = |d: &Dash| {
+            let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+            t.draw(|f| d.draw(f)).unwrap();
+            let buf = t.backend().buffer().clone();
+            move |x: u16, y: u16| buf[(x, y)].bg
+        };
+        let before = bgs(&d);
+        d.batch(&down(on(&d, 2, 0.5), 1));
+        assert_eq!(d.page.get(), 3);
+        // Every body row moved up three, the page cut at the top included;
+        // the last column holds the scrollbar.
+        let after = bgs(&d);
+        for y in 2..H - 1 - 3 {
+            for x in 0..W - 1 {
+                assert_eq!(after(x, y), before(x, y + 3), "{x},{y}");
+            }
+        }
+    }
+
+    fn cell_of(d: &Dash, hit: Hit) -> (u16, u16) {
+        (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(hit)).unwrap()
+    }
+
+    #[test]
+    fn a_queued_board_click_cannot_approve_a_new_confirm() {
+        let sample = crate::dash::ui::tests::sample;
+        let mut preview = sample();
+        preview.hold_still();
+        preview.key(KeyEvent::from(KeyCode::Char('e')));
+        screen(&preview, 100, 50);
+        let at = (0..50).flat_map(|y| (0..100).map(move |x| (x, y))).find(|&(x, y)| preview.hit_at(x, y) == Some(Hit::Yes)).unwrap();
+        let mut d = sample();
+        d.hold_still();
+        screen(&d, 100, 50);
+        assert_ne!(d.hit_at(at.0, at.1), Some(Hit::Yes));
+        // No draw happens inside a batch: the click is the board's.
+        let (effects, _) = d.batch(&[key('e'), click(at)]);
+        assert!(effects.is_empty(), "the board click approved the new modal");
+    }
+
+    #[test]
+    fn escape_after_help_in_one_batch_leaves_the_board_on_screen() {
+        let mut d = long();
+        d.clock.set(Clock { now: Some(100), ..d.clock.get() });
+        for source in &mut d.sources {
+            source.done_at = None;
+        }
+        let mut term = Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(Vec::<u8>::new()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, W, H)) },
+        )
+        .unwrap();
+        let mut frames = super::super::Frames::default();
+        frames.draw(&mut term, &d).unwrap();
+        let drawn = frames.drawn;
+        let moved = ticks(MouseEventKind::Moved, (4, 4), 1)[0].clone();
+        frames.touch();
+        // The batch has no way to draw: Help never reaches the screen.
+        d.batch(&[key('?'), moved, Event::Key(KeyEvent::from(KeyCode::Esc))]);
+        assert!(d.popup.is_none(), "Esc closed Help in state");
+        assert_eq!(frames.drawn, drawn, "nothing drew during the batch");
+        frames.draw(&mut term, &d).unwrap();
+        assert_eq!(frames.drawn, drawn + 1, "one draw after it");
+        assert!(!screen(&d, W, H).contains("keys"), "the board, not Help");
+    }
+
+    #[test]
+    fn a_queued_sort_and_click_keep_the_visible_row_identity() {
+        let mut d = long();
+        let at = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| matches!(d.hit_at(x, y), Some(Hit::Item(0, 0)))).unwrap();
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(0).unwrap()["id"], 0);
+        d.batch(&[key('s'), click(at)]);
+        assert_eq!(d.selected_row(0).unwrap()["id"], 0, "row 0 on screen was id 0");
+    }
+
+    #[test]
+    fn a_refresh_that_reorders_rows_before_a_click_selects_the_row_on_screen() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Item(0, 2));
+        let drawn = d.panels[0].data.as_ref().unwrap().row(2).unwrap();
+        // New data lands between the draw and the click, rows reversed.
+        if let Ok(crate::dash::model::PanelData::Table { rows, cells, .. }) = &mut d.panels[0].data {
+            rows.reverse();
+            cells.reverse();
+        }
+        d.batch(&[click(at)]);
+        assert_eq!(d.selected_row(0), Some(drawn));
+    }
+
+    #[test]
+    fn a_confirm_takes_no_answer_until_it_has_been_on_screen_a_moment() {
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        d.key(KeyEvent::from(KeyCode::Char('e')));
+        screen(&d, 100, 50);
+        assert!(d.review().unwrap().why_not().is_none(), "read whole");
+        // Queued before it could be seen: neither answer counts.
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(effects.is_empty() && d.popup.is_some(), "{effects:?}");
+        d.batch(&[key('n')]);
+        assert!(d.popup.is_some(), "n waits too");
+        let yes = cell_in(&d, Hit::Yes, 100, 50);
+        assert!(d.batch(&[click(yes)]).0.is_empty(), "and so does a click on Yes");
+        d.a_moment_later();
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(matches!(effects[..], [Effect::Run { .. }]), "{effects:?}");
+    }
+
+    fn cell_in(d: &Dash, hit: Hit, w: u16, h: u16) -> (u16, u16) {
+        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(hit)).unwrap()
+    }
+
+    #[test]
+    fn a_failed_draw_cannot_authorize_an_action() {
+        #[derive(Clone, Default)]
+        struct Writer(std::rc::Rc<Cell<bool>>);
+        impl io::Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0.get() {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        let out = Writer::default();
+        let mut term = Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(out.clone()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 100, 50)) },
+        )
+        .unwrap();
+        let mut frames = super::super::Frames::default();
+        frames.draw(&mut term, &d).unwrap();
+        d.batch(&[key('e')]);
+        // The confirm's frame never reaches the terminal.
+        out.0.set(true);
+        frames.touch();
+        let unwritten = frames.draw(&mut term, &d).err();
+        assert_eq!(unwritten.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert!(d.review().unwrap().why_not().is_some(), "nothing of it counts as seen");
+        d.a_moment_later();
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(effects.is_empty(), "an action was authorized after the draw failed");
+    }
+
+    #[test]
+    fn noop_key_preserves_visible_click() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Refresh);
+        let (effects, _) = d.batch(&[Event::Key(KeyEvent::from(KeyCode::F(12))), click(at)]);
+        assert_eq!(effects, vec![Effect::Refresh(vec![0])]);
+    }
+
+    #[test]
+    fn confirm_guard_starts_after_successful_output() {
+        #[derive(Clone, Default)]
+        struct Writer(std::rc::Rc<Cell<bool>>);
+        impl io::Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0.replace(false) {
+                    std::thread::sleep(crate::dash::command::GUARD + Duration::from_millis(20));
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        let out = Writer::default();
+        let mut term = Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(out.clone()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 100, 50)) },
+        )
+        .unwrap();
+        let mut frames = super::super::Frames::default();
+        frames.draw(&mut term, &d).unwrap();
+        d.batch(&[key('e')]);
+        frames.touch();
+        out.0.set(true);
+        assert!(frames.draw(&mut term, &d).unwrap());
+        assert!(d.batch(&[key('y')]).0.is_empty(), "the just-written confirm must still be guarded");
+    }
+
+    #[test]
+    fn a_refresh_with_the_same_ids_preserves_the_clicked_row() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Item(0, 2));
+        let runs: Vec<_> = (0..40).rev().map(|id| json!({"id": id, "name": format!("updated run {id}")})).collect();
+        d.set_fetched(
+            0,
+            super::super::Fetched {
+                at: crate::views::now(),
+                result: json!({"structuredContent": {"rows": [{"k": "a", "v": 3}], "runs": runs}}),
+            },
+        );
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(37).unwrap()["id"], 2);
+        d.batch(&[click(at)]);
+        assert_eq!(d.selected_row(0).unwrap()["id"], 2);
+    }
+
+    #[test]
+    fn last_click_does_not_treat_a_new_row_as_a_double_click() {
+        let mut d = long();
+        let at = cell_of(&d, Hit::Item(0, 0));
+        d.batch(&[click(at)]);
+        let runs: Vec<_> = (0..40).rev().map(|id| json!({"id": id, "name": format!("run {id}")})).collect();
+        d.set_fetched(
+            0,
+            super::super::Fetched {
+                at: crate::views::now(),
+                result: json!({"structuredContent": {"rows": [{"k": "a", "v": 3}], "runs": runs}}),
+            },
+        );
+        screen(&d, W, H);
+        assert_eq!(d.hit_at(at.0, at.1), Some(Hit::Item(0, 0)));
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(0).unwrap()["id"], 39);
+        d.batch(&[click(at)]);
+        assert!(d.popup.is_none(), "two different rows are not a double click");
     }
 }

@@ -883,29 +883,18 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             // wheel ticks make one frame, not dozens behind the finger.
             let events = ui::scroll::drain(event::read()?)?;
             frames.touch();
-            let (mut effects, input) = d.batch(&events);
-            // Back after a while (focus returns, or any input): refresh what
-            // went stale. Wheel ticks and pointer moves are not input.
-            if effects.is_empty() && input && d.popup.is_none() && !d.busy() {
-                let stale = d.stale(views::now());
-                let quiet: Vec<usize> = stale
-                    .into_iter()
-                    .filter(|i| d.sources[*i].error.as_deref() != Some(NOT_CONFIRMED))
-                    .collect();
-                if !quiet.is_empty() {
-                    effects.push(Effect::Refresh(quiet));
-                }
-            }
-            for effect in effects {
+            // Each effect lands before the next event is handled, so a
+            // refresh queued behind an action sees it running.
+            let mut effect = |d: &mut Dash, effect: Effect| -> Result<bool> {
                 match effect {
-                    Effect::Quit => return Ok(()),
+                    Effect::Quit => return Ok(false),
                     Effect::Refresh(ids) => {
                         // Pictures are read again too, those of source-less panels included.
-                        images::prefetch(&d, true);
-                        start_refresh(&mut d, &rt, &tx, ids, &mut pending)
+                        images::prefetch(d, true);
+                        start_refresh(d, &rt, &tx, ids, &mut pending)
                     }
                     Effect::ReadOnly(yes) => {
-                        resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
+                        resume(d, &rt, &tx, std::mem::take(&mut pending), yes)?;
                     }
                     Effect::Copy(text) => d.status = Some((ui::copy(&text), false)),
                     Effect::Run { action, args, command } => {
@@ -914,6 +903,43 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                         let a = d.dash.actions[action].clone();
                         spawn_action(&rt, action, &a, args, command, &tx);
                     }
+                }
+                Ok(true)
+            };
+            let (mut acted, mut quit, mut failed) = (false, false, None);
+            let input = d.batch_with(
+                &events,
+                Instant::now(),
+                &mut |d, e| {
+                    acted = true;
+                    match effect(d, e) {
+                        Ok(go) => {
+                            quit = !go;
+                            go
+                        }
+                        Err(err) => {
+                            failed = Some(err);
+                            false
+                        }
+                    }
+                },
+            );
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            if quit {
+                return Ok(());
+            }
+            // Back after a while (focus returns, or any input): refresh what
+            // went stale. Wheel ticks and pointer moves are not input.
+            if !acted && input && d.popup.is_none() && !d.busy() {
+                let stale = d.stale(views::now());
+                let quiet: Vec<usize> = stale
+                    .into_iter()
+                    .filter(|i| d.sources[*i].error.as_deref() != Some(NOT_CONFIRMED))
+                    .collect();
+                if !quiet.is_empty() {
+                    effect(&mut d, Effect::Refresh(quiet))?;
                 }
             }
         }
@@ -1574,6 +1600,7 @@ mod tests {
                 .unwrap()
                 .draw(|f| d.draw(f))
                 .unwrap();
+            d.a_moment_later();
             assert_eq!(
                 d.key(y).map(|e| matches!(e, Effect::ReadOnly(true))),
                 answer,
@@ -1759,6 +1786,7 @@ kind = "text"
         for _ in 0..20 {
             key(&mut d, ' ');
             t.draw(|f| d.draw(f)).unwrap();
+            d.a_moment_later();
             yes = key(&mut d, 'y');
             if yes.is_some() {
                 break;

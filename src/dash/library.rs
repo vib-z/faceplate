@@ -242,36 +242,12 @@ pub fn pick(o: &Options) -> Result<()> {
                         .find(|(r, _)| y >= r.y && y < r.y + r.height && x >= r.x && x < r.x + r.width)
                         .map(|(_, k)| *k)
                 };
-                // Everything queued at once: the wheel's ticks summed into one
-                // step, as on a dashboard.
-                let mut notches = 0i64;
-                for ev in super::ui::scroll::drain(event::read()?)? {
-                match ev {
-                    Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
-                        KeyCode::Char('q') | KeyCode::Esc => return Ok(None),
-                        KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
-                        KeyCode::Down | KeyCode::Char('j') => {
-                            sel = (sel + 1).min(all.len().saturating_sub(1))
-                        }
-                        KeyCode::Enter if !all.is_empty() => return Ok(Some(all[sel].name.clone())),
-                        _ => {}
-                    },
-                    Event::Mouse(m) => match m.kind {
-                        MouseEventKind::Moved => hover = at(m.column, m.row),
-                        MouseEventKind::Down(MouseButton::Left) => {
-                            if let Some(k) = at(m.column, m.row) {
-                                sel = k;
-                                return Ok(Some(all[k].name.clone()));
-                            }
-                        }
-                        MouseEventKind::ScrollDown => notches += 1,
-                        MouseEventKind::ScrollUp => notches -= 1,
-                        _ => {}
-                    },
-                    _ => {}
+                // Everything queued at once, in order: a run of wheel ticks
+                // summed into one step, as on a dashboard.
+                let events = super::ui::scroll::drain(event::read()?)?;
+                if let Some(chosen) = choose(&events, &mut sel, &mut hover, fit, all.len(), at) {
+                    return Ok(chosen.map(|k| all[k].name.clone()));
                 }
-                }
-                sel = wheel(sel, notches, fit, all.len());
             }
         })();
         crate::ui::restore_terminal();
@@ -287,6 +263,55 @@ pub fn pick(o: &Options) -> Result<()> {
     }
 }
 
+/// One drained batch in the picker, strictly in order: a run of wheel
+/// ticks moves the selection before the next event acts on it. `Some`
+/// leaves the picker: the entry to open, or `None` for `q`. Esc never
+/// quits.
+fn choose(
+    events: &[Event],
+    sel: &mut usize,
+    hover: &mut Option<usize>,
+    fit: usize,
+    len: usize,
+    at: impl Fn(u16, u16) -> Option<usize>,
+) -> Option<Option<usize>> {
+    let mut notches = 0i64;
+    for ev in events {
+        let tick = match ev {
+            Event::Mouse(m) if m.kind == MouseEventKind::ScrollDown => 1,
+            Event::Mouse(m) if m.kind == MouseEventKind::ScrollUp => -1,
+            _ => 0,
+        };
+        if tick != 0 {
+            notches += tick;
+            continue;
+        }
+        *sel = wheel(*sel, std::mem::take(&mut notches), fit, len);
+        match ev {
+            Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
+                KeyCode::Char('q') => return Some(None),
+                KeyCode::Up | KeyCode::Char('k') => *sel = sel.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1).min(len.saturating_sub(1)),
+                KeyCode::Enter if len > 0 => return Some(Some(*sel)),
+                _ => {}
+            },
+            Event::Mouse(m) => match m.kind {
+                MouseEventKind::Moved => *hover = at(m.column, m.row),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(k) = at(m.column, m.row) {
+                        *sel = k;
+                        return Some(Some(k));
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    *sel = wheel(*sel, notches, fit, len);
+    None
+}
+
 /// The selection after `notches` wheel ticks, by the dashboards' step.
 fn wheel(sel: usize, notches: i64, fit: usize, len: usize) -> usize {
     let step = super::ui::scroll::step(notches, fit);
@@ -295,7 +320,26 @@ fn wheel(sel: usize, notches: i64, fit: usize, len: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{head, wheel};
+    use super::{choose, head, wheel};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::from(code))
+    }
+
+    #[test]
+    fn enter_behind_a_wheel_tick_opens_the_entry_the_wheel_chose() {
+        let tick = Event::Mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 0, row: 0, modifiers: KeyModifiers::NONE });
+        let mut sel = 0;
+        assert_eq!(choose(&[tick, key(KeyCode::Enter)], &mut sel, &mut None, 4, 3, |_, _| None), Some(Some(1)));
+    }
+
+    #[test]
+    fn esc_never_leaves_the_picker_and_q_does() {
+        let mut sel = 0;
+        assert_eq!(choose(&[key(KeyCode::Esc)], &mut sel, &mut None, 4, 3, |_, _| None), None);
+        assert_eq!(choose(&[key(KeyCode::Char('q'))], &mut sel, &mut None, 4, 3, |_, _| None), Some(None));
+    }
 
     #[test]
     fn the_wheel_moves_the_list_by_the_shared_step() {

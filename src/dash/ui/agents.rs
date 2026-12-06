@@ -2937,6 +2937,7 @@ fields = { at = "start", what = "title" }
         }
         assert!(all.contains("xEND\""), "scrolling reaches the end");
         assert!(all.contains("\"a\\tb xxxx"), "a tab shows as \\t, not as a space:\n{all}");
+        d.a_moment_later();
         let Some(Effect::Run { command, .. }) = key(&mut d, KeyCode::Char('y')) else { panic!("{:?}", d.status) };
         assert_eq!(command, Some(shown), "what runs is what was shown");
     }
@@ -3049,6 +3050,7 @@ fields = { at = "start", what = "title" }
             let (mut d, dir) = stub_dash(send, "block:a3");
             answer(&mut d, typed);
             let (_, s) = render(&d, 100, 40);
+            d.a_moment_later();
             let Some(Effect::Run { command: Some(c), .. }) = key(&mut d, KeyCode::Char('y')) else {
                 panic!("{typed:?}: {:?}\n{s}", d.status)
             };
@@ -3367,6 +3369,7 @@ fields = { at = "start", what = "title" }
                 && s.contains("2        \"use stepped, it's calmer\""),
             "the confirm shows the exact command, each argument quoted:\n{s}"
         );
+        d.a_moment_later();
         let Some(Effect::Run { command: Some(c), .. }) = key(&mut d, KeyCode::Char('y')) else {
             panic!("y runs it")
         };

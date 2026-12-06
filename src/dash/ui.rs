@@ -169,6 +169,9 @@ type PopupParts<'a> = (
     usize,
 );
 
+/// A row's identity and which of the rows sharing it it is.
+type Record = (String, usize);
+
 /// What sits under a cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
@@ -262,7 +265,9 @@ pub struct Dash {
     pub clock: Cell<motion::Clock>,
     /// Every toast so far, newest last; the four-second ones are drawn.
     pub toasts: Vec<motion::Toast>,
-    last_click: Option<(Instant, Hit)>,
+    /// The last click: when, what, and the row it was on (a double-click
+    /// is two on the same record, not just the same cell).
+    last_click: Option<(Instant, Hit, Option<Record>)>,
     /// The board's first row on show, in terminal rows.
     page: Cell<usize>,
     /// The wheel's gesture, and what each scroller last drew.
@@ -275,6 +280,13 @@ pub struct Dash {
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
+    /// The palette's matches as last drawn: what `Hit::Command(k)` runs.
+    drawn_commands: RefCell<Vec<commands::Item>>,
+    /// Each table or list row hit as last drawn, (panel, index) to its
+    /// record: what `Hit::Item` selects, however the rows moved since.
+    drawn_rows: RefCell<std::collections::HashMap<(usize, usize), Record>>,
+    /// Each panel's records, by the data revision they were read from.
+    records: RefCell<std::collections::HashMap<usize, (u64, std::rc::Rc<Vec<Record>>)>>,
     visible: RefCell<Vec<usize>>,
     pub charts: charts::ChartsState,
     /// Panels out of sight in the last frame: folded, or cut from the strip.
@@ -344,6 +356,9 @@ impl Dash {
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
+            drawn_commands: RefCell::new(vec![]),
+            drawn_rows: RefCell::new(Default::default()),
+            records: RefCell::new(Default::default()),
             visible: RefCell::new(vec![8; n]),
             charts: Default::default(),
             hidden: RefCell::new(vec![]),
@@ -798,7 +813,7 @@ impl Dash {
                 review,
             } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    if let Some(why) = review.get().why_not() {
+                    if let Some(why) = review.get().too_soon().or(review.get().why_not()) {
                         self.status = Some((why.into(), true));
                         return None;
                     }
@@ -815,6 +830,9 @@ impl Dash {
                     }
                     Some(effect)
                 }
+                // An answer waits until the confirm has been seen; Esc and
+                // q always back out.
+                KeyCode::Char('n') | KeyCode::Char('N') if review.get().too_soon().is_some() => None,
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
                     self.popup = None;
                     self.status = Some(("cancelled; nothing was sent".into(), false));
@@ -827,13 +845,14 @@ impl Dash {
             },
             Popup::ReadOnly { scroll, review, .. } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    if let Some(why) = review.get().why_not() {
+                    if let Some(why) = review.get().too_soon().or(review.get().why_not()) {
                         self.status = Some((why.into(), true));
                         return None;
                     }
                     self.popup = None;
                     Some(Effect::ReadOnly(true))
                 }
+                KeyCode::Char('n') | KeyCode::Char('N') if review.get().too_soon().is_some() => None,
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
                     self.popup = None;
                     Some(Effect::ReadOnly(false))
@@ -1039,8 +1058,12 @@ impl Dash {
     }
 
     fn click(&mut self, hit: Option<Hit>) -> Option<Effect> {
-        let double = matches!((self.last_click, hit), (Some((t, h)), Some(now)) if h == now && t.elapsed() < Duration::from_millis(400));
-        self.last_click = hit.map(|h| (Instant::now(), h));
+        let record = match hit {
+            Some(Hit::Item(i, j)) => self.drawn_rows.borrow().get(&(i, j)).cloned(),
+            _ => None,
+        };
+        let double = matches!((&self.last_click, hit), (Some((t, h, r)), Some(now)) if *h == now && *r == record && t.elapsed() < Duration::from_millis(400));
+        self.last_click = hit.map(|h| (Instant::now(), h, record));
         if self.popup.is_none()
             && let Some(effect) = self.chips_click(hit)
         {
@@ -1048,12 +1071,9 @@ impl Dash {
         }
         if self.popup.is_some() {
             return match hit {
-                Some(Hit::Command(k)) => {
-                    let query = match &self.popup {
-                        Some(Popup::Commands { query, .. }) => query.clone(),
-                        _ => String::new(),
-                    };
-                    let item = self.commands(&query).get(k)?.item;
+                Some(Hit::Command(k)) if matches!(self.popup, Some(Popup::Commands { .. })) => {
+                    // The row that was on screen, whatever was typed since.
+                    let item = *self.drawn_commands.borrow().get(k)?;
                     self.run_command(item)
                 }
                 Some(Hit::Yes) => self.popup_key(KeyCode::Char('y')),
@@ -1085,6 +1105,7 @@ impl Dash {
             Hit::Tab(t) => self.go_tab(t),
             Hit::Choice(i, k) => self.choose(i, k),
             Hit::Item(i, j) => {
+                let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
                 self.select(i, j);
                 if double {
@@ -1109,6 +1130,42 @@ impl Dash {
         None
     }
 
+    /// How much of the open confirm has been seen, for the frame writer.
+    pub(crate) fn review(&self) -> Option<super::command::Review> {
+        match &self.popup {
+            Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. }) => Some(review.get()),
+            _ => None,
+        }
+    }
+
+    /// A frame holding the open confirm reached the terminal: its guard
+    /// starts now, if it has not already.
+    pub(crate) fn confirm_written(&self) {
+        if let Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. }) = &self.popup {
+            let mut r = review.get();
+            r.shown.get_or_insert_with(Instant::now);
+            review.set(r);
+        }
+    }
+
+    /// A frame that failed to reach the terminal was never seen: take its
+    /// review back to `before`.
+    pub(crate) fn unsee(&self, before: Option<super::command::Review>) {
+        if let (Some(r), Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. })) = (before, &self.popup) {
+            review.set(r);
+        }
+    }
+
+    /// Tests: the open confirm has been on screen for the guard already.
+    #[cfg(test)]
+    pub(crate) fn a_moment_later(&self) {
+        if let Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. }) = &self.popup {
+            let mut r = review.get();
+            r.shown = Some(r.shown.unwrap_or_else(Instant::now) - super::command::GUARD);
+            review.set(r);
+        }
+    }
+
     /// The topmost thing drawn at a cell in the last frame.
     pub fn hit_at(&self, x: u16, y: u16) -> Option<Hit> {
         let pos = ratatui::layout::Position { x, y };
@@ -1121,7 +1178,46 @@ impl Dash {
     }
 
     fn hit(&self, r: Rect, h: Hit) {
+        if let Hit::Item(i, j) = h
+            && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List)
+        {
+            let ps = &self.panels[i];
+            let cached = self.records.borrow().get(&i).filter(|(rev, _)| *rev == ps.rev).map(|(_, r)| r.clone());
+            let all = cached.unwrap_or_else(|| {
+                let all = std::rc::Rc::new(self.read_records(i));
+                self.records.borrow_mut().insert(i, (ps.rev, all.clone()));
+                all
+            });
+            if let Some(rec) = all.get(j) {
+                self.drawn_rows.borrow_mut().insert((i, j), rec.clone());
+            }
+        }
         self.hits.borrow_mut().push((r, h));
+    }
+
+    /// Panel `i`'s rows as records: each row's identity (its `id`, else
+    /// the panel's `key`, else the whole row) and which of the rows with
+    /// that identity it is.
+    fn read_records(&self, i: usize) -> Vec<Record> {
+        let Ok(d) = &self.panels[i].data else { return vec![] };
+        let key = self.dash.panels[i].key.as_ref();
+        let mut seen: std::collections::HashMap<String, usize> = Default::default();
+        (0..d.len())
+            .map(|k| {
+                let id = d.identity(k, key).unwrap_or_default();
+                let n = seen.entry(id.clone()).or_default();
+                *n += 1;
+                (id, *n - 1)
+            })
+            .collect()
+    }
+
+    /// Where the row drawn at `j` of panel `i` is now: a refresh or sort
+    /// since the draw may have moved it, or taken it away (`None`).
+    fn drawn_row(&self, i: usize, j: usize) -> Option<usize> {
+        let Some(rec) = self.drawn_rows.borrow().get(&(i, j)).cloned() else { return Some(j) };
+        // Read now, not from the cache: the rows may have changed in place.
+        self.read_records(i).iter().position(|r| *r == rec)
     }
 
     // -----------------------------------------------------------------------
@@ -1179,6 +1275,7 @@ impl Dash {
 
     fn draw_frame(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
+        self.drawn_rows.borrow_mut().clear();
         self.chrome_start();
         let area = f.area();
         if self.palette.background != Color::Reset {
@@ -1205,11 +1302,13 @@ impl Dash {
         self.draw_toasts(f, body);
         self.draw_menu(f, area);
         self.draw_rail_tip(f, area);
+        // Board and panel bars under a popup; a popup's own over it.
+        self.draw_scrollbar(f, false);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
+            self.draw_scrollbar(f, true);
         }
-        self.draw_scrollbar(f);
     }
 
     fn draw_header(&self, f: &mut Frame, r: Rect) {
@@ -2391,9 +2490,11 @@ impl Dash {
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
-        let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
-        let text = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0));
+        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         let all = text.line_count(r.width);
+        // Rewrapped wider, an old offset can pass the end: keep the last lines.
+        let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize)).min(u16::MAX as usize) as u16;
+        let text = text.scroll((scroll, 0));
         self.wheel.lines.borrow_mut().insert(i, all);
         self.visible.borrow_mut()[i] = r.height as usize;
         let used = (all as u16).saturating_sub(scroll).min(r.height);
@@ -3256,12 +3357,14 @@ mod tests {
             "a click outside does not answer"
         );
         assert!(d.popup.is_some());
+        d.a_moment_later();
         assert_eq!(click(&mut d, find(&t, "n  No")), None);
         assert!(d.popup.is_none());
         assert_eq!(d.status.as_ref().unwrap().0, "cancelled; nothing was sent");
         render(&d, 100, 50);
         click(&mut d, button);
         let t = render(&d, 100, 50);
+        d.a_moment_later();
         assert_eq!(
             click(&mut d, find(&t, "y  Yes, run it")),
             Some(Effect::Run {
@@ -3303,6 +3406,7 @@ mod tests {
         assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
         assert_eq!(d.key(key(KeyCode::Char('y'))), None, "not before it was drawn");
         render(&d, 100, 50);
+        d.a_moment_later();
         let run = d.key(key(KeyCode::Char('y')));
         assert!(matches!(run, Some(Effect::Run { action: 0, .. })));
         d.key(key(KeyCode::Char('e')));

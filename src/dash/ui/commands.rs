@@ -167,6 +167,7 @@ impl Dash {
     pub(super) fn draw_commands(&self, f: &mut Frame, area: Rect, query: &str, selected: usize) {
         let pal = &self.palette;
         let found = self.commands(query);
+        *self.drawn_commands.borrow_mut() = found.iter().map(|c| c.item).collect();
         let selected = selected.min(found.len().saturating_sub(1));
         let w = 64.min(area.width.saturating_sub(2));
         let h = (found.len() as u16 + 4).clamp(5, 18).min(area.height);

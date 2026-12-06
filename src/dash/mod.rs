@@ -213,12 +213,20 @@ pub enum Msg {
 
 const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The most a file or a command's output may hold.
+const MAX_READ: u64 = 8 << 20;
+
 /// A file or command source's data, wrapped as a tool result whose text the
 /// mapping reads (JSON, or text with pipe tables).
 async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
     let text = match fetch {
-        // ponytail: a blocking read on a runtime worker; dashboard files are small.
-        Fetch::File(p) => read_file(&dir.join(p))?,
+        // Off the runtime's workers: a slow disk never holds a fetch thread.
+        Fetch::File(p) => {
+            let path = dir.join(p);
+            tokio::task::spawn_blocking(move || read_file(&path))
+                .await
+                .context("the file read stopped")??
+        }
         Fetch::Exec(argv) => {
             let program = match Path::new(&argv[0]) {
                 p if p.is_relative() && argv[0].contains('/') => dir.join(p),
@@ -231,10 +239,45 @@ async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
-            let out = tokio::time::timeout(EXEC_TIMEOUT, cmd.output())
+            let mut child = cmd
+                .spawn()
+                .with_context(|| format!("running {}", argv[0]))?;
+            let (Some(mut stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take())
+            else {
+                bail!("running {}: no output pipes", argv[0]);
+            };
+            // Stdout up to the cap; a child that prints more is stopped then.
+            let run = async {
+                use tokio::io::AsyncReadExt;
+                let errs = tokio::spawn(async move {
+                    let mut e = vec![];
+                    let _ = stderr.take(MAX_READ).read_to_end(&mut e).await;
+                    e
+                });
+                let mut out = vec![];
+                (&mut stdout)
+                    .take(MAX_READ + 1)
+                    .read_to_end(&mut out)
+                    .await?;
+                if out.len() as u64 > MAX_READ {
+                    let _ = child.kill().await;
+                    bail!(
+                        "{} printed over 8 MB and was stopped; sources read up to 8 MB",
+                        argv[0]
+                    );
+                }
+                let status = child.wait().await?;
+                Ok((status, out, errs.await.unwrap_or_default()))
+            };
+            let (status, stdout, stderr) = tokio::time::timeout(EXEC_TIMEOUT, run)
                 .await
                 .map_err(|_| anyhow::anyhow!("{} ran past 20s and was stopped", argv[0]))?
                 .with_context(|| format!("running {}", argv[0]))?;
+            let out = std::process::Output {
+                status,
+                stdout,
+                stderr,
+            };
             if !out.status.success() {
                 let err = crate::translate::clean(String::from_utf8_lossy(&out.stderr).trim());
                 let tail: String = {
@@ -275,7 +318,7 @@ fn read_file(path: &Path) -> Result<String> {
     }
     // The checked path, opened without following a link or waiting on a
     // pipe; then the opened file itself must be a regular file.
-    let mut file = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(&real)
@@ -287,7 +330,15 @@ fn read_file(path: &Path) -> Result<String> {
         );
     }
     let mut text = String::new();
-    file.read_to_string(&mut text).with_context(reading)?;
+    file.take(MAX_READ + 1)
+        .read_to_string(&mut text)
+        .with_context(reading)?;
+    if text.len() as u64 > MAX_READ {
+        bail!(
+            "{} is over 8 MB; file sources read up to 8 MB",
+            path.display()
+        );
+    }
     Ok(text)
 }
 
@@ -1065,6 +1116,28 @@ mod tests {
                 .unwrap_err()
                 .contains("not a regular file")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_and_command_output_over_8_mb_stop_with_a_clear_error() {
+        let dir = scratch("big");
+        std::fs::write(dir.join("big.json"), vec![b' '; (MAX_READ + 1) as usize]).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let read = |f: Fetch| {
+            rt.block_on(fetch_local(&f, &dir))
+                .map_err(|e| format!("{e:#}"))
+        };
+        let err = read(Fetch::File("big.json".into())).unwrap_err();
+        assert!(err.contains("over 8 MB"), "{err}");
+        // An endless printer is stopped at the cap, long before the timeout.
+        let started = Instant::now();
+        let err = read(Fetch::Exec(vec!["cat".into(), "/dev/zero".into()])).unwrap_err();
+        assert!(
+            err.contains("printed over 8 MB") && started.elapsed() < Duration::from_secs(10),
+            "{err}"
+        );
+        assert!(read(Fetch::Exec(vec!["printf".into(), "%s".into(), "{}".into()])).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

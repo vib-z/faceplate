@@ -1,6 +1,7 @@
 # The agent fleet board: recipes/agent-fleet.toml, then the y/N an action opens.
 # Re-record from the repo root: vhs docs/media/tapes/agents.tape (see docs/media/README.md)
-Output docs/media/agents.gif
+# Its GIF is not kept: docs/media/agents.gif is the agents board's (agents-board.tape).
+Output /tmp/faceplate-fleet.gif
 Set Shell "bash"
 Set Theme "Catppuccin Mocha"
 Set FontSize 12

@@ -4,26 +4,86 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::process::Command;
+use std::collections::HashMap;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-fn rex(args: &[&str]) -> Result<Value> {
-    let out = Command::new("rex")
+/// The most one `rex` call may print.
+const MAX_OUT: u64 = 1 << 20;
+
+/// Reader threads of `rex` pipes still running; a test counts them.
+static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One `rex` call, stopped at `until`: a `rex` that never answers, or prints
+/// more than `MAX_OUT`, is killed and gives an error, never a hang. It runs
+/// in its own process group, and a stop kills the whole group, so anything
+/// it started dies with it, its pipes close and their reader threads end.
+// ponytail: a descendant that leaves the group (setsid) keeps its pipe's
+// reader alive until it exits; real `rex` starts none.
+fn rex(prog: &str, args: &[&str], until: Instant) -> Result<Value> {
+    use std::os::unix::process::CommandExt;
+    use std::sync::atomic::Ordering;
+    let what = || format!("{prog} {}", args.join(" "));
+    let mut child = Command::new(prog)
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
         .context("running rex (is this a Rex terminal?)")?;
-    if !out.status.success() {
-        bail!(
-            "rex {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        READERS.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(p) = pipe {
+                let _ = p.take(MAX_OUT + 1).read_to_end(&mut b);
+            }
+            READERS.fetch_sub(1, Ordering::SeqCst);
+            let _ = tx.send(b);
+        });
+        rx
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let left = || until.saturating_duration_since(Instant::now());
+    // Kill the group while the child is unreaped, so its id still names the
+    // group; then let both readers see their pipes close.
+    let stop = |child: &mut std::process::Child, why: &str| -> anyhow::Error {
+        // SAFETY: killpg only sends a signal.
+        unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
+        let _ = child.wait();
+        let _ = out.recv_timeout(Duration::from_millis(500));
+        let _ = err.recv_timeout(Duration::from_millis(500));
+        anyhow::anyhow!("{} {why}", what())
+    };
+    let Ok(stdout) = out.recv_timeout(left()) else {
+        return Err(stop(&mut child, "gave no answer in time"));
+    };
+    if stdout.len() as u64 > MAX_OUT {
+        return Err(stop(&mut child, "printed more than 1 MB"));
     }
-    serde_json::from_slice(&out.stdout).context("rex returned non-JSON")
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if left().is_zero() {
+            return Err(stop(&mut child, "did not exit in time"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    if !status.success() {
+        let stderr = err.recv_timeout(left()).unwrap_or_default();
+        bail!("{} failed: {}", what(), String::from_utf8_lossy(&stderr).trim());
+    }
+    serde_json::from_slice(&stdout).context("rex returned non-JSON")
 }
 
 /// One call per method per block, all blocks at once (each call is ~30 ms).
-fn probe(id: &str) -> [Value; 3] {
-    let call = |m: &str| rex(&["block", "call", "-b", id, m]).unwrap_or(Value::Null);
+fn probe(prog: &str, id: &str, until: Instant) -> [Value; 3] {
+    let call = |m: &str| rex(prog, &["block", "call", "-b", id, m], until).unwrap_or(Value::Null);
     std::thread::scope(|s| {
         let st = s.spawn(|| call("program_status"));
         let title = s.spawn(|| call("title"));
@@ -105,8 +165,15 @@ pub fn assemble(
 }
 
 pub fn collect(others: bool) -> Result<Value> {
-    let blocks = rex(&["block", "ls", "--json"])?;
-    let windows = rex(&["window", "ls", "--json"])?;
+    Ok(collect_by("rex", others, Instant::now() + Duration::from_secs(30))?.0)
+}
+
+/// `collect` with every `rex` call stopped at `until`, and each pane's
+/// foreground folder by block id. The folders are for matching agent
+/// sessions only: they stay out of the document, so no cache keeps them.
+pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<(Value, HashMap<String, String>)> {
+    let blocks = rex(prog, &["block", "ls", "--json"], until)?;
+    let windows = rex(prog, &["window", "ls", "--json"], until)?;
     let ids: Vec<String> = blocks["blocks"]
         .as_array()
         .into_iter()
@@ -114,14 +181,19 @@ pub fn collect(others: bool) -> Result<Value> {
         .filter_map(|b| b["block_id"].as_str().map(str::to_string))
         .collect();
     let probes: Vec<[Value; 3]> = std::thread::scope(|s| {
-        let hs: Vec<_> = ids.iter().map(|id| s.spawn(move || probe(id))).collect();
+        let hs: Vec<_> = ids.iter().map(|id| s.spawn(move || probe(prog, id, until))).collect();
         hs.into_iter()
             .map(|h| h.join().unwrap_or([Value::Null, Value::Null, Value::Null]))
             .collect()
     });
     let me = std::env::var("REX_BLOCK").ok();
     let at = jiff::Timestamp::now().to_string();
-    Ok(assemble(&blocks, &windows, &probes, me.as_deref(), others, &at))
+    let cwds = ids
+        .iter()
+        .zip(&probes)
+        .filter_map(|(id, [_, _, process])| Some((id.clone(), process["foreground"]["cwd"].as_str()?.to_string())))
+        .collect();
+    Ok((assemble(&blocks, &windows, &probes, me.as_deref(), others, &at), cwds))
 }
 
 /// A plain table: one pane per line, the state as a word.
@@ -160,6 +232,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rex_that_stalls_floods_or_forks_is_stopped_in_time_with_its_descendants() {
+        let dir = std::env::temp_dir().join(format!("faceplate-fake-rex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in [("slow", "sleep 30\n"), ("loud", "yes '{}'\n")] {
+            let fake = dir.join(name);
+            std::fs::write(&fake, format!("#!/bin/sh\n{body}")).unwrap();
+            std::process::Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
+            let start = Instant::now();
+            let got = collect_by(fake.to_str().unwrap(), true, Instant::now() + Duration::from_millis(500));
+            assert!(got.is_err(), "{name}");
+            assert!(start.elapsed() < Duration::from_secs(3), "{name}: {:?}", start.elapsed());
+        }
+        // A `rex` whose child holds both pipes for 60 s: after each of three
+        // timeouts no descendant is left and no pipe reader is still running.
+        // (One test, so no other `rex` call shares the reader count.)
+        let pids = dir.join("pids");
+        let fake = dir.join("forks");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\nsleep 60 &\necho $! >> '{}'\nsleep 60\n", pids.display()),
+        )
+        .unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
+        let alive = |pid: &str| {
+            std::process::Command::new("kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        for round in 1..=3 {
+            let got = collect_by(fake.to_str().unwrap(), true, Instant::now() + Duration::from_secs(1));
+            assert!(got.is_err());
+            let started = std::fs::read_to_string(&pids).unwrap();
+            assert_eq!(started.lines().count(), round);
+            let gone = Instant::now() + Duration::from_secs(2);
+            while started.lines().any(alive) && Instant::now() < gone {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!started.lines().any(alive), "round {round}: a descendant outlived the timeout");
+            assert_eq!(READERS.load(std::sync::atomic::Ordering::SeqCst), 0, "round {round}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn assembles_one_row_per_pane() {
         let blocks = json!({"blocks": [
             {"block_id": "block:a", "label": "lane-a", "window_id": "window:1"},
@@ -174,7 +292,7 @@ mod tests {
         let agent = [
             json!({"records": [{"state": "working", "app": "claude-code", "msg": "editing ui.rs", "updated_at": "2026-12-06T02:36:31Z"}]}),
             json!({"title": "Lane A"}),
-            json!({"foreground": {"argv0": "claude", "name": "2.1"}}),
+            json!({"foreground": {"argv0": "claude", "name": "2.1", "cwd": "/work/a"}}),
         ];
         let shell = [
             json!({"records": []}),
@@ -197,6 +315,7 @@ mod tests {
         assert_eq!(rows[0]["since"], "2026-12-06T02:36:31Z");
         assert_eq!(rows[0]["window"], "Main");
         assert_eq!(rows[0]["title"], "Lane A");
+        assert!(rows.iter().all(|r| r.get("cwd").is_none()), "a pane's folder stays out of rex-status");
         assert_eq!(rows[1]["state"], "idle", "a plain shell is idle");
         assert_eq!(rows[2]["state"], "working", "a foreground program works");
         assert_eq!(rows[2]["app"], "cargo");

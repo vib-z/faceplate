@@ -1223,6 +1223,60 @@ value = "news[].title"
 
 Motion: in: items arrive left to right on the board's entrance clock · update: when the row overflows it slides by one item in four steps, only on a refresh or a turn of the wheel; items new with the refresh are bold until the next · attention: none · rest: the items that fit and `+3`.
 
+### carousel
+
+One item at a time, with dots under it for the rest: `● ○ ○ ○`. An item is a value or a quote. A value shows its label, the value in big digits when there is room, its change (`▲ 12%` or `▼ 0.4%`) and a line of detail. A quote shows its words in italics and `— its author` under them. `←` and `→`, the wheel, a click on a dot, or a click on `‹` and `›` at the ends move to another item. It never moves on a timer. When a refresh changes an item, the carousel moves to it once and its number rolls to the new value; it stays put while the pointer is on it. Hovering gives the item's caption on the bottom edge: `1/4 Revenue $48.2k ▲ 12% · this month so far`. When the dots do not fit they become `3/12`, and with only one row the item reads `Revenue $48.2k ▲ 12%`. The one-line form drops words: `1/4 Revenue $48.2k ▲ 12%`, `1/4 $48.2k ▲ 12%`, `1/4 $48.2k`, `1/4`. `--print` lists every item one under another, `1/4 Revenue $48.2k ▲ 12%`, and `--json` gives each item's numbers.
+
+It reads `items` (the list of items) and these roles from each, with the paths tried when `fields` leaves one out:
+
+| Role | Tried in order |
+|---|---|
+| `label` | `label`, `name`, `title`, `metric`, `key` |
+| `value` | `value`, `amount`, `total`, `count`, `v` |
+| `delta` | `delta`, `change`, `diff`, `trend` |
+| `quote` | `quote`, `testimonial`, `text`, `body` |
+| `author` | `author`, `by`, `who`, `from` |
+| `detail` | `detail`, `note`, `caption`, `description`, `subtitle` |
+
+A value or change that comes as text is shown as written, so `"$48.2k"` and `"+12%"` keep their signs and units; a number takes the panel's `format`. An item with a quote is a quote.
+
+```toml
+[[panel]]
+title = "Highlights"
+source = "summary"
+kind = "carousel"
+items = "cards"
+```
+
+Motion: in: the first item's digits roll up from zero and the dots arrive left to right, on the board's entrance clock · update: a move slides in two steps, half way then there; a refresh that changes an item moves to it once and its changed digits roll to the new value · attention: none · rest: one item and the dots.
+
+### orbit
+
+A centre (a lead, a service) with its satellites on braille rings, one ring per state: working on the inner ring, blocked and failed on the middle one, idle, done and to do on the outer one. Each satellite is a glyph and a short name: `◐` working, `▲` blocked, `✕` failed, `✓` done, `○` idle or to do. Names sit on the outer side of their glyph, so they clear the centre. Satellites on a ring are spread evenly round it in the data's order, and the rings are staggered so they do not line up. Blocked satellites breathe and the title counts them, `▓ 2 blocked`. Hovering a satellite gives `motion · blocked · waiting on review · since 19:46:19` on the bottom edge; a click selects it and Enter opens its row. A box under 30 cells wide or 9 rows tall lists a satellite a row, ring by ring, with its message. The one-line form drops words: `◐ 4 working · ▲ 2 blocked · ○ 1 idle`, `◐ 4 · ▲ 2 · ○ 1`, `▲ 2 blocked`, `▲ 2`. `--print` gives the counts, then each ring: `working: core, charts`, `blocked: motion`.
+
+It reads `items` (the satellites) and these roles, with the paths tried when `fields` leaves one out. `centre` is read from the whole result, the others from each satellite.
+
+| Role | Tried in order |
+|---|---|
+| `centre` | `centre`, `center`, `hub`, `lead`, `service` |
+| `name` | `name`, `label`, `id`, `agent`, `title` |
+| `state` | `state`, `status` |
+| `message` | `message`, `msg`, `task`, `doing`, `detail`, `note` |
+| `at` | `at`, `updated`, `since`, `time`, `last` |
+
+```toml
+[[panel]]
+title = "Fleet"
+source = "fleet"
+kind = "orbit"
+items = "agents"
+fields = { centre = 'lead ?? "lead"', message = "last_line" }
+```
+
+A satellite that becomes blocked or fails posts a toast, `motion blocked: waiting on review`.
+
+Motion: in: the rings sweep clockwise from twelve o'clock on the board's entrance clock and each satellite pings in as the sweep reaches it · update: a satellite whose state changes travels to its place on the new ring in four steps, the short way round, a dot marking where it stood a step before; the others on the rings it left and joined slide to their new places with it; one that finishes draws its check (`⠄ ⢄ ⢤ ⢼ ✓`) · attention: blocked satellites breathe and the title counts them · rest: the rings with glyphs and names.
+
 ### routes
 
 Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.
@@ -1700,9 +1754,45 @@ panels = ["Visitors", "Visits per day", "Deploys today"]
 
 Without pages of its own, a dashboard pages itself when over a third of its panels would be out of sight at 40 columns or more: in order, each page holds as many panels as fit with nothing folded, and it is named after its first panel. Under 40 columns the numbers strip and one-line summaries already show the most at once, so there are no automatic pages there.
 
-A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
+A tab row under the header names the pages (a rail with `nav = "sidebar"`, below): ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
 
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
+
+### Sidebar
+
+`nav = "sidebar"` names a board's pages in a rail down the left instead of a tab row, after shadcn's sidebar blocks. Each `[[page]]` may add a `group`, the heading over it and the pages after it, and a `glyph`, one narrow character. Without a glyph a page takes its title's first letter. A group's pages sit together, and a sidebar needs pages of its own.
+
+```toml
+nav = "sidebar"
+
+[[page]]
+title = "Overview"
+glyph = "◆"
+group = "Service"
+panels = ["Requests", "Errors"]
+
+[[page]]
+title = "Releases"
+group = "Service"
+panels = ["Deploys"]
+```
+
+From 100 columns each page shows its glyph, its title and its problems: the panels on it whose data or source failed, and those with something blocked (`▲ 1`). The last line sums the board as `▲ 1 failed · 1 blocked`, shorter as room runs out, or `✓ all clear`. Headings give way first when the pages need the rows.
+
+```
+ Service        │ ╭ Requests ──────
+▌◆ Overview     │ │
+ R Releases ▲ 1 │ │
+                │
+ Edge           │
+ ∿ Latency  ▲ 1 │
+                │
+ ▲ 2 problems   │
+```
+
+From 60 columns the rail folds to glyphs, with `▲` beside a page with problems (sidebar-07). Under 60, or when the pages do not fit its height, the rail goes and the header names the page instead: ` ◆ Releases ▲ 1 · 3 pages`. The page count goes first when room is short. The digits open a page, a click on a page opens it, and a click on the header's page name opens the next. Hovering a page names it beside the rail with its panel count and problems: ` Overview · 2 panels · all clear `. `--print` draws every panel and no rail. `recipes/dashboard-01.toml` has one.
+
+Motion: in, the rows cascade in top down, one a frame, the board's sum last · update, the marker `▌` slides to a new page in four steps with a dim trail, and a page's count that changed goes bold for 300 ms · attention, another page's problem count breathes (`▒ 1`) · rest, the rail with its counts. Reduced motion and `--print` show the rest frame.
 
 ## Blocks
 
@@ -1732,13 +1822,13 @@ Motion. In: as its chart. Update: on a switch the bracket slides to the new rang
 
 ### metric_tabs
 
-A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
+A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). A `column_chart` shows one series at a time anyway: the tabs set which, and the columns retrace on a switch; it names its `series` rather than splitting by a field. The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
 
 ```toml
 [[panel]]
 title = "Traffic"
 kind = "metric_tabs"
-drives = "visitors"            # the id or title of a line, area, bar, stacked or grouped chart
+drives = "visitors"            # the id or title of a line, area, bar, stacked, grouped or column chart
 cards = [                      # optional: one card per series, summed
   { series = "desktop", title = "Desktop" },
   { series = "mobile", title = "Mobile" },

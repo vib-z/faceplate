@@ -2033,6 +2033,39 @@ pub(crate) mod tests {
         }
     }
 
+    /// The text of every bold cell, a line per row.
+    fn bold(d: &Dash, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+        let buf = t.backend().buffer();
+        (0..h)
+            .map(|y| (0..w).map(|x| &buf[(x, y)]).filter(|c| c.modifier.contains(Modifier::BOLD)).map(|c| c.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_ring_that_changes_alone_flashes_its_numbers_for_300_ms() {
+        let spec = "kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].m\"";
+        let data = |stand: u32| json!({"r": [{"k": "Move", "v": 420, "m": 600}, {"k": "Exercise", "v": 27, "m": 60}, {"k": "Stand", "v": stand, "m": stand}]});
+        for (w, h) in [(60, 12), (60, 6)] {
+            let mut d = one(spec, data(12));
+            assert!(draw(&d, w, h).contains(if h == 6 { '▰' } else { '●' }), "{}", draw(&d, w, h));
+            at(&d, 200);
+            feed(&mut d, data(16));
+            // Disk and legend, or a row per ring: the new digits go bold, from the first that changed.
+            assert!(bold(&d, w, h).contains("6 / 16 100%"), "{w}x{h} at once:\n{}", bold(&d, w, h));
+            at(&d, 202);
+            assert!(bold(&d, w, h).contains("6 / 16 100%"), "{w}x{h} still at 200 ms");
+            at(&d, 203);
+            assert!(!bold(&d, w, h).contains("16"), "{w}x{h} plain after 300 ms:\n{}", bold(&d, w, h));
+            // Every ring changing at once is a new picture: nothing flashes.
+            at(&d, 300);
+            feed(&mut d, json!({"r": [{"k": "Move", "v": 430, "m": 600}, {"k": "Exercise", "v": 30, "m": 60}, {"k": "Stand", "v": 17, "m": 17}]}));
+            assert!(!bold(&d, w, h).contains("/ 1"), "{w}x{h} no flash when all change:\n{}", bold(&d, w, h));
+        }
+    }
+
     #[test]
     fn rings_sweep_from_twelve_and_settle_to_a_change() {
         let spec = "kind = \"radial\"\nvalue = \"v\"\nmax = 100";

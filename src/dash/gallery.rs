@@ -49,6 +49,7 @@ const DATA: &[(&str, &str)] = &[
     ("connectors", include_str!("../../gallery/data/connectors.json")),
     ("checkout", include_str!("../../gallery/data/checkout.json")),
     ("headlines", include_str!("../../gallery/data/headlines.json")),
+    ("highlights", include_str!("../../gallery/data/highlights.json")),
     ("charts2", include_str!("../../gallery/data/charts2.json")),
 ];
 

@@ -8777,6 +8777,199 @@ value = "news[].title"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### carousel
+
+```toml
+[[source]]
+id = "highlights"
+file = "data/highlights.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "carousel · this month's highlights (sim)"
+source = "highlights"
+kind = "carousel"
+items = "cards"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ carousel · this month's hig╮
+│    Revenue $48.6k ▲ 13%    │
+│          ● ○ ○ ○          ›│
+╰ 1/4 Revenue $48.6k ▲… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ carousel · this month's highlights (sim) ────── just now ╮
+│                          Revenue                         │
+│                       █ █ █▀█   █▀▀                      │
+│                     $ ▀▀█ █▀█   █▀█ k                    │
+│                         ▀ ▀▀▀ ▀ ▀▀▀                      │
+│                           ▲ 13%                          │
+│                     this month so far                    │
+│                         ● ○ ○ ○                         ›│
+╰ 1/4 Revenue $48.6k ▲ 13% · this month so far ────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ carousel · this month's highlights (sim) ────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                                            Revenue                                                                           │
+│                                                                         █ █ █▀█   █▀▀                                                                        │
+│                                                                       $ ▀▀█ █▀█   █▀█ k                                                                      │
+│                                                                           ▀ ▀▀▀ ▀ ▀▀▀                                                                        │
+│                                                                             ▲ 13%                                                                            │
+│                                                                       this month so far                                                                      │
+│                                                                           ● ○ ○ ○                                                                           ›│
+╰ 1/4 Revenue $48.6k ▲ 13% · this month so far ────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### orbit
+
+```toml
+[[source]]
+id = "fleet"
+file = "data/fleet.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "orbit · the fleet by state (sim)"
+source = "fleet"
+kind = "orbit"
+items = "agents"
+fields = { centre = 'lead ?? "lead"', message = "last_line", at = "since" }
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ orbit · the fl ▓ 2 blocked ╮
+│◐ core · writing docs/GALLER│
+│+6 more                     │
+╰ research · blocked… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ orbit · the fleet by state (sim) ─────────── ▓ 2 blocked ╮
+│                        ⡀⡀⣀⢀ ⡀⡀⣀⢀⢀                        │
+│                 ⢀⢀⠄⠂⠂⠁⠁          ⠈⠈⠐⠐⠠⡀⡀                 │
+│              ⢀⠄⠊      ⢀⢀⢀⠠⠠⠄⠤⠠⠠⢀⢀       ⠑⠠⡀              │
+│            ⡠⠐⠁    ⢀⠄⠒⠈           ⠈⠈⠐⠄⡀    ⠈⠂⢄            │
+│           ⡨     ⡠⠊     ⢀⢀⠠⠠⠄◐ core   ⠈⠂⢄     ⢅           │
+│          ⡘     ⡔     ⡠⠊         ⠈⠁⢂     ⠣     ⢃          │
+│        motion ▲     ⡨              ⠣    ⠈▲ research      │
+│          ⠇  recipes ◐    ◉ lead    ◐ charts   ⠸○ review  │
+│          ⠣     ⢃     ⠑⠄⡀         ⡠⠊    ⢀⠜     ⠜          │
+│           ⠣⡀    ⠑⠄⡀    ⠈⠐⠐⠐⠐◐ agents  ⡠⠁    ⢀⠜           │
+│            ⠈⢂     ⠈⠂⠄⢄           ⢀⡀⠄⠊⠈     ⡐⠁            │
+│              ⠁⠢⠠⡀     ⠈⠈⠈⠐⠐⠐⠐⠐⠐⠈⠈      ⢀⠄⠔⠈              │
+│                  ⠑⠐⠠⢀⢀⢀          ⡀⡀⡀⠄⠂⠊                  │
+│                        ⠈⠈⠁⠁⠁⠈⠈⠈⠁⠁                        │
+╰ research · blocked · needs a merge from main · since… ───╯
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ orbit · the fleet by state (sim) ──────────────────────────────────────────────────────────────────────────────────────────────────── ▓ 2 blocked ─ just now ╮
+│                                                                         ⢀⢀⢀⢀⡀⡀⡀⣀⢀⢀⢀                                                                          │
+│                                                                   ⡀⡠⠐⠐⠈⠈           ⠈⠈⠈⠐⠠⠄⡀                                                                   │
+│                                                               ⢀⡠⠐⠁      ⢀⢀⢀⠠⠄⠄⠄⠄⠤⢀⢀       ⠉⠐⠄⡀                                                               │
+│                                                             ⢀⠂⠁     ⡀⠔⠈⠈           ⠈⠈⠐⠄⢄     ⠈⠢⡀                                                             │
+│                                                            ⡰⠁    ⢀⠄⠊     ⡀⡀⠄⠤ ◐ core    ⠈⠢⡀    ⠈⠢                                                            │
+│                                                           ⡘     ⡠⠃    ⢀⠔⠈          ⠁⠢⡀    ⠈⡂    ⠈⢢                                                           │
+│                                                          motion ▲     ⡅              ⢨     ▲ research                                                        │
+│                                                           ⡇   recipes ◐    ◉ lead    ⢘◐ charts   ⢨○ review                                                   │
+│                                                           ⢢     ⠑⠄    ⠈⠢⢀          ⡀⠔⠁    ⢀⠆     ⠎                                                           │
+│                                                            ⠑⡀    ⠈⠢⡀     ⠁⠁⠂⠒ ◐ agents  ⡀⠔⠁    ⢀⠜                                                            │
+│                                                             ⠈⠢⡀    ⠈⠈⠂⠄⣀            ⢀⠄⠄⠊     ⢀⠔⠁                                                             │
+│                                                               ⠈⠂⠤⢀      ⠈⠈⠐⠐⠐⠐⠐⠐⠐⠈⠈⠈      ⢀⠄⠊                                                                │
+│                                                                   ⠁⠂⠂⠤⢀⢀           ⢀⢀⢀⠄⠄⠂⠉                                                                   │
+│                                                                         ⠈⠈⠈⠈⠈⠈⠈⠈⠈⠈⠈                                                                          │
+╰ research · blocked · needs a merge from main · since 19:46:08 ───────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### leaderboard
 
 ```toml

@@ -42,6 +42,9 @@ pub struct Spec {
     pub theme: ThemeSpec,
     /// `motion = false` rests every animation on its still frame.
     pub motion: Option<bool>,
+    /// `nav = "sidebar"`: the pages in a rail down the left, not a tab row.
+    #[serde(default)]
+    pub nav: super::blocks::Nav,
 }
 
 /// A page of panels, named by id or title; digits and a tab row switch pages.
@@ -50,6 +53,10 @@ pub struct Spec {
 pub struct PageSpec {
     pub title: String,
     pub panels: Vec<String>,
+    /// The sidebar's heading over this page and the ones after it.
+    pub group: Option<String>,
+    /// The page's mark in the sidebar, one narrow character.
+    pub glyph: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -210,6 +217,10 @@ pub enum Kind {
     Stepper,
     /// One row of items that advances an item a refresh when they overflow.
     Marquee,
+    /// One item at a time, a big value or a quote, with dots for the rest.
+    Carousel,
+    /// Satellites around a centre on braille rings, one ring per state.
+    Orbit,
 }
 
 impl Kind {
@@ -594,12 +605,16 @@ pub struct Dashboard {
     pub motion: bool,
     /// `[[filter]]`: choices the sources take as `{filter.<id>}`.
     pub filters: super::blocks::Filters,
+    /// How the pages are named: a tab row, or the sidebar.
+    pub nav: super::blocks::Nav,
 }
 
 #[derive(Debug, Clone)]
 pub struct Page {
     pub title: String,
     pub panels: Vec<usize>,
+    pub group: Option<String>,
+    pub glyph: char,
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
@@ -812,17 +827,39 @@ impl Dashboard {
                     }
                     on.push(i);
                 }
+                if spec.nav != super::blocks::Nav::Sidebar && (pg.group.is_some() || pg.glyph.is_some()) {
+                    bail!("{what}: group and glyph show in the sidebar; set nav = \"sidebar\"");
+                }
+                if let Some(g) = &pg.group
+                    && spec.pages[..k].iter().any(|p| p.group.as_ref() == Some(g))
+                    && spec.pages[k - 1].group.as_ref() != Some(g)
+                {
+                    bail!("{what}: the group {g:?} is split; keep a group's pages together");
+                }
+                let glyph = super::blocks::glyph(&pg.title, pg.glyph.as_deref()).map_err(|e| anyhow::anyhow!("{what}: {e}"))?;
                 pages.push(Page {
                     title: pg.title.clone(),
                     panels: on,
+                    group: pg.group.clone(),
+                    glyph,
                 });
                 Ok(())
             })();
             note(r);
         }
+        if spec.nav == super::blocks::Nav::Sidebar && spec.pages.is_empty() {
+            note(Err(anyhow::anyhow!("nav = \"sidebar\" lists the board's pages: add [[page]] blocks")));
+        }
         if !spec.pages.is_empty() && pages.len() == spec.pages.len() {
+            // A tab group's panels are on the pages the group is on.
+            let named = |n: &String| spec.panels.iter().position(|p| p.id.as_deref() == Some(n.as_str()) || p.title == *n);
+            let placed: Vec<usize> = pages
+                .iter()
+                .flat_map(|pg| &pg.panels)
+                .flat_map(|&i| std::iter::once(i).chain(spec.panels[i].panels.iter().filter_map(named)))
+                .collect();
             for (i, p) in spec.panels.iter().enumerate() {
-                if !pages.iter().any(|pg| pg.panels.contains(&i)) {
+                if !placed.contains(&i) {
                     note(Err(anyhow::anyhow!(
                         "panel {:?} is on no page: add it to a [[page]]",
                         p.title
@@ -951,6 +988,7 @@ impl Dashboard {
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
             filters,
+            nav: spec.nav,
         })
     }
 }
@@ -1315,7 +1353,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::TokenMeter => {}
         Kind::Tree => need(label.is_some(), "a tree needs label: a path such as files[].path, or a name with fields.parent")?,
         // Checked by motion2::compile.
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => {}
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => {}
     }
     let cards = super::cards::compile(p).map_err(|e| e.context(what.clone()))?;
     let facets = super::cards::facets(p, &columns).map_err(|e| e.context(what.clone()))?;
@@ -1392,7 +1430,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam | Kind::Stepper => Size::Medium,
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam | Kind::Stepper | Kind::Carousel | Kind::Orbit => Size::Medium,
         Kind::Globe | Kind::Routes => Size::Large,
         k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),

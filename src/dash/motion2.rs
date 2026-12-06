@@ -12,12 +12,13 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use super::mapping::{Expr, NumFmt, fixed, fmt_num, to_number};
+use super::collab::State;
 use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
 /// Kinds whose wheel does their own thing rather than scroll rows.
 pub fn wheels(k: Kind) -> bool {
-    matches!(k, Kind::Marquee)
+    matches!(k, Kind::Marquee | Kind::Carousel)
 }
 
 pub fn is_motion2(k: Kind) -> bool {
@@ -30,6 +31,8 @@ pub fn is_motion2(k: Kind) -> bool {
             | Kind::Routes
             | Kind::Trades
             | Kind::Beam
+            | Kind::Carousel
+            | Kind::Orbit
     )
 }
 
@@ -51,6 +54,21 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("state", "state ?? status ?? health"),
             ("error", "error ?? last_error ?? err ?? message"),
             ("at", "at ?? last ?? last_event ?? updated ?? time"),
+        ],
+        Kind::Carousel => &[
+            ("label", "label ?? name ?? title ?? metric ?? key"),
+            ("value", "value ?? amount ?? total ?? count ?? v"),
+            ("delta", "delta ?? change ?? diff ?? trend"),
+            ("quote", "quote ?? testimonial ?? text ?? body"),
+            ("author", "author ?? by ?? who ?? from"),
+            ("detail", "detail ?? note ?? caption ?? description ?? subtitle"),
+        ],
+        Kind::Orbit => &[
+            ("centre", "centre ?? center ?? hub ?? lead ?? service"),
+            ("name", "name ?? label ?? id ?? agent ?? title"),
+            ("state", "state ?? status"),
+            ("message", "message ?? msg ?? task ?? doing ?? detail ?? note"),
+            ("at", "at ?? updated ?? since ?? time ?? last"),
         ],
         Kind::Trades => &[
             ("time", "time ?? ts ?? timestamp ?? at ?? t"),
@@ -168,6 +186,145 @@ pub enum Data {
     Tape(Tape),
     /// Edges into and out of a hub; the items are the edges, as given.
     Beam(Beam),
+    /// A carousel's cards, as given.
+    Deck(Vec<Card>),
+    /// Satellites around a centre; the items are the satellites, as given.
+    Orbit(Orbit),
+}
+
+/// Satellites around a centre (a lead, a service), one ring per state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Orbit {
+    pub centre: String,
+    pub sats: Vec<Sat>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sat {
+    pub name: String,
+    pub state: State,
+    pub message: String,
+    pub at: Option<i64>,
+    pub row: Value,
+}
+
+/// An orbit's rings, inside out: working, then blocked (and failed), then
+/// idle (and done, to do, unknown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ring {
+    Working,
+    Blocked,
+    Idle,
+}
+
+impl Ring {
+    pub const ALL: [Ring; 3] = [Ring::Working, Ring::Blocked, Ring::Idle];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Ring::Working => "working",
+            Ring::Blocked => "blocked",
+            Ring::Idle => "idle",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Ring::Working => "◐",
+            Ring::Blocked => "▲",
+            Ring::Idle => "○",
+        }
+    }
+}
+
+impl Sat {
+    pub fn ring(&self) -> Ring {
+        match self.state {
+            State::Working => Ring::Working,
+            State::Blocked | State::Error => Ring::Blocked,
+            _ => Ring::Idle,
+        }
+    }
+}
+
+impl Orbit {
+    /// The satellites on ring `r`, in the data's order.
+    pub fn on(&self, r: Ring) -> Vec<usize> {
+        (0..self.sats.len()).filter(|&k| self.sats[k].ring() == r).collect()
+    }
+
+    /// Each ring that has satellites, and how many.
+    pub fn counts(&self) -> Vec<(Ring, usize)> {
+        Ring::ALL.iter().map(|&r| (r, self.on(r).len())).filter(|x| x.1 > 0).collect()
+    }
+
+    /// "working: core, charts · blocked: motion · idle: docs (done)".
+    pub fn rings_text(&self) -> String {
+        let ring = |r: Ring| {
+            let names: Vec<String> = self
+                .on(r)
+                .iter()
+                .map(|&k| match self.sats[k].state {
+                    s @ (State::Done | State::Error | State::Todo) => format!("{} ({})", self.sats[k].name, s.word()),
+                    _ => self.sats[k].name.clone(),
+                })
+                .collect();
+            format!("{}: {}", r.word(), names.join(", "))
+        };
+        self.counts().iter().map(|&(r, _)| ring(r)).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// One card of a carousel: a value with its label and change, or a quote
+/// with its author.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub label: String,
+    pub value: Option<f64>,
+    /// The value as written, when it came as text ("$48.2k").
+    pub shown: Option<String>,
+    pub delta: Option<f64>,
+    /// The change as written, when it came as text ("+12%").
+    pub delta_shown: Option<String>,
+    pub quote: String,
+    pub author: String,
+    pub detail: String,
+    pub row: Value,
+}
+
+impl Card {
+    pub fn is_quote(&self) -> bool {
+        !self.quote.is_empty()
+    }
+
+    /// "$48.2k", or the value in the panel's format; "—" without one.
+    pub fn value_text(&self, fmt: &NumFmt) -> String {
+        self.shown.clone().or_else(|| self.value.map(|v| fmt_num(v, fmt))).unwrap_or_else(|| "—".into())
+    }
+
+    /// "▲ 12%" and whether it is a rise; `=` for no change.
+    pub fn change(&self, fmt: &NumFmt) -> Option<(String, Option<bool>)> {
+        let d = self.delta?;
+        let size = match &self.delta_shown {
+            Some(s) => s.trim().trim_start_matches(['+', '-', '−']).to_string(),
+            None => fmt_num(d.abs(), fmt),
+        };
+        Some(match d.partial_cmp(&0.0) {
+            Some(std::cmp::Ordering::Greater) => (format!("▲ {size}"), Some(true)),
+            Some(std::cmp::Ordering::Less) => (format!("▼ {size}"), Some(false)),
+            _ => ("= no change".into(), None),
+        })
+    }
+
+    /// "Revenue $48.2k ▲ 12%", or "“Setup took minutes” — Ana".
+    pub fn text(&self, fmt: &NumFmt) -> String {
+        if self.is_quote() {
+            let by = if self.author.is_empty() { &self.label } else { &self.author };
+            return if by.is_empty() { format!("“{}”", self.quote) } else { format!("“{}” — {by}", self.quote) };
+        }
+        let change = self.change(fmt).map(|c| format!(" {}", c.0)).unwrap_or_default();
+        format!("{} {}{change}", self.label, self.value_text(fmt)).trim_start().to_string()
+    }
 }
 
 /// Sources into a hub and the hub out to sinks.
@@ -584,8 +741,57 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Routes => geo(kind, cfg, root, &f).map(Data::Routes),
         Kind::Trades => tape(cfg, root, &f).map(Data::Tape),
         Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f))),
+        Kind::Carousel => Ok(Data::Deck(deck(cfg, root, &f))),
+        Kind::Orbit => Ok(Data::Orbit(orbit(cfg, root, &f))),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
+}
+
+fn orbit(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Orbit {
+    let centre = match f("centre", root) {
+        Value::Object(o) => o.get("name").map(text).unwrap_or_default(),
+        v => text(&v),
+    };
+    let sats = super::plots::items(cfg.items.as_ref(), root)
+        .into_iter()
+        .filter(|r| r.is_object())
+        .enumerate()
+        .map(|(k, r)| Sat {
+            name: Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", k + 1)),
+            state: super::plots::state_of(&f("state", &r)).unwrap_or(State::Unknown),
+            message: text(&f("message", &r)),
+            at: super::collab::epoch(&f("at", &r)),
+            row: r.clone(),
+        })
+        .collect();
+    Orbit { centre, sats }
+}
+
+fn deck(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Card> {
+    // A number as a number; text that reads as one keeps how it was written.
+    let num = |v: &Value| (to_number(v).filter(|x| x.is_finite()), matches!(v, Value::String(_)).then(|| text(v)));
+    super::plots::items(cfg.items.as_ref(), root)
+        .into_iter()
+        .filter(|r| r.is_object())
+        .enumerate()
+        .map(|(k, r)| {
+            let (value, shown) = num(&f("value", &r));
+            let (delta, delta_shown) = num(&f("delta", &r));
+            let quote = text(&f("quote", &r));
+            let label = text(&f("label", &r));
+            Card {
+                label: if label.is_empty() && quote.is_empty() { format!("item {}", k + 1) } else { label },
+                value,
+                shown: shown.filter(|s| !s.trim().is_empty()),
+                delta,
+                delta_shown: delta_shown.filter(|_| delta.is_some()),
+                quote,
+                author: text(&f("author", &r)),
+                detail: text(&f("detail", &r)),
+                row: r.clone(),
+            }
+        })
+        .collect()
 }
 
 fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Beam {
@@ -917,6 +1123,8 @@ impl Data {
             Data::Routes(g) => g.routes.len(),
             Data::Tape(t) => t.prints.len(),
             Data::Beam(b) => b.edges.len(),
+            Data::Deck(d) => d.len(),
+            Data::Orbit(o) => o.sats.len(),
         }
     }
 
@@ -932,6 +1140,8 @@ impl Data {
             Data::Routes(g) => g.routes.get(i).map(|r| r.row.clone()),
             Data::Tape(t) => t.prints.get(i).map(|p| p.row.clone()),
             Data::Beam(b) => b.edges.get(i).map(|e| e.row.clone()),
+            Data::Deck(d) => d.get(i).map(|c| c.row.clone()),
+            Data::Orbit(o) => o.sats.get(i).map(|s| s.row.clone()),
         }
     }
 
@@ -994,6 +1204,22 @@ impl Data {
                 }
                 s
             }),
+            // "motion · blocked · waiting on review · since 19:46:19".
+            Data::Orbit(o) => o.sats.get(i).map(|s| {
+                let mut out = format!("{} · {}", s.name, s.state.word());
+                if !s.message.is_empty() {
+                    out.push_str(&format!(" · {}", s.message));
+                }
+                if let Some(at) = s.at {
+                    out.push_str(&format!(" · since {}", stamp(at as f64, "%H:%M:%S")));
+                }
+                out
+            }),
+            // "2/4 Revenue $48.2k ▲ 12% · since last month".
+            Data::Deck(d) => d.get(i).map(|c| {
+                let detail = if c.detail.is_empty() { String::new() } else { format!(" · {}", c.detail) };
+                format!("{}/{} {}{detail}", i + 1, d.len(), c.text(fmt))
+            }),
             // "BUY 0.512 @ 62,874.5 · 32,191.7 notional · 19:46:39.120".
             Data::Tape(t) => t.prints.get(i).map(|p| {
                 let when = p.at.map(|a| format!(" · {}", stamp(a, "%Y-%m-%d %H:%M:%S%.3f"))).unwrap_or_else(|| {
@@ -1030,6 +1256,24 @@ impl Data {
                 super::collab::count(t.lines(), "line", "lines"),
                 t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
+            // "lead · 4 working · 2 blocked · 1 idle · working: core, …".
+            Data::Orbit(o) => {
+                let counts: Vec<String> = o.counts().iter().map(|(r, n)| format!("{n} {}", r.word())).collect();
+                let mut out = vec![if o.centre.is_empty() { "centre".to_string() } else { o.centre.clone() }];
+                if counts.is_empty() {
+                    out.push("no satellites".into());
+                } else {
+                    out.push(counts.join(" · "));
+                    out.push(o.rings_text());
+                }
+                out.join(" · ")
+            }
+            // "4 items · Revenue $48.2k ▲ 12%, Users 1,204 ▲ 3%, …".
+            Data::Deck(d) => {
+                let head = super::collab::count(d.len(), "item", "items");
+                let all: Vec<String> = d.iter().map(|c| c.text(fmt)).collect();
+                if all.is_empty() { head } else { format!("{head} · {}", all.join(", ")) }
+            }
             // "2 in → hub → 1 out · stripe → hub 42/min ✕ failing, …".
             Data::Beam(b) => {
                 let head = format!("{} in → {} → {} out", b.ins(), b.hub, b.edges.len() - b.ins());
@@ -1129,6 +1373,30 @@ impl Data {
                     "error": Some(&e.error).filter(|x| !x.is_empty()),
                     "at": e.at,
                     "text": b.edge_text(e, fmt),
+                })).collect::<Vec<_>>(),
+            }),
+            Data::Orbit(o) => json!({
+                "centre": o.centre,
+                "rings": o.counts().iter().map(|(r, n)| (r.word().to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
+                "satellites": o.sats.iter().map(|s| json!({
+                    "name": s.name,
+                    "state": s.state.word(),
+                    "ring": s.ring().word(),
+                    "message": Some(&s.message).filter(|x| !x.is_empty()),
+                    "at": s.at,
+                })).collect::<Vec<_>>(),
+            }),
+            Data::Deck(d) => json!({
+                "items": d.iter().map(|c| json!({
+                    "label": c.label,
+                    "value": c.value,
+                    "shown": c.value_text(fmt),
+                    "delta": c.delta,
+                    "change": c.change(fmt).map(|x| x.0),
+                    "quote": Some(&c.quote).filter(|x| !x.is_empty()),
+                    "author": Some(&c.author).filter(|x| !x.is_empty()),
+                    "detail": Some(&c.detail).filter(|x| !x.is_empty()),
+                    "text": c.text(fmt),
                 })).collect::<Vec<_>>(),
             }),
             Data::Tape(t) => json!({
@@ -1301,6 +1569,55 @@ mod tests {
         let fmt = NumFmt { suffix: Some("/s".into()), ..NumFmt::default() };
         assert_eq!(d.caption(1, &fmt).unwrap(), "London → New York 1.2k/s · 5,000 so far");
         assert_eq!(d.summary(&fmt), "2 routes · top New York → London 4.5k/s · 1 failed");
+    }
+
+    #[test]
+    fn an_orbit_puts_each_satellite_on_its_state_ring() {
+        let body = json!({"lead": "lead", "agents": [
+            {"name": "core", "status": "working", "task": "rebuilding the index"},
+            {"name": "motion", "state": "blocked", "message": "waiting on review", "at": 1796499979},
+            {"name": "charts", "state": "running"},
+            {"name": "docs", "state": "done"},
+            {"name": "ci", "state": "failed"},
+            {"state": "idle"},
+            "not a row",
+        ]});
+        let Ok(d) = data("kind = \"orbit\"\nitems = \"agents\"", body) else { panic!() };
+        let Data::Orbit(o) = &d else { panic!() };
+        assert_eq!(o.centre, "lead");
+        assert_eq!(o.on(Ring::Working), [0, 2]);
+        assert_eq!(o.on(Ring::Blocked), [1, 4], "a failure waits on the blocked ring");
+        assert_eq!(o.on(Ring::Idle), [3, 5]);
+        assert_eq!(o.rings_text(), "working: core, charts · blocked: motion, ci (error) · idle: docs (done), #6");
+        let fmt = NumFmt::default();
+        assert_eq!(d.caption(1, &fmt).unwrap(), "motion · blocked · waiting on review · since 19:46:19");
+        assert!(d.summary(&fmt).starts_with("lead · 2 working · 2 blocked · 2 idle · working: core"));
+        let Ok(Data::Orbit(none)) = data("kind = \"orbit\"", json!(null)) else { panic!() };
+        assert!(none.sats.is_empty() && none.counts().is_empty());
+    }
+
+    #[test]
+    fn a_carousel_reads_values_as_written_and_quotes() {
+        let body = json!([
+            {"name": "Revenue", "value": "$48.2k", "change": "+12%", "note": "since last month"},
+            {"label": "Users", "value": 1204, "delta": -31},
+            {"quote": "Setup took minutes.", "author": "A customer"},
+            {"value": null},
+            "not a row",
+        ]);
+        let Ok(d) = data("kind = \"carousel\"", body) else { panic!() };
+        let Data::Deck(cards) = &d else { panic!() };
+        let fmt = NumFmt::default();
+        assert_eq!(cards.len(), 4);
+        assert_eq!((cards[0].value, cards[0].delta), (None, Some(12.0)), "text that is not a number stays text");
+        assert_eq!(cards[0].text(&fmt), "Revenue $48.2k ▲ 12%");
+        assert_eq!(cards[1].text(&fmt), "Users 1,204 ▼ 31");
+        assert_eq!(cards[2].text(&fmt), "“Setup took minutes.” — A customer");
+        assert_eq!(cards[3].text(&fmt), "item 4 —");
+        assert_eq!(d.caption(0, &fmt).unwrap(), "1/4 Revenue $48.2k ▲ 12% · since last month");
+        assert!(d.summary(&fmt).starts_with("4 items · Revenue $48.2k ▲ 12%, Users 1,204 ▼ 31, “Setup"));
+        let Ok(Data::Deck(none)) = data("kind = \"carousel\"", json!(null)) else { panic!() };
+        assert!(none.is_empty());
     }
 
     #[test]

@@ -1,10 +1,12 @@
 //! Dashboard blocks, drawn (the model is `dash/blocks.rs`): a range toggle
 //! in a chart's top border (`range.rs`), metric tabs that choose a chart's
 //! series (`tabs.rs`), board filters (`chips.rs`) and tab groups
-//! (`group.rs`), the sidebar that names a board's pages (`sidebar.rs`)
-//! and the detail drawer over a row (`drawer.rs`). The hooks the rest of
-//! the screen calls are here; each asks every block in turn.
+//! (`group.rs`), the sidebar that names a board's pages (`sidebar.rs`),
+//! the detail drawer over a row (`drawer.rs`) and the bento grid
+//! (`bento.rs`). The hooks the rest of the screen calls are here; each
+//! asks every block in turn.
 
+mod bento;
 mod chips;
 mod drawer;
 mod group;
@@ -50,6 +52,8 @@ pub struct State {
     rail: std::cell::RefCell<sidebar::Memo>,
     /// The detail drawer on show, and when it opened.
     drawer: std::cell::Cell<Option<drawer::Open>>,
+    /// The board is on its bento grid this frame.
+    bento: std::cell::Cell<bool>,
 }
 
 /// Cells a string takes.
@@ -258,6 +262,7 @@ impl Dash {
     pub(in crate::dash::ui) fn blocks_frame(&self, w: u16, h: u16) {
         self.plan_rail(w, h);
         self.drawer_frame();
+        self.blocks.bento.set(false);
     }
 
     /// What a block draws over a panel already drawn in `r`: the range

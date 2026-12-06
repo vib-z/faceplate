@@ -1488,5 +1488,84 @@
    "date": "2026-12-05",
    "net": 167
   }
+ ],
+ "plans": [
+  {
+   "name": "Free",
+   "price": 0,
+   "seats": 1,
+   "storage": 5,
+   "api": 1000,
+   "sso": false,
+   "audit": false,
+   "support": "community",
+   "sla": null
+  },
+  {
+   "name": "Pro",
+   "price": 12,
+   "seats": 10,
+   "storage": 100,
+   "api": 50000,
+   "sso": {
+    "value": true,
+    "note": "Google only"
+   },
+   "audit": false,
+   "support": "email",
+   "sla": 99.9
+  },
+  {
+   "name": "Team",
+   "price": 30,
+   "seats": 50,
+   "storage": 1000,
+   "api": 40000,
+   "sso": true,
+   "audit": true,
+   "support": "priority",
+   "sla": 99.99
+  }
+ ],
+ "changes": [
+  {
+   "version": "v4.2",
+   "date": "2026-12-04T15:00:00Z",
+   "tag": "New",
+   "title": "Saved views and a faster board",
+   "body": "- **Saved views**: keep a filter and its columns under a name\n- Boards open in half the time\n- `--print` keeps colours with `--color always`\n- Export a view as CSV\n- Keyboard help lists every panel's keys\n- Fewer redraws while idle"
+  },
+  {
+   "title": "Webhook deliveries delayed",
+   "date": "2026-12-01T15:00:00Z",
+   "status": "resolved",
+   "body": "Deliveries ran up to **12 minutes** late from 09:10 to 09:52 UTC.\n\n- A queue worker stalled after a deploy\n- We rolled it back and drained the queue\n- No events were lost"
+  },
+  {
+   "version": "v4.1.3",
+   "date": "2026-11-29T15:00:00Z",
+   "tag": "Fix",
+   "body": "- Sparklines no longer drop the last point\n- A tree keeps its selection across a refresh"
+  },
+  {
+   "version": "v4.1",
+   "date": "2026-11-18T15:00:00Z",
+   "tag": "Improved",
+   "title": "Calendars and month grids",
+   "body": "1. A month grid shows each day's value\n2. Weeks total on the right\n3. Today is marked"
+  },
+  {
+   "version": "v4.0",
+   "date": "2026-11-02T15:00:00Z",
+   "tag": "Breaking",
+   "title": "A new config format",
+   "body": "- Panels are `[[panel]]` tables\n- Old configs convert with `mcp-view migrate`"
+  },
+  {
+   "title": "Search results slow",
+   "date": "2026-12-05T19:46:20Z",
+   "status": "monitoring",
+   "body": "Search takes up to 8 s for some workspaces.\n\n- Updates follow here"
+  }
  ]
 }

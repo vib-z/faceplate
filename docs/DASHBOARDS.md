@@ -61,10 +61,11 @@ Panel fields:
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
 | `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
-| `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix`. From 1e15 up, every format prints 1.0e30. |
+| `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix`. From 1e15 up, every format prints 1.0e30. A number too small for its places prints 4.0e-3, not 0, except in `int`. |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
 | `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
+| `key` | rows | the field that tells rows apart across refreshes when they have no `id` (`key = "name"`). A selection stays on its row when rows are added above it, change, or move. Without `id` or `key` it goes by the kind's own identity (a tree's path, a tool call's id), else the whole row. When its row is gone it falls to the next row that stayed, else the one before |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 
@@ -767,11 +768,13 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
 | `calendar` with `month = true` | a month grid: the latest month as seven columns of days, each its number and value, today reversed, a total per week and the month in one line (see [month_grid](#month_grid)) | `month`, `warn`, `bad`, `format` |
 | `heatmap` with `cohort = true` | a cohort table: a row per cohort with its size, a column per period, each cell a shade and a percent, a weighted average at the foot (see [cohort](#cohort)) | `cohort` |
+| `table` with `versus = true` | a compare table: options across, features down under their groups, `✓` and `—`, the starred option bold, `▲ best` on each number row's best; narrow, one option at a time (see [compare_table](#compare_table)) | `versus`, `recommend`, column `group` and `good` |
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `tree` | rows as a tree, from paths or id and parent: guides, folds, a state glyph per node, a size bar in eighths and the value, folders adding up (see [tree](#tree)) | `label`, `value`, `fields` (`id`, `parent`, `state`), `format` |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
+| `changelog` | releases and incidents newest first along a rail: a header with the version, day, tag and age, the title, notes in Markdown, an incident's stage (see [changelog](#changelog)) | `items`, `fields` (`version`, `date`, `tag`, `title`, `body`, `status`) |
 
 ### stat_card
 
@@ -802,6 +805,44 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### compare_table
+
+After shadcn's pricing and comparison tables. A `table` with `versus = true` turns its rows into options across and its columns into features down. The first column names the options:
+
+```text
+          Free           ★ Pro           Team
+Billing
+  Price   $0 ▲ best      $12             $30
+Usage
+  Seats   1              10 ▲ best       10 ▲ best
+  API     1,000          50,000 ▲ best   40,000
+Security
+  SSO     —              ✓               ✓
+```
+
+A column's `group` puts its feature under a subheading, and `good = "down"` makes the lowest number best (a price). `true` reads `✓` in the good role; `false`, null or empty read `—`; numbers and words read in the column's format. A cell written as `{"value": true, "note": "Google only"}` carries a note that hover shows. In a row of numbers the best gets `▲ best`, every one of a tie, none when all are equal; a row with a word in it (`unlimited`) has no best, since the word may beat every number. `recommend = "Pro"` stars an option: `★` in its header and its cells bold. Columns keep room for a mark beside every number that could be best, so a mark that moves never moves the columns. Tighter, the mark is `▲` alone; narrower still, one option at a time with `‹2/3›` beside it.
+
+- Keys: `←→` an option (narrow, the option shown), `↑↓` a feature. A click selects a cell and its column.
+- One line: `3 options · ★ Pro · 9 features`, or `best value Pro` (the option most often best) without a star.
+- Hover a cell: `Pro · Single sign-on · included · Google only`.
+- `--json`: `options`, `recommended`, and per feature its `name`, `group`, `values`, `notes` and `best`.
+- **Motion**: in, the rows arrive top down, a few a frame, and the best marks draw once they have all arrived. Update: a changed cell flashes from its first changed character; a best mark that moves steps across the options between, a column a frame. Attention: none. Rest: the table.
+
+```toml
+[[panel]]
+title = "Plans"
+source = "plans"
+kind = "table"
+versus = true
+recommend = "Pro"
+columns = [
+  { path = "plans[].name", title = "Plan" },
+  { path = "plans[].price", title = "Price a month", format = "int", prefix = "$", good = "down", group = "Billing" },
+  { path = "plans[].seats", title = "Seats", format = "int", group = "Usage" },
+  { path = "plans[].sso", title = "Single sign-on", group = "Security" },
+]
 ```
 
 ### month_grid
@@ -849,7 +890,7 @@ W50 · 1,110  █100  ▓ 58
 avg          █100  ▓ 60  ▒ 40  ░ 18
 ```
 
-Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. A cohort's size is its first period's value. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
+Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. Periods run in their own order, whatever order the rows name them in: by the number in each label when every label is the same words around one number (`W0`, `W1`, `week 12`), by date when every label is a date, else as the rows name them. The first period is the baseline, and a cohort's size is its value there; a cohort with no count in it has no shares, and hover says `no W0 count to compare with`. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
 
 It is a heatmap option rather than a kind of its own: it reads its data the way a heatmap does, long (`group_by`, `split_by`, `value`) or wide (`series`).
 
@@ -1036,6 +1077,40 @@ kind = "token_meter"
 items = "agents"
 max = 200000
 fields = { label = "name", cost = "spend.usd" }
+
+### changelog
+
+After shadcn's changelog and status-page blocks. A `changelog` puts its entries newest first along a rail, a `●` at each and a `│` between:
+
+```text
+▲ Search slow · 5 Dec                              46m ago
+│ investigating → identified → monitoring → resolved
+│ Search takes up to 8 s.
+│
+● v4.2 · 4 Dec · [New]                              1d ago
+│ Saved views
+│ • Saved views keep a filter
+│ • Faster boards
+│ … 4 more lines
+│
+✓ Webhooks delayed · 1 Dec                          4d ago
+```
+
+An entry is a row of `items` (the first array when unset). Its header is the version (else the title), the day (with the year when not this year), the tag in brackets in the panel's colour, and the age at the right. The title follows when there is a version. The notes are Markdown, as in a `text` panel, wrapped with bullets hanging; the list shows three lines of each and counts the rest. An entry with a `status` is an incident: its stages `investigating → identified → monitoring → resolved` with the one reached bold, `▲` on the rail while it is open and `✓` once resolved. A status outside the four shows as written. The header drops its age, then its tag, then its day as the box narrows, and the stages shorten to `identified 2/4`. The role names default to `version`, `date` (or `published_at`, `at`, `created_at`, `time`), `tag` (or `label`, `type`, `kind`), `title` (or `name`, `summary`), `body` (or `notes`, `text`, `description`) and `status` (or `state`); `fields` sets any of them.
+
+- Keys: `↑↓` an entry; `Enter` opens the whole entry, its notes as written. A click selects an entry.
+- One line: an open incident first, else the newest entry: `v4.2 · 4 Dec · 6 changes · 1d ago`, dropping whole parts from the right.
+- Hover an entry: `v4.2 · Fri 4 Dec 2026 · 6 changes · 1d ago`.
+- `--print` shows the newest entries in full and counts the rest: `+2 older`. `--json`: per entry its `version`, `date`, `tag`, `title`, `body`, `status` and `changes`.
+- **Motion**: in, the rail traces down and the entries arrive along it. Update: a new entry opens at the top two rows a frame, pushing the rail down, and the title pings. Attention: a newly opened incident's `▲` pulses once (bold, hollow, steady, 0.4 s a step) and a toast names it. Rest: the list.
+
+```toml
+[[panel]]
+title = "Releases"
+source = "status"
+kind = "changelog"
+items = "changes"
+```
 
 ## Things that move
 
@@ -1837,7 +1912,7 @@ cards = [                      # optional: one card per series, summed
 ]
 ```
 
-A card names a series by its legend name and may set `title`, `agg` (`sum` by default, or `avg`, `min`, `max`, `first`, `last`, `count`) and `format`, `prefix`, `suffix`. Cards narrower than 14 columns stack as rows, `▌[Desktop]  7,455 ▲ +9.9%`, and a one-row box reads `● Desktop 7,455 ▲ · Mobile 6,455 ▲`, whole cards only. With no rows in the window a card says `—`.
+A card names a series by its legend name and may set `title`, `agg` (`sum` by default, or `avg`, `min`, `max`, `first`, `last`, `count`) and `format`, `prefix`, `suffix`. Cards narrower than 14 columns stack as rows, `▌[Desktop]  7,455 ▲ +9.9%`, and a one-row box reads `● Desktop 7,455 ▲ +9.9% · Mobile 6,455 ▲ +9.2%`, or `● Desktop 7,455 ▲ · Mobile 6,455 ▲` when every change does not fit, whole cards only; `●` marks the chosen card. With no rows in the window a card says `—`.
 
 `←` and `→` choose the card before or after on the focused strip, and a click chooses one. Hovering a card gives its exact number and the window before: `Mobile · 6,455 · ▲ +9.2% vs prior 30d (5,909) · last 30 days · click to show`; the bottom border says the same of the chosen card. `--print` draws the chosen card bracketed and its chart with that series alone; `--json` adds `cards` (each title, series, value, prior and change), `selected` and `drives`.
 
@@ -1864,7 +1939,7 @@ exec = ["./revenue.sh", "--since", "{filter.range}", "--region={filter.region}"]
 refresh_every = "5m"
 ```
 
-Choosing an option fills the sources that take that filter and refetches only those; every other source keeps its data. A filled command is a new command, so the first time each one runs it asks to be confirmed like any other. The panels those sources feed keep their numbers under the refresh needle until the new data lands; what they held is not cached under the new choice, and no change line compares one choice with another. The choice persists per board, in the board's cache. A filter no source takes, a source that names a filter the board lacks, a default that is not an option and a program made of a filter are all spec errors.
+Choosing an option fills the sources that take that filter and refetches only those; every other source keeps its data. Every value is checked as the source it fills in, the same as a source as written: an option that makes an exec write or change something, or that names a secret, is a spec error that names the filter, the option and the source. A choice that fails only with another filter's value is not made; the footer says why (`B "ete" not chosen: source "s": "delete" looks like it writes or changes something`), and a saved pair that fails opens on the defaults. A filled command is a new command, so the first time each one runs it asks to be confirmed like any other. The panels those sources feed keep their numbers under the refresh needle until the new data lands; what they held is not cached under the new choice, and no change line compares one choice with another. The choice persists per board, in the board's cache. A filter no source takes, a source that names a filter the board lacks, a default that is not an option and a program made of a filter are all spec errors.
 
 Under 80 columns the chip row folds into one header word, `filters 2`. `f` opens the first filter's options under its chip (or the word): `↑` `↓` move, `←` `→` go to the filter before or after, `Enter` chooses, `Esc` closes. A click on a chip opens it and a click on an option chooses it; a click anywhere else closes the options. Hovering a chip lists its options at the row's right end. An action on `f`, or a focused conversation panel (whose `f` follows), keeps the key; the chips still take clicks. `--print` writes `filters: Range 30d · Region all` under the header at any width, and `--json` adds `filters`, each with its id, title, value and options.
 
@@ -1890,7 +1965,7 @@ kind = "table"
 
 The focus rests on the panel on show, so its own keys and clicks work as they would anywhere. `[` and `]` show the tab before or after, round, and a click on a tab shows it; a diff panel keeps `[` and `]` for its hunks, so there use the clicks. Tab walks the board past the hidden panels. Choosing a hidden panel by name (the palette, or anything that focuses it) brings its tab up. Hovering a tab gives that panel's one line in the bottom border (`Key personnel · 2 rows`).
 
-When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group is `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is named when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. `--json` gives the group `tabs` (each panel's id, title and count) and `active`.
+When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group names every tab, `Outline 16 on show · Past performance 3 · Key personnel 2`, then `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is marked `✕`, and named in the shorter line when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. In `--json` the group's `data` is its `tabs` (each panel's id, title and count, and `shown` true for the one on show) and `shown`, the title of the tab on show.
 
 A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
 
@@ -1931,6 +2006,61 @@ At 80 columns, with some of the row's fields left out here:
 From 100 columns the drawer keeps the right half, so the board stays in sight; narrower, it takes the board until Esc. The fields keep every number of the history, so the exact values are there to read. `--json` carries `history`, one list per row in the panel's `data`, and `related`, the other panel's id. `--print` never opens a drawer. `recipes/dashboard-01.toml` has one on its outline.
 
 Motion: in, the drawer slides in from the right edge in four steps over the board, then its history traces in from the left · update, `[` or `]` opens another row and its history traces again, with no slide · attention: none · rest, the drawer with its history and fields. Reduced motion shows the rest frame at once.
+
+### Bento layout
+
+A board's `layout` puts its panels on a grid, after Magic UI's and Aceternity's bento grids. Each string is a row and each letter a cell: `a` is the first panel, `b` the second, and `.` leaves a cell empty. A panel takes every cell with its letter, so it can span columns and rows, and its cells must make a rectangle. Every panel needs at least one cell. A board with `[[page]]` blocks has no layout, because the pages place its panels. Each of these is a spec error that names the letter and the panel.
+
+```toml
+title = "Product analytics"
+layout = [
+  "aaaacc",
+  "bbbbcc",
+  "bbbbcc",
+  "bbbbdd",
+  "eeffdd",
+  "eeffdd",
+]
+```
+
+The grid shows from 100 columns when the board has four rows for each grid row. Narrower or shorter, the board falls back to its plain grid in the layout's reading order (left to right, top to bottom, by each panel's first cell), and each panel keeps its own one-line form when it has to fold. `--print` keeps that reading order too. Hover, click and the inspector work as on each panel. `recipes/product-analytics.toml` has one.
+
+At 120x30:
+
+```
+ ◆ Product analytics                                                         ● live · 1m  updated just now   ⟳ refresh
+╭ Traffic ─────────────────────────────────────────────────────────── just now ╮╭ Visit to paid · 30 days ─── just now ╮
+│ [Page views] 100.9k      │ Visitors  34.6k         │ Signups  1.2k  ▲ +16.4% ││Visited   ███████████████ 35,606  100%│
+│ ━━━━━━━━━━━━━━━━━━━━━━━━                                                     ││               ↓ 32%                  │
+╰ Page views · 100.9k · ▲ +11.6% vs prior 30d (90.4k) · last 30 days ──────────╯│Viewed p…      █████      11,365   32%│
+╭ By day ─────────────────────────────────────────── 7d ·[30d]· 90d ─ just now ╮│               ↓ 12%                  │
+│         5k┤                                                                  ││Signed up        █         1,339  3.8%│
+│                      ▅           ▁     █       ▇             ▂     ▅         ││               ↓ 58%                  │
+│                    ▇ █ ▄       ▅ █ ▄   █       █ ▅ █ ▆     ▆ █ ▄ █ █         ││Activated        █           779  2.2%│
+│            ▂     ▄ █ █ █       █ █ █ █ █     ▅ █ █ █ █     █ █ █ █ █         ││               ↓ 21%                  │
+│            █     █ █ █ █ ▇     █ █ █ █ █   ▂ █ █ █ █ █ ▃   █ █ █ █ █         ││Subscrib…        █           166  0.5%│
+│       2.5k┤█ ▇   █ █ █ █ █ ▂ ▃ █ █ █ █ █   █ █ █ █ █ █ █   █ █ █ █ █ ▃       ││                                      │
+│            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       ││                                      │
+│            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       ││                                      │
+│            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       │╰──────────────────────────────────────╯
+│          0┤█ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █       │╭ Retention by signup week ── just now ╮
+│                      Wed 11 Nov  Tue 17 Nov  Mon 23 Nov  Sun 29 Nov  Sat 5 D…││Oct 8  ██ ▒▒ ▒▒ ▒▒ ▒▒ ░░ ░░ ░░        │
+│last Sat 5 Dec 2.2k · total 100.9k · max Fri 20 Nov 4.5k · …                  ││Oct 15 ██ ▒▒ ▒▒ ▒▒ ▒▒ ░░ ░░ ╌╌        │
+╰ last 30 days · total 100.9k · ▲ +11.6% vs prior 30d ─────────────────────────╯│Oct 22 ██ ▒▒ ▒▒ ▒▒ ░░ ░░ ╌╌ ╌╌        │
+╭ Top pages · 30 days ─────── just now ╮╭ Plan mix by week ────────── just now ╮│Oct 29 ██ ▒▒ ▒▒ ▒▒ ▒▒ ╌╌ ╌╌ ╌╌        │
+│1  /                     ███████ 24.2k││█ free 55% ▼ · ▓ pro 32% ▲ · ▒ team 1…││Nov 5  ██ ▒▒ ▒▒ ▒▒ ╌╌ ╌╌ ╌╌ ╌╌        │
+│2  /pricing              ████▍   15.1k││100%┤▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒││Nov 12 ██ ▒▒ ▒▒ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌        │
+│3  /blog/launch-week     ███▎    11.4k││     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓││Nov 19 ██ ▒▒ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌        │
+│4  /docs/getting-start…  ███▎    11.1k││ 50%┤█████████████████████████████████││Nov 26 ██ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌ ╌╌        │
+│5  /docs/api             ██       7.1k││     █████████████████████████████████││       week 0   week 3   week 6       │
+│6  /changelog            █▊       6.1k││  0%┤█████████████████████████████████││· 0  ░ ≤25%  ▒ ≤50%  ▓ ≤75%  █ ≤100%  │
+│7  /customers            █▌         5k││     Sat 12 Sep              Sat 5 Dec││max 100% at week 0 · Nov 26           │
+│8  /docs/billing         █▏         4k││largest free 55% · …                  ││total 1,649.8%                        │
+╰──────────────────────────────────────╯╰──────────────────────────────────────╯╰──────────────────────────────────────╯
+                                                                                            : commands  ? help  q quit
+```
+
+Motion: in, the panels come in reading order, each with its own entrance, two frames apart (the last ones together after 16 frames) · update: none of its own, a resize is immediate · attention: none · rest, the grid. Reduced motion and `--print` show the rest frame.
 
 ## Keys and mouse
 

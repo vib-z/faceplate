@@ -6706,6 +6706,210 @@ format = "int"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### compare_table
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "compare_table · plans"
+source = "cards"
+kind = "table"
+versus = true
+recommend = "Pro"
+columns = [
+  { path = "plans[].name", title = "Plan" },
+  { path = "plans[].price", title = "Price a month", format = "int", prefix = "$", good = "down", group = "Billing" },
+  { path = "plans[].seats", title = "Seats", format = "int", group = "Usage" },
+  { path = "plans[].storage", title = "Storage", format = "int", suffix = " GB", group = "Usage" },
+  { path = "plans[].api", title = "API calls a month", format = "int", group = "Usage" },
+  { path = "plans[].sso", title = "Single sign-on", group = "Security" },
+  { path = "plans[].audit", title = "Audit log", group = "Security" },
+  { path = "plans[].support", title = "Support", group = "Support" },
+  { path = "plans[].sla", title = "Uptime SLA", format = "number", suffix = "%", group = "Support" },
+]
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ compare_table · plans ─────╮
+│‹1/3›           Free        │
+│  Price a mon…  $0 ▲ best   │
+╰ Free · Price a month… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ compare_table · plans ───────────────────────── just now ╮
+│                     Free       ★ Pro     Team            │
+│Billing                                                   │
+│  Price a month      $0 ▲       $12       $30             │
+│Usage                                                     │
+│  Seats              1          10        50 ▲            │
+│  Storage            5 GB       100 GB    1,000 GB ▲      │
+│  API calls a month  1,000      50,000 ▲  40,000          │
+│Security                                                  │
+│  Single sign-on     —          ✓         ✓               │
+│  Audit log          —          —         ✓               │
+│Support                                                   │
+│  Support            community  email     priority        │
+│  Uptime SLA         —          99.9%     99.99% ▲        │
+│                                                          │
+│                                                          │
+│                                                          │
+╰ Free · Price a month · $0 · ▲ best ──────────────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ compare_table · plans ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                      Free           ★ Pro           Team                                                                                                     │
+│Billing                                                                                                                                                       │
+│  Price a month       $0 ▲ best      $12             $30                                                                                                      │
+│Usage                                                                                                                                                         │
+│  Seats               1              10              50 ▲ best                                                                                                │
+│  Storage             5 GB           100 GB          1,000 GB ▲ best                                                                                          │
+│  API calls a month   1,000          50,000 ▲ best   40,000                                                                                                   │
+│Security                                                                                                                                                      │
+│  Single sign-on      —              ✓               ✓                                                                                                        │
+│  Audit log           —              —               ✓                                                                                                        │
+│Support                                                                                                                                                       │
+│  Support             community      email           priority                                                                                                 │
+│  Uptime SLA          —              99.9%           99.99% ▲ best                                                                                            │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰ Free · Price a month · $0 · ▲ best ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### changelog
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "changelog · releases and incidents"
+source = "cards"
+kind = "changelog"
+items = "changes"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ changelog · releases and in╮
+│▲ Search results slow       │
+││ monitoring 3/4            │
+╰ Search results slow… ──────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ changelog · releases and incidents ──────────── just now ╮
+│▲ Search results slow · 5 Dec                     just now│
+││ investigating → identified → monitoring → resolved      │
+││ Search takes up to 8 s for some workspaces.             │
+││ • Updates follow here                                   │
+││                                                         │
+│● v4.2 · 4 Dec · [New]                              1d ago│
+││ Saved views and a faster board                          │
+││ • Saved views: keep a filter and its columns under a    │
+││   name                                                  │
+││ … 5 more lines                                          │
+││                                                         │
+│✓ Webhook deliveries delayed · 1 Dec                4d ago│
+││ investigating → identified → monitoring → resolved      │
+││ Deliveries ran up to 12 minutes late from 09:10 to 09:52│
+││ UTC.                                                    │
+││ … 3 more lines                                          │
+╰ Search results slow · Sat 5 Dec 2026 · monitoring… ──────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ changelog · releases and incidents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│▲ Search results slow · 5 Dec                                                                                                                         just now│
+││ investigating → identified → monitoring → resolved                                                                                                          │
+││ Search takes up to 8 s for some workspaces.                                                                                                                 │
+││ • Updates follow here                                                                                                                                       │
+││                                                                                                                                                             │
+│● v4.2 · 4 Dec · [New]                                                                                                                                  1d ago│
+││ Saved views and a faster board                                                                                                                              │
+││ • Saved views: keep a filter and its columns under a name                                                                                                   │
+││ • Boards open in half the time                                                                                                                              │
+││ … 4 more lines                                                                                                                                              │
+││                                                                                                                                                             │
+│✓ Webhook deliveries delayed · 1 Dec                                                                                                                    4d ago│
+││ investigating → identified → monitoring → resolved                                                                                                          │
+││ Deliveries ran up to 12 minutes late from 09:10 to 09:52 UTC.                                                                                               │
+││ • A queue worker stalled after a deploy                                                                                                                     │
+││ … 2 more lines                                                                                                                                              │
+││                                                                                                                                                             │
+│● v4.1.3 · 29 Nov · [Fix]                                                                                                                               6d ago│
+││ • Sparklines no longer drop the last point                                                                                                                  │
+││ • A tree keeps its selection across a refresh                                                                                                               │
+││                                                                                                                                                             │
+│● v4.1 · 18 Nov · [Improved]                                                                                                                           17d ago│
+╰ Search results slow · Sat 5 Dec 2026 · monitoring · just now ────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### month_grid
 
 ```toml

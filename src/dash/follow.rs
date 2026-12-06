@@ -248,6 +248,7 @@ value = "n"
         assert_eq!(lines[1]["event"], "change");
         assert_eq!(titles(&lines[1]), ["A"], "b is not live and did not change");
         assert_eq!(lines[1]["panels"][0]["data"]["value"], 7.0);
+        assert_eq!(lines[1]["panels"][0]["summary"], "7 ▲ +6 (+600.0%) since last change", "a change line says what the panel says");
     }
 
     /// A 2x2 PNG.

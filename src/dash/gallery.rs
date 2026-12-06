@@ -86,7 +86,13 @@ mod tests {
         format!("{head}{}", body.trim_end())
     }
 
-    fn capture(dash: &Dashboard, panel: usize, (w, h): (u16, u16)) -> String {
+    fn capture(dash: &Dashboard, panel: usize, size: (u16, u16)) -> String {
+        draw(&alone(dash, panel), size)
+    }
+
+    /// Panel `panel` of the gallery on a board of its own, on its feed and at
+    /// rest. A tab group keeps the panels it shows.
+    fn alone(dash: &Dashboard, panel: usize) -> Dash {
         // The feeds' own moment (their "updated"), so ages and clocks hold still.
         crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         let mut one = dash.clone();
@@ -106,9 +112,45 @@ mod tests {
         }
         crate::dash::images::prefetch(&d, false);
         crate::dash::images::settle(std::time::Duration::from_secs(5));
+        d
+    }
+
+    fn draw(d: &Dash, (w, h): (u16, u16)) -> String {
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("backend");
         term.draw(|f| d.draw(f)).expect("draw");
         crate::dash::print_buffer(term.backend().buffer())
+    }
+
+    /// Every gallery panel's summary says something, carries no meaning in
+    /// colour alone, and is the line the panel draws when it folds to one.
+    #[test]
+    fn every_summary_is_the_line_a_folded_panel_draws_and_needs_no_colour() {
+        use crate::dash::spec::Kind;
+        use crate::dash::ui::SUMMARY_WIDTH;
+        // A glyph or a word: what a state colour must come with.
+        let says = |t: &str| t.chars().any(|c| c.is_alphanumeric() || "▲▼✓✕◐○●★↑↓!".contains(c));
+        let dash = Dashboard::parse(SPEC).expect("gallery spec");
+        for (i, p) in dash.panels.iter().enumerate() {
+            let d = alone(&dash, i);
+            let name = format!("{} {:?}", p.kind.name(), p.title);
+            let summary = d.panel_summary(0);
+            assert!(!summary.is_empty(), "{name}: an empty summary");
+            let line = d.compact_line(0, SUMMARY_WIDTH);
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(summary, text.trim(), "{name}: the summary is the compact line");
+            // Each state colour the line uses comes with a glyph or a word in it.
+            let pal = &d.palette;
+            for c in [pal.good, pal.warn, pal.bad] {
+                let mut spans = line.spans.iter().filter(|s| s.style.fg == Some(c)).peekable();
+                assert!(spans.peek().is_none() || spans.any(|s| says(&s.content)), "{name}: {c:?} says it in colour alone: {text}");
+            }
+            // Number panels fold into the strip, a label and a short value.
+            if matches!(p.kind, Kind::Kpi | Kind::Odometer | Kind::Gauge | Kind::StatCard) {
+                continue;
+            }
+            let screen = draw(&d, (SUMMARY_WIDTH + 2, 4));
+            assert!(screen.lines().any(|l| l.trim_end().ends_with(&summary)), "{name}: folded, it draws its summary\n{screen}");
+        }
     }
 
     /// Every kind's larger gallery panel, its spec and three captures.

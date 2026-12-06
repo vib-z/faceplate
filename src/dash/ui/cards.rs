@@ -8,6 +8,8 @@ mod board;
 mod tree;
 mod cohort;
 mod month;
+mod compare;
+mod changelog;
 mod groups;
 mod data_table;
 mod tool_calls;
@@ -78,6 +80,8 @@ impl Dash {
             Some(Card::Tree(t)) => self.tree_height(i, t),
             // The weekdays, two lines a week and the month's line.
             Some(Card::Month(mo)) => 2 * mo.weeks().max(5) as u16 + 4,
+            Some(Card::Compare(c)) => Self::compare_height(c),
+            Some(Card::Changelog(e)) => self.changelog_height(e),
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -118,6 +122,8 @@ impl Dash {
             Card::Cohort(c) => self.draw_cohort(f, i, r, c, color, hovered),
             Card::Tree(t) => self.draw_tree(f, i, r, t, color, hovered),
             Card::Month(mo) => self.draw_month(f, i, r, mo, color, hovered),
+            Card::Compare(c) => self.draw_compare(f, i, r, c, color, hovered),
+            Card::Changelog(e) => self.draw_changelog(f, i, r, e, color, hovered),
         }
     }
 
@@ -305,6 +311,8 @@ impl Dash {
             Card::Cohort(c) => self.cohort_line(c, w),
             Card::Tree(t) => self.tree_line(i, t, w),
             Card::Month(mo) => self.month_line(i, mo, w),
+            Card::Compare(c) => self.compare_line(c, w),
+            Card::Changelog(e) => self.changelog_line(e, w),
         }
     }
 
@@ -361,6 +369,8 @@ impl Dash {
             Card::Cohort(c) => self.cohort_line(c, 24),
             Card::Tree(t) => self.tree_line(i, t, 24),
             Card::Month(mo) => self.month_line(i, mo, 24),
+            Card::Compare(c) => self.compare_line(c, 24),
+            Card::Changelog(e) => self.changelog_line(e, 24),
         }
     }
 
@@ -389,7 +399,7 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
-        self.tree_key(k).or_else(|| self.month_key(k)).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
+        self.tree_key(k).or_else(|| self.month_key(k)).or_else(|| self.compare_key(k)).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
     }
 
     /// Keys the focused card answers, for help.
@@ -397,11 +407,17 @@ impl Dash {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
+            Some(Kind::Changelog) => vec![("↑↓", "an entry"), ("Enter", "the whole entry, its notes as written")],
             Some(Kind::Tree) => vec![
                 ("↑↓", "a node"),
                 ("←", "fold the node, or go to its parent"),
                 ("→", "open the node, or go to its first child"),
                 ("/", "filter by name, keeping ancestors"),
+            ],
+            Some(Kind::Table) if self.dash.panels.get(i).is_some_and(crate::dash::cards::is_versus) => vec![
+                ("←→", "an option; narrow, the option shown"),
+                ("↑↓", "a feature"),
+                ("Enter", "the cell, whether it is best, and its note"),
             ],
             Some(Kind::Calendar) if self.dash.panels.get(i).is_some_and(crate::dash::cards::is_month) => vec![
                 ("←→", "a day"),
@@ -449,10 +465,24 @@ impl Dash {
         }
     }
 
+    /// Enter on a card that opens its own view. False hands it on.
+    pub(super) fn card_enter(&mut self, i: usize) -> bool {
+        self.changelog_enter(i)
+    }
+
+    /// Hover text a card words itself, with the pinned clock.
+    pub(super) fn cards_caption(&self, _i: usize, d: &PanelData, item: usize) -> Option<String> {
+        match d {
+            PanelData::Card(Card::Changelog(e)) => self.changelog_caption(e, item),
+            _ => None,
+        }
+    }
+
     /// Toasts for what changed in a card panel with its last fetch.
     pub(super) fn card_toasts(&mut self, i: usize) {
         match self.dash.panels[i].kind {
             Kind::TokenMeter => self.tokens_toasts(i),
+            Kind::Changelog => self.changelog_toasts(i),
             _ => {}
         }
     }
@@ -621,6 +651,8 @@ mod tests {
             "tool_calls · an assistant's tools",
             "leaderboard · top accounts",
             "table · spark table: watchlist with trends",
+            "compare_table · plans",
+            "changelog · releases and incidents",
         ];
         for title in titles {
             let mut d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title]);

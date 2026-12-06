@@ -116,8 +116,16 @@ impl Dash {
         let open = |p: usize| vis.get(p + 1).is_some_and(|&j| t[j].parent == Some(vis[p]));
         // The right side: a bar while there is room, and the value.
         let values: Vec<String> = vis.iter().map(|&k| fmt_num(t[k].value, fmt)).collect();
+        // A value too wide to leave a name six cells is left to hover: a
+        // number is never cut. The bar goes before it.
         let vw = values.iter().map(|v| width(v)).max().unwrap_or(0);
-        let bar_w = if w >= 40 { BAR } else if w >= 30 { 6 } else { 0 };
+        let vw = if vw + 7 <= w { vw } else { 0 };
+        let bar_w = match w {
+            _ if vw == 0 => 0,
+            40.. if vw + BAR + 8 <= w => BAR,
+            30.. if vw + 6 + 8 <= w => 6,
+            _ => 0,
+        };
         let right = vw + if bar_w > 0 { bar_w + 1 } else { 0 };
         let name_end = w.saturating_sub(right + 1);
         let top = t.iter().filter(|n| n.depth == 0).map(|n| n.value).fold(0.0, f64::max);
@@ -212,10 +220,12 @@ impl Dash {
                 buf.set_stringn(vx - (bar_w + 1) as u16, y, bar, bar_w, keep(self.st(color)));
             }
             let v = &values[p];
-            let vx = vx + (vw - width(v)) as u16;
+            let vx = vx + vw.saturating_sub(width(v)) as u16;
             let end = buf.set_stringn(vx, y, v, vw, st).0;
             // A changed value: bold from its first changed digit.
-            if let Some(was) = before.as_ref().and_then(|b| b.get(n.path.as_str())).filter(|&&o| o != n.value) {
+            if vw > 0
+                && let Some(was) = before.as_ref().and_then(|b| b.get(n.path.as_str())).filter(|&&o| o != n.value)
+            {
                 let old = fmt_num(*was, fmt);
                 let same = old.chars().zip(v.chars()).take_while(|(a, b)| a == b).count();
                 let tail: String = v.chars().skip(same).collect();
@@ -237,6 +247,15 @@ impl Dash {
             return None;
         }
         let vis = self.tree_visible(i, t);
+        // A filter that matches nothing: moving goes nowhere, and every
+        // other key (Esc clears the filter) is handed on.
+        if vis.is_empty() {
+            return match k.code {
+                KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => Some(None),
+                KeyCode::Char('j' | 'k' | 'h' | 'l' | 'g' | 'G') => Some(None),
+                _ => None,
+            };
+        }
         let sel = self.panels[i].selected;
         let p = vis.iter().position(|&k| k == sel).unwrap_or(0);
         let open = vis.get(p + 1).is_some_and(|&j| t[j].parent == Some(vis[p]));
@@ -443,6 +462,49 @@ fields = { id = "n[].id", parent = "n[].up" }
             panel(&d, w, h);
             board(&d, w, h);
         }
+    }
+
+    /// Polish's hostile sweep: a 60-character title, prefix and suffix.
+    #[test]
+    fn a_tree_with_long_decorations_fits_or_leaves_its_values_to_hover() {
+        let long = "x".repeat(60);
+        let spec = SPEC.replace("title = \"Repo\"", &format!("title = \"{long}\"")).replace("format = \"int\"", &format!("format = \"int\"\nprefix = \"{long}\"\nsuffix = \"{long}\""));
+        let d = fed(&spec, files(900, false), 100);
+        for (w, h) in [(20, 12), (20, 50), (40, 12), (40, 50), (60, 20), (160, 40), (200, 12)] {
+            for f in [100, 202, 400] {
+                at(&d, f);
+                panel(&d, w, h);
+                board(&d, w, h);
+            }
+        }
+        d.hold_still();
+        // Too wide to show: the names keep the row, the values go to hover.
+        assert_eq!(rows(&d, 60, 12)[0], "▾ app");
+        let p = &d.dash.panels[0];
+        assert!(d.panels[0].data.as_ref().unwrap().caption(0, &p.fmt).unwrap().contains("2,750"));
+        // Wide enough: the value, then the bar too.
+        assert!(rows(&d, 160, 12)[0].ends_with(&format!("{long}2,750{long}")));
+        assert!(rows(&d, 200, 12)[0].contains("██████████"));
+    }
+
+    /// Review finding 1: an empty search, kept with Enter, then `j`.
+    #[test]
+    fn moving_in_a_search_that_matches_nothing_goes_nowhere_and_esc_clears_it() {
+        let mut d = fed(SPEC, json!({"files": [{"path": "root/leaf", "lines": 1}]}), 100);
+        d.hold_still();
+        key(&mut d, KeyCode::Char('/'));
+        for c in "no-such-node".chars() {
+            key(&mut d, KeyCode::Char(c));
+        }
+        key(&mut d, KeyCode::Enter);
+        assert!(panel(&d, 40, 6).contains("nothing matches"));
+        for code in [KeyCode::Char('j'), KeyCode::Char('k'), KeyCode::Down, KeyCode::Up, KeyCode::Left, KeyCode::Right, KeyCode::End, KeyCode::PageDown] {
+            key(&mut d, code);
+        }
+        assert!(panel(&d, 40, 6).contains("nothing matches"));
+        key(&mut d, KeyCode::Esc);
+        let r = rows(&d, 40, 6);
+        assert!(r[0].starts_with("▾ root") && r[1].starts_with("└─ · leaf"), "{r:#?}");
     }
 
     #[test]

@@ -464,7 +464,8 @@ fn parts(panel: &Panel, pts: Vec<Point>) -> Result<Vec<Point>, String> {
 /// A part's share of a whole: rounded, but a part above nothing never says
 /// 0% and a part short of the whole never says 100%. "—" without a whole.
 pub fn share_text(v: f64, total: f64) -> String {
-    if !(total > 0.0) || !v.is_finite() {
+    // A total past f64 (values that overflowed adding up) gives no share.
+    if !(total > 0.0) || !total.is_finite() || !v.is_finite() {
         return "—".into();
     }
     match v.max(0.0) / total * 100.0 {

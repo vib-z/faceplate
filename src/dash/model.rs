@@ -72,6 +72,29 @@ pub enum PanelData {
     Motion2(super::motion2::Data),
 }
 
+/// Where a selection goes when the data refreshes: to its item, found by
+/// `identity` (the nth of equal ones stays the nth). When the item left, to
+/// the nearest one after it that stayed, else the nearest before; with
+/// none, the same index.
+pub fn follow(old: Option<&PanelData>, new: Option<&PanelData>, sel: usize, key: Option<&super::mapping::Expr>) -> usize {
+    let (Some(o), Some(n)) = (old, new) else { return sel };
+    if sel >= o.len() || o.identity(sel, key).is_some_and(|k| n.identity(sel, key) == Some(k)) {
+        return sel;
+    }
+    let mut at: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for j in 0..n.len() {
+        if let Some(k) = n.identity(j, key) {
+            at.entry(k).or_default().push(j);
+        }
+    }
+    let was: Vec<Option<String>> = (0..o.len()).map(|j| o.identity(j, key)).collect();
+    let nth = |j: usize| was[..j].iter().filter(|x| **x == was[j]).count();
+    (sel..o.len())
+        .chain((0..sel).rev())
+        .find_map(|j| at.get(was[j].as_ref()?)?.get(nth(j)).copied())
+        .unwrap_or(sel)
+}
+
 impl PanelData {
     /// How many items can be selected (bars, points, rows).
     pub fn len(&self) -> usize {
@@ -104,6 +127,32 @@ impl PanelData {
             PanelData::Scorecard(s) => Some(s.value),
             _ => None,
         }
+    }
+
+    /// What tells item `i` from the others across refreshes, so a selection
+    /// stays on it: the row's `id`, else the field the panel's `key` names,
+    /// else the kind's own identity (a tree's path, a tool call's id, a book
+    /// level's price), else the whole row.
+    pub fn identity(&self, i: usize, key: Option<&super::mapping::Expr>) -> Option<String> {
+        let row = self.row(i);
+        if let Some(r) = &row {
+            if let Some(id) = r.get("id").filter(|v| !v.is_null()) {
+                return Some(format!("id {id}"));
+            }
+            if let Some(k) = key.map(|k| k.at(r, 0)).filter(|v| !v.is_null()) {
+                return Some(format!("key {k}"));
+            }
+        }
+        let own = match self {
+            PanelData::Card(c) => c.key(i),
+            PanelData::Motion2(d) => d.key(i),
+            PanelData::Collab(super::collab::Collab::Calls(x)) => x.get(i).map(|c| match c.row.get("toolCallId") {
+                Some(id) => format!("call {id}"),
+                None => format!("call {}@{:?}", c.call, c.at),
+            }),
+            _ => None,
+        };
+        own.map(|k| format!("own {k}")).or_else(|| row.map(|r| format!("row {r}")))
     }
 
     /// The row an action's `{fields}` read: the item's own row, or for a
@@ -385,7 +434,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         None => vec![&root],
     };
     let rows = super::blocks::window(&panel.blocks, rows, skip, at);
-    if panel.kind.is_card() || super::cards::is_board(panel) || super::cards::is_cohort(panel) || super::cards::is_month(panel) {
+    if panel.kind.is_card() || super::cards::is_board(panel) || super::cards::is_cohort(panel) || super::cards::is_month(panel) || super::cards::is_versus(panel) {
         return super::cards::evaluate(panel, &root, &rows, skip).map(PanelData::Card);
     }
     if panel.kind.is_charts2() {
@@ -548,7 +597,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Quota
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
-        Kind::StatCard | Kind::TokenMeter | Kind::Tree => unreachable!("cards are evaluated above"),
+        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog => unreachable!("cards are evaluated above"),
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar

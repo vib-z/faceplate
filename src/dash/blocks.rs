@@ -497,6 +497,89 @@ pub fn glyph(title: &str, given: Option<&str>) -> Result<char> {
 }
 
 // ---------------------------------------------------------------------------
+// Bento layout
+// ---------------------------------------------------------------------------
+
+/// `layout`: the board's panels on a grid, each a rectangle of cells.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bento {
+    pub cols: u16,
+    pub rows: u16,
+    /// Each panel's rectangle, in reading order (its first cell's).
+    pub areas: Vec<Area>,
+}
+
+/// A panel's cells on the grid: from column `x` and row `y`, `w` by `h`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub panel: usize,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// A board's `layout` rows, a letter a cell: `a` is the first panel, `b`
+/// the second, and `.` an empty cell. None without a layout.
+pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option<Bento>> {
+    if layout.is_empty() {
+        return Ok(None);
+    }
+    if pages {
+        bail!("layout places every panel; a board with [[page]] blocks has no layout");
+    }
+    if titles.len() > 26 {
+        bail!("layout places up to 26 panels, a to z; this board has {}", titles.len());
+    }
+    let grid: Vec<Vec<char>> = layout.iter().map(|r| r.trim().chars().collect()).collect();
+    let cols = grid[0].len();
+    if cols == 0 || grid.iter().any(|r| r.len() != cols) {
+        bail!("layout: every row is as long, a letter a cell, such as [\"abb\", \"acd\"]");
+    }
+    if cols > 12 || grid.len() > 12 {
+        bail!("layout: at most 12 columns and 12 rows");
+    }
+    let letter = |k: usize| (b'a' + k as u8) as char;
+    let mut areas: Vec<Area> = vec![];
+    for (y, row) in grid.iter().enumerate() {
+        for (x, &c) in row.iter().enumerate() {
+            if c == '.' {
+                continue;
+            }
+            if !c.is_ascii_lowercase() {
+                bail!("layout: {c:?} is not a panel; a is the first panel, b the second, and . an empty cell");
+            }
+            let k = (c as u8 - b'a') as usize;
+            if k >= titles.len() {
+                bail!("layout: {c:?} is panel {}, and the board has {}", k + 1, titles.len());
+            }
+            if areas.iter().any(|a| a.panel == k) {
+                continue;
+            }
+            let w = row[x..].iter().take_while(|&&d| d == c).count();
+            let h = grid[y..].iter().take_while(|r| r[x] == c).count();
+            areas.push(Area { panel: k, x: x as u16, y: y as u16, w: w as u16, h: h as u16 });
+        }
+    }
+    for a in &areas {
+        let c = letter(a.panel);
+        for (y, row) in grid.iter().enumerate() {
+            for (x, &d) in row.iter().enumerate() {
+                let (x, y) = (x as u16, y as u16);
+                let inside = (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y);
+                if (d == c) != inside {
+                    bail!("layout: {c:?} ({:?}) is not a rectangle", titles[a.panel]);
+                }
+            }
+        }
+    }
+    if let Some(k) = (0..titles.len()).find(|k| !areas.iter().any(|a| a.panel == *k)) {
+        bail!("layout: panel {} {:?} has no cells; give it some as {:?}", k + 1, titles[k], letter(k));
+    }
+    Ok(Some(Bento { cols: cols as u16, rows: grid.len() as u16, areas }))
+}
+
+// ---------------------------------------------------------------------------
 // Board filters
 // ---------------------------------------------------------------------------
 
@@ -524,18 +607,33 @@ impl Filter {
     }
 }
 
-/// The board's filters, and each source that takes one: its index, its
-/// fetch as written (the `{filter.…}` left in) and the filters it names.
+/// The board's filters, and the sources that take them.
 #[derive(Debug, Clone, Default)]
 pub struct Filters {
     pub list: Vec<Filter>,
-    pub takers: Vec<(usize, Fetch, Vec<usize>)>,
+    pub takers: Vec<Taker>,
+}
+
+/// A source that takes a filter: its index and id, its fetch as written
+/// (the `{filter.…}` left in) and the filters it names.
+#[derive(Debug, Clone)]
+pub struct Taker {
+    pub source: usize,
+    pub id: String,
+    pub fetch: Fetch,
+    pub uses: Vec<usize>,
 }
 
 impl Filters {
     /// The sources that take filter `f`.
     pub fn takers_of(&self, f: usize) -> Vec<usize> {
-        self.takers.iter().filter(|t| t.2.contains(&f)).map(|t| t.0).collect()
+        self.takers.iter().filter(|t| t.uses.contains(&f)).map(|t| t.source).collect()
+    }
+
+    /// Every taker filled with `list`'s values passes the checks a source
+    /// passes: it only reads and names no secret.
+    pub fn check(&self, list: &[Filter]) -> Result<()> {
+        self.takers.iter().try_for_each(|t| super::spec::check_fetch(&format!("source {:?}", t.id), &fill(&t.fetch, list)))
     }
 
     /// The chosen value of each filter, by id: what persists per board.
@@ -544,12 +642,17 @@ impl Filters {
     }
 
     /// Choose saved values again; one no longer among a filter's options
-    /// is dropped and the default stays.
+    /// is dropped and the default stays, and values that together fail a
+    /// source's checks leave every default.
     pub fn restore(&mut self, saved: &BTreeMap<String, String>) {
-        for f in &mut self.list {
+        let mut list = self.list.clone();
+        for f in &mut list {
             if let Some(k) = saved.get(&f.id).and_then(|v| f.options.iter().position(|o| o == v)) {
                 f.active = k;
             }
+        }
+        if self.check(&list).is_ok() {
+            self.list = list;
         }
     }
 }
@@ -666,15 +769,23 @@ pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnM
         if matches!(&s.fetch, Fetch::Exec(argv) if argv.first().is_some_and(|p| !named(p).is_empty())) {
             note(Err(anyhow::anyhow!("{what}: the program cannot be a {{filter}}")));
         }
-        takers.push((i, s.fetch.clone(), uses));
+        takers.push(Taker { source: i, id: s.id.clone(), fetch: s.fetch.clone(), uses });
         s.fetch = fill(&s.fetch, &list);
     }
-    for (k, f) in list.iter().enumerate() {
-        if !takers.iter().any(|t| t.2.contains(&k)) {
+    let filters = Filters { list, takers };
+    for (k, f) in filters.list.iter().enumerate() {
+        if !filters.takers.iter().any(|t| t.uses.contains(&k)) {
             note(Err(anyhow::anyhow!("filter {:?}: no source takes it; put {{filter.{}}} in a source's args, exec or file", f.id, f.id)));
         }
+        // Each value, with the other filters at their defaults, is checked
+        // as the source it fills in.
+        for (j, o) in f.options.iter().enumerate() {
+            let mut list = filters.list.clone();
+            list[k].active = j;
+            note(filters.check(&list).map_err(|e| e.context(format!("filter {:?} = {o:?}", f.id))));
+        }
     }
-    Filters { list, takers }
+    filters
 }
 
 /// Fill the sources that take filter `f` (every taker when `None`) with the
@@ -682,10 +793,10 @@ pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnM
 /// resolved again before it runs.
 pub fn apply(dash: &mut Dashboard, f: Option<usize>) -> Vec<usize> {
     let mut out = vec![];
-    for (s, fetch, uses) in &dash.filters.takers {
-        if f.is_none_or(|f| uses.contains(&f)) {
-            dash.sources[*s].fetch = fill(fetch, &dash.filters.list);
-            out.push(*s);
+    for t in &dash.filters.takers {
+        if f.is_none_or(|f| t.uses.contains(&f)) {
+            dash.sources[t.source].fetch = fill(&t.fetch, &dash.filters.list);
+            out.push(t.source);
         }
     }
     out

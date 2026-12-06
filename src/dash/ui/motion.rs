@@ -29,6 +29,7 @@ use crate::motion as m;
 mod alarm;
 pub(crate) mod enter;
 mod frames;
+pub(super) mod grow;
 mod line;
 mod pace;
 mod reshape;
@@ -498,7 +499,7 @@ impl Dash {
 
     /// A reading's tone and word from the panel's `warn` and `bad`. When
     /// `warn` is above `bad`, low readings are the bad ones.
-    fn tone(&self, i: usize, v: f64) -> Option<(Color, &'static str)> {
+    pub(in crate::dash::ui) fn tone(&self, i: usize, v: f64) -> Option<(Color, &'static str)> {
         let p = &self.dash.panels[i];
         let pal = &self.palette;
         let low = matches!((p.warn, p.bad), (Some(w), Some(b)) if w > b);
@@ -552,7 +553,7 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
-        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi) {
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi) || kind.is_charts2() {
             return self.toast_crossings(i);
         }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
@@ -724,6 +725,9 @@ impl Dash {
             ]);
             f.render_widget(Paragraph::new(line), r);
             return;
+        }
+        if self.dash.panels[i].kind.is_charts2() {
+            return self.draw_shape_loading(f, i, r, t);
         }
         let rows = r.height as usize - 1;
         let frac = |k: usize| [0.92, 0.7, 0.84, 0.55, 0.76, 0.4, 0.64][k % 7];
@@ -1767,7 +1771,7 @@ impl Dash {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::dash::spec::Dashboard;
     use crate::dash::ui::{Fetched, SourceState};

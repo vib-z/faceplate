@@ -5807,4 +5807,806 @@ elapsed = "voice.seconds"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### column_chart
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "column_chart · revenue by month"
+source = "charts2"
+kind = "column_chart"
+label = "months[].month"
+value = "months[].revenue"
+format = "compact"
+prefix = "$"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ column_chart · revenue by m╮
+│Dec $48.2k · max Nov $52.1k │
+│total $506.1k · …           │
+╰ Jan · revenue $38.4k ──────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ column_chart · revenue by month ─────────────── just now ╮
+│   $60k┤                                                  │
+│                                            ▁▁▁ ▅▅▅       │
+│                                ▁▁▁ ▃▃▃ ▆▆▆ ███ ███ ███   │
+│        ▃▃▃         ▅▅▅ ▇▇▇ ▂▂▂ ███ ███ ███ ███ ███ ███   │
+│        ███ ▁▁▁ ▇▇▇ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
+│   $30k┤███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
+│        ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
+│        ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
+│        ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
+│     $0┤███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
+│        Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec   │
+│last Dec $48.2k · total $506.1k · max Nov $52.1k · …      │
+╰ Jan · revenue $38.4k ────────────────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ column_chart · revenue by month ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                             $60k┤                                                                         $49k   $52.1k  $48.2k                              │
+│                                                                                  $42.8k  $44.1k  $46.3k  ▁▁▁▁▁▁  ▅▅▅▅▅▅                                      │
+│                                  $38.4k                  $39.9k  $41.2k  $37.5k  ▁▁▁▁▁▁  ▃▃▃▃▃▃  ▆▆▆▆▆▆  ██████  ██████  ██████                              │
+│                                  ▃▃▃▃▃▃   $31k   $35.6k  ▅▅▅▅▅▅  ▇▇▇▇▇▇  ▂▂▂▂▂▂  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                                  ██████  ▁▁▁▁▁▁  ▇▇▇▇▇▇  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                             $30k┤██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                                  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                                  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                                  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                               $0┤██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
+│                                  Jan     Feb     Mar     Apr     May     Jun     Jul     Aug     Sep     Oct     Nov     Dec                                 │
+│last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31k · 12 columns                                                                                  │
+╰ Jan · revenue $38.4k ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### diverging_bar
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "diverging_bar · movers, change %"
+source = "charts2"
+kind = "diverging_bar"
+label = "movers[].symbol"
+value = "movers[].change"
+format = "number"
+suffix = "%"
+warn = -4
+bad = -8
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ diverging_bar · movers, cha╮
+│▲ INITC +15.3%              │
+│4 up · 2 down · …           │
+╰ INITC ▲ +15.34% · 1st… ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ diverging_bar · movers, change % ────────────── just now ╮
+│INITC         │████████████████████████████ ▲ +15.34%     │
+│GLOBX         │███████████▏                  ▲ +6.12%     │
+│UMBRL         │█████▎                        ▲ +2.87%     │
+│WAYNE         │█▊                            ▲ +0.95%     │
+│ACME       ▐██│                              ▼ −1.41%     │
+│HOOLI ████████│                               ▼ −4.3% warn│
+│4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%    │
+╰ INITC ▲ +15.34% · 1st of 6 by change ────────────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ diverging_bar · movers, change % ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│INITC                               │██████████████████████████████████████████████████████████████████████████████████████████████████████████ ▲ +15.34%     │
+│GLOBX                               │██████████████████████████████████████████▎                                                                 ▲ +6.12%     │
+│UMBRL                               │███████████████████▉                                                                                        ▲ +2.87%     │
+│WAYNE                               │██████▋                                                                                                     ▲ +0.95%     │
+│ACME                      ██████████│                                                                                                            ▼ −1.41%     │
+│HOOLI ██████████████████████████████│                                                                                                             ▼ −4.3% warn│
+│4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%                                                                                                        │
+╰ INITC ▲ +15.34% · 1st of 6 by change ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### combo
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "combo · revenue and margin"
+source = "charts2"
+kind = "combo"
+label = "months[].month"
+series = [
+  { path = "months[].revenue", title = "revenue", format = "compact", prefix = "$" },
+  { path = "months[].margin", title = "margin", format = "int", suffix = "%" },
+]
+target = 30
+warn = 28
+bad = 25
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ combo · revenue and margin ╮
+│revenue $48.2k · margin 31% │
+│revenue total $506.1k · …   │
+╰ Jan · revenue $38.4k… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ combo · revenue and margin ──────────────────── just now ╮
+│▓ revenue $48.2k  ● margin 31%                            │
+│ $60k┤                                  ⢀⠤⠒⠑⠢⣀       ├34% │
+│                                     ⣀⠤⠊⠁ ▃▃▃ ⠉⠢⡀ ▂▂▂     │
+│                      ⣀⢄▁     ▃▃▃ ⣀⠔⠊ ▓▓▓ ▓▓▓ ▓▓⠑⢄▓▓▓     │
+│      ▆▆▆     ▃▃▃ ▓⡠⠔⠉▓▓⠣⡀▅▅▅ ▓⡠⠔⠉▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ⠣⡀▓     │
+│ $30k┤▓▓▓ ▅▅▅ ▓⢀⡠⠒⠉▓▓ ▓▓▓⠈⢆⢀⡠⠒⠉▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓├31% │
+│      ▓▓▓┄▓▓▓┄⡰⠁▓┄▓▓▓┄▓▓▓┄▓⠁▓┄▓▓▓┄▓▓▓┄▓▓▓┄▓▓▓┄▓▓▓┄▓▓▓ 30% │
+│      ▓●⡀ ▓▓▓⡰⠁▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓     │
+│      ▓▓⠑⢄▓▓⡰⠁▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓     │
+│   $0┤▓▓▓ ⠣⡰⠁ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓├27% │
+│      Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec     │
+│revenue total $506.1k · margin avg 31% · …                │
+╰ Jan · revenue $38.4k · margin 29% ───────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ combo · revenue and margin ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│▓ revenue $48.2k  ● margin 31%                                                                                                                                │
+│                           $60k┤                                                                     ⣀⡠⠤⠔⠒⠉⠑⠒⠤⢄⣀⡀             ├34%                            │
+│                                                                                              ⢀⣀⡠⠤⠒⠊⠉   ▃▃▃▃▃▃  ⠈⠉⠒⠤⡀▇  ▂▂▂▂▂▂                                │
+│                                                                ⢀⣀⠤⣀▁▁          ▃▃▃▃▃▃  ⢀⣀⠤⠔⠒⠉⠁ ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓⠈⠑⠢⣀▓▓▓▓▓▓                                │
+│                                ▆▆▆▆▆▆          ▃▃▃▃▃▃  ▓▓⣀⡠⠤⠒⠊⠉⠁▓▓▓⠑⠢⢄ ▅▅▅▅▅▅  ▓▓⣀⡠⠤⠒⠊⠉⠁▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ⠑⠢⢄▓▓▓                                │
+│                           $30k┤▓▓▓▓▓▓  ▅▅▅▅▅▅  ▓▓▓⢀⣀⠤⠔⠒⠊⠉▓▓▓▓  ▓▓▓▓▓▓ ⠉⠢⢄⡀⢀⣀⠤⠔⠒⠊⠉▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓├31%                            │
+│                                ▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓⡠⠊⠁▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓⠈⠁▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓ 30%                            │
+│                                ▓▓●⠤⡀▓  ▓▓▓▓▓▓⢀⡠⠊▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓                                │
+│                                ▓▓▓▓⠈⠑⠢⣀▓▓▓▓⢀⠔⠁ ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓                                │
+│                             $0┤▓▓▓▓▓▓  ⠑⠢⢄⠔⠁▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓├27%                            │
+│                                Jan     Feb     Mar     Apr     May     Jun     Jul     Aug     Sep     Oct     Nov     Dec                                   │
+│revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31% · 12 columns                                                                                   │
+╰ Jan · revenue $38.4k · margin 29% ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### waterfall
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "waterfall · MRR movement this month"
+source = "charts2"
+kind = "waterfall"
+items = "mrr"
+format = "compact"
+prefix = "$"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ waterfall · MRR movement th╮
+│$40k → $48.2k · net +$8.2k  │
+│4 steps                     │
+╰ start $40k ────────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ waterfall · MRR movement this month ─────────── just now ╮
+│   $54.5k┤        +$12.1k ██████┈┈▓▓▓▓▓▓                  │
+│                  ██████┈┈+$2.4k  −$2.4k┈┈▓▓▓▓▓▓  $48.2k  │
+│                  ██████                  ▀▀▀▀▀▀  ▃▃▃▃▃▃  │
+│                  ██████                  −$3.9k  ▒▒▒▒▒▒  │
+│           $40k   ██████                          ▒▒▒▒▒▒  │
+│   $42.2k┤▁▁▁▁▁▁┈┈██████                          ▒▒▒▒▒▒  │
+│          ▒▒▒▒▒▒                                  ▒▒▒▒▒▒  │
+│          ▒▒▒▒▒▒                                  ▒▒▒▒▒▒  │
+│          ▒▒▒▒▒▒                                  ▒▒▒▒▒▒  │
+│    ≈$30k┤≈≈≈≈≈≈                                  ≈≈≈≈≈≈  │
+│          start   new     expans… contra… churn   end     │
+│start $40k · end $48.2k · net +$8.2k · 4 steps            │
+╰ start $40k ──────────────────────────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ waterfall · MRR movement this month ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                     $54.5k┤        +$12.1k ██████┈┈▓▓▓▓▓▓                                                                    │
+│                                                                    ██████┈┈+$2.4k  −$2.4k┈┈▓▓▓▓▓▓  $48.2k                                                    │
+│                                                                    ██████                  ▀▀▀▀▀▀  ▃▃▃▃▃▃                                                    │
+│                                                                    ██████                  −$3.9k  ▒▒▒▒▒▒                                                    │
+│                                                             $40k   ██████                          ▒▒▒▒▒▒                                                    │
+│                                                     $42.2k┤▁▁▁▁▁▁┈┈██████                          ▒▒▒▒▒▒                                                    │
+│                                                            ▒▒▒▒▒▒                                  ▒▒▒▒▒▒                                                    │
+│                                                            ▒▒▒▒▒▒                                  ▒▒▒▒▒▒                                                    │
+│                                                            ▒▒▒▒▒▒                                  ▒▒▒▒▒▒                                                    │
+│                                                      ≈$30k┤≈≈≈≈≈≈                                  ≈≈≈≈≈≈                                                    │
+│                                                            start   new     expans… contra… churn   end                                                       │
+│start $40k · end $48.2k · net +$8.2k · 4 steps                                                                                                                │
+╰ start $40k ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### depth
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "depth · BTC-USD order book"
+source = "charts2"
+kind = "depth"
+items = "book"
+format = "number"
+window = 0.08
+warn = 25
+bad = 50
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ depth · BTC-USD order book ╮
+│mid 62,874.5                │
+│bids 230.4 within 0.08% · … │
+╰ bid 62,874.25 · size… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ depth · BTC-USD order book ──────────────────── just now ╮
+│mid 62,874.5 · spread 0.5 (0.08 bp) · bids 230.4 · asks 2…│
+│250┤▂                          ┊                          │
+│    █▅                         ┊                          │
+│    ██▅▅                       ┊                       ▃▃▓│
+│    █████▄                     ┊                      ▓▓▓▓│
+│125┤████████▃                  ┊                   ▃▃▓▓▓▓▓│
+│    ██████████▂▂               ┊               ▁▁▄▓▓▓▓▓▓▓▓│
+│    █████████████▃             ┊             ▁▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ████████████████▅▃▁        ┊         ▂▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│  0┤█████████████████████▄▃▂▂▁▁┊▁▁▂▂▃▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    62,824.2                   ▲ bid 62,874.25    62,924.8│
+│bids 230.4 within 0.08% · asks 208.81 · imbalance +5% · … │
+╰ bid 62,874.25 · size 1.2 · bids to here 1.2 · 0.25… ─────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ depth · BTC-USD order book ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│mid 62,874.5 · spread 0.5 (0.08 bp) · bids 230.4 · asks 208.81                                                                                                │
+│250┤▂                                                                            ┊                                                                            │
+│    █▅▅▅▅                                                                        ┊                                                                            │
+│    █████▅▅▅▅                                                                    ┊                                                                    ▃▃▃▃▓▓▓▓│
+│    ████████████▄▄▄▄                                                             ┊                                                                 ▓▓▓▓▓▓▓▓▓▓▓│
+│125┤████████████████████▃▃▃▃                                                     ┊                                                         ▃▃▃▃▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ████████████████████████████▂▂▂                                              ┊                                              ▁▁▁▄▄▄▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ███████████████████████████████████▃▃▃▃                                      ┊                                      ▁▁▁▁▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ███████████████████████████████████████████▅▅▅▅▃▃▃▃▁▁▁                       ┊                          ▂▂▂▂▄▄▄▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│  0┤██████████████████████████████████████████████████████████▄▄▄▄▃▃▃▃▂▂▂▂▁▁▁▁▁▁▁┊▁▁▁▁▁▁▁▂▂▂▂▃▃▃▃▄▄▄▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    62,824.2                                                                     ▲ bid 62,874.25                                                      62,924.8│
+│bids 230.4 within 0.08% · asks 208.81 · imbalance +5% · 48 levels                                                                                             │
+╰ bid 62,874.25 · size 1.2 · bids to here 1.2 · 0.25 from mid ─────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### sankey
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "sankey · visits to plans this week"
+source = "charts2"
+kind = "sankey"
+items = "funnel"
+format = "compact"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ sankey · visits to plans th╮
+│12.1k in · 4 stages         │
+│top Signup → Free 63% · …   │
+╰ Google → Signup 3.8k… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ sankey · visits to plans this week ──────────── just now ╮
+│Referral 1.7k █⡛⠻⠶⣶⣤⣀⣀                                    │
+│               ⠈⠑⡀ ⠈⠉⠛⠛⠿█⣿⣿⣶⣶⣤⣀⣀                          │
+│  Direct 2.8k █⣿⣿⣿⣿⣿⣿⣿⣿⣿█⣿⣿⣿⣿⣿⣿⣿⣿⣿█                       │
+│              █⣭⣍ ⠈⡀⣀⣤⣶⣶█Signup …⣿█Free 4.…⠿█Pro 1.7k     │
+│                ⢉⣳⣴⣾⣿⣿⣿⣿█⣶⣶⣤⣉⠉⠛⠻⠿⠿█    ⣰⡿⠋                │
+│              █⣿⣿⣿⣿⣿⣿⡟⢛⣭█⠿⢿⣿⣿⣷⣦⣄⡀   ⢀⣴⡾⠋⣠⣴⡾⠿█Lapsed 720   │
+│    Google 6k █⣿⣿⡿⠟⠋⢳⣔⢍    ⠈⠙⠿⣿⣿⣿⣿█Trial 3k               │
+│              █⣭⣥⣤⣤⣠⣎⣈⣻⣿█     ⠈⠙⠻⠿█⣶⣿⣯⣥⣶⠶⠾⠿⠿█Team 520     │
+│              █⠿⠿⠿⣿⣿⣿⣿⣿⣿█Bounce …                         │
+│                ⣀⠜⠁⢀⣀⣤⣤⣭█                                 │
+│  Social 1.6k █⣿⣵⠶⠾⠛⠉⠉                                    │
+│12.1k in · 4 stages · top Signup → Free 63% · 13 flows    │
+╰ Google → Signup 3.8k · 63% of Google ────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ sankey · visits to plans this week ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│Referral 1.7k █⣛⣛⡛⠛⠛⠛⠿⠿⠿⠷⠶⠶⠶⠶⠶⣶⣶⣶⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⣀⣀⣀⣀⡀                                                                                                             │
+│                 ⠈⠉⠉⠉⠒⠒⠤⠤⣀⡀          ⠉⠉⠉⠉⠉⠉⠙⠛⠛⠛⠛⠛⠛⠛⠛⠛⠻⠿⠿⠿⠿█⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣶⣶⣶⣶⣶⣶⣶⣶⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⣀⣀⣀⣀⡀                                                                 │
+│  Direct 2.8k █⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿█⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿█                                                       │
+│              █⣭⣭⣭⣭⣭⣭⣍⣉⣉⡉      ⠈⠉⠒⠤⣀⡀  ⢀⣀⣀⣀⣠⣤⣤⣤⣤⣴⣶⣶⣶⣶⣶⣶⣶⣶⣶█Signup 7.9k⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿█Free 4.9k                  ⢀⣀⣀⣠⣤⣤⣴⣶⣶⣶⡾⠿⠿⠿⠿⠿█Pro 1.7k   │
+│                    ⠉⠉⣉⣙⣛⣛⣿⣶⣶⣤⣤⣤⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿█⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣤⣤⣤⣤⣄⣉⣉⣉⡉⠉⠉⠉⠉⠙⠛⠛⠛⠛⠛⠛⠛⠛⠻⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿█                  ⣀⣀⣠⣤⣴⣶⣶⡿⠿⠿⠛⠛⠋⠉⠉⠁                     │
+│              █⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠿⣿⠿⠛⠛⠛⠛⣛⣛⣋⣉⣭⣭⣭█⠿⠿⠿⠿⠿⠿⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣶⣶⣶⣦⣤⣤⣤⣄⣀⣀⣀⣀⣀             ⢀⣀⣀⣀⣠⣤⣤⣴⣶⣶⣾⡿⠿⠿⠛⠛⠉⠉⠁⣀⣀⣀⣠⣤⣤⣤⣴⣶⣶⣶⡶⠾⠿⠿⠿⠿⠿⠿█Lapsed 720 │
+│    Google 6k █⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠿⠿⠟⠛⠛⠛⠋⠉⠉⠉⠉⠛⠛⢷⣶⣶⣤⣿⣗⣚⣻⠭⢍⣉⣁                 ⠉⠉⠉⠉⠛⠛⠛⠻⠿⠿⠿⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿█Trial 3k⠛⠛⣛⣋⣉⣉⣤⣤⣤⣴⣶⣶⡶⠿⠛⠛⠛⠉⠉⠉⠉⠁                         │
+│              █⣭⣭⣭⣭⣭⣭⣭⣥⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤⣀⣀⣀⣀⣠⣤⣶⣖⣛⣉⣉⣀⣀⣈⣉⣉⣛⣛⣛⣿⣿⣿⣿⣿⣿█                           ⠉⠉⠉⠉⠛⠛⠛⠛⠛⠻⠿⠿⠿⠿⠿⠿█⣶⣶⣶⣚⣛⣿⣿⣿⣿⣿⣿⣭⣭⣭⣭⣭⣤⣤⣤⣶⣶⣶⣶⣶⣶⠶⠶⠶⠶⠶⠶⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿█Team 520   │
+│              █⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿█Bounce 4.2k                                                                                        │
+│                   ⢀⣀⣀⣀⣤⡤⠴⠶⠚⠛⠉⠁      ⢀⣀⣀⣀⣀⣀⣀⣠⣤⣤⣤⣤⣤⣤⣤⣤⣤⣭⣭⣭⣭█                                                                                                   │
+│  Social 1.6k █⣿⣿⣿⣯⣭⣭⣽⣶⣶⡶⠶⠶⠶⠶⠶⠾⠿⠿⠛⠛⠛⠛⠛⠛⠛⠉⠉⠉⠉⠉⠉⠉⠉⠁                                                                                                             │
+│12.1k in · 4 stages · top Signup → Free 63% · 13 flows                                                                                                        │
+╰ Google → Signup 3.8k · 63% of Google ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### radial
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "radial · activity rings today"
+source = "charts2"
+kind = "radial"
+label = "activity[].ring"
+value = "activity[].done"
+max = "activity[].goal"
+format = "number"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ radial · activity rings tod╮
+│Move 70%                    │
+│3 rings · 1 full · …        │
+╰ Move 420 / 600 · 70% ──────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ radial · activity rings today ───────────────── just now ╮
+│   ⢀⣠⣴⣶⣿⣿⣿⣿⣶⣦⣄⡀                                           │
+│ ⢀⣴⣿⠟⣫⣵⣶⣶⣶⣶⣮⣝⠻⣿⣦⡀                                         │
+│⢀⣾⡿⣡⣿⠟⣠⣴⣶⣶⣮⣝⠻⣿⣌⢿⣷⡀                                        │
+│⣼⣿⢱⣿⢀⣾⡿⠋⠉⠉⠙⢿⣷⡹⣿⡎⣿⣧  ● Move 420 / 600 70%                  │
+│⣿⣿⢸⣿⢸⣿⡇    ⢸⣿⡇⣿⡇⣿⣿  ● Exercise 27 / 60 45%                │
+│⢀⣀⡀⣿⠈⢿⣷⣄⣀⣀⣠⣾⡿⣱⣿⢇⣿⡟  ● Stand 12 / 12 100% ✓                │
+│⠈⢿⣷⡀⣿⣦⠙⠻⠿⠿⢟⣫⣴⣿⢋⣾⡿⠁                                        │
+│ ⠈⠻⣿⣦⣄⡀⠿⠿⠿⠈⢟⣫⣴⣿⠟⠁                                         │
+│   ⠈⠙⠻⠿⣿⣿⣿⣿⠿⠟⠋⠁                                           │
+│3 rings · 1 full · lowest Exercise 45%                    │
+╰ Move 420 / 600 · 70% ────────────────────────────────────╯
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ radial · activity rings today ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│   ⢀⣠⣴⣶⣿⣿⣿⣿⣶⣦⣄⡀                                                                                                                                               │
+│ ⢀⣴⣿⠟⣫⣵⣶⣶⣶⣶⣮⣝⠻⣿⣦⡀                                                                                                                                             │
+│⢀⣾⡿⣡⣿⠟⣠⣴⣶⣶⣮⣝⠻⣿⣌⢿⣷⡀                                                                                                                                            │
+│⣼⣿⢱⣿⢀⣾⡿⠋⠉⠉⠙⢿⣷⡹⣿⡎⣿⣧  ● Move 420 / 600 70%                                                                                                                      │
+│⣿⣿⢸⣿⢸⣿⡇    ⢸⣿⡇⣿⡇⣿⣿  ● Exercise 27 / 60 45%                                                                                                                    │
+│⢀⣀⡀⣿⠈⢿⣷⣄⣀⣀⣠⣾⡿⣱⣿⢇⣿⡟  ● Stand 12 / 12 100% ✓                                                                                                                    │
+│⠈⢿⣷⡀⣿⣦⠙⠻⠿⠿⢟⣫⣴⣿⢋⣾⡿⠁                                                                                                                                            │
+│ ⠈⠻⣿⣦⣄⡀⠿⠿⠿⠈⢟⣫⣴⣿⠟⠁                                                                                                                                             │
+│   ⠈⠙⠻⠿⣿⣿⣿⣿⠿⠟⠋⠁                                                                                                                                               │
+│3 rings · 1 full · lowest Exercise 45%                                                                                                                        │
+╰ Move 420 / 600 · 70% ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### share_area
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "share_area · visits by channel, share"
+source = "charts2"
+kind = "share_area"
+label = "channels[].week"
+series = ["channels[].organic", "channels[].paid", "channels[].social", "channels[].referral"]
+format = "int"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ share_area · visits by chan╮
+│organic 37% ▼ ·             │
+│largest organic 37% · …     │
+╰ W1 · organic 52% · paid… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ share_area · visits by channel, share ───────── just now ╮
+│█ organic 37% ▼ · ▓ paid 30% ▲ · ▒ social 25% ▲ · ░ refer…│
+│100%┤░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│     ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒│
+│     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│ 50%┤███████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│     █████████████████████████████████████████████████████│
+│     █████████████████████████████████████████████████████│
+│  0%┤█████████████████████████████████████████████████████│
+│     W1                                                W12│
+│largest organic 37% · organic ▼ −15 pts since W1 · …      │
+╰ W1 · organic 52% · paid 20% · social 18% · referral… ────╯
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ share_area · visits by channel, share ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│█ organic 37% ▼ · ▓ paid 30% ▲ · ▒ social 25% ▲ · ░ referral 8% ▼                                                                                             │
+│100%┤░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│     ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒│
+│     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│ 50%┤███████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│     █████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████│
+│     █████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████│
+│  0%┤█████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████│
+│     W1                                                                                                                                                    W12│
+│largest organic 37% · organic ▼ −15 pts since W1 · 12 points                                                                                                  │
+╰ W1 · organic 52% · paid 20% · social 18% · referral 10% · of 1,000 ──────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

@@ -33,20 +33,32 @@ pub fn key(row: Option<&Value>) -> String {
     row.and_then(|r| r.get("group")).map_or_else(String::new, Value::to_string)
 }
 
-/// A row's unit: its `currency` or `unit` field, if any.
-/// The row's currency or unit; null or "" is none.
-fn unit(row: &Value) -> Option<String> {
-    ["currency", "unit"].iter().find_map(|f| row.get(*f).filter(|v| !v.is_null() && *v != "")).map(|v| display(v, &NumFmt::default()))
+/// The row's currency or unit as typed; null or "" is none.
+fn unit(row: &Value) -> Option<Value> {
+    ["currency", "unit"].iter().find_map(|f| row.get(*f).filter(|v| !v.is_null() && *v != "")).cloned()
 }
 
-/// A per-unit subtotal's unit as said: "" (no unit) reads "(no unit)", and
-/// a unit that is literally that text reads quoted, so the two differ.
-fn unit_label(u: &str) -> String {
-    match u {
-        "" => "(no unit)".into(),
-        "(no unit)" => format!("{u:?}"),
-        _ => u.into(),
-    }
+/// Each unit's name, for the header and the `--json` key, in the order
+/// given. No unit is "" (read "(no unit)" in the header). A unit reads as
+/// written unless that is empty, reads like another unit (1 and "1") or
+/// like "(no unit)": then it reads as its JSON (`{"name":""}`, `"1"`), so
+/// no two buckets ever share a name.
+fn unit_names(units: &[Option<Value>]) -> Vec<String> {
+    let shown: Vec<Option<String>> = units.iter().map(|u| u.as_ref().map(|v| display(v, &NumFmt::default()))).collect();
+    units
+        .iter()
+        .zip(&shown)
+        .map(|(u, s)| match (u, s) {
+            (Some(v), Some(s)) if s.trim().is_empty() || s == "(no unit)" || shown.iter().filter(|o| o.as_ref() == Some(s)).count() > 1 => v.to_string(),
+            (_, Some(s)) => s.clone(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+/// A bucket's name as the header says it: no unit reads "(no unit)".
+fn unit_label(u: &str) -> &str {
+    if u.is_empty() { "(no unit)" } else { u }
 }
 
 /// The group a header row names.
@@ -124,9 +136,9 @@ pub fn group(
     // A subtotal of one unit, or one per unit when the rows mix them
     // (`currency` or `unit` on the row): never one sum across them.
     let total = |ks: &[usize], j: usize| {
-        let vals: Vec<(Option<String>, Value)> =
+        let vals: Vec<(Option<Value>, Value)> =
             ks.iter().map(|&k| (unit(&rows[k]), p.columns[j].expr.at(&rows[k], skip))).filter(|(_, v)| !v.is_null()).collect();
-        let mut units: Vec<Option<String>> = vec![];
+        let mut units: Vec<Option<Value>> = vec![];
         for (u, v) in &vals {
             if to_number(v).is_some() && !units.contains(u) {
                 units.push(u.clone());
@@ -135,12 +147,13 @@ pub fn group(
         if units.len() < 2 || matches!(agg, Agg::Count | Agg::First | Agg::Last) {
             return aggregate(agg, &vals.into_iter().map(|(_, v)| v).collect::<Vec<_>>());
         }
+        // Buckets by the unit as typed; each named apart (unit_names).
         let by: Map<String, Value> = units
-            .into_iter()
-            .filter_map(|u| {
-                let these: Vec<Value> = vals.iter().filter(|(x, _)| *x == u).map(|(_, v)| v.clone()).collect();
-                // No unit is the key "": no unit can be empty text.
-                Some((u.unwrap_or_default(), aggregate(agg, &these)?))
+            .iter()
+            .zip(unit_names(&units))
+            .filter_map(|(u, name)| {
+                let these: Vec<Value> = vals.iter().filter(|(x, _)| x == u).map(|(_, v)| v.clone()).collect();
+                Some((name, aggregate(agg, &these)?))
             })
             .collect();
         Some(Value::Object(by))

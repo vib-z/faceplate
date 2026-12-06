@@ -8,6 +8,8 @@ use super::mapping::{
 };
 use super::spec::{Kind, Max, Panel, Sort};
 
+pub mod motion;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Point {
     pub label: String,
@@ -33,6 +35,8 @@ pub enum PanelData {
     },
     List(Vec<(String, String, Value)>),
     Text(String),
+    /// Motion kinds: one item per row, or one for the whole result.
+    Motion(Vec<motion::Item>),
 }
 
 impl PanelData {
@@ -42,6 +46,7 @@ impl PanelData {
             PanelData::Series(p) => p.len(),
             PanelData::Table { rows, .. } => rows.len(),
             PanelData::List(items) => items.len(),
+            PanelData::Motion(items) => items.len(),
             _ => 0,
         }
     }
@@ -64,6 +69,7 @@ impl PanelData {
             }),
             PanelData::Table { rows, .. } => rows.get(i).cloned(),
             PanelData::List(items) => items.get(i).map(|x| x.2.clone()),
+            PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             _ => None,
         }
     }
@@ -90,6 +96,14 @@ impl PanelData {
                 "detail": detail,
             })).collect::<Vec<_>>()}),
             PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+            PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
+                "label": x.label,
+                "value": x.value,
+                "max": x.max,
+                "other": x.other,
+                "state": x.state,
+                "text": x.caption,
+            })).collect::<Vec<_>>()}),
         }
     }
 
@@ -119,6 +133,7 @@ impl PanelData {
                     format!("{l} · {d}")
                 }
             }),
+            PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             _ => None,
         }
     }
@@ -329,7 +344,17 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 })
                 .collect(),
         ),
-        Kind::Text => PanelData::Text(match (&panel.value, &panel.text) {
+        Kind::Progress
+        | Kind::Steps
+        | Kind::Meter
+        | Kind::Heartbeat
+        | Kind::Status
+        | Kind::Queue
+        | Kind::Transfer
+        | Kind::Level
+        | Kind::Tape
+        | Kind::Countdown => motion::evaluate(panel, &rows, skip),
+        Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {
             (Some(e), _) => match e.at(rows[0], skip) {
                 Value::String(s) => s,
                 Value::Null => return Err(format!("{} matched nothing", e.src)),

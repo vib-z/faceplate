@@ -95,7 +95,7 @@ impl Dash {
             .max()
             .unwrap_or(0);
         self.line_title_w.set(title_w as u16);
-        self.draw_rows(
+        self.draw_plan_rows(
             f,
             &plan,
             Rect::new(body.x, top, body.width, bottom.saturating_sub(top)),
@@ -204,7 +204,7 @@ impl Dash {
     }
 
     /// The plan's rows from the current page; the page follows the focus.
-    fn draw_rows(&self, f: &mut Frame, plan: &Plan, area: Rect) {
+    fn draw_plan_rows(&self, f: &mut Frame, plan: &Plan, area: Rect) {
         let heights: Vec<u16> = plan.rows.iter().map(|r| r.height).collect();
         let focus_row = plan
             .rows

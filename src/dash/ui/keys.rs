@@ -83,6 +83,7 @@ pub(super) const BINDINGS: &[Binding] = &[
         "refresh the focused panel's source",
         KeyCode::Char('R'),
     ),
+    cmd("@", "messages: every toast so far", KeyCode::Char('@')),
     Binding {
         hint: Some(("? help", 1)),
         ..cmd("?", "this list", KeyCode::Char('?'))

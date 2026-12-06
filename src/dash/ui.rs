@@ -566,7 +566,7 @@ impl Dash {
     }
 
     pub fn open_detail(&mut self, panel: usize) {
-        if self.collab_enter(panel) {
+        if self.collab_enter(panel) || self.card_enter(panel) {
             return;
         }
         let p = &self.dash.panels[panel];
@@ -1458,7 +1458,7 @@ impl Dash {
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
             Kind::TabGroup => 1,
-            Kind::StatCard | Kind::TokenMeter | Kind::Tree => self.card_height(i),
+            Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => self.motion2_height(i),
         }
     }

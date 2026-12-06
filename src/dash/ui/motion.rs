@@ -556,8 +556,10 @@ impl Dash {
         }
     }
 
-    /// The toasts younger than four seconds, newest on top, in the top
-    /// right corner of the panels.
+    /// The toasts younger than four seconds, newest on top, at the right:
+    /// in the first rows under the page tabs and the number strip that hold
+    /// no panel's first line (its title row, or a one-line panel). A short
+    /// board has no such rows, and its toasts go to the bottom.
     pub(super) fn draw_toasts(&self, f: &mut Frame, area: Rect) {
         let tick = self.tick();
         if self.print || area.width < 12 || area.height < 3 {
@@ -578,7 +580,20 @@ impl Dash {
         let pal = &self.palette;
         let inner_w = live.iter().map(|t| t.text.chars().count() + 2).max().unwrap_or(0).max(7);
         let w = (inner_w as u16 + 2).min(area.width);
-        let r = Rect::new(area.right() - w, area.y, w, live.len() as u16 + 2);
+        let h = live.len() as u16 + 2;
+        let (kept, start) = {
+            let hits = self.hits.borrow();
+            let kept: Vec<u16> = hits
+                .iter()
+                .filter(|(_, h)| matches!(h, Hit::Title(_) | Hit::Tab(_) | Hit::Strip(_) | Hit::More(_)))
+                .map(|(r, _)| r.y)
+                .collect();
+            let start = hits.iter().filter(|(_, h)| matches!(h, Hit::Panel(_))).map(|(r, _)| r.y).min();
+            (kept, start.unwrap_or(area.y).max(area.y))
+        };
+        let last = area.bottom().saturating_sub(h).max(start);
+        let y = (start..=last).find(|&y| (y..y + h).all(|r| !kept.contains(&r))).unwrap_or(last);
+        let r = Rect::new(area.right() - w, y, w, h.min(area.bottom().saturating_sub(y)));
         let lines: Vec<Line> = live
             .iter()
             .map(|t| {
@@ -1780,6 +1795,38 @@ mod tests {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         crate::dash::print_buffer(t.backend().buffer())
+    }
+
+    /// Review M4: a toast sits below the page tabs and the number strip, and
+    /// never over a panel's first line (its title row, or a one-line panel).
+    #[test]
+    fn a_toast_covers_no_tabs_strip_or_first_line() {
+        for (w, h) in [(40, 12), (80, 24), (120, 30)] {
+            let mut d = sample(100);
+            d.toast(State::Done, "Health checks: web up".into());
+            let shown = screen(&d, w, h);
+            let rows: Vec<&str> = shown.lines().collect();
+            let top = rows.iter().position(|r| r.contains(" @ log ")).unwrap_or_else(|| panic!("{w}x{h}: no toast\n{shown}"));
+            let kept: Vec<usize> = d
+                .hits
+                .borrow()
+                .iter()
+                .filter(|(_, h)| matches!(h, Hit::Title(_) | Hit::Tab(_) | Hit::Strip(_) | Hit::More(_)))
+                .map(|(r, _)| r.y as usize)
+                .collect();
+            // Its room starts under the tabs and the strip, and ends above the footer.
+            let start = d.hits.borrow().iter().filter(|(_, h)| matches!(h, Hit::Panel(_))).map(|(r, _)| r.y as usize).min().unwrap();
+            let end = h as usize - 1;
+            if (start..=end - 3).any(|y| (y..y + 3).all(|r| !kept.contains(&r))) {
+                for y in top..top + 3 {
+                    assert!(!kept.contains(&y), "{w}x{h}: the toast covers row {y}\n{shown}");
+                }
+            } else {
+                // A short board has no such room: the toast goes to the bottom.
+                assert_eq!(top, end - 3, "{w}x{h}: a short board's toast sits at the bottom\n{shown}");
+            }
+            assert!(top >= start, "{w}x{h}: the toast covers the tabs or the strip\n{shown}");
+        }
     }
 
     #[test]

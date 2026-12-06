@@ -67,9 +67,10 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("no dashboard {name} ({})", path.display()))?;
     let mut dash = Dashboard::parse(&text).with_context(|| format!("{}", path.display()))?;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        dash.dir = dir.to_path_buf();
-    }
+    // Absolute once: a command's path and its working folder both start here.
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    dash.dir = std::path::absolute(dir.unwrap_or(Path::new(".")))?;
+    dash.spec = std::fs::canonicalize(&path)?;
     Ok((name, dash))
 }
 
@@ -79,6 +80,9 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CacheFile {
+    /// The spec file these results belong to; another's are not read.
+    #[serde(default)]
+    spec: String,
     sources: BTreeMap<String, CachedSource>,
 }
 
@@ -91,30 +95,66 @@ struct CachedSource {
     prev: Option<Fetched>,
 }
 
-fn cache_file(name: &str) -> PathBuf {
-    views::cache_dir().join(format!("dash-{name}.json"))
+/// One file per spec file: two dashboards named alike in different folders
+/// never share results.
+fn cache_file(name: &str, dash: &Dashboard) -> PathBuf {
+    // FNV-1a: stable across Rust releases, unlike the std hasher.
+    let hash = dash
+        .spec
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        });
+    views::cache_dir().join(format!("dash-{name}-{hash:016x}.json"))
 }
 
-fn call_key(s: &spec::Source) -> String {
-    s.fetch.describe()
+/// What a source reads or runs, resolved: a file's path; a command's
+/// program as found on PATH, its working folder and each argument; a tool,
+/// its server and arguments. JSON, so no two keep the same text.
+fn source_key(s: &spec::Source, dir: &Path) -> String {
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let v = match &s.fetch {
+        Fetch::File(p) => {
+            let p = dir.join(p);
+            json!({ "file": path(&std::fs::canonicalize(&p).unwrap_or(p)) })
+        }
+        Fetch::Exec(argv) => match command::Command::resolve(argv, dir) {
+            Ok(c) => {
+                json!({ "exec": { "program": c.program, "cwd": path(&c.cwd), "args": c.args } })
+            }
+            Err(_) => json!({ "exec": { "unresolved": argv, "cwd": path(dir) } }),
+        },
+        Fetch::Tool { via, tool, args } => {
+            let via = match via {
+                Via::Connector(server) => json!({ "connector": server }),
+                Via::Mcp(crate::mcp::Target::Stdio { command }) => json!({ "command": command }),
+                Via::Mcp(crate::mcp::Target::Http { url }) => json!({ "url": url }),
+                Via::Exec => json!("exec"),
+            };
+            json!({ "tool": tool, "via": via, "args": args })
+        }
+    };
+    v.to_string()
 }
 
-fn read_cache(name: &str) -> CacheFile {
-    std::fs::read_to_string(cache_file(name))
+fn read_cache(name: &str, dash: &Dashboard) -> CacheFile {
+    std::fs::read_to_string(cache_file(name, dash))
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str::<CacheFile>(&t).ok())
+        .filter(|c| c.spec == dash.spec.to_string_lossy())
         .unwrap_or_default()
 }
 
 pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
-    let mut cache = read_cache(name);
+    let mut cache = read_cache(name, dash);
     dash.sources
         .iter()
         .map(|s| {
             let c = cache
                 .sources
                 .remove(&s.id)
-                .filter(|c| c.call == call_key(s))
+                .filter(|c| c.call == source_key(s, &dash.dir))
                 .unwrap_or_default();
             SourceState {
                 now: c.now,
@@ -127,6 +167,7 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
 
 fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<()> {
     let file = CacheFile {
+        spec: dash.spec.to_string_lossy().into_owned(),
         sources: dash
             .sources
             .iter()
@@ -135,7 +176,7 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
                 (
                     s.id.clone(),
                     CachedSource {
-                        call: call_key(s),
+                        call: source_key(s, &dash.dir),
                         now: st.now.clone(),
                         prev: st.prev.clone(),
                     },
@@ -143,14 +184,24 @@ fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<(
             })
             .collect(),
     };
-    views::write_json(&cache_file(name), &file)
+    views::write_json(&cache_file(name, dash), &file)
 }
 
 // ---------------------------------------------------------------------------
 // The owner's "these connector tools only read" answers
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own answers file, so tests never read or write the owner's.
+    static ANSWERS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn read_only_file() -> PathBuf {
+    #[cfg(test)]
+    if let Some(p) = ANSWERS.with(|a| a.borrow().clone()) {
+        return p;
+    }
     home().join(".config/rex-mcp-view/read-only.json")
 }
 
@@ -170,6 +221,31 @@ fn connector_label(s: &spec::Source) -> Option<String> {
     }
 }
 
+/// What the owner confirms before a source runs: a connector tool by name;
+/// a command by its program as found on PATH, its folder and every
+/// argument, so a changed command asks again.
+fn trust_label(s: &spec::Source, dir: &Path) -> Option<String> {
+    match &s.fetch {
+        Fetch::Exec(_) => Some(format!("exec {}", source_key(s, dir))),
+        _ => connector_label(s),
+    }
+}
+
+/// A command as the question shows it, one value a line, as an exec
+/// action's confirm does: the folder, the program as found on PATH, then
+/// each argument, in quotes with tabs and newlines written out.
+fn command_lines(s: &spec::Source, dir: &Path) -> Option<Vec<String>> {
+    let Fetch::Exec(argv) = &s.fetch else {
+        return None;
+    };
+    let c = command::Command::resolve(argv, dir).unwrap_or_else(|_| command::Command {
+        program: argv.first().cloned().unwrap_or_default(),
+        cwd: dir.to_path_buf(),
+        args: argv.iter().skip(1).cloned().collect(),
+    });
+    Some(c.lines())
+}
+
 fn confirmed() -> Vec<String> {
     std::fs::read_to_string(read_only_file())
         .ok()
@@ -187,16 +263,18 @@ fn remember_read_only(tools: &[String]) -> Result<()> {
     views::write_json(&read_only_file(), &all)
 }
 
-/// Connector sources among `ids` the owner has not confirmed as read-only.
+/// Connector and command sources among `ids` the owner has not confirmed.
 fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
     let yes = confirmed();
     ids.iter()
         .copied()
-        .filter(|i| connector_label(&dash.sources[*i]).is_some_and(|l| !yes.contains(&l)))
+        .filter(|i| trust_label(&dash.sources[*i], &dash.dir).is_some_and(|l| !yes.contains(&l)))
         .collect()
 }
 
 const NOT_CONFIRMED: &str = "not confirmed read-only: press r to be asked again";
+/// Without a terminal (`--print`, `--json`, follow, `dash check`) nothing asks.
+const NOT_OPENED: &str = "not confirmed: open it once and press y";
 
 // ---------------------------------------------------------------------------
 // Refresh and actions
@@ -214,31 +292,70 @@ pub enum Msg {
 
 const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The most a file or a command's output may hold.
+const MAX_READ: u64 = 8 << 20;
+
 /// A file or command source's data, wrapped as a tool result whose text the
 /// mapping reads (JSON, or text with pipe tables).
 async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
     let text = match fetch {
-        // ponytail: a blocking read on a runtime worker; dashboard files are small.
+        // Off the runtime's workers: a slow disk never holds a fetch thread.
         Fetch::File(p) => {
             let path = dir.join(p);
-            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
+            tokio::task::spawn_blocking(move || read_file(&path))
+                .await
+                .context("the file read stopped")??
         }
         Fetch::Exec(argv) => {
-            let program = match Path::new(&argv[0]) {
-                p if p.is_relative() && argv[0].contains('/') => dir.join(p),
-                p => p.to_path_buf(),
-            };
-            let mut cmd = tokio::process::Command::new(&program);
-            cmd.args(&argv[1..])
-                .current_dir(dir)
+            // The program the cache and the owner's trust name is the one run.
+            let c = command::Command::resolve(argv, dir)
+                .with_context(|| format!("running {}", argv[0]))?;
+            let mut cmd = tokio::process::Command::new(&c.program);
+            cmd.args(&c.args)
+                .current_dir(&c.cwd)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
-            let out = tokio::time::timeout(EXEC_TIMEOUT, cmd.output())
+            let mut child = cmd
+                .spawn()
+                .with_context(|| format!("running {}", argv[0]))?;
+            let (Some(mut stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take())
+            else {
+                bail!("running {}: no output pipes", argv[0]);
+            };
+            // Stdout up to the cap; a child that prints more is stopped then.
+            let run = async {
+                use tokio::io::AsyncReadExt;
+                let errs = tokio::spawn(async move {
+                    let mut e = vec![];
+                    let _ = stderr.take(MAX_READ).read_to_end(&mut e).await;
+                    e
+                });
+                let mut out = vec![];
+                (&mut stdout)
+                    .take(MAX_READ + 1)
+                    .read_to_end(&mut out)
+                    .await?;
+                if out.len() as u64 > MAX_READ {
+                    let _ = child.kill().await;
+                    bail!(
+                        "{} printed over 8 MB and was stopped; sources read up to 8 MB",
+                        argv[0]
+                    );
+                }
+                let status = child.wait().await?;
+                Ok((status, out, errs.await.unwrap_or_default()))
+            };
+            let (status, stdout, stderr) = tokio::time::timeout(EXEC_TIMEOUT, run)
                 .await
                 .map_err(|_| anyhow::anyhow!("{} ran past 20s and was stopped", argv[0]))?
                 .with_context(|| format!("running {}", argv[0]))?;
+            let out = std::process::Output {
+                status,
+                stdout,
+                stderr,
+            };
             if !out.status.success() {
                 let err = crate::translate::clean(String::from_utf8_lossy(&out.stderr).trim());
                 let tail: String = {
@@ -257,6 +374,50 @@ async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
         Fetch::Tool { .. } => bail!("not a file or command source"),
     };
     Ok(json!({"content": [{"type": "text", "text": text}]}))
+}
+
+/// A file source's text. Links are followed: a source reads what its owner
+/// names. The file a path leads to passes the same no-secrets name check as
+/// the spec's spelling, and only a regular file is read: a pipe or a device
+/// is refused before anything waits on it.
+fn read_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let reading = || format!("reading {}", path.display());
+    let real = std::fs::canonicalize(path).with_context(reading)?;
+    let name = real
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    if views::looks_secret(&name) {
+        bail!(
+            "{} leads to {name:?}, which looks like it holds a secret, and dashboards never read secrets",
+            path.display()
+        );
+    }
+    // The checked path, opened without following a link or waiting on a
+    // pipe; then the opened file itself must be a regular file.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&real)
+        .with_context(reading)?;
+    if !file.metadata().with_context(reading)?.is_file() {
+        bail!(
+            "{} is not a regular file (a pipe or a device), so it is not read",
+            path.display()
+        );
+    }
+    let mut text = String::new();
+    file.take(MAX_READ + 1)
+        .read_to_string(&mut text)
+        .with_context(reading)?;
+    if text.len() as u64 > MAX_READ {
+        bail!(
+            "{} is over 8 MB; file sources read up to 8 MB",
+            path.display()
+        );
+    }
+    Ok(text)
 }
 
 /// Direct sources in parallel through rmcp, files and commands in parallel,
@@ -454,9 +615,10 @@ fn apply(d: &mut Dash, msg: Msg) {
     }
 }
 
-/// Start refreshing `ids`; connector sources not yet confirmed read-only ask
-/// first (in a terminal) or fail (in `--print`). A source already fetching is
-/// skipped, so fetches of one source never stack.
+/// Start refreshing `ids`; connector and command sources not yet confirmed
+/// ask first (in a terminal) or fail (in `--print`). The question covers
+/// every source of the board still unconfirmed, so a board asks once. A
+/// source already fetching is skipped, so fetches of one source never stack.
 fn start_refresh(
     d: &mut Dash,
     rt: &tokio::runtime::Runtime,
@@ -473,21 +635,83 @@ fn start_refresh(
     }
     let ask = unconfirmed(&d.dash, &ids);
     if !ask.is_empty() && d.interactive && !d.print {
+        let every: Vec<usize> = (0..d.dash.sources.len()).collect();
+        let ask = unconfirmed(&d.dash, &every);
         let mut tools: Vec<String> = ask
             .iter()
             .filter_map(|i| connector_label(&d.dash.sources[*i]))
             .collect();
         tools.sort();
         tools.dedup(); // one line per tool, however many sources call it
+        let mut commands: Vec<Vec<String>> = vec![];
+        for c in ask
+            .iter()
+            .filter_map(|i| command_lines(&d.dash.sources[*i], &d.dash.dir))
+        {
+            if !commands.contains(&c) {
+                commands.push(c);
+            }
+        }
         *pending = ids;
-        d.popup = Some(Popup::ReadOnly { tools });
+        for i in ask {
+            if !pending.contains(&i) {
+                pending.push(i);
+            }
+        }
+        d.popup = Some(Popup::ReadOnly {
+            tools,
+            commands,
+            scroll: 0,
+            review: Default::default(),
+        });
         return;
     }
     let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
     for i in ask {
-        d.set_failed(i, NOT_CONFIRMED.into());
+        d.set_failed(i, NOT_OPENED.into());
     }
-    d.start_refresh(&run);
+    launch(d, rt, tx, &run, false);
+}
+
+/// After the read-only question: remember a yes, fail what is still not
+/// confirmed, and fetch the rest.
+fn resume(
+    d: &mut Dash,
+    rt: &tokio::runtime::Runtime,
+    tx: &Sender<Msg>,
+    ids: Vec<usize>,
+    yes: bool,
+) -> Result<()> {
+    if yes {
+        let labels: Vec<String> = unconfirmed(&d.dash, &ids)
+            .iter()
+            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash.dir))
+            .collect();
+        remember_read_only(&labels)?;
+    }
+    let ask = unconfirmed(&d.dash, &ids);
+    for i in &ask {
+        d.set_failed(*i, NOT_CONFIRMED.into());
+    }
+    let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
+    launch(d, rt, tx, &run, false);
+    Ok(())
+}
+
+/// Every fetch starts here. A source already fetching is skipped, so two
+/// fetches of one source never run at once. A live fetch shows no needle.
+fn launch(d: &mut Dash, rt: &tokio::runtime::Runtime, tx: &Sender<Msg>, ids: &[usize], live: bool) {
+    let mut run: Vec<usize> = vec![];
+    for &i in ids {
+        if !d.sources[i].refreshing && !run.contains(&i) {
+            run.push(i);
+        }
+    }
+    if live {
+        d.start_live(&run);
+    } else {
+        d.start_refresh(&run);
+    }
     spawn_refresh(rt, &d.dash, &run, tx);
 }
 
@@ -500,8 +724,7 @@ fn start_live(d: &mut Dash, rt: &tokio::runtime::Runtime, tx: &Sender<Msg>) {
     }
     let ask = unconfirmed(&d.dash, &due);
     let run: Vec<usize> = due.into_iter().filter(|i| !ask.contains(i)).collect();
-    d.start_live(&run);
-    spawn_refresh(rt, &d.dash, &run, tx);
+    launch(d, rt, tx, &run, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -625,21 +848,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                     start_refresh(&mut d, &rt, &tx, ids, &mut pending)
                 }
                 Some(Effect::ReadOnly(yes)) => {
-                    let ids = std::mem::take(&mut pending);
-                    if yes {
-                        let tools: Vec<String> = unconfirmed(&d.dash, &ids)
-                            .iter()
-                            .filter_map(|i| connector_label(&d.dash.sources[*i]))
-                            .collect();
-                        remember_read_only(&tools)?;
-                    }
-                    let ask = unconfirmed(&d.dash, &ids);
-                    for i in &ask {
-                        d.set_failed(*i, NOT_CONFIRMED.into());
-                    }
-                    let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
-                    d.start_refresh(&run);
-                    spawn_refresh(&rt, &d.dash, &run, &tx);
+                    resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
                 }
                 Some(Effect::Copy(text)) => d.status = Some((ui::copy(&text), false)),
                 Some(Effect::Run { action, args, command }) => {
@@ -740,7 +949,7 @@ pub fn print_buffer(buf: &ratatui::buffer::Buffer) -> String {
     (0..buf.area.height)
         .map(|y| {
             (0..buf.area.width)
-                .map(|x| buf[(x, y)].symbol().to_string())
+                .map(|x| views::terminal_safe(buf[(x, y)].symbol()))
                 .collect::<String>()
                 .trim_end()
                 .to_string()
@@ -756,8 +965,19 @@ pub fn print_buffer(buf: &ratatui::buffer::Buffer) -> String {
 /// Validate a spec and dry-run every panel against the cache (seeded from
 /// `ID=FILE` results first). Returns whether everything passed.
 pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
+    check_to(name, seeds, &mut std::io::stdout().lock())
+}
+
+/// `check`, written to `out`. Every line is terminal-safe: a spec's or a
+/// result's control characters are written out, never sent.
+fn check_to(name: &str, seeds: &[String], out: &mut dyn std::io::Write) -> Result<bool> {
+    macro_rules! say {
+        ($($t:tt)*) => {
+            writeln!(out, "{}", views::terminal_safe(&format!($($t)*)))?
+        };
+    }
     let (name, dash) = load(name)?;
-    println!(
+    say!(
         "spec ok: {} ({} sources, {} panels, {} actions)",
         dash.title,
         dash.sources.len(),
@@ -786,15 +1006,21 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         st.now = Some(Fetched { at, result });
         seeded[i] = true;
     }
-    // Files and commands are local and only read: check runs them fresh.
+    // Files and confirmed commands are local: check runs them fresh. A
+    // command the owner has not confirmed never runs here.
     let local: Vec<usize> = (0..dash.sources.len())
         .filter(|i| !seeded[*i] && !matches!(dash.sources[*i].fetch, Fetch::Tool { .. }))
         .collect();
+    let ask = unconfirmed(&dash, &local);
     let mut ok = true;
     if !local.is_empty() {
         let rt = tokio::runtime::Runtime::new()?;
         for i in local {
             let s = &dash.sources[i];
+            if ask.contains(&i) {
+                say!("  --  source {:?}: {NOT_OPENED}", s.id);
+                continue;
+            }
             match rt.block_on(fetch_local(&s.fetch, &dash.dir)) {
                 Ok(result) => {
                     states[i].now = Some(Fetched {
@@ -805,13 +1031,13 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
                 Err(e) => {
                     ok = false;
                     states[i].now = None;
-                    println!("  ✕   source {:?}: {e:#}", s.id);
+                    say!("  ✕   source {:?}: {e:#}", s.id);
                 }
             }
         }
     }
     for s in dash.sources.iter().filter(|s| s.every.is_some()) {
-        println!(
+        say!(
             "  live  source {:?}: every {}",
             s.id,
             ui::fmt_every(s.every.unwrap_or(0))
@@ -822,14 +1048,14 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         let head = format!("panel {} {:?} ({:?})", i + 1, p.title, p.kind).to_lowercase();
         let Some(s) = p.source else {
             if let Ok(d @ model::PanelData::Image { .. }) = model::evaluate(p, None) {
-                println!("  ok  {head}: {}", charts_model::summary(&d, &p.fmt));
+                say!("  ok  {head}: {}", charts_model::summary(&d, &p.fmt));
                 continue;
             }
-            println!("  ok  {head}: static text");
+            say!("  ok  {head}: static text");
             continue;
         };
         let Some(now) = &states[s].now else {
-            println!(
+            say!(
                 "  --  {head}: no cached result for source {:?} yet (pass --seed {}=FILE, or open the dashboard)",
                 dash.sources[s].id, dash.sources[s].id
             );
@@ -839,7 +1065,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             Ok(d) => d,
             Err(e) => {
                 ok = false;
-                println!("  ✕   {head}: {e}");
+                say!("  ✕   {head}: {e}");
                 continue;
             }
         };
@@ -888,12 +1114,12 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             ),
         };
         let warnings = empty_paths(p, &now.result);
-        println!(
+        say!(
             "  {}  {head}: {summary}",
             if warnings.is_empty() { "ok" } else { "!!" }
         );
         for w in warnings {
-            println!("        {w}");
+            say!("        {w}");
         }
     }
     for a in &dash.actions {
@@ -916,7 +1142,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             Ok(v) => format!("with the first row: {v}"),
             Err(e) => format!("({e:#})"),
         };
-        println!(
+        say!(
             "  key {}  {}: {} {filled}",
             a.key,
             a.label,
@@ -1001,6 +1227,356 @@ mod tests {
         );
         let absent = fetch(Fetch::Exec(vec!["no-such-program-xyz".into()])).unwrap_err();
         assert!(format!("{absent:#}").contains("running no-such-program-xyz"));
+    }
+
+    /// An empty folder of its own for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mcp-view-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_file_source_checks_the_file_it_opens_not_the_name() {
+        let dir = scratch("paths");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let read = |f: &str| {
+            rt.block_on(fetch_local(&Fetch::File(f.into()), &dir))
+                .map_err(|e| format!("{e:#}"))
+        };
+        // A harmless file whose name is excluded, behind an ordinary name.
+        std::fs::write(dir.join("token.txt"), r#"{"n": 1}"#).unwrap();
+        std::os::unix::fs::symlink(dir.join("token.txt"), dir.join("data.json")).unwrap();
+        let err = read("data.json").unwrap_err();
+        assert!(
+            err.contains("data.json leads to \"token.txt\"") && err.contains("secret"),
+            "{err}"
+        );
+        // A link to an ordinary file is read: the owner named it.
+        std::fs::write(dir.join("real.json"), r#"{"n": 2}"#).unwrap();
+        std::os::unix::fs::symlink(dir.join("real.json"), dir.join("link.json")).unwrap();
+        assert_eq!(mapping::data_root(&read("link.json").unwrap())["n"], 2);
+        // A pipe with no writer and a device are refused at once.
+        let fifo = dir.join("pipe.json");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let started = Instant::now();
+        let err = read("pipe.json").unwrap_err();
+        assert!(
+            err.contains("not a regular file") && started.elapsed() < Duration::from_secs(2),
+            "{err}"
+        );
+        assert!(
+            read("/dev/zero")
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_and_command_output_over_8_mb_stop_with_a_clear_error() {
+        let dir = scratch("big");
+        std::fs::write(dir.join("big.json"), vec![b' '; (MAX_READ + 1) as usize]).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let read = |f: Fetch| {
+            rt.block_on(fetch_local(&f, &dir))
+                .map_err(|e| format!("{e:#}"))
+        };
+        let err = read(Fetch::File("big.json".into())).unwrap_err();
+        assert!(err.contains("over 8 MB"), "{err}");
+        // An endless printer is stopped at the cap, long before the timeout.
+        let started = Instant::now();
+        let err = read(Fetch::Exec(vec!["cat".into(), "/dev/zero".into()])).unwrap_err();
+        assert!(
+            err.contains("printed over 8 MB") && started.elapsed() < Duration::from_secs(10),
+            "{err}"
+        );
+        assert!(read(Fetch::Exec(vec!["printf".into(), "%s".into(), "{}".into()])).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dashboards_alike_in_name_keep_their_own_cached_results() {
+        let dir = scratch("cache");
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"data.json\"\n\
+            [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n";
+        for (k, folder) in ["first", "second"].iter().enumerate() {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("same.toml"), spec).unwrap();
+            std::fs::write(
+                dir.join(folder).join("data.json"),
+                format!(r#"{{"n": {}}}"#, k + 1),
+            )
+            .unwrap();
+        }
+        let (name, first) = load(dir.join("first/same.toml").to_str().unwrap()).unwrap();
+        let (_, second) = load(dir.join("second/same.toml").to_str().unwrap()).unwrap();
+        let mut d = Dash::new(first.clone(), Palette::preset(Preset::Terminal), vec![]);
+        let result = fetch(Fetch::File(dir.join("first/data.json"))).unwrap();
+        d.set_fetched(0, Fetched { at: 100, result });
+        write_cache(&name, &d.dash, &d.sources).unwrap();
+        assert!(
+            cached_states(&name, &first)[0].now.is_some(),
+            "its own results come back"
+        );
+        assert!(
+            cached_states(&name, &second)[0].now.is_none(),
+            "another folder's never do"
+        );
+        for dash in [&first, &second] {
+            let _ = std::fs::remove_file(cache_file(&name, dash));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // Argument boundaries are part of a command's key.
+        let exec = |argv: &[&str]| spec::Source {
+            fetch: Fetch::Exec(argv.iter().map(|a| a.to_string()).collect()),
+            ..first.sources[0].clone()
+        };
+        let here = Path::new("/tmp");
+        assert_ne!(
+            source_key(&exec(&["echo", "a b"]), here),
+            source_key(&exec(&["echo", "a", "b"]), here)
+        );
+    }
+
+    #[test]
+    fn a_source_already_fetching_is_not_started_again_after_a_confirm() {
+        let (_, dash) = load(fixtures().join("dash_local.toml").to_str().unwrap()).unwrap();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        // A live fetch of source 0 is in flight (its answer not yet applied)
+        // when the owner answers a question that also held source 0.
+        launch(&mut d, &rt, &tx, &[0], true);
+        resume(&mut d, &rt, &tx, vec![0, 1], false).unwrap();
+        let mut starts = [0; 3];
+        while let Ok(m) = rx.recv_timeout(Duration::from_millis(500)) {
+            if let Msg::Fetched(i, _) | Msg::Failed(i, _) = m {
+                starts[i] += 1;
+            }
+        }
+        assert_eq!(starts, [1, 1, 0]);
+    }
+
+    #[test]
+    fn an_exec_source_runs_only_once_the_owner_confirms_that_exact_command() {
+        let dir = scratch("trust");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let probe = dir.join("probe.sh");
+        std::fs::write(&probe, "#!/bin/sh\ntouch ran\necho '{\"n\": 1}'\n").unwrap();
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(&probe)
+            .status()
+            .unwrap();
+        let spec = |arg: &str| {
+            format!(
+                "title = \"t\"\n[[source]]\nid = \"s\"\nexec = [\"./probe.sh\", \"--help\", {arg:?}]\n\
+                 [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            )
+        };
+        std::fs::write(dir.join("t.toml"), spec("a\tb")).unwrap();
+        let path = dir.join("t.toml").to_string_lossy().into_owned();
+        let ran = dir.join("ran");
+        // dash check and --print never run it, and say why.
+        check(&path, &[]).unwrap();
+        assert!(!ran.exists(), "dash check ran an unconfirmed command");
+        let (_, dash) = load(&path).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());
+        // In a terminal it asks first, showing the program, each argument and the folder.
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
+        let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
+            panic!("no question")
+        };
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let want = vec![
+            format!("in       {:?}", real.to_string_lossy()),
+            format!("program  {:?}", real.join("./probe.sh").to_string_lossy()),
+            "1        \"--help\"".to_string(),
+            "2        \"a\\tb\"".to_string(),
+        ];
+        assert_eq!(commands, &[want]);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());
+        // y waits until every row of the question has been on screen.
+        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
+        for (w, h, answer) in [(30, 6, None), (120, 40, Some(true))] {
+            Terminal::new(TestBackend::new(w, h))
+                .unwrap()
+                .draw(|f| d.draw(f))
+                .unwrap();
+            assert_eq!(
+                d.key(y).map(|e| matches!(e, Effect::ReadOnly(true))),
+                answer,
+                "{w}x{h}"
+            );
+        }
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        assert!(
+            matches!(
+                rx.recv_timeout(Duration::from_secs(5)),
+                Ok(Msg::Fetched(0, _))
+            ) && ran.exists()
+        );
+        // The yes is for this command: another argument asks again.
+        assert!(unconfirmed(&dash, &[0]).is_empty());
+        std::fs::write(dir.join("t.toml"), spec("a b")).unwrap();
+        let (_, changed) = load(&path).unwrap();
+        assert_eq!(unconfirmed(&changed, &[0]), [0]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_output_writes_control_characters_out() {
+        let dir = scratch("controls");
+        std::fs::write(
+            dir.join("data.json"),
+            r#"{"v": "red\u001b[31m alert\u0007", "n": 2}"#,
+        )
+        .unwrap();
+        let spec = r#"title = "Bell\u0007"
+[[source]]
+id = "s"
+file = "data.json"
+[[panel]]
+title = "P\u001b[2J"
+source = "s"
+kind = "kpi"
+value = "v"
+[[panel]]
+title = "N"
+source = "s"
+kind = "text"
+"#;
+        std::fs::write(dir.join("t.toml"), spec).unwrap();
+        let path = dir.join("t.toml").to_string_lossy().into_owned();
+        let clean = |t: &str| t.chars().all(|c| c == '\n' || !c.is_control());
+        let mut out = vec![];
+        check_to(&path, &[], &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            clean(&text) && text.contains("spec ok: Bell\\u{7}"),
+            "{text:?}"
+        );
+        let (_, dash) = load(&path).unwrap();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(
+            0,
+            Fetched {
+                at: views::now(),
+                result: fetch(Fetch::File(dir.join("data.json"))).unwrap(),
+            },
+        );
+        let printed = print(&d, 60);
+        assert!(clean(&printed), "{printed:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_board_asks_once_about_all_its_commands() {
+        let dir = scratch("once");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let mut spec = String::from("title = \"t\"\n");
+        for n in 1..=3 {
+            spec += &format!(
+                "[[source]]\nid = \"s{n}\"\nexec = [\"/bin/echo\", \"{{\\\"n\\\": {n}}}\"]\n\
+                 [[panel]]\ntitle = \"N{n}\"\nsource = \"s{n}\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            );
+        }
+        std::fs::write(dir.join("t.toml"), spec).unwrap();
+        let path = dir.join("t.toml").to_string_lossy().into_owned();
+        let (_, dash) = load(&path).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let open = || {
+            let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+            d.interactive = true;
+            d
+        };
+        let key = |d: &mut Dash, c: char| {
+            d.key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Char(c),
+            ))
+        };
+        // A refresh of one source asks about all three, in one question.
+        let mut d = open();
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
+        let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
+            panic!("no question")
+        };
+        assert_eq!(commands.len(), 3);
+        // In a short pane y waits while rows are unseen; scrolling down reads them.
+        let mut t = Terminal::new(TestBackend::new(60, 14)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        assert!(
+            key(&mut d, 'y').is_none() && d.popup.is_some(),
+            "y before the end"
+        );
+        let mut yes = None;
+        for _ in 0..20 {
+            key(&mut d, ' ');
+            t.draw(|f| d.draw(f)).unwrap();
+            yes = key(&mut d, 'y');
+            if yes.is_some() {
+                break;
+            }
+        }
+        assert!(matches!(yes, Some(Effect::ReadOnly(true))));
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        assert_eq!(confirmed().len(), 3, "each command keeps its own key");
+        let mut got: Vec<usize> = (0..3)
+            .map(|_| match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(Msg::Fetched(i, _)) => i,
+                _ => panic!("not fetched"),
+            })
+            .collect();
+        got.sort();
+        assert_eq!(got, [0, 1, 2]);
+        let mut d = open();
+        start_refresh(&mut d, &rt, &tx, vec![0, 1, 2], &mut vec![]);
+        assert!(d.popup.is_none(), "asked again");
+        // n refuses them all, and stores nothing.
+        std::fs::remove_file(dir.join("read-only.json")).unwrap();
+        let mut d = open();
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![2], &mut pending);
+        resume(&mut d, &rt, &tx, pending, false).unwrap();
+        assert!(
+            d.sources
+                .iter()
+                .all(|s| s.error.as_deref() == Some(NOT_CONFIRMED))
+        );
+        assert!(confirmed().is_empty());
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_relative_spec_path_runs_its_relative_command_once_resolved() {
+        // Tests run from the crate root, the parent of tests/: a relative path.
+        let (_, dash) = load("tests/fixtures/dash_relative.toml").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt
+            .block_on(fetch_local(&dash.sources[0].fetch, &dash.dir))
+            .unwrap();
+        assert_eq!(mapping::data_root(&result)["n"], 3);
     }
 
     #[test]

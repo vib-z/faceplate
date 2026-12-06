@@ -144,7 +144,7 @@ fn main() {
     quiet_broken_pipe();
     let cli = Cli::parse();
     if let Err(e) = run(cli) {
-        eprintln!("mcp-view: {e:#}");
+        eprintln!("mcp-view: {}", views::terminal_safe(&format!("{e:#}")));
         std::process::exit(1);
     }
 }

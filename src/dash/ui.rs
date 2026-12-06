@@ -54,8 +54,10 @@ pub struct SourceState {
     pub refreshing: bool,
     /// The fetch in flight is a live one: quiet, and it blocks nothing.
     pub live: bool,
-    /// When the last fetch ended, for the live schedule and the header's pulse.
+    /// When the last fetch ended, for the live schedule.
     pub done_at: Option<Instant>,
+    /// When the last fetch that worked ended, for the header's live dot.
+    pub ok_at: Option<Instant>,
     pub error: Option<String>,
 }
 
@@ -104,8 +106,14 @@ pub enum Popup {
         scroll: usize,
         review: std::cell::Cell<super::command::Review>,
     },
+    /// Every connector tool and command of the board the owner has not
+    /// confirmed yet, one question for all; each command is its own lines.
+    /// `y` answers only once every row has been on screen.
     ReadOnly {
         tools: Vec<String>,
+        commands: Vec<Vec<String>>,
+        scroll: usize,
+        review: std::cell::Cell<super::command::Review>,
     },
     /// An action's `input`: a line of text, typed before the confirm. `row`
     /// is the row selected when it opened, the one the answer goes to;
@@ -341,6 +349,7 @@ impl Dash {
         st.refreshing = false;
         st.live = false;
         st.done_at = Some(Instant::now());
+        st.ok_at = st.done_at;
         st.error = None;
         self.recompute(Some(s));
     }
@@ -678,23 +687,16 @@ impl Dash {
                     None
                 }
                 _ => {
-                    let r = review.get();
-                    let (max, page) = (r.rows.saturating_sub(r.page as usize), (r.page as usize).max(1));
-                    *scroll = match code {
-                        KeyCode::Down | KeyCode::Char('j') => *scroll + 1,
-                        KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
-                        KeyCode::PageDown | KeyCode::Char(' ') => *scroll + page,
-                        KeyCode::PageUp => scroll.saturating_sub(page),
-                        KeyCode::Home | KeyCode::Char('g') => 0,
-                        KeyCode::End | KeyCode::Char('G') => max,
-                        _ => *scroll,
-                    }
-                    .min(max);
+                    review_scroll(code, scroll, review.get());
                     None
                 }
             },
-            Popup::ReadOnly { .. } => match code {
+            Popup::ReadOnly { scroll, review, .. } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    if let Some(why) = review.get().why_not() {
+                        self.status = Some((why.into(), true));
+                        return None;
+                    }
                     self.popup = None;
                     Some(Effect::ReadOnly(true))
                 }
@@ -702,7 +704,10 @@ impl Dash {
                     self.popup = None;
                     Some(Effect::ReadOnly(false))
                 }
-                _ => None,
+                _ => {
+                    review_scroll(code, scroll, review.get());
+                    None
+                }
             },
             Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } => {
                 let max = lines.len().saturating_sub(1);
@@ -886,7 +891,9 @@ impl Dash {
                 *scroll =
                     (*scroll as i64 + d).clamp(0, lines.len().saturating_sub(1) as i64) as usize;
             }
-            if let Popup::Confirm { scroll, review, .. } = p {
+            if let Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. } =
+                p
+            {
                 let r = review.get();
                 let max = r.rows.saturating_sub(r.page as usize) as i64;
                 *scroll = (*scroll as i64 + d.signum()).clamp(0, max) as usize;
@@ -1079,11 +1086,19 @@ impl Dash {
             button = self.button("⟳", self.hover == Some(Hit::Refresh), p.text);
         }
         let bw = button.width() as u16;
-        // A quiet pulse: the live dot lights for a second when live data lands.
+        // A quiet pulse: for a second after live data lands, the dot fills
+        // (● in the good role, else ○). A failed fetch never fills it.
         let live = self.live_every().map(|every| {
-            let landed = self.sources.iter().filter_map(|s| s.done_at).max();
+            let landed = self.sources.iter().filter_map(|s| s.ok_at).max();
             let lit = landed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-            (every, self.st(if lit { p.good } else { p.muted }))
+            (
+                every,
+                if lit {
+                    ("● ", self.st(p.good))
+                } else {
+                    ("○ ", self.st(p.muted))
+                },
+            )
         });
         let muted = |t: String| Span::styled(t, self.st(p.muted));
         // Richest first. The title shortens before the age does, and the
@@ -1098,8 +1113,8 @@ impl Dash {
             (false, ago.clone().unwrap_or_else(|| "never".into())),
         ] {
             let mut c = vec![];
-            if let Some((every, dot)) = live {
-                c.push(Span::styled("● ", dot));
+            if let Some((every, (dot, style))) = live {
+                c.push(Span::styled(dot, style));
                 if long {
                     c.push(muted(format!("live · {}  ", fmt_every(every))));
                 }
@@ -2324,26 +2339,53 @@ impl Dash {
                     *scroll,
                 )
             }
-            Popup::ReadOnly { tools } => {
-                let mut l = vec![
-                    Line::from(Span::styled(
+            Popup::ReadOnly {
+                tools,
+                commands,
+                scroll,
+                ..
+            } => {
+                let mut l = vec![];
+                if !tools.is_empty() {
+                    l.push(Line::from(Span::styled(
                         "Refreshing calls these claude.ai connector tools through claude -p. \
                          Claude cannot see whether they only read.",
                         self.st(pal.text),
-                    )),
-                    Line::from(""),
-                    Line::from(Span::styled(
-                        "Do they only read (never write, send or delete)?",
-                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                    )),
-                    Line::from(""),
-                ];
-                l.extend(tools.iter().map(|t| {
-                    Line::from(vec![
-                        Span::styled("• ", self.st(pal.accent)),
-                        Span::styled(t.clone(), self.st(pal.text)),
-                    ])
-                }));
+                    )));
+                    l.push(Line::from(""));
+                    l.extend(tools.iter().map(|t| {
+                        Line::from(vec![
+                            Span::styled("• ", self.st(pal.accent)),
+                            Span::styled(t.clone(), self.st(pal.text)),
+                        ])
+                    }));
+                    l.push(Line::from(""));
+                }
+                if !commands.is_empty() {
+                    let these = match commands.len() {
+                        1 => "this command".to_string(),
+                        n => format!("these {n} commands"),
+                    };
+                    l.push(Line::from(Span::styled(
+                        format!("Refreshing runs {these} on this computer, as you, with no shell. Each value is in quotes."),
+                        self.st(pal.text),
+                    )));
+                    // Cut by character, as a confirm is, so no space hides at
+                    // a row's end; never wider than the popup can be.
+                    let cut = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
+                    for c in commands {
+                        l.push(Line::from(""));
+                        for s in c {
+                            let line = Line::from(Span::styled(s.clone(), self.st(pal.text)));
+                            l.extend(super::command::hard_wrap(line, cut));
+                        }
+                    }
+                    l.push(Line::from(""));
+                }
+                l.push(Line::from(Span::styled(
+                    "Do they only read (never write, send or delete)?",
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                )));
                 (
                     format!("{} check the sources", self.breathe()),
                     pal.warn,
@@ -2352,7 +2394,7 @@ impl Dash {
                         ("y  Yes, they only read".into(), Hit::Yes, pal.good),
                         ("n  No".into(), Hit::No, pal.text),
                     ],
-                    0,
+                    *scroll,
                 )
             }
         };
@@ -2410,7 +2452,7 @@ impl Dash {
         );
         // A confirm answers y only once every line of it has been on screen.
         let waiting = match popup {
-            Popup::Confirm { review, .. } => {
+            Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
                 let seen = review.get().saw(w.saturating_sub(4), body_h, rows as usize, scroll.min(max_scroll));
                 review.set(seen);
                 seen.why_not()
@@ -2520,6 +2562,24 @@ pub fn big_text(s: &str) -> [String; 3] {
         }
     }
     rows
+}
+
+/// Up, down, a page and either end move a confirm within its rows.
+fn review_scroll(code: KeyCode, scroll: &mut usize, r: super::command::Review) {
+    let (max, page) = (
+        r.rows.saturating_sub(r.page as usize),
+        (r.page as usize).max(1),
+    );
+    *scroll = match code {
+        KeyCode::Down | KeyCode::Char('j') => *scroll + 1,
+        KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
+        KeyCode::PageDown | KeyCode::Char(' ') => *scroll + page,
+        KeyCode::PageUp => scroll.saturating_sub(page),
+        KeyCode::Home | KeyCode::Char('g') => 0,
+        KeyCode::End | KeyCode::Char('G') => max,
+        _ => *scroll,
+    }
+    .min(max);
 }
 
 #[cfg(test)]

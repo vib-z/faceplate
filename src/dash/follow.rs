@@ -4,7 +4,7 @@
 
 use super::model::PanelData;
 use super::ui::Dash;
-use super::{Msg, apply, json_view, spawn_refresh, start_refresh, unconfirmed, write_cache};
+use super::{Msg, apply, json_view, launch, start_refresh, unconfirmed, write_cache};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -36,11 +36,7 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
         }
     }
     while more(changes) {
-        let run = due(d);
-        if !run.is_empty() {
-            d.start_live(&run);
-            spawn_refresh(&rt, &d.dash, &run, &tx);
-        }
+        launch(d, &rt, &tx, &due(d), true);
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(m) => apply(d, m),
             Err(RecvTimeoutError::Timeout) => continue,

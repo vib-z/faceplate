@@ -67,6 +67,21 @@ pub fn cache_dir() -> PathBuf {
     home().join(".cache/rex-mcp-view")
 }
 
+/// Text for a terminal outside Ratatui: every control character but a
+/// newline is written out (`\u{7}`), so data and specs never reach the
+/// terminal as escapes.
+pub fn terminal_safe(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() && c != '\n' {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name

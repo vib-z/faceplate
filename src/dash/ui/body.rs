@@ -199,38 +199,62 @@ impl Dash {
     /// "▾ 3 more  Latest deploys · Meetings  m": the folded panels by name.
     fn draw_more(&self, f: &mut Frame, panels: &[usize], r: Rect) {
         let pal = &self.palette;
+        let cells = |s: &str| Span::raw(s).width() as u16;
         let head = format!(" ▾ {} more  ", panels.len());
         let key = "  m opens";
-        let mut x = r.x + head.chars().count() as u16;
-        let mut spans = vec![Span::styled(head, self.st(pal.muted))];
-        let end = r.right().saturating_sub(key.len() as u16);
-        for (k, &i) in panels.iter().enumerate() {
-            let name = display(
-                &Value::String(self.dash.panels[i].title.clone()),
-                &NumFmt::default(),
-            );
-            let w = name.chars().count() as u16;
-            let sep = if k > 0 { 3 } else { 0 };
-            if x + sep + w > end {
-                let rest = panels.len() - k;
-                spans.push(Span::styled(format!(" · +{rest}"), self.st(pal.muted)));
-                self.hit(Rect::new(x, r.y, end.saturating_sub(x), 1), Hit::More(i));
-                x += 4 + rest.to_string().len() as u16;
-                break;
+        let end = r.right().saturating_sub(cells(key));
+        let names: Vec<String> = panels
+            .iter()
+            .map(|&i| {
+                display(
+                    &Value::String(self.dash.panels[i].title.clone()),
+                    &NumFmt::default(),
+                )
+            })
+            .collect();
+        // Whole titles that fit, in order, with room left for "· +N" after.
+        let mut named: Vec<usize> = vec![];
+        let mut x = r.x + cells(&head);
+        for (k, name) in names.iter().enumerate() {
+            let sep = if named.is_empty() { 0 } else { 3 };
+            let rest = panels.len() - named.len() - 1;
+            let plus = if rest > 0 {
+                3 + cells(&format!("+{rest}"))
+            } else {
+                0
+            };
+            if x + sep + cells(name) + plus <= end {
+                named.push(k);
+                x += sep + cells(name);
             }
-            if k > 0 {
+        }
+        self.hit(Rect::new(r.x, r.y, cells(&head), 1), Hit::More(panels[0]));
+        let mut x = r.x + cells(&head);
+        let mut spans = vec![Span::styled(head, self.st(pal.muted))];
+        for (n, &k) in named.iter().enumerate() {
+            if n > 0 {
                 spans.push(Span::styled(" · ", self.st(pal.line)));
                 x += 3;
             }
             let mut st = self.st(pal.text);
-            if self.hover == Some(Hit::More(i)) {
+            if self.hover == Some(Hit::More(panels[k])) {
                 st = st.add_modifier(Modifier::UNDERLINED);
             }
-            spans.push(Span::styled(name, st));
-            self.hit(Rect::new(x, r.y, w, 1), Hit::More(i));
+            let w = cells(&names[k]);
+            self.hit(Rect::new(x, r.y, w, 1), Hit::More(panels[k]));
+            spans.push(Span::styled(names[k].clone(), st));
             x += w;
         }
-        if x + key.len() as u16 <= r.right() {
+        // The head already counts them: "+N" only follows a name.
+        if let Some(first) = (0..panels.len()).find(|k| !named.contains(k))
+            && !named.is_empty()
+        {
+            let s = format!(" · +{}", panels.len() - named.len());
+            self.hit(Rect::new(x, r.y, cells(&s), 1), Hit::More(panels[first]));
+            x += cells(&s);
+            spans.push(Span::styled(s, self.st(pal.muted)));
+        }
+        if x + cells(key) <= r.right() {
             spans.push(Span::styled(key, self.st(pal.muted)));
         }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
@@ -718,6 +742,50 @@ pub(super) mod tests {
             "{s}"
         );
         assert!(rows[5].contains("╰ $12,873.50 "), "{s}");
+    }
+
+    #[test]
+    fn the_live_dot_fills_only_after_a_fetch_that_worked() {
+        let head = |d: &Dash| screen(d, 120, 40).lines().next().unwrap().to_string();
+        let mut d = board();
+        assert!(
+            head(&d).contains(" ● live · "),
+            "data just landed: {}",
+            head(&d)
+        );
+        // Seconds later a fetch fails: the dot stays hollow.
+        d.sources[0].ok_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+        d.set_failed(0, "timed out".into());
+        assert!(head(&d).contains(" ○ live · "), "{}", head(&d));
+    }
+
+    #[test]
+    fn the_more_line_names_whole_titles_that_fit_then_counts_the_rest() {
+        let d = board();
+        let line = |panels: &[usize], w: u16| {
+            let mut t = Terminal::new(TestBackend::new(w, 1)).unwrap();
+            t.draw(|f| d.draw_more(f, panels, Rect::new(0, 0, w, 1)))
+                .unwrap();
+            let buf = t.backend().buffer();
+            (0..w)
+                .map(|x| buf[(x, 0)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
+        // 13 is "Meeting minutes by team", too long here; 4 and 5 are short.
+        let three = [13, 4, 5];
+        assert_eq!(line(&three, 40), " ▾ 3 more  Deploy states · +2  m opens");
+        assert_eq!(
+            line(&three, 60),
+            " ▾ 3 more  Meeting minutes by team · Targets · +1  m opens"
+        );
+        assert_eq!(
+            line(&three, 80),
+            " ▾ 3 more  Meeting minutes by team · Deploy states · Targets  m opens"
+        );
+        // Not one whole title fits: the head's count says it all.
+        assert_eq!(line(&[13], 30), " ▾ 1 more    m opens");
     }
 
     #[test]

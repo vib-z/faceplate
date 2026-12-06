@@ -102,15 +102,17 @@ exec = ["gh", "pr", "list", "--json", "number,title,author"]
 ```
 
 - `file` is read again on every refresh. A missing or unreadable file shows its error in the panel, and the last good data stays.
+- `file` reads the file you name, and follows links: the spec is yours. The file a link leads to is checked like the name you wrote, so a link to a name that looks like it holds a secret is refused. Only a regular file is read; a pipe or a device is refused at once, without waiting on it.
 - `exec` runs the program directly, never through a shell, from the spec's folder, with no input. It has 20 seconds; after that it is stopped. Its stdout is the data. When it exits with an error, the panel shows the end of its stderr.
+- A file or a command's output is read up to 8 MB. Past that the panel says so, and a command is stopped.
 - `exec` only reads. A command that looks like it writes is refused when the spec loads: programs such as `rm`, `mv`, `cp`, `tee`, `kill` or `sudo`, and any word such as `push`, `delete`, `create`, `apply`, `post` or `run` (`--method=POST` counts too). The spec file is yours: anything it runs, you wrote.
 - A file or command source takes no `connector`, `command`, `url`, `tool` or `args`, and an `[[action]]` cannot reuse it.
-- `dash check` reads files and runs commands fresh (they only read), so a spec of local sources checks with no `--seed`.
+- `dash check` reads files and runs confirmed commands fresh, so a spec of local sources checks with no `--seed`. A command you have not confirmed is not run (see Safety).
 - `dash save` copies the spec into the library folder, and relative paths then start there. Give `~/...` or absolute paths for files kept elsewhere.
 
 ## Live refresh
 
-`refresh_every = "5s"` on the dashboard refetches every source on that interval while the dashboard is open; a source's own `refresh_every` wins. Live fetches run in the background: keys, the mouse, drawing and actions carry on, and a fetch of one source never starts while the last is still running. The header shows `● live · 5s`; the dot lights for a second when live data lands. A failed fetch keeps the last good data, shows the error in the panel's caption, and tries again on the next interval.
+`refresh_every = "5s"` on the dashboard refetches every source on that interval while the dashboard is open; a source's own `refresh_every` wins. Live fetches run in the background: keys, the mouse, drawing and actions carry on, and a fetch of one source never starts while the last is still running. The header shows `○ live · 5s`; for a second after live data lands, the dot fills: `● live · 5s`. A failed fetch never fills it. A failed fetch keeps the last good data, shows the error in the panel's caption, and tries again on the next interval.
 
 Every panel with a source says how fresh it is in its top-right corner: `just now`, `20s ago`, `3m ago`. From twice its source's interval (or the dashboard's `stale_after`, for a source that is not live) it says `stale 3m` in the warn role and its values dim. From five times it says `✕ stale 12m` in the bad role. While a refresh you asked for runs, the needle and `refreshing` sit there; after a failed fetch, `✕ failed · R retries`. The data stays on screen through all of it. A one-line summary ends with the short word: `stale`, `✕ stale` or `✕ failed`. A panel with no data and a failed source says why, and that `R` retries.
 
@@ -789,7 +791,8 @@ Roles: `text`, `muted`, `line`, `background`, `accent` (focus, selection), `good
 
 ## Safety
 
-- Sources only read. An `exec` command that looks like it writes is refused (see Files and commands). A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, and remembers a yes in `~/.config/rex-mcp-view/read-only.json`.
+- An `exec` source runs a program on your computer, as you, so it runs only after you say yes. The first time a dashboard would run a command you have not confirmed, one question lists every such command of the dashboard. Each command has its own lines: the folder it runs in, the program as found on PATH, and each argument, all in quotes with tabs and newlines written out. Connector tools not yet confirmed are in the same question. The question scrolls (↓, space, the wheel), and `y` waits until every row of it has been on screen. A yes is remembered in `~/.config/rex-mcp-view/read-only.json` once for each command, for exactly that program, those arguments and that folder, so a changed or added command asks again on its own. `n` refuses them all until you press `r`. `--print`, `--json`, `--follow` and `dash check` never run a command you have not confirmed; its panel says `not confirmed: open it once and press y`.
+- Sources only read. An `exec` command that looks like it writes is refused when the spec loads (see Files and commands). That word check is an early warning; your yes is the guard. A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, in the same one question, and remembers a yes in `~/.config/rex-mcp-view/read-only.json`.
 - Actions run only from their key or button, never during a refresh you started (a live fetch in the background does not block them), never in `--print` or without a terminal, and only after `y` on a confirm that shows the exact tool and final arguments.
 - Spec files never hold secrets: arguments, commands and URLs that look like keys or tokens are refused.
 - All connector sources refresh in one `claude -p` run (haiku), allowed only those tools. Each panel shows the tool's raw result, matched by its call id and checked against the arguments asked for. A connector action runs in its own `claude -p` allowed only that tool.

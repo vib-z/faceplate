@@ -113,7 +113,8 @@ pub fn print() -> Result<()> {
     let w = all.iter().map(|e| e.name.len()).max().unwrap_or(0);
     let now = views::now();
     for e in &all {
-        println!("{:<w$}  {} · {}", e.name, e.title, about(e, now));
+        let line = format!("{:<w$}  {} · {}", e.name, e.title, about(e, now));
+        println!("{}", views::terminal_safe(&line));
     }
     Ok(())
 }
@@ -238,7 +239,7 @@ pub fn pick(o: &Options) -> Result<()> {
             None => return Ok(()),
             Some(name) => {
                 if let Err(e) = super::open(&name, o) {
-                    eprintln!("mcp-view: {e:#}");
+                    eprintln!("mcp-view: {}", views::terminal_safe(&format!("{e:#}")));
                     std::thread::sleep(Duration::from_secs(2));
                 }
             }

@@ -1060,7 +1060,10 @@ impl Dash {
                 Span::raw("  "),
                 Span::styled(pad(&time, 6), self.st(pal.muted)),
             ];
-            if who_w > 0 && what_w >= 8 {
+            if x.who.trim().is_empty() && x.what.trim().is_empty() {
+                // A row with nothing to say (a meeting saved with no title).
+                spans.push(Span::styled("untitled", self.st(pal.muted)));
+            } else if who_w > 0 && what_w >= 8 {
                 spans.push(Span::styled(
                     cell(&x.who, who_w),
                     Style::default().fg(self.name_color(&x.who)).add_modifier(Modifier::BOLD),
@@ -2623,6 +2626,52 @@ mod tests {
         panic!("{needle:?} not on screen:\n{}", crate::dash::print_buffer(buf));
     }
 
+    /// Review A6: a feed row whose who and what are both empty (a meeting
+    /// saved with no title) says "untitled" in the muted role, not a bare
+    /// time; so does the one-line summary.
+    #[test]
+    fn an_empty_feed_row_says_untitled() {
+        let spec = Dashboard::parse(
+            r#"
+title = "t"
+[[source]]
+id = "s"
+file = "x.json"
+[[panel]]
+title = "Meetings"
+source = "s"
+kind = "feed"
+items = "meetings"
+fields = { at = "start", what = "title" }
+"#,
+        )
+        .unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        let rows = json!({"meetings": [
+            {"start": "2026-12-05T17:51:00Z", "title": "Catch up"},
+            {"start": "2026-12-04T14:15:00Z", "title": ""},
+        ]});
+        d.set_fetched(
+            0,
+            Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows.to_string()}]}) },
+        );
+        let (t, text) = render(&d, 60, 10);
+        // The second row: the first is selected, and selection restyles it.
+        let (x, y) = find(&t, "untitled");
+        assert_eq!(t.backend().buffer()[(x, y)].fg, d.palette.muted, "{text}");
+        assert!(text.contains("Catch up"), "{text}");
+        // The summary names the newest; with it untitled, it says so.
+        let PanelData::Collab(c) = d.panels[0].data.as_ref().unwrap() else { panic!("a feed") };
+        assert_eq!(c.summary(0), "2 events · latest: Catch up");
+        let rows = json!({"meetings": [{"start": "2026-12-05T17:51:00Z", "title": ""}]});
+        d.set_fetched(
+            0,
+            Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows.to_string()}]}) },
+        );
+        let PanelData::Collab(c) = d.panels[0].data.as_ref().unwrap() else { panic!("a feed") };
+        assert_eq!(c.summary(0), "1 event · latest: untitled");
+    }
+
     fn key(d: &mut Dash, c: KeyCode) -> Option<Effect> {
         d.key(KeyEvent {
             code: c,
@@ -2803,7 +2852,7 @@ mod tests {
             Popup::Detail { title: "row".into(), lines: vec!["a: 1".into(); 30], scroll: 3, panel: Some(1) },
             Popup::Detail { title: "toasts".into(), lines: vec!["toast".into(); 30], scroll: 0, panel: None },
             Popup::Result { title: "ran".into(), lines: vec!["ok".into(); 30], error: false, scroll: 2 },
-            Popup::ReadOnly { tools: vec!["gmail.search".into()] },
+            Popup::ReadOnly { tools: vec!["gmail.search".into()], commands: vec![], scroll: 0, review: Default::default() },
             Popup::Help,
             Popup::Commands { query: "re".into(), selected: 0 },
         ]);

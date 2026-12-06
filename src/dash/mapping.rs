@@ -485,6 +485,11 @@ pub fn display(v: &Value, f: &NumFmt) -> String {
         Value::Null => "—".to_string(),
         Value::Bool(b) => if *b { "yes" } else { "no" }.to_string(),
         Value::Number(_) => fmt_num(to_number(v).unwrap_or(0.0), f),
+        // A number sent as a string ("1374") takes a format the spec asked for.
+        Value::String(s) if *f != NumFmt::default() => match to_number(v) {
+            Some(n) if n.is_finite() => fmt_num(n, f),
+            _ => s.clone(),
+        },
         Value::String(s) => s.clone(),
         Value::Array(a) => a
             .iter()
@@ -740,6 +745,16 @@ mod tests {
             "Ana"
         );
         assert_eq!(display(&json!(["a", 2]), &NumFmt::default()), "a, 2");
+        // A number in a string takes an explicit format; without one, or
+        // when it is not a number, the string stays as written.
+        let money = NumFmt {
+            format: Format::Money,
+            ..Default::default()
+        };
+        assert_eq!(display(&json!("1374"), &money), "$1,374.00");
+        assert_eq!(display(&json!("n/a"), &money), "n/a");
+        assert_eq!(display(&json!("inf"), &money), "inf");
+        assert_eq!(display(&json!("007"), &NumFmt::default()), "007");
     }
 
     #[test]

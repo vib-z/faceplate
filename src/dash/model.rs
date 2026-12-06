@@ -605,6 +605,16 @@ mod tests {
             panel("kind = \"list\"\nlabel = \"data[].customer.name\"\nvalue = \"data[].status\"");
         let data = evaluate(&l, Some(&r)).unwrap();
         assert_eq!(data.caption(2, &NumFmt::default()).unwrap(), "Sam · paid");
+        // Meta sends spend as a string: the column's format still applies.
+        let meta =
+            json!({"structuredContent": {"ads": [{"name": "A", "spend": {"value": "1374"}}]}});
+        let t = panel(
+            "kind = \"table\"\ncolumns = [\"ads[].name\", { path = \"ads[].spend.value\", format = \"money\" }]",
+        );
+        let PanelData::Table { cells, .. } = evaluate(&t, Some(&meta)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(cells[0], ["A", "$1,374.00"]);
     }
 
     #[test]

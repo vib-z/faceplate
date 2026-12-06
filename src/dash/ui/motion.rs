@@ -1628,6 +1628,22 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_rests_on_still_frames_and_keeps_data() {
+        let a = sample(3);
+        let b = sample(17);
+        a.hold_still();
+        b.hold_still();
+        let (sa, sb) = (screen(&a, 160, 120), screen(&b, 160, 120));
+        assert_eq!(sa, sb, "nothing moves with reduced motion");
+        for want in ["▓ 1 blocked", "66%", "4:12 left"] {
+            assert!(sa.contains(want), "{want:?} missing:\n{sa}");
+        }
+        assert_eq!(a.needle(), "⠒⠤");
+        let moving = sample(3);
+        assert_ne!(screen(&moving, 160, 120), screen(&sample(17), 160, 120), "motion is on by default");
+    }
+
+    #[test]
     fn every_size_draws_without_panicking() {
         let d = sample(9);
         for w in [1, 2, 5, 12, 20, 25, 39, 40, 59, 79, 80, 120] {

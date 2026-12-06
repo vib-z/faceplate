@@ -111,6 +111,9 @@ fn rex_panes() -> Option<Vec<Pane>> {
     }
 }
 
+/// The largest cost total the board shows, in dollars.
+const MAX_COST: f64 = 1e12;
+
 /// Where the board built into the binary says it comes from.
 const STOCK: [&str; 2] = ["<built in>/agents.toml", "<built in>/agents-demo.toml"];
 
@@ -741,7 +744,9 @@ pub fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]
             x.id.clone()
         };
         if epoch(f.modified) >= today {
-            cost_today += x.cost.unwrap_or(0.0);
+            // A cost past any real bill is clamped, so the total stays a number.
+            let c = x.cost.filter(|c| c.is_finite()).unwrap_or(0.0);
+            cost_today = (cost_today + c).min(MAX_COST);
         }
         for c in x.calls.iter().rev().take(8) {
             let msg = if c.detail.is_empty() { format!("{project} · {}", c.tool) } else { format!("{project} · {} · {}", c.tool, c.detail) };
@@ -1047,6 +1052,8 @@ mod tests {
             let doc = collect(&f.roots(), since, SystemTime::now(), None);
             if since > 0 {
                 assert_eq!(session(&doc, "alpha")["context_tokens"], u64::MAX);
+                let total = doc["summary"]["cost_today_usd"].as_f64();
+                assert!(total.is_some_and(|t| t.is_finite() && t == MAX_COST), "{total:?}");
             }
         }
         assert!(Reader::new(Some(u64::MAX)).describe().contains("d"));

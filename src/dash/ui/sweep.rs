@@ -34,9 +34,20 @@ enum Hostile {
     NoItems,
     OneItem,
     LongDecor,
+    /// Number strings whose exponent overflows i64 when it is shifted.
+    ExpUnder,
+    ExpOver,
+    /// Number strings past f64's range: -0 and below its smallest subnormal.
+    NegZeroPast,
+    TinyPast,
+    /// 2^53 + 1, the first integer a f64 cannot hold.
+    PastExact,
+    /// f64's smallest subnormal and its largest value.
+    Subnormal,
+    F64Max,
 }
 
-const ALL: [Hostile; 13] = [
+const ALL: [Hostile; 20] = [
     Hostile::AsIs,
     Hostile::WideText,
     Hostile::EmptyText,
@@ -50,6 +61,13 @@ const ALL: [Hostile; 13] = [
     Hostile::NoItems,
     Hostile::OneItem,
     Hostile::LongDecor,
+    Hostile::ExpUnder,
+    Hostile::ExpOver,
+    Hostile::NegZeroPast,
+    Hostile::TinyPast,
+    Hostile::PastExact,
+    Hostile::Subnormal,
+    Hostile::F64Max,
 ];
 
 const WIDTHS: [u16; 6] = [1, 2, 20, 40, 80, 200];
@@ -63,6 +81,8 @@ const SLOW: Duration = Duration::from_secs(3);
 /// Every string, number or list in `v` turned the hostile way `h`.
 fn turn(v: &Value, h: Hostile) -> Value {
     match v {
+        // A number written as a string, as order books write prices, is a number.
+        Value::String(t) if t.trim().parse::<f64>().is_ok() && !matches!(h, Hostile::WideText | Hostile::EmptyText) => turn(&json!(1), h),
         Value::String(_) => match h {
             Hostile::WideText => Value::String("漢".repeat(40)),
             Hostile::EmptyText => Value::String(String::new()),
@@ -76,6 +96,13 @@ fn turn(v: &Value, h: Hostile) -> Value {
             Hostile::Tiny => json!(1e-308),
             Hostile::NanText => json!("NaN"),
             Hostile::InfText => json!("inf"),
+            Hostile::ExpUnder => json!("0e-9223372036854775808"),
+            Hostile::ExpOver => json!("1e9223372036854775807"),
+            Hostile::NegZeroPast => json!("-0e400"),
+            Hostile::TinyPast => json!("1e-400"),
+            Hostile::PastExact => json!("9007199254740993"),
+            Hostile::Subnormal => json!(5e-324),
+            Hostile::F64Max => json!(f64::MAX),
             _ => v.clone(),
         },
         Value::Array(a) => match h {
@@ -184,6 +211,13 @@ fn hostile_board(h: Hostile, off: &[&str]) -> (Dash, Vec<String>) {
             p.title = format!("{long}{}", p.title);
             p.fmt.prefix = Some(long.clone());
             p.fmt.suffix = Some(long.clone());
+        }
+    }
+    // A known failure may panic as its data is read, not only as it draws:
+    // it reads none.
+    for (p, t) in d.dash.panels.iter_mut().zip(&titles) {
+        if off.contains(&t.as_str()) {
+            p.source = None;
         }
     }
     d.clock.set(Clock {
@@ -309,8 +343,12 @@ fn run(cases: Vec<(Hostile, Option<&'static str>)>) -> Vec<Failure> {
                 fails.extend(f);
                 finished += 1;
             }
-            Err(_) => panic!(
-                "a sweep hung; the last case each sweep started: {:?}",
+            Err(e) => panic!(
+                "{}; the last case each sweep started: {:?}",
+                match e {
+                    mpsc::RecvTimeoutError::Timeout => "a sweep hung",
+                    mpsc::RecvTimeoutError::Disconnected => "a sweep panicked outside a draw, as it read its data",
+                },
                 last.values().collect::<Vec<_>>()
             ),
         }

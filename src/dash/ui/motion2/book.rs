@@ -426,6 +426,17 @@ mod tests {
     }
 
     #[test]
+    fn an_extreme_exponent_reads_without_a_panic() {
+        let mut d = board(BOOK);
+        feed(&mut d, 0, json!({"book": {"bids": [[100, "0e-9223372036854775808"], [99, 2]], "asks": [[101, 1]]}}));
+        let b = book_of(&d);
+        assert_eq!((b.bids.len(), b.bids[0].total), (1, 2.0));
+        // The other end of the exponents reads too.
+        feed(&mut d, 100, json!({"book": {"bids": [[100, 1], [99, "2e-9223372036854775807"]], "asks": [[101, "1.5E-7"]]}}));
+        assert_eq!(book_of(&d).asks[0].size, 1.5e-7);
+    }
+
+    #[test]
     fn an_outer_level_that_leaves_fades_where_it_stood() {
         let mut d = board(BOOK);
         let book = |asks: Vec<[&str; 2]>| json!({"book": {"asks": asks, "bids": [["100", "1"], ["99", "1"]]}});

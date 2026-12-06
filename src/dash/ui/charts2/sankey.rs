@@ -262,17 +262,20 @@ impl Dash {
         let make = || layout(s, order, &flow, &value, g, lw_first, per, trace);
         let lay = if matches!(motion, Motion::Rest) { self.memo(i, r, make) } else { Rc::new(make()) };
         let (placed, bits) = (&lay.placed, &lay.bits);
-        // The picked band owns every cell it passes through.
+        // The picked band owns every cell it passes through, as far as the
+        // trace has drawn it.
         let mut owner = lay.owner.clone();
         if let Some(k) = picked.filter(|k| flow[*k] > 0.0) {
             let (mut own, mut touched) = (Dots::new(g), vec![]);
-            band(s, k, placed, &lay.ends, g, i64::MAX, &mut own, &mut touched);
+            let limit = (trace * own.w() as f64).round() as i64;
+            band(s, k, placed, &lay.ends, g, limit, &mut own, &mut touched);
             for c in touched {
                 owner[c] = Some(k);
             }
         }
         let buf = f.buffer_mut();
-        for (cell, &bits) in bits.iter().enumerate() {
+        // Only cells with dots are drawn, and only they answer the pointer.
+        for (cell, &bits) in bits.iter().enumerate().filter(|(_, b)| **b != 0) {
             if let Some(k) = owner[cell] {
                 let color = if picked == Some(k) { pal.accent } else { pal.series(s.links[k].from) };
                 let (x, y) = ((cell % usize::from(g.width)) as u16, (cell / usize::from(g.width)) as u16);

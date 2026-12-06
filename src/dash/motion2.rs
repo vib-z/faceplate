@@ -817,7 +817,8 @@ fn decimals(v: &Value, cap: usize) -> usize {
     let frac = |s: &str| {
         let (m, e) = s.split_once(['e', 'E']).unwrap_or((s, "0"));
         let digits = m.split_once('.').map_or(0, |(_, f)| f.chars().take_while(char::is_ascii_digit).count());
-        (digits as i64 - e.parse::<i64>().unwrap_or(0)).max(0) as usize
+        // Saturating: an exponent may be as large as an i64 holds.
+        (digits as i64).saturating_sub(e.parse::<i64>().unwrap_or(0)).clamp(0, 400) as usize
     };
     match v {
         Value::String(s) => frac(s.trim()).min(cap),
@@ -1019,12 +1020,22 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
                 // its name and coordinates both.
                 v @ Value::Object(_) => {
                     let s = spot(&v).ok_or_else(|| format!("routes row {}: {role} has no lat and lon", k + 1))?;
-                    let same = |p: &Spot| match (p.id(), s.id()) {
-                        (Some(a), Some(b)) => a == b,
-                        _ => p.label == s.label && p.lat == s.lat && p.lon == s.lon,
+                    // Its id first; else a place of its name and
+                    // coordinates without an id of its own, which then
+                    // takes this id, so later routes can name it.
+                    let here = |p: &Spot| p.label == s.label && p.lat == s.lat && p.lon == s.lon;
+                    let at = match s.id() {
+                        Some(id) => places.iter().position(|p| p.id() == Some(id)).or_else(|| places.iter().position(|p| p.id().is_none() && here(p))),
+                        None => places.iter().position(here),
                     };
-                    Ok(match places.iter().position(same) {
-                        Some(at) => at,
+                    Ok(match at {
+                        Some(at) => {
+                            let anonymous = places[at].id().is_none();
+                            if let (true, Some(id), Some(row)) = (anonymous, s.id().cloned(), places[at].row.as_object_mut()) {
+                                row.insert("id".into(), id);
+                            }
+                            at
+                        }
                         None => {
                             places.push(s);
                             places.len() - 1

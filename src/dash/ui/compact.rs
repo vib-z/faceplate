@@ -278,7 +278,7 @@ impl Dash {
             }
             PanelData::Table { .. } if self.is_grouped(i) => self.group_line(i, w).unwrap_or_default(),
             PanelData::Table { cells, rows, .. } => {
-                let row = if i == self.focus { ps.selected } else { 0 };
+                let row = if self.picked(i) { ps.selected } else { 0 };
                 let mut s = vec![Span::styled(
                     format!("{} rows", cells.len()),
                     self.st(pal.muted),
@@ -292,7 +292,7 @@ impl Dash {
                 s
             }
             PanelData::List(items) => {
-                let row = if i == self.focus { ps.selected } else { 0 };
+                let row = if self.picked(i) { ps.selected } else { 0 };
                 let mut s = vec![Span::styled(
                     format!("{} items", items.len()),
                     self.st(pal.muted),

@@ -176,7 +176,7 @@ impl Dash {
                 }
             }
             let y = r.y + row as u16;
-            let picked = i == self.focus && ps.selected == k;
+            let picked = self.picked(i) && ps.selected == k;
             let mut st = self.st(pal.text);
             if picked {
                 st = st.add_modifier(Modifier::REVERSED);

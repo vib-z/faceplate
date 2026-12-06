@@ -280,7 +280,7 @@ impl Dash {
                 buf.set_string(r.x, y, g, st);
             }
             let mut line = Line::from(row.spans.clone());
-            if row.head && i == self.focus && x == sel {
+            if row.head && self.picked(i) && x == sel {
                 line = line.patch_style(Style::default().add_modifier(Modifier::REVERSED));
             } else if row.head && hovered == Some(x) {
                 line = line.patch_style(Style::default().add_modifier(Modifier::BOLD));
@@ -460,7 +460,8 @@ mod tests {
 
     #[test]
     fn a_changelog_draws_a_rail_of_entries_and_fits_any_size() {
-        let d = fed(SPEC, log(Some("identified")), 100);
+        let mut d = fed(SPEC, log(Some("identified")), 100);
+        d.touch();
         d.hold_still();
         let r = rows(&d, 60, 20);
         assert_eq!(r[..9], [

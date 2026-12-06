@@ -1307,7 +1307,7 @@ impl Dash {
                 lw = label;
             }
         }
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let arriving = self.arriving(i);
         for (row, ((k, it), part)) in shown.iter().zip(parts).enumerate() {
             let y = r.y + row as u16;
@@ -1723,7 +1723,7 @@ impl Dash {
         .max(items[start..].iter().filter_map(|x| x.value).fold(0.0, f64::max))
         .max(f64::MIN_POSITIVE);
         let rows = r.height as usize;
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let x0 = r.x + (cols - n * k) as u16;
         for (j, it) in items[start..].iter().enumerate() {
             let idx = start + j;
@@ -1793,7 +1793,7 @@ impl Dash {
                 Some(it.value? - b)
             });
             let mut ls = Style::default().fg(color).add_modifier(Modifier::BOLD);
-            if hovered == Some(k) || (i == self.focus && k == self.panels[i].selected) {
+            if hovered == Some(k) || (self.picked(i) && k == self.panels[i].selected) {
                 ls = ls.add_modifier(Modifier::UNDERLINED);
             }
             push(&it.label, ls, Some(k));
@@ -1982,7 +1982,7 @@ pub(super) mod tests {
                 _ => String::new(),
             })
             .collect();
-        let d = Dash::new(
+        let mut d = Dash::new(
             dash,
             Palette::preset(Preset::Terminal),
             files
@@ -2001,6 +2001,8 @@ pub(super) mod tests {
             now: Some(NOW),
             ..Clock::default()
         });
+        // A panel kept alone is drawn in its box, as on the full board.
+        d.keep_box = true;
         d
     }
 

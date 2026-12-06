@@ -44,6 +44,9 @@ mod pages;
 mod plots;
 pub(crate) mod scroll;
 pub(crate) mod states;
+mod title;
+#[cfg(test)]
+mod once;
 #[cfg(test)]
 mod sweep;
 
@@ -51,6 +54,7 @@ mod sweep;
 pub use compact::SUMMARY_WIDTH;
 pub use inspect::copy;
 pub use motion::Frames;
+pub use title::Title;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -236,6 +240,9 @@ pub fn action_gate(interactive: bool, print: bool, busy: bool) -> Result<(), &'s
     }
 }
 
+/// Frames (100 ms) a selection stays drawn after the last key or click.
+const SELECTION_HOLDS: u64 = 300;
+
 pub struct Dash {
     pub dash: Dashboard,
     pub palette: Palette,
@@ -291,6 +298,14 @@ pub struct Dash {
     icicle: std::collections::HashMap<usize, charts2::Zoom>,
     /// Focus, the hover and tap timers, and the frame's chrome cells.
     chrome: chrome::State,
+    /// What reveals minimal chrome (settings.toml, `--reveal`).
+    pub reveal: crate::dash::spec::Reveal,
+    /// The frame of the last key or click: the selection shows only after
+    /// one, and fades 30 s later.
+    touched: Option<u64>,
+    /// Tests of one kind in its box: keep the box on a one-panel board.
+    #[cfg(test)]
+    pub keep_box: bool,
 }
 
 impl Dash {
@@ -346,6 +361,10 @@ impl Dash {
             flashes: RefCell::new(Default::default()),
             icicle: Default::default(),
             chrome: Default::default(),
+            reveal: Default::default(),
+            touched: None,
+            #[cfg(test)]
+            keep_box: false,
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -533,6 +552,20 @@ impl Dash {
             .copied()
             .unwrap_or(8)
             .max(1)
+    }
+
+    /// Panel `i` shows its selected row (inverse, and in the caption): it
+    /// has focus and the owner pressed a key or clicked in the last 30 s. At
+    /// rest nothing is drawn selected; the index is kept for the next key.
+    pub(super) fn picked(&self, i: usize) -> bool {
+        i == self.focus && self.touched.is_some_and(|t| self.tick().frame.saturating_sub(t) < SELECTION_HOLDS)
+    }
+
+    /// Tests: the owner has interacted, so the focused panel shows its
+    /// selection whatever frame is drawn.
+    #[cfg(test)]
+    pub fn touch(&mut self) {
+        self.touched = Some(u64::MAX);
     }
 
     fn set_focus(&mut self, i: usize) {
@@ -888,6 +921,7 @@ impl Dash {
             return Some(Effect::Quit);
         }
         self.chrome_key();
+        self.touched = Some(self.tick().frame);
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && k.code == KeyCode::Char('p')
             && matches!(self.popup, None | Some(Popup::Help))
@@ -993,6 +1027,9 @@ impl Dash {
         let hit = self.hit_at(m.column, m.row);
         if self.chrome_mouse(m.kind, hit) {
             return None;
+        }
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            self.touched = Some(self.tick().frame);
         }
         match m.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
@@ -1567,7 +1604,7 @@ impl Dash {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let src = p.source.map(|s| &self.sources[s]);
         if r.height <= 2 || r.width < 12 {
             return self.draw_line_form(f, i, r);
@@ -1585,34 +1622,54 @@ impl Dash {
         // Ratatui draws the marks over the title, a cell apart, so the title
         // is cut to the room they leave: corners, marks, gaps and its spaces.
         let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
-        let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+        // A title that repeats the board's is never drawn: it says nothing new.
+        let title = if same_words(&p.title, &self.dash.title) {
+            String::new()
+        } else {
+            display(&Value::String(p.title.clone()), &NumFmt::default())
+        };
         let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
-        self.chrome_box(i, r, &title, &marks);
-        let mut block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(self.st(if focused { pal.accent } else { pal.line }))
-            .title(Line::from(Span::styled(
-                format!(" {title} "),
-                Style::default()
-                    .fg(if focused { pal.accent } else { pal.text })
-                    .add_modifier(Modifier::BOLD),
-            )));
-        for (text, color) in marks {
-            block = block.title(
-                Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
-            );
-        }
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ => None,
         };
-        if let Some((c, color)) = self.caption_sized(i, r.width, r.height) {
+        let caption = self.caption_sized(i, r.width, r.height).map(|(c, color)| {
             let max = r.width.saturating_sub(4) as usize;
-            let c = compact::cut_words(&c, max.saturating_sub(2));
-            block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
-        }
-        let inner = block.inner(r);
-        f.render_widget(block, r);
+            (compact::cut_words(&c, max.saturating_sub(2)), color)
+        });
+        let inner = {
+            self.chrome_box(i, r, &title, &marks);
+            let mut block = Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(self.st(if focused { pal.accent } else { pal.line }));
+            // The board's only panel has no box: its border cells stay blank
+            // and its title is a dim label.
+            let lone = self.lone();
+            if lone {
+                self.chrome_lone(r);
+            }
+            if !title.is_empty() {
+                let style = if lone {
+                    Style::default().fg(pal.text).add_modifier(Modifier::DIM)
+                } else {
+                    Style::default()
+                        .fg(if focused { pal.accent } else { pal.text })
+                        .add_modifier(Modifier::BOLD)
+                };
+                block = block.title(Line::from(Span::styled(format!(" {title} "), style)));
+            }
+            for (text, color) in marks {
+                block = block.title(
+                    Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
+                );
+            }
+            if let Some((c, color)) = caption {
+                block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
+            }
+            let inner = block.inner(r);
+            f.render_widget(block, r);
+            inner
+        };
         if inner.width == 0 || inner.height == 0 {
             return;
         }
@@ -1741,7 +1798,7 @@ impl Dash {
             (Ok(_), None) if self.block_caption_wins(i) => {
                 self.block_caption(i, width).map(|c| (c, pal.muted))
             }
-            (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
+            (Ok(d), None) if self.picked(i) => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
             _ => None,
         }
     }
@@ -1948,7 +2005,7 @@ impl Dash {
         let longest = pts.iter().map(|x| x.label.chars().count()).max().unwrap_or(1);
         let label_w = longest.clamp(1, (r.width / 3).clamp(4, 24) as usize);
         let max = pts.iter().map(|x| x.value).fold(0.0_f64, f64::max);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let chart_w = r.width.saturating_sub(vw + 1);
         // Bars in eighths of a cell; a value above zero always shows a sliver.
         let bar_w = chart_w.saturating_sub(label_w as u16 + 1);
@@ -2017,7 +2074,7 @@ impl Dash {
         if pts.is_empty() || total <= 0.0 {
             return self.draw_empty(f, r);
         }
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let picked = hovered.or(focused.then_some(ps.selected));
         let slice_color = |j: usize| {
             if pts[j].label == "Other" && j + 1 == pts.len() {
@@ -2187,7 +2244,7 @@ impl Dash {
         let yw = ylabels.iter().map(|l| l.chars().count()).max().unwrap_or(1) as u16;
         let sel = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
-            _ if i == self.focus => Some(ps.selected),
+            _ if self.picked(i) => Some(ps.selected),
             _ => None,
         };
         let guide: Vec<(f64, f64)> = sel
@@ -2276,7 +2333,7 @@ impl Dash {
         let k = (r.width as usize / shown.len()).clamp(1, 6);
         let sel = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
-            _ if i == self.focus => Some(ps.selected),
+            _ if self.picked(i) => Some(ps.selected),
             _ => None,
         };
         let min = shown
@@ -2356,7 +2413,7 @@ impl Dash {
         let pal = &self.palette;
         let ps = &self.panels[i];
         let (offset, view) = self.cut_items(f, i, r, items.len());
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let arriving = self.arriving(i);
         for (k, (label, detail, _)) in items.iter().skip(offset).take(view).enumerate() {
             let idx = offset + k;
@@ -2793,6 +2850,12 @@ impl Dash {
 }
 
 /// "5s", "2m", "1h": an interval as the spec would write it.
+/// Two titles say the same thing: the same words, case and punctuation aside.
+pub fn same_words(a: &str, b: &str) -> bool {
+    let words = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    words(a) == words(b)
+}
+
 pub fn fmt_every(secs: u64) -> String {
     match secs {
         s if s >= 3600 && s % 3600 == 0 => format!("{}h", s / 3600),

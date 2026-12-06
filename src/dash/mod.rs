@@ -778,17 +778,27 @@ pub struct Options {
     /// With `json`: keep running and print a line each time panels change.
     pub follow: bool,
     pub width: u16,
-    /// `--minimal`: chrome on hover, whatever the board says.
+    /// `--minimal`: minimal chrome, whatever the board says.
     pub minimal: bool,
+    /// `--reveal`: what shows minimal chrome, whatever settings.toml says.
+    pub reveal: Option<spec::Reveal>,
 }
 
 impl Options {
-    /// The board as these options show it: `--minimal` wins over its chrome.
-    fn board(&self, mut dash: Dashboard) -> Dashboard {
-        if self.minimal {
-            dash.chrome = spec::Chrome::Hover;
-        }
-        dash
+    /// The board's chrome and what reveals it. Chrome: `--minimal`, then the
+    /// board's own `chrome =`, then settings.toml, then minimal. Reveal:
+    /// `--reveal`, then settings.toml, then click. A printed board (`--print`,
+    /// `--json`, `--follow`) keeps its frames unless one of them asks.
+    fn board(&self, mut dash: Dashboard, s: crate::settings::Settings) -> (Dashboard, spec::Reveal) {
+        dash.chrome = if self.minimal {
+            spec::Chrome::Minimal
+        } else if dash.chrome_given {
+            dash.chrome
+        } else {
+            let snapshot = self.print || self.json || self.follow;
+            s.mode.unwrap_or(if snapshot { spec::Chrome::Always } else { spec::Chrome::Minimal })
+        };
+        (dash, self.reveal.or(s.reveal).unwrap_or_default())
     }
 }
 
@@ -800,7 +810,9 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         o.float,
     )?;
     let cached = cached_states(&name, &dash);
-    let mut d = Dash::new(o.board(dash), palette, cached);
+    let (dash, reveal) = o.board(dash, crate::settings::load()?);
+    let mut d = Dash::new(dash, palette, cached);
+    d.reveal = reveal;
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     images::prefetch(&d, false);
@@ -838,11 +850,12 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     let mut term = crate::ui::init_terminal();
     // Panels that open on cached data draw in once, as on their first data.
     d.enter();
+    d.chrome_intro();
     if d.dash.panels.iter().any(|p| p.kind == spec::Kind::Image) {
         d.charts.picker = Some(images::probe());
     }
     let mut frames = ui::Frames::default();
-    let mut last_state = String::new();
+    let mut title = ui::Title::default();
     let result = (|| -> Result<()> {
         loop {
             let mut fetched = false;
@@ -864,10 +877,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             } else {
                 "idle"
             };
-            if state != last_state {
-                crate::rex::report(state, None, Some(&d.dash.title));
-                last_state = state.to_string();
-            }
+            title.report(&d, state);
             // Draws only on change; idle writes nothing.
             frames.draw(&mut term, &d)?;
             if !event::poll(Duration::from_millis(100))? {
@@ -940,6 +950,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     })();
     crate::ui::restore_terminal();
     crate::rex::report("idle", None, None);
+    title.restore();
     write_cache(&name, &d.dash, &d.sources)?;
     result
 }
@@ -1281,13 +1292,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minimal_makes_any_board_hover() {
-        let board = |chrome: &str| Dashboard::parse(&format!("title = \"t\"\nchrome = \"{chrome}\"\n")).unwrap();
-        let o = |minimal| Options { theme: None, float: false, print: false, json: false, follow: false, width: 80, minimal };
+    fn chrome_comes_from_the_flag_then_the_board_then_settings_then_minimal() {
+        use crate::settings::Settings;
+        use spec::{Chrome, Reveal};
+        let board = |chrome: Option<&str>| {
+            let key = chrome.map_or(String::new(), |c| format!("chrome = \"{c}\"\n"));
+            Dashboard::parse(&format!("title = \"t\"\n{key}")).unwrap()
+        };
+        let o = |minimal, reveal| Options { theme: None, float: false, print: false, json: false, follow: false, width: 80, minimal, reveal };
+        let none = Settings::default();
+        let set = Settings { mode: Some(Chrome::Always), reveal: Some(Reveal::Hover) };
+        // The default for everyone: minimal, revealed by a click.
+        assert_eq!(o(false, None).board(board(None), none).0.chrome, Chrome::Minimal);
+        assert_eq!(o(false, None).board(board(None), none).1, Reveal::Click);
+        // Settings beat the default; the board beats settings; the flag beats all.
+        assert_eq!(o(false, None).board(board(None), set).0.chrome, Chrome::Always);
+        assert_eq!(o(false, None).board(board(Some("none")), set).0.chrome, Chrome::None);
+        assert_eq!(o(false, None).board(board(Some("always")), none).0.chrome, Chrome::Always, "a board that says always keeps its chrome");
         for c in ["always", "hover", "none"] {
-            assert_eq!(o(true).board(board(c)).chrome, spec::Chrome::Hover);
+            assert_eq!(o(true, None).board(board(Some(c)), set).0.chrome, Chrome::Minimal);
         }
-        assert_eq!(o(false).board(board("none")).chrome, spec::Chrome::None);
+        // Reveal: the flag, then settings, then click.
+        assert_eq!(o(false, None).board(board(None), set).1, Reveal::Hover);
+        assert_eq!(o(false, Some(Reveal::Both)).board(board(None), set).1, Reveal::Both);
+        // A printed board keeps its frames unless asked.
+        let print = Options { print: true, ..o(false, None) };
+        assert_eq!(print.board(board(None), none).0.chrome, Chrome::Always);
+        assert_eq!(print.board(board(Some("minimal")), none).0.chrome, Chrome::Minimal);
     }
 
     fn fixtures() -> PathBuf {
@@ -1820,6 +1851,7 @@ kind = "text"
         );
         d.set_failed(1, "reading local/latency.txt: gone".into());
         d.focus = 3;
+        d.touch();
         d.set_fetched(
             2,
             Fetched {

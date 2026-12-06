@@ -1806,7 +1806,10 @@ pub(crate) mod tests {
 
     /// The gallery panel titled `title`, at rest on its data.
     pub(crate) fn gallery(title: &str) -> Dash {
-        crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title])
+        let mut d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title]);
+        // These read the selection's caption.
+        d.touch();
+        d
     }
 
     /// The drawing without its title row, where the ping shows.

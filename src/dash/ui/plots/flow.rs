@@ -177,7 +177,7 @@ impl Dash {
             return;
         };
         let (sel, hov) = self.picks(i, hovered);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let picked = sel.filter(|_| focused).or(hov);
         let pos = |slot: Slot, l: usize| slots[l].get(&slot).copied().unwrap_or(0);
         // Edges, layer gap by layer gap; the picked step's edges are lit.
@@ -267,7 +267,7 @@ impl Dash {
     fn draw_step_list(&self, f: &mut Frame, i: usize, r: Rect, fl: &Flow, hovered: Option<usize>) {
         let pal = &self.palette;
         let (sel, hov) = self.picks(i, hovered);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let view = r.height as usize;
         self.visible.borrow_mut()[i] = view.max(1);
         // Focused, the list follows the selection; else it shows what fails

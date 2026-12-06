@@ -109,7 +109,7 @@ impl Dash {
         let room = (h - usize::from(head) - usize::from(foot)) / lines;
         let shown = room.clamp(1, weeks);
         let today = self.today().map(|t| t - mo.first).filter(|t| (0..mo.len() as i64).contains(t)).map(|t| t as usize);
-        let anchor = if i == self.focus { Some(ps.selected) } else { today.or(mo.latest()) };
+        let anchor = if self.picked(i) { Some(ps.selected) } else { today.or(mo.latest()) };
         let offset = anchor.map_or(0, |k| (mo.at(k.min(mo.len() - 1)).0 + 1).saturating_sub(shown)).min(weeks - shown);
         // What a day cell holds: its number and value, its number and glyph,
         // or the glyph alone.
@@ -148,7 +148,7 @@ impl Dash {
                 let v = mo.values[k];
                 let was = before.and_then(|b| b.values.get(k).copied().flatten());
                 let now = v.map(|v| toward(was, v, grow, fr));
-                let sel = i == self.focus && ps.selected == k;
+                let sel = self.picked(i) && ps.selected == k;
                 let mut base = Style::default();
                 if sel {
                     base = base.add_modifier(Modifier::REVERSED);
@@ -369,6 +369,7 @@ bad = -100
     #[test]
     fn a_month_grid_marks_today_moves_by_day_and_fits_every_size() {
         let mut d = fed(SPEC, days(400), 100);
+        d.touch();
         d.hold_still();
         let r = rows(&d, 60, 16);
         assert_eq!(r[0], "   Mon    Tue    Wed    Thu    Fri    Sat    Sun  week");

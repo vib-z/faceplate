@@ -163,6 +163,8 @@ max = 120
         let mut spec = Dashboard::parse(SPEC).unwrap();
         spec.panels.retain(|p| p.title == only);
         let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.keep_box = true;
+        d.touch();
         d.clock.set(Clock { pinned: Some(100), now: Some(NOW), still, ..Clock::default() });
         d.set_fetched(0, fetched(first));
         // The first data is in place, its entrance long done.

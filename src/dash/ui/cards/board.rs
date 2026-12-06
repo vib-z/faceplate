@@ -102,7 +102,7 @@ impl Dash {
         let rows = self.board_rows(i, b);
         let landed = arrived(b.len(), self.entrance(i));
         let grow = grown(self.entrance(i));
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         // Rows that stay put first, then the ones sliding, so a moving row
         // passes over the others.
         let mut order: Vec<usize> = (0..b.len()).collect();

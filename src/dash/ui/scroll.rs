@@ -702,7 +702,7 @@ mod board_tests {
     #[test]
     fn with_chrome_hidden_the_bar_still_shows_while_scrolling_and_cut_pages_stay_bare() {
         let mut d = long();
-        d.dash.chrome = crate::dash::spec::Chrome::Hover;
+        d.dash.chrome = crate::dash::spec::Chrome::Minimal;
         d.clock.set(Clock { still: false, ..d.clock.get() });
         let rest = screen(&d, W, H);
         assert!(!rest.contains('╭'), "{rest}");
@@ -810,7 +810,9 @@ mod board_tests {
     #[test]
     fn pointer_move_before_focus_lost_stays_hidden() {
         let mut d = long();
-        d.dash.chrome = Chrome::Hover;
+        d.dash.chrome = Chrome::Minimal;
+        // Moves reveal only when the board says so.
+        d.reveal = crate::dash::spec::Reveal::Hover;
         d.clock.set(Clock { still: false, ..d.clock.get() });
         let moved = ticks(MouseEventKind::Moved, (4, 4), 1)[0].clone();
         d.batch(&[Event::FocusGained, moved, Event::FocusLost]);
@@ -835,7 +837,7 @@ mod board_tests {
     fn a_press_on_a_blank_hover_frame_only_reveals_even_after_focus_in_the_same_batch() {
         let mut d = long();
         let at = refresh_button(&d);
-        d.dash.chrome = Chrome::Hover;
+        d.dash.chrome = Chrome::Minimal;
         assert!(!screen(&d, W, H).contains("refresh"));
         let (effects, _) = d.batch(&[Event::FocusGained, click(at)]);
         assert!(effects.is_empty(), "{effects:?}");

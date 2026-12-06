@@ -1743,6 +1743,14 @@ impl Dash {
         let chart_w = r.width.saturating_sub(vw + 1);
         // Bars in eighths of a cell; a value above zero always shows a sliver.
         let bar_w = chart_w.saturating_sub(label_w as u16 + 1);
+        // First data: the bars grow from the baseline one after another.
+        // A change: each settles from its value before, a new one grows in.
+        // The printed values are the new ones throughout.
+        let motion = self.chart_motion(i);
+        let before = match motion {
+            motion::grow::Motion::Settle(PanelData::Series(b), _) => Some(b),
+            _ => None,
+        };
         for (j, x) in shown.iter().enumerate() {
             let idx = offset + j;
             let y = r.y + j as u16;
@@ -1755,9 +1763,11 @@ impl Dash {
             }
             let label = charts::trunc(&x.label, label_w);
             let picked = hovered == Some(idx) || (focused && idx == ps.selected);
-            let cells = if max > 0.0 { x.value.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
+            let was = before.and_then(|b| b.iter().find(|q| q.label == x.label)).map(|q| q.value);
+            let v = motion.settle(was, x.value) * motion::grow::wave(motion.entering(), j, shown.len());
+            let cells = if max > 0.0 { v.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
             let mut bar = charts::hbar(cells);
-            if bar.is_empty() && x.value > 0.0 && bar_w > 0 {
+            if bar.is_empty() && v > 0.0 && bar_w > 0 {
                 bar.push('▏');
             }
             let buf = f.buffer_mut();

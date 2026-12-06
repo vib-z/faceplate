@@ -563,7 +563,22 @@ fn operation(m: &Value) -> Result<&'static str, String> {
     let [op] = ops[..] else {
         return Err(format!("a message has {} operations, not one", ops.len()));
     };
-    let p = o[op].as_object().ok_or(format!("{op} is not an object"))?;
+    let p = shape(m, op)?;
+    if op == "updateComponents" && !p.get("components").is_some_and(Value::is_array) {
+        return Err("updateComponents has no components list".into());
+    }
+    let comps = p.get("components").and_then(Value::as_array).into_iter().flatten();
+    for c in comps {
+        component_shape(c, op)?;
+    }
+    Ok(op)
+}
+
+/// The body of `m`'s operation `op`, with every field we read typed right.
+/// Checked again once `limit` has cleaned the keys, as two keys can fold
+/// into one.
+fn shape<'a>(m: &'a Value, op: &str) -> Result<&'a Map<String, Value>, String> {
+    let p = m.get(op).and_then(Value::as_object).ok_or(format!("{op} is not an object"))?;
     let typed = |k: &str, ok: fn(&Value) -> bool, what: &str| match p.get(k) {
         Some(v) if !v.is_null() && !ok(v) => Err(format!("{op}.{k} is not {what}")),
         _ => Ok(()),
@@ -572,16 +587,14 @@ fn operation(m: &Value) -> Result<&'static str, String> {
     typed("components", Value::is_array, "a list")?;
     typed("dataModel", Value::is_object, "an object")?;
     typed("path", Value::is_string, "a string")?;
-    if op == "updateComponents" && !p.get("components").is_some_and(Value::is_array) {
-        return Err("updateComponents has no components list".into());
+    Ok(p)
+}
+
+fn component_shape(c: &Value, op: &str) -> Result<(), String> {
+    if !c.get("id").is_some_and(Value::is_string) || !c.get("component").is_some_and(Value::is_string) {
+        return Err(format!("{op} has a component without a string id and component"));
     }
-    let comps = p.get("components").and_then(Value::as_array).into_iter().flatten();
-    for c in comps {
-        if !c.get("id").is_some_and(Value::is_string) || !c.get("component").is_some_and(Value::is_string) {
-            return Err(format!("{op} has a component without a string id and component"));
-        }
-    }
-    Ok(op)
+    Ok(())
 }
 
 /// Make a passed-through A2UI payload safe for our renderer: one surface on the
@@ -607,25 +620,27 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
             continue;
         }
         // A surface's component list has its own, larger cap.
-        let list = m[op].get_mut("components").map(Value::take);
+        let list = m.get_mut(op).and_then(|p| p.get_mut("components")).map(Value::take);
         limit(&mut m, 0);
+        shape(&m, op)?;
         if op != "createSurface" && op != "deleteSurface" && !live {
             return Err(format!("{op} before createSurface"));
         }
         if op == "createSurface" || op == "deleteSurface" {
             (live, data, comps) = (op == "createSurface", json!({}), vec![]);
         }
-        let p = &mut m[op];
+        let p = m.get_mut(op).and_then(Value::as_object_mut).ok_or(format!("{op} is not an object"))?;
         match op {
-            "createSurface" => write(&mut data, "/", p["dataModel"].take())?,
+            "createSurface" => write(&mut data, "/", p.remove("dataModel").unwrap_or(Value::Null))?,
             "updateDataModel" => {
-                let path = p["path"].as_str().unwrap_or("/").to_string();
-                write(&mut data, &path, p["value"].take())?
+                let path = p.get("path").and_then(Value::as_str).unwrap_or("/").to_string();
+                write(&mut data, &path, p.remove("value").unwrap_or(Value::Null))?
             }
             _ => {}
         }
         for mut c in list.and_then(|l| match l { Value::Array(a) => Some(a), _ => None }).into_iter().flatten() {
             limit(&mut c, ENVELOPE - 1);
+            component_shape(&c, op)?;
             sanitize_component(&mut c);
             // A later component with the same id replaces the earlier one.
             match comps.iter().position(|x| x["id"] == c["id"]) {
@@ -829,6 +844,13 @@ fn tree_problem(comps: &[&Value]) -> Option<String> {
     by_id.keys().find_map(|id| walk(id, &mut vec![], &mut seen, &by_id).err())
 }
 
+/// `c[k] = v` for an object, and nothing for anything else.
+fn set(c: &mut Value, k: &str, v: Value) {
+    if let Some(o) = c.as_object_mut() {
+        o.insert(k.into(), v);
+    }
+}
+
 fn sanitize_component(c: &mut Value) {
     let kind = c
         .get("component")
@@ -842,10 +864,10 @@ fn sanitize_component(c: &mut Value) {
                 .and_then(Value::as_str)
                 .is_some_and(safe_image_url);
             if !ok {
-                c["url"] = json!("");
+                set(c, "url", json!(""));
             }
         }
-        "AudioPlayer" | "Video" => c["url"] = json!(""),
+        "AudioPlayer" | "Video" => set(c, "url", json!("")),
         // McpApp carries App HTML, which v1 never renders: show what it is instead.
         "McpApp" => {
             let title = c.get("title").and_then(Value::as_str).unwrap_or("untitled");
@@ -855,14 +877,14 @@ fn sanitize_component(c: &mut Value) {
                     lines.push(format!("{k}: {}", compact(v)));
                 }
             }
-            *c = json!({"id": c["id"], "component": "Text", "text": lines.join("\n"), "variant": "caption"});
+            *c = json!({"id": c.get("id"), "component": "Text", "text": lines.join("\n"), "variant": "caption"});
         }
         _ => {}
     }
     // Sizes a server sets are bounded: the renderer lays out every row.
     for k in ["minHeight", "weight"] {
         if let Some(n) = c.get(k).and_then(Value::as_f64) {
-            c[k] = json!(n.clamp(0.0, MAX_SIZE));
+            set(c, k, json!(n.clamp(0.0, MAX_SIZE)));
         }
     }
     for (_, v) in c.as_object_mut().into_iter().flatten() {
@@ -1137,6 +1159,26 @@ mod tests {
         // A resource of JSON lines that are not all messages is not A2UI.
         let r = json!({"content": [{"type": "resource", "resource": {"uri": "a2ui://x", "mimeType": "application/json+a2ui", "text": "7\n\"x\""}}]});
         assert!(find_a2ui(&r).is_none());
+    }
+
+    #[test]
+    fn a_key_that_cleans_onto_another_is_refused_without_a_panic() {
+        // A trailing DEL is a control character: cleaned off, the key lands on
+        // the one before it, holding a scalar.
+        let ok = json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "catalogId": "x"}});
+        let bad = [
+            json!({"version": "v1.0", "updateDataModel": {"surfaceId": "s", "path": "/a", "value": 1}, "updateDataModel\u{7f}": 5}),
+            json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "dataModel": {}}, "createSurface\u{7f}": "x"}),
+            json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "dataModel": {}, "dataModel\u{7f}": 5}}),
+            json!({"version": "v1.0", "updateDataModel": {"surfaceId": "s", "path": "/a", "value": 1, "path\u{7f}": 5}}),
+            json!({"version": "v1.0", "updateComponents": {"surfaceId": "s", "components": [{"id": "x", "component": "Text", "id\u{7f}": 5}]}}),
+        ];
+        for m in bad {
+            let first = if m.get("createSurface").is_some() { vec![m.clone()] } else { vec![ok.clone(), m.clone()] };
+            assert!(sanitize_messages(first.clone()).is_err(), "{m}");
+            let t = translate(&Value::Array(first), "t", None);
+            assert!(texts(&t).contains("This UI is not drawn"), "{m}: {}", texts(&t));
+        }
     }
 
 }

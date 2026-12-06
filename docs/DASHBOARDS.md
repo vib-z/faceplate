@@ -396,7 +396,7 @@ What an agent should use: `--json` to read numbers and rows; `rex capture -b BLO
 
 ## Chart kinds
 
-Twenty more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 227 · p99 570` and then `p50 180 · p99 570`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`, an uptime panel `web 99.89% ✕ · +3 · 90d`. A gauge with a target joins the number strip.
+Twenty more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 202.8 · p99 569.7` and then `p50 180 · p99 569.7`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`, an uptime panel `web 99.89% ✕ · +3 · 90d`. A gauge with a target joins the number strip.
 
 Chart fields, on top of the panel fields above:
 
@@ -417,7 +417,7 @@ Series show their own glyph as well as their colour: stacked bars fill with `█
 
 ### histogram
 
-How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it.
+How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it. Each percentile is a value from the data (nearest rank), never one estimated inside a bin. Values too far apart to bin are a panel error.
 
 ```toml
 [[panel]]

@@ -170,24 +170,10 @@ fn interp(vals: &[f64], t: f64) -> f64 {
 
 /// Percentiles from histogram bins (the value where the running count
 /// crosses), and the line that names them: "n 240 · p50 82 · p90 140 · p99 310".
-fn hist_stats(edges: &[f64], counts: &[f64], fmt: &NumFmt) -> ([f64; 3], String) {
-    let total: f64 = counts.iter().sum();
-    let pct = |q: f64| {
-        let want = q * total;
-        let mut acc = 0.0;
-        for (k, c) in counts.iter().enumerate() {
-            if acc + c >= want && *c > 0.0 {
-                return edges[k] + (want - acc) / c * (edges[k + 1] - edges[k]);
-            }
-            acc += c;
-        }
-        *edges.last().unwrap_or(&0.0)
-    };
-    let ps = [pct(0.5), pct(0.9), pct(0.99)];
-    // Percentiles are estimates inside a bin: whole numbers past ten.
-    let est = |v: f64| axis(if fmt.format == Format::Number && v.abs() >= 10.0 { v.round() } else { v }, fmt);
-    let line = format!("n {total} · p50 {} · p90 {} · p99 {}", est(ps[0]), est(ps[1]), est(ps[2]));
-    (ps, line)
+/// "n 60 · p50 180 · p90 202.8 · p99 569.7": the percentiles are values from
+/// the sample, worked out once when the data arrived.
+fn hist_stats(pcts: [f64; 3], total: f64, fmt: &NumFmt) -> String {
+    format!("n {total} · p50 {} · p90 {} · p99 {}", axis(pcts[0], fmt), axis(pcts[1], fmt), axis(pcts[2], fmt))
 }
 
 /// Share `cells` among values by largest remainder, so the counts add up
@@ -487,7 +473,7 @@ impl Dash {
                 Kind::Multiples => self.draw_multiples(f, i, r, m, color, hovered),
                 _ => self.draw_lines(f, i, r, m, hovered),
             },
-            PanelData::Histogram { edges, bins } => self.draw_histogram(f, i, r, edges, bins, color, hovered),
+            PanelData::Histogram { edges, bins, pcts } => self.draw_histogram(f, i, r, edges, bins, *pcts, color, hovered),
             PanelData::Scatter(dots) => self.draw_scatter(f, i, r, dots, color, hovered),
             PanelData::Candles(cs) => self.draw_candles(f, i, r, cs, hovered),
             PanelData::Bullets(bs) if kind == Kind::Gauge && bs.len() == 1 => self.draw_target_gauge(f, i, r, &bs[0], color),
@@ -604,9 +590,9 @@ impl Dash {
                 }
             }
             PanelData::Histogram { bins, .. } if bins.is_empty() => nothing(),
-            PanelData::Histogram { edges, bins } => {
+            PanelData::Histogram { bins, pcts: Some(pcts), .. } => {
                 let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
-                let (_, stats) = hist_stats(edges, &counts, fmt);
+                let stats = hist_stats(*pcts, counts.iter().sum(), fmt);
                 let parts: Vec<&str> = stats.split(" · ").collect();
                 let room = (w / 3).clamp(4, 16).min(counts.len());
                 let t = |s: String| vec![Span::styled(s, text)];
@@ -797,6 +783,7 @@ impl Dash {
         r: Rect,
         edges: &[f64],
         bins: &[Point],
+        pcts: Option<[f64; 3]>,
         color: Color,
         hovered: Option<usize>,
     ) {
@@ -809,7 +796,8 @@ impl Dash {
         let picked = hov.or(sel);
         let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
         let total: f64 = counts.iter().sum();
-        let ([p50, p90, p99], stats) = hist_stats(edges, &counts, fmt);
+        let [p50, p90, p99] = pcts.unwrap_or([f64::NAN; 3]);
+        let stats = hist_stats([p50, p90, p99], total, fmt);
         // More bins than columns: neighbours share a column.
         let left = width(&axis(total, &NumFmt::default())) + 1;
         let avail = if r.height <= 3 { r.width } else { r.width.saturating_sub(left) };
@@ -2691,7 +2679,7 @@ mod tests {
         let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         let s = text(&t);
-        assert!(s.contains("570 ms") && s.contains("p50 180 · p99 570") && s.contains("554 over 182 days"), "{s}");
+        assert!(s.contains("570 ms") && s.contains("p50 180 · p99 569.7") && s.contains("554 over 182 days"), "{s}");
     }
 
     #[test]
@@ -2899,6 +2887,30 @@ mod tests {
         let after = colours(&d);
         assert_eq!(after.into_iter().collect::<Vec<_>>(), ["Rgb(0, 0, 0)"]);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn histogram_percentiles_are_values_from_the_sample() {
+        let hist = |vals: serde_json::Value, bins: &str| {
+            adhoc(&format!("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\n{bins}"), serde_json::json!({ "v": vals }))
+        };
+        for (vals, want) in [
+            (serde_json::json!([1]), "n 1 · p50 1 · p90 1 · p99 1"),
+            (serde_json::json!([5, 5, 5]), "n 3 · p50 5 · p90 5 · p99 5"),
+            (serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), "n 10 · p50 5 · p90 9 · p99 10"),
+        ] {
+            let d = hist(vals.clone(), "");
+            let s = text(&panel(&d, 0, 60, 12));
+            assert!(s.contains(want), "{vals}: {s}");
+            assert!(d.compact_line(0, 60).spans.iter().map(|s| s.content.as_ref()).collect::<String>().contains(want), "{vals}");
+        }
+        let json = hist(serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), "").panels[0].data.as_ref().unwrap().json(&Default::default());
+        assert_eq!((json["p50"].clone(), json["p90"].clone(), json["p99"].clone()), (serde_json::json!(5.0), serde_json::json!(9.0), serde_json::json!(10.0)));
+        // Extreme but finite: four finite bins, a value in each end.
+        let json = hist(serde_json::json!([-8e307, 8e307]), "bins = 4").panels[0].data.as_ref().unwrap().json(&Default::default());
+        let bins = json["bins"].as_array().unwrap();
+        assert!(bins.iter().all(|b| b["from"].as_f64().is_some_and(f64::is_finite) && b["to"].as_f64().is_some_and(f64::is_finite)), "{json}");
+        assert_eq!(bins.iter().map(|b| b["count"].as_f64().unwrap()).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 1.0]);
     }
 
     #[test]

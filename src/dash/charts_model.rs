@@ -543,6 +543,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
         return Ok(PanelData::Histogram {
             edges: vec![],
             bins: vec![],
+            pcts: None,
         });
     }
     let (mut lo, mut hi) = vals
@@ -551,6 +552,10 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
     if !(hi - lo).is_finite() {
         return Err(format!("the values run from {lo:e} to {hi:e}, too far apart to bin"));
     }
+    let mut sorted: Vec<f64> = vals.iter().map(|v| v.0).collect();
+    sorted.sort_by(f64::total_cmp);
+    let rank = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1];
+    let pcts = Some([rank(0.5), rank(0.9), rank(0.99)]);
     let same = lo == hi;
     if same {
         lo -= 0.5;
@@ -561,8 +566,6 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
         None if same => (lo, 1.0, 1),
         None => {
             let sturges = (vals.len() as f64).log2().ceil() as usize + 1;
-            let mut sorted: Vec<f64> = vals.iter().map(|v| v.0).collect();
-            sorted.sort_by(f64::total_cmp);
             let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
             let fd_width = 2.0 * (q(0.75) - q(0.25)) / (sorted.len() as f64).cbrt();
             let fd = if fd_width > 0.0 { ((hi - lo) / fd_width).ceil() as usize } else { 0 };
@@ -599,7 +602,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
             rows,
         })
         .collect();
-    Ok(PanelData::Histogram { edges, bins })
+    Ok(PanelData::Histogram { edges, bins, pcts })
 }
 
 const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -1237,11 +1240,14 @@ pub fn json(d: &PanelData, fmt: &NumFmt) -> Value {
             let text: Vec<String> = (0..m.len()).filter_map(|i| caption(d, i, fmt)).collect();
             json!({"labels": m.labels, "series": series, "text": text})
         }
-        PanelData::Histogram { edges, bins } => json!({
+        PanelData::Histogram { edges, bins, pcts } => json!({
             "bins": bins.iter().enumerate().map(|(i, b)| json!({
                 "from": edges[i], "to": edges[i + 1], "count": b.value, "text": b.label,
             })).collect::<Vec<_>>(),
             "count": bins.iter().map(|b| b.value).sum::<f64>(),
+            "p50": pcts.map(|p| p[0]),
+            "p90": pcts.map(|p| p[1]),
+            "p99": pcts.map(|p| p[2]),
         }),
         PanelData::Scatter(dots) => json!({
             "points": dots.iter().map(|p| json!({"label": p.label, "x": p.x, "y": p.y, "size": p.size})).collect::<Vec<_>>(),
@@ -1317,7 +1323,7 @@ pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
             m.series.len(),
             m.series.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
         ),
-        PanelData::Histogram { bins, edges } => format!(
+        PanelData::Histogram { bins, edges, .. } => format!(
             "{} values in {} bins from {} to {}",
             bins.iter().map(|b| b.value).sum::<f64>(),
             bins.len(),
@@ -1450,7 +1456,7 @@ mod tests {
     #[test]
     fn histograms_bin_on_round_edges() {
         let vals: Vec<Value> = [1, 3, 4, 7, 8, 9, 12, 15, 19, 22, 40].iter().map(|v| json!({"ms": v})).collect();
-        let PanelData::Histogram { edges, bins } = eval("kind = \"histogram\"\nvalue = \"r[].ms\"", json!({"r": vals})) else {
+        let PanelData::Histogram { edges, bins, .. } = eval("kind = \"histogram\"\nvalue = \"r[].ms\"", json!({"r": vals})) else {
             panic!()
         };
         assert_eq!(edges.first(), Some(&0.0));

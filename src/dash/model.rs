@@ -40,6 +40,9 @@ pub enum PanelData {
     Histogram {
         edges: Vec<f64>,
         bins: Vec<Point>,
+        /// p50, p90 and p99 of the values themselves (nearest rank), so each
+        /// is a value in the sample.
+        pcts: Option<[f64; 3]>,
     },
     Scatter(Vec<super::charts_model::Dot>),
     Candles(Vec<super::charts_model::Candle>),

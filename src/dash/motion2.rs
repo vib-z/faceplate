@@ -521,6 +521,20 @@ impl Spot {
     pub fn down(&self) -> bool {
         self.state == Some(super::collab::State::Error)
     }
+
+    /// Its `id`; a null id is none.
+    pub fn id(&self) -> Option<&Value> {
+        self.row.get("id").filter(|v| !v.is_null())
+    }
+
+    /// What tells it from another place: its id, else its name where it
+    /// stands, so two Springfields stay two.
+    pub fn identity(&self) -> String {
+        match self.id() {
+            Some(id) => format!("id {id}"),
+            None => format!("{} @ {},{}", self.label, self.lat, self.lon),
+        }
+    }
 }
 
 /// A route between two places (indexes into `places`).
@@ -547,9 +561,10 @@ impl Geo {
         format!("{} → {}{rate}", self.places[r.from].label, self.places[r.to].label)
     }
 
-    /// What tells a route from another across refreshes.
+    /// What tells a route from another across refreshes: its ends'
+    /// identities.
     pub fn route_key(&self, r: &Route) -> (String, String) {
-        (self.places[r.from].label.clone(), self.places[r.to].label.clone())
+        (self.places[r.from].identity(), self.places[r.to].identity())
     }
 
     /// The place with the newest event, if any has a time.
@@ -999,7 +1014,7 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
                 // its name and coordinates both.
                 v @ Value::Object(_) => {
                     let s = spot(&v).ok_or_else(|| format!("routes row {}: {role} has no lat and lon", k + 1))?;
-                    let same = |p: &Spot| match (p.row.get("id"), s.row.get("id")) {
+                    let same = |p: &Spot| match (p.id(), s.id()) {
                         (Some(a), Some(b)) => a == b,
                         _ => p.label == s.label && p.lat == s.lat && p.lon == s.lon,
                     };
@@ -1015,7 +1030,7 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
                 // an error, not the first.
                 v => {
                     let name = text(&v);
-                    let by_id: Vec<usize> = (0..places.len()).filter(|&j| places[j].row.get("id").is_some_and(|id| text(id) == name)).collect();
+                    let by_id: Vec<usize> = (0..places.len()).filter(|&j| places[j].id().is_some_and(|id| text(id) == name)).collect();
                     let named: Vec<usize> = (0..places.len()).filter(|&j| places[j].label.eq_ignore_ascii_case(&name)).collect();
                     match (by_id.as_slice(), named.as_slice()) {
                         ([one], _) | ([], [one]) => Ok(*one),
@@ -1267,7 +1282,7 @@ impl Data {
                 k => t.steps.get(k - 1).map(|s| s.label.clone()),
             },
             Data::Globe(g) => g.places.get(i).map(|p| p.label.clone()),
-            Data::Routes(g) => g.routes.get(i).map(|r| format!("{} → {}", g.places[r.from].label, g.places[r.to].label)),
+            Data::Routes(g) => g.routes.get(i).map(|r| format!("{:?}", g.route_key(r))),
             Data::Tape(t) => t.prints.get(i).map(Print::key),
             Data::Beam(b) => b.edges.get(i).map(|e| format!("{:?}", e.key())),
             Data::Deck(d) => d.get(i).map(|c| c.label.clone()),
@@ -1574,6 +1589,7 @@ fn geo_json(g: &Geo, fmt: &NumFmt) -> Value {
     json!({
         "places": g.places.iter().map(|p| json!({
             "name": p.label,
+            "id": p.id(),
             "lat": p.lat,
             "lon": p.lon,
             "value": p.value,
@@ -1584,6 +1600,10 @@ fn geo_json(g: &Geo, fmt: &NumFmt) -> Value {
         "routes": g.routes.iter().map(|r| json!({
             "from": g.places[r.from].label,
             "to": g.places[r.to].label,
+            // Each end's index in `places`, which carries its id and where
+            // it stands.
+            "from_place": r.from,
+            "to_place": r.to,
             "rate": r.rate,
             "count": r.count,
             "state": r.state.map(|s| s.word()),

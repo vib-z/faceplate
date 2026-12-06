@@ -421,6 +421,25 @@ mod tests {
     }
 
     #[test]
+    fn null_ids_are_no_ids_and_a_route_is_known_by_its_ends() {
+        let mut d = board(ROUTES);
+        let spring = |lat: f64, lon: f64| json!({"name": "Springfield", "lat": lat, "lon": lon, "id": null});
+        let (east, west) = (spring(42.0, -72.0), spring(44.0, -123.0));
+        feed(&mut d, 0, json!({"routes": [{"from": east, "to": west, "rate": 39}, {"from": west, "to": east, "rate": 5}]}));
+        let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+        let j = x.json(&Default::default());
+        assert_eq!(j["places"].as_array().unwrap().len(), 2, "{j}");
+        let ends = |k: usize| (j["routes"][k]["from_place"].clone(), j["routes"][k]["to_place"].clone());
+        assert_ne!(ends(0).0, ends(0).1, "{j}");
+        assert_eq!(ends(0), (ends(1).1, ends(1).0), "{j}");
+        // The selection stays on 39/s when the two routes swap places.
+        d.panels[0].selected = 0;
+        feed(&mut d, 100, json!({"routes": [{"from": west, "to": east, "rate": 5}, {"from": east, "to": west, "rate": 39}]}));
+        let Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) = &d.panels[0].data else { panic!() };
+        assert_eq!(g.routes[d.panels[0].selected].rate, Some(39.0));
+    }
+
+    #[test]
     fn a_refresh_that_drops_unused_places_keeps_each_route_on_its_own() {
         let mut d = board(ROUTES);
         let p = |n: &str, lon: f64| json!({"name": n, "lat": 10.0, "lon": lon});

@@ -79,6 +79,9 @@ pub struct PanelState {
     /// stays where it was, but there is no picked row to act on until a
     /// key or click picks one.
     pub unpicked: bool,
+    /// While a refresh failed, the last good data: the next good refresh
+    /// follows the selection from it, as if the failure never came.
+    pub held: Option<PanelData>,
     pub offset: usize,
     /// Collaboration panels: scroll, follow, filter and folding.
     pub collab: agents::View,
@@ -289,6 +292,7 @@ impl Dash {
                     prev_number: None,
                     selected: 0,
                     unpicked: false,
+                    held: None,
                     offset: 0,
                     collab: Default::default(),
                     changed: None,
@@ -355,9 +359,21 @@ impl Dash {
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
                 .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
-            match super::model::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected, p.key.as_ref()) {
-                Some(k) => ps.selected = k,
-                None => ps.unpicked = true,
+            // A failed refresh changes nothing about the selection: the last
+            // good data waits for the next good one.
+            match &ps.data {
+                Err(_) => {
+                    if let Ok(o) = &old {
+                        ps.held = Some(o.clone());
+                    }
+                }
+                Ok(new) => {
+                    let held = ps.held.take();
+                    match super::model::follow(held.as_ref().or(old.as_ref().ok()), Some(new), ps.selected, p.key.as_ref()) {
+                        Some(k) => ps.selected = k,
+                        None => ps.unpicked = true,
+                    }
+                }
             }
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
@@ -372,7 +388,9 @@ impl Dash {
             }
             ps.prev_number = earlier.and_then(|d| d.kpi_number());
             let len = ps.data.as_ref().map_or(0, PanelData::len);
-            ps.selected = ps.selected.min(len.saturating_sub(1));
+            if ps.data.is_ok() {
+                ps.selected = ps.selected.min(len.saturating_sub(1));
+            }
             ps.offset = ps.offset.min(len.saturating_sub(1));
         }
         for i in 0..self.panels.len() {

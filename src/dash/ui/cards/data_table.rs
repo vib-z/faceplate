@@ -421,6 +421,36 @@ select = true
         assert!(d.popup.is_some());
     }
 
+    /// Final charts2 check, new finding 1: a failed refresh between two good
+    /// ones keeps the picked identity, so the good one still finds it gone.
+    #[test]
+    fn a_failed_refresh_keeps_the_pick_for_the_next_good_one_to_check() {
+        let spec = "[[panel]]\nid = \"recs\"\ntitle = \"Recs\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }]\n\n[[action]]\nkey = \"x\"\nlabel = \"Echo\"\nexec = [\"echo\", \"{id}\"]\npanel = \"recs\"\n";
+        let recs = |names: &[&str]| json!({"r": names.iter().map(|n| json!({"id": n.to_lowercase(), "name": n})).collect::<Vec<_>>()});
+        let fail = |d: &mut crate::dash::ui::Dash| {
+            let result = json!({"isError": true, "content": [{"type": "text", "text": "the server failed"}]});
+            d.set_fetched(0, crate::dash::ui::Fetched { at: 1_796_500_000, result });
+        };
+        let mut d = fed(spec, recs(&["Alpha", "Beta", "Gamma", "Delta"]), 100);
+        d.interactive = true;
+        d.hold_still();
+        press(&mut d, KeyCode::Down);
+        assert_eq!(d.selected_row(0).unwrap()["name"], "Beta");
+        fail(&mut d);
+        assert!(d.panels[0].data.is_err(), "{:?}", d.panels[0].data);
+        feed(&mut d, recs(&["One", "Two", "Three", "Four"]));
+        assert_eq!(d.selected_row(0), None, "no record the owner picked");
+        d.request_action(0);
+        assert!(d.popup.is_none(), "the action is not armed: {:?}", d.status);
+        // Beta back after a failure is still Beta, still armed.
+        let mut d = fed(spec, recs(&["Alpha", "Beta", "Gamma"]), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Down);
+        fail(&mut d);
+        feed(&mut d, recs(&["Xray", "Alpha", "Beta", "Gamma"]));
+        assert_eq!(d.selected_row(0).unwrap()["name"], "Beta");
+    }
+
     #[test]
     fn a_spec_key_keeps_the_focus_on_a_row_whose_values_change() {
         let spec = "[[panel]]\ntitle = \"Svc\"\nsource = \"s\"\nkind = \"table\"\nkey = \"name\"\ncolumns = [\"svc[].name\", \"svc[].p95\"]\n";

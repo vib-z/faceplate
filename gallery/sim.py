@@ -770,9 +770,25 @@ def checkout():
     return {"updated": iso(NOW), "order": 1000 + int((NOW + 48) // 80) % 9000, "steps": steps}
 
 
+HEADLINES = ["Chip makers lead the rally", "Rates hold for a third month", "Oil slips on supply news",
+             "A quiet open in Tokyo", "Retail sales beat estimates", "Bond yields edge lower",
+             "Shipping costs ease again", "Factory orders rise in March", "Gold steadies near its high",
+             "Jobless claims fall", "Housing starts beat forecasts", "Copper climbs on demand hopes",
+             "A strong week for small caps", "The dollar softens", "Grain prices drift higher",
+             "Airlines gain on lower fuel", "Consumer mood improves", "Tech leads a late recovery"]
+
+
+def headlines(n=8):
+    """For marquee: the newest headlines, a new one every 15 seconds."""
+    i = int(NOW // 15)
+    return {"updated": iso(NOW), "news": [{"title": HEADLINES[(i - k) % len(HEADLINES)], "at": iso((i - k) * 15)}
+                                          for k in range(n)]}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, cards, markets, inbox, thinking, edges, connectors, checkout]}
+                                  fleet, motion, cards, markets, inbox, thinking, edges, connectors, checkout,
+                                  headlines]}
 
 
 # --- blocks lane: dashboard blocks and recipes --------------------------------

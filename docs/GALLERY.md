@@ -8190,6 +8190,102 @@ elapsed = "steps[].seconds"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### marquee
+
+```toml
+[[source]]
+id = "headlines"
+file = "data/headlines.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "marquee · headlines (sim)"
+source = "headlines"
+kind = "marquee"
+value = "news[].title"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ marquee · headlines (sim) ─╮
+│A strong week for small c +7│
+╰ A strong week for small… ──╯
+
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ marquee · headlines (sim) ───────────────────── just now ╮
+│A strong week for small caps +7                           │
+╰ A strong week for small caps ────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ marquee · headlines (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│A strong week for small caps · Copper climbs on demand hopes · Housing starts beat forecasts · Jobless claims fall · Gold steadies near its high +3           │
+╰ A strong week for small caps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### leaderboard
 
 ```toml

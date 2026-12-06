@@ -202,6 +202,8 @@ pub enum Kind {
     Beam,
     /// Steps on one line, joined by connectors that fill as a step goes.
     Stepper,
+    /// One row of items that advances an item a refresh when they overflow.
+    Marquee,
 }
 
 impl Kind {
@@ -1289,6 +1291,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Queue
         | Kind::Level
         | Kind::Tape
+        | Kind::Marquee
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
@@ -1348,7 +1351,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     if (group_by.is_some()
         || matches!(
             p.kind,
-            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape | Kind::Stepper
+            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape | Kind::Stepper | Kind::Marquee
         ))
         && rows.is_none()
     {
@@ -1377,7 +1380,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Globe | Kind::Routes => Size::Large,
         k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),
-        Kind::Tape => Size::Full,
+        Kind::Tape | Kind::Marquee => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,
         Kind::Progress
         | Kind::Meter

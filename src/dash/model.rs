@@ -478,6 +478,19 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Listening => motion::evaluate(panel, &rows, skip),
         // A stepper reads its rows exactly as steps do.
         Kind::Stepper => motion::evaluate(&Panel { kind: Kind::Steps, ..panel.clone() }, &rows, skip),
+        // A marquee reads its rows as a tape does; without a label an item
+        // is its text alone, and that is its caption.
+        Kind::Marquee => {
+            let mut d = motion::evaluate(&Panel { kind: Kind::Tape, ..panel.clone() }, &rows, skip);
+            if panel.label.is_none()
+                && let PanelData::Motion(items) = &mut d
+            {
+                for it in items {
+                    it.caption = it.state.clone();
+                }
+            }
+            d
+        }
         // Evaluated as the chart it drives (blocks::as_driven).
         Kind::MetricTabs => return Err("metric tabs drive no chart".into()),
         Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {

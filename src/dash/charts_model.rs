@@ -431,12 +431,12 @@ pub struct Scorecard {
 // Evaluation
 // ---------------------------------------------------------------------------
 
-/// Points that are parts of a whole, or steps that narrow: none can be
-/// negative, or its share would be drawn as nothing.
+/// Points that are parts of a whole, steps that narrow or counts per day:
+/// none can be negative, or it would be drawn as nothing.
 fn parts(panel: &Panel, pts: Vec<Point>) -> Result<Vec<Point>, String> {
     match pts.iter().find(|p| p.value < 0.0) {
         Some(p) => Err(format!(
-            "a {} counts parts of a whole, so none can be negative: {} is {}",
+            "a {} shows amounts, so none can be negative: {} is {}",
             format!("{:?}", panel.kind).to_lowercase(),
             p.label,
             fmt_num(p.value, &panel.fmt)
@@ -499,7 +499,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
         }
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
         Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),
-        Kind::Calendar => PanelData::Series(calendar(series(panel, rows, skip))),
+        Kind::Calendar => PanelData::Series(calendar(parts(panel, series(panel, rows, skip))?)),
         Kind::Funnel | Kind::Treemap => PanelData::Series(parts(panel, series(panel, rows, skip))?),
         Kind::Waffle if panel.group_by.is_some() || panel.label.is_some() => {
             let mut pts = parts(panel, series(panel, rows, skip))?;

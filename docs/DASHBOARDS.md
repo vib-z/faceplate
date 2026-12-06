@@ -458,7 +458,7 @@ target = 900
 
 ### heatmap
 
-A grid of shades in one colour: `·` for nothing, then `░ ▒ ▓ █`. The legend says what each shade covers. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
+A grid of shades in one colour: `·` for zero, then `░ ▒ ▓ █`. A cell no row gave a value is `╌`, and the legend then adds `╌ no data`. The legend says what each shade covers. When any value is negative the scale runs from the lowest value to the highest, darker higher, and the legend shows its ends (`-8 ░▒▓█ 12`). The line under the grid and the one-line form name the same peak, from the cells that have values. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
 
 ```toml
 [[panel]]
@@ -471,7 +471,7 @@ split_by = "tickets[].opened | weekday"   # rows
 
 ### calendar
 
-A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. Left and right move a week.
+A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. A calendar counts things, so a negative day is a panel error. Left and right move a week.
 
 ```toml
 [[panel]]

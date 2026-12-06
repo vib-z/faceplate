@@ -34,6 +34,8 @@ use crate::dash::spec::Kind;
 use crate::motion::{EIGHTHS_H as HB, EIGHTHS_V as VB};
 /// Shade levels 1 to 4; level 0 (nothing) is a dot in the line colour.
 const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
+/// A heatmap cell no row gave a value: not a zero.
+const NO_DATA: &str = "╌";
 /// One glyph per series or category, so parts read without colour.
 const MARKS: [&str; 6] = ["■", "●", "▲", "◆", "▼", "★"];
 /// One fill per stacked series, for the same reason.
@@ -154,6 +156,13 @@ fn level(v: f64, max: f64) -> usize {
     } else {
         ((v / max * 4.0).ceil() as usize).clamp(1, 4)
     }
+}
+
+/// A heatmap's shade on its scale `lo..=hi` (zero always inside): from zero
+/// up while nothing is negative, so "·" is zero; else darker is higher, from
+/// the lowest value up, and every value has a shade.
+fn shade(v: f64, lo: f64, hi: f64) -> usize {
+    if lo >= 0.0 { level(v, hi) } else { (((v - lo) / (hi - lo) * 4.0).ceil() as usize).clamp(1, 4) }
 }
 
 /// Short axis numbers: compact past ten thousand.
@@ -1298,39 +1307,39 @@ impl Dash {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
         let (nx, ny) = (m.labels.len(), m.series.len());
-        let max = m.values.iter().flatten().flatten().copied().fold(0.0, f64::max);
+        let cell = |l: usize, s: usize| m.values.get(l).and_then(|r| r.get(s).copied().flatten());
+        // Every number here comes from cells a row gave, as on one line.
+        let observed = || (0..nx).flat_map(move |l| (0..ny).map(move |s| (l, s))).filter_map(move |(l, s)| cell(l, s).map(|v| (l, s, v)));
+        let lo = observed().map(|c| c.2).fold(0.0, f64::min);
+        let hi = observed().map(|c| c.2).fold(0.0, f64::max);
+        let missing = observed().count() < nx * ny;
         let (sel, hov) = self.picks(i, hovered);
         let picked = hov.or(sel);
-        let (mut bl, mut bs, mut bv) = (0, 0, f64::MIN);
-        for l in 0..nx {
-            for s in 0..ny {
-                if m.get(l, s) > bv {
-                    (bl, bs, bv) = (l, s, m.get(l, s));
-                }
-            }
-        }
-        let total: f64 = m.values.iter().flatten().flatten().sum();
-        let summary = format!(
-            "max {} at {} · {} · total {}",
-            fmt_num(bv.max(0.0), fmt),
-            m.labels[bl],
-            m.series[bs],
-            fmt_num(total, fmt)
-        );
+        let total: f64 = observed().map(|c| c.2).sum();
+        let summary = match observed().max_by(|a, b| a.2.total_cmp(&b.2)) {
+            Some((l, s, v)) => format!("max {} at {} · {} · total {}", fmt_num(v, fmt), m.labels[l], m.series[s], fmt_num(total, fmt)),
+            None => "no values".into(),
+        };
         let yw = m.series.iter().map(|s| width(s)).max().unwrap_or(1).min(10) + 1;
         let fit_x = r.width.saturating_sub(yw) as usize;
         if r.height < ny as u16 + 1 || fit_x == 0 {
             // A strip of column totals, then the summary.
-            let totals: Vec<f64> = (0..nx).map(|l| m.total(l)).collect();
-            let tmax = totals.iter().copied().fold(0.0, f64::max);
+            let totals: Vec<Option<f64>> = (0..nx).map(|l| (0..ny).filter_map(|s| cell(l, s)).reduce(|a, b| a + b)).collect();
+            let tlo = totals.iter().flatten().copied().fold(0.0, f64::min);
+            let thi = totals.iter().flatten().copied().fold(0.0, f64::max);
             let start = nx.saturating_sub(r.width as usize);
             let buf = f.buffer_mut();
             if r.height >= 2 {
                 for (k, l) in (start..nx).enumerate() {
-                    let lv = level(totals[l], tmax);
-                    let c = if lv == 0 { pal.line } else { color };
-                    put(buf, r.x + k as u16, r.y, SHADES[lv], 1, self.st(c));
-                    let best = (0..ny).max_by(|a, b| m.get(l, *a).total_cmp(&m.get(l, *b))).unwrap_or(0);
+                    let (g, c) = match totals[l] {
+                        None => (NO_DATA, pal.line),
+                        Some(t) => {
+                            let lv = shade(t, tlo, thi);
+                            (SHADES[lv], if lv == 0 { pal.line } else { color })
+                        }
+                    };
+                    put(buf, r.x + k as u16, r.y, g, 1, self.st(c));
+                    let best = (0..ny).filter_map(|s| cell(l, s).map(|v| (s, v))).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |b| b.0);
                     self.hit(Rect::new(r.x + k as u16, r.y, 1, 1), Hit::Item(i, l * ny + best));
                 }
             }
@@ -1353,15 +1362,15 @@ impl Dash {
             for (k, l) in (start..nx).enumerate() {
                 let x = x0 + k as u16 * cw;
                 let idx = l * ny + s;
-                let lv = level(m.get(l, s), max);
-                let c = if picked == Some(idx) {
-                    pal.accent
-                } else if lv == 0 {
-                    pal.line
-                } else {
-                    color
+                let (g, c) = match cell(l, s) {
+                    None => (NO_DATA, pal.line),
+                    Some(v) => {
+                        let lv = shade(v, lo, hi);
+                        (SHADES[lv], if lv == 0 { pal.line } else { color })
+                    }
                 };
-                put(buf, x, y, &SHADES[lv].repeat(glyph_w as usize), glyph_w, self.st(c));
+                let c = if picked == Some(idx) { pal.accent } else { c };
+                put(buf, x, y, &g.repeat(glyph_w as usize), glyph_w, self.st(c));
                 self.hit(Rect::new(x, y, cw, 1), Hit::Item(i, idx));
             }
         }
@@ -1379,16 +1388,27 @@ impl Dash {
         }
         if show_legend {
             let y = r.y + ny as u16 + 1;
-            let mut spans: Vec<Span> = vec![Span::styled("· 0", self.st(pal.muted))];
-            for lv in 1..=4 {
+            let mut spans: Vec<Span> = if lo < 0.0 {
+                // A signed scale: lowest to highest, darker higher.
+                vec![
+                    Span::styled(format!("{} ", axis(lo, fmt)), self.st(pal.muted)),
+                    Span::styled(SHADES[1..].concat(), self.st(color)),
+                    Span::styled(format!(" {}", axis(hi, fmt)), self.st(pal.muted)),
+                ]
+            } else {
+                let mut spans = vec![Span::styled("· 0", self.st(pal.muted))];
+                for lv in 1..=4 {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(SHADES[lv], self.st(color)));
+                    let t = hi * lv as f64 / 4.0;
+                    let t = if hi.fract() == 0.0 && hi >= 4.0 { t.floor() } else { t };
+                    spans.push(Span::styled(format!(" ≤{}", axis(t, fmt)), self.st(pal.muted)));
+                }
+                spans
+            };
+            if missing {
                 spans.push(Span::raw("  "));
-                spans.push(Span::styled(SHADES[lv], self.st(color)));
-                let t = max * lv as f64 / 4.0;
-                let t = if max.fract() == 0.0 && max >= 4.0 { t.floor() } else { t };
-                spans.push(Span::styled(
-                    format!(" ≤{}", axis(t, fmt)),
-                    self.st(pal.muted),
-                ));
+                spans.push(Span::styled(format!("{NO_DATA} no data"), self.st(pal.muted)));
             }
             let room = Line::from(spans.clone()).width() + 3 + cells(&summary) <= r.width as usize;
             if room || rows_left < 3 {
@@ -3186,6 +3206,39 @@ mod tests {
         assert_eq!(v["panels"][0]["data"]["status"], "failed", "{v}");
         assert!(v["panels"][0]["error"].as_str().is_some_and(|e| e.contains("gone.png")), "{v}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn heatmaps_tell_missing_from_zero_and_keep_their_sign() {
+        let heat = |c: serde_json::Value| {
+            adhoc(
+                "[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\ngroup_by = \"c[].x\"\nsplit_by = \"c[].y\"\nvalue = \"c[].v\"\n",
+                serde_json::json!({ "c": c }),
+            )
+        };
+        let line = |d: &Dash| d.compact_line(0, 60).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        // A zero is "·"; a cell no row gave has its own mark, named below.
+        let d = heat(serde_json::json!([{"x": "a", "y": "p", "v": 0}, {"x": "a", "y": "q", "v": 5}, {"x": "b", "y": "p", "v": 3}]));
+        let s = text(&panel(&d, 0, 40, 8));
+        let rows: Vec<&str> = s.lines().collect();
+        assert!(rows[1].contains('·') && rows[2].contains('╌') && !rows[2].contains('·'), "{s}");
+        assert!(s.contains("╌ no data"), "{s}");
+        // Negative measurements are not zeroes, and the peak is a value
+        // some row gave, the same in the box and on one line.
+        let zeros = text(&panel(&heat(serde_json::json!([{"x": "a", "y": "p", "v": 0}, {"x": "b", "y": "p", "v": 0}])), 0, 40, 6));
+        let d = heat(serde_json::json!([{"x": "a", "y": "p", "v": -8}, {"x": "b", "y": "p", "v": -1}, {"x": "a", "y": "q", "v": -3}]));
+        let s = text(&panel(&d, 0, 50, 8));
+        assert_ne!(zeros.lines().nth(1), s.lines().nth(1), "{s}");
+        assert!(s.contains("max -1 at b · p"), "{s}");
+        assert!(s.contains("-8 ░▒▓█ 0"), "{s}");
+        assert!(line(&d).contains("peak -1 at b × p"), "{}", line(&d));
+        // A calendar counts things: a negative day is an error.
+        let d = adhoc(
+            "[[panel]]\ntitle = \"c\"\nsource = \"s\"\nkind = \"calendar\"\nlabel = \"d[].date\"\nvalue = \"d[].n\"\n",
+            serde_json::json!({"d": [{"date": "2026-12-01", "n": 3}, {"date": "2026-12-02", "n": -2}]}),
+        );
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("2026-12-02") && e.contains("-2"), "{e}");
     }
 
     #[test]

@@ -976,3 +976,11 @@ label = "pages[].week"
 series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup", "pages[].changelog"]
 format = "int"
 size = "large"
+
+[[panel]]
+title = "boxplot · request latency by service, ms"
+source = "charts2"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"
+format = "int"

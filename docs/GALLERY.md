@@ -8093,4 +8093,102 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### boxplot
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "boxplot · request latency by service, ms"
+source = "charts2"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"
+format = "int"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ boxplot · request latency b╮
+│api p50 188 · IQR 157–203   │
+│…                           │
+╰ api · n 42 · p50 188… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ boxplot · request latency by service, ms ────── just now ╮
+│api         ├─▒▒│──┤       ·   ·     p50 188 · IQR 157–203│
+│auth     ├─│▒┤     ·                 p50 96 · IQR 76–107  │
+│search      ├───▒▒▒│▒▒─┤             p50 257 · IQR 196–306│
+│db     ·├▒│▒┤·       ·  ·            p50 66 · IQR 52–76   │
+│       0            300          600                      │
+│widest search IQR 196–306 · highest p50 search 257 · …    │
+╰ api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257… ──╯
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ boxplot · request latency by service, ms ────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│api                          ├──────────▒▒▒▒▒▒▒│▒▒▒───────────┤                                  ·                   ·                   p50 188 · IQR 157–203│
+│auth             ├─────▒▒▒▒│▒▒▒──┤                            ·                                                                          p50 96 · IQR 76–107  │
+│search                       ├───────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒│▒▒▒▒▒▒▒▒▒▒─────────┤                                                      p50 257 · IQR 196–306│
+│db      ·     ├───▒▒▒│▒▒──────┤  ·                                       ·         ·                                                     p50 66 · IQR 52–76   │
+│       0                                                              300                                                            600                      │
+│widest search IQR 196–306 · highest p50 search 257 · 8 outliers · 165 samples · 4 groups                                                                      │
+╰ api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257 · mean 193 · 2 outliers ───────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

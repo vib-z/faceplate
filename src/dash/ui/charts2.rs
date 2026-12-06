@@ -24,6 +24,7 @@ use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 use crate::motion::EIGHTHS_V as VB;
 
+mod boxplot;
 mod bump;
 mod radar;
 mod radial;
@@ -45,7 +46,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar | Kind::RangeBar | Kind::Bump)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar | Kind::RangeBar | Kind::Bump | Kind::Boxplot)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -79,6 +80,7 @@ impl Dash {
             Kind::ShareArea => 12,
             Kind::Radar => 16,
             Kind::Bump => 14,
+            Kind::Boxplot => (n + 4).clamp(6, 16),
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -104,6 +106,7 @@ impl Dash {
             PanelData::Charts2(Data::Rings(rings)) => self.draw_radial(f, i, r, rings, hovered),
             PanelData::Charts2(Data::Ranges(rows)) => self.draw_range_bars(f, i, r, rows, hovered),
             PanelData::Charts2(Data::Bump(b)) => self.draw_bump(f, i, r, b, hovered),
+            PanelData::Charts2(Data::Boxes(b)) => self.draw_boxes(f, i, r, b, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -249,6 +252,7 @@ impl Dash {
             PanelData::Matrix(m) if p.kind == Kind::Radar => self.radar_line(i, m, w),
             PanelData::Charts2(Data::Ranges(rows)) => self.range_line(i, rows, w),
             PanelData::Charts2(Data::Bump(b)) => self.bump_line(b, w),
+            PanelData::Charts2(Data::Boxes(b)) => self.box_line(i, b, w),
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
                 let first = self.share_legend(i, m, false, true).into_iter().take(4).collect();
                 ladder(vec![self.share_legend(i, m, false, true), self.share_legend(i, m, false, false), first])
@@ -364,6 +368,7 @@ impl Dash {
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
             Some(Kind::ShareArea) => vec![("← →", "walk the points; the edge gives every series' share there and the whole")],
+            Some(Kind::Boxplot) => vec![("↑ ↓", "walk the groups; the edge gives each one's count, median, quartiles, whiskers and mean")],
             Some(Kind::Bump) => vec![("↑ ↓", "walk the items; the picked one draws in the accent and the rest go quiet")],
             Some(Kind::RangeBar) => vec![("↑ ↓", "walk the rows; the edge gives each one's range, where it sits and its move from the mark")],
             Some(Kind::Radar) => vec![("← → / ↑ ↓", "walk the axes, clockwise from the top; the edge gives every series there")],
@@ -2270,6 +2275,61 @@ pub(crate) mod tests {
         let still = one(spec, data(1.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 10)), body(&rest));
+    }
+
+    #[test]
+    fn boxplots_share_one_axis_with_medians_quartiles_and_outliers_in_text() {
+        let d = gallery("boxplot · request latency by service, ms");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("188"), "{w}x{h}:\n{s}");
+        }
+        let s = draw(&d, 80, 8);
+        for needle in ["api ", "p50 188 · IQR 157–203", "p50 66 · IQR 52–76", "0 ", "600", "widest search IQR 196–306"] {
+            assert!(s.contains(needle), "{needle}:\n{s}");
+        }
+        assert!(s.contains('├') && s.contains('▒') && s.contains('│') && s.contains('·'), "{s}");
+        assert!(draw(&d, 60, 3).contains("api p50 188 · IQR 157–203 · 2 outliers"), "{}", draw(&d, 60, 3));
+        // Odd data: one sample, all the same, a word among numbers, empty, huge.
+        let spec = "kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].v\"";
+        let one_sample = one(spec, json!({"r": [{"g": "a", "v": [5]}]}));
+        assert!(draw(&one_sample, 60, 8).contains("p50 5 · IQR 5–5"), "{}", draw(&one_sample, 60, 8));
+        let words = one(spec, json!({"r": [{"g": "a", "v": [1, "x", 3]}]}));
+        assert!(draw(&words, 60, 8).contains("p50 1"), "{}", draw(&words, 60, 8));
+        assert!(draw(&one(spec, json!({"r": []})), 40, 8).contains("nothing to show"));
+        assert!(draw(&one(spec, json!({"r": [{"g": "a", "v": [1e308, -1e308]}]})), 60, 8).contains("✕"));
+        let odd = one(spec, json!({"r": [{"g": "東京", "v": [1, 2, 3, 100]}, {"g": "b", "v": [0, 0, 0]}]}));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            assert!(!draw(&odd, w, h).contains("NaN"));
+        }
+    }
+
+    #[test]
+    fn boxes_open_from_the_median_then_whiskers_reach_out_and_settle() {
+        let spec = "kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].v\"";
+        let data = |top: f64| json!({"r": [{"g": "a", "v": [10, 20, 30, 40, 50, 60, top]}]});
+        let mut d = one(spec, data(70.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 6);
+        at(&d, 100);
+        let first = draw(&d, 60, 6);
+        assert!(first.contains('│') && !first.contains('├'), "the median first, whiskers later: {first}");
+        let ink: Vec<usize> = (100..=104).map(|f| { at(&d, f); count(&draw(&d, 60, 6), "▒─├┤") }).collect();
+        assert!(ink.windows(2).all(|w| w[0] <= w[1]) && ink[0] < ink[3], "{ink:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 60, 6), rest);
+        at(&d, 200);
+        feed(&mut d, data(400.0));
+        at(&d, 1200);
+        let after = draw(&d, 60, 6);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 6)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 6)), body(&after));
+        let still = one(spec, data(70.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 6)), body(&rest));
     }
 
     #[test]

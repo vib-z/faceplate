@@ -1203,6 +1203,21 @@ label = "pages[].week"
 series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup"]
 ```
 
+### boxplot
+
+How samples spread, a group per row on one shared axis: request latency by service, build times by runner, order sizes by region. Each row reads `api ├────▒▒│▒────┤ ·  ·  p50 188 · IQR 157–203`: whiskers `├─` `─┤` out to the furthest samples within 1.5 IQR of the box, the box `▒` from p25 to p75, the median as a bold `│`, and every sample past the whiskers as `·`. The median and quartiles stand beside each row as numbers; in a narrow box they go first, and the hover keeps them. The axis under the rows runs between round numbers around every sample (`0`, `300`, `600`). Quartiles are nearest-rank values, so each is a real sample. The last line reads `widest search IQR 196–306 · highest p50 search 257 · 8 outliers · 165 samples · 4 groups`, or for one group its middle. `value` gives the samples: a number per row, or a list of numbers per row (`latency[].ms`), with `label` or `group_by` for the groups. A word among the samples is skipped; samples too far apart to share an axis are a panel error. In one row: `api p50 188 · IQR 157–203 · 2 outliers`, then shorter. Arrows walk the groups; hovering a row gives `api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257 · mean 193 · 2 outliers`.
+
+Motion: while the first data loads, a skeleton of boxes in shades with the scan. Then each box opens out from its median, and its whiskers reach out after it, on the board's entrance clock, within 500 ms; the outliers land last. On a change the box, whiskers and median settle to their new places within 300 ms, and a median that changed goes bold from its first changed digit, unless most groups moved at once. At rest every row reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Latency by service"
+source = "metrics"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"          # a list of samples per service
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

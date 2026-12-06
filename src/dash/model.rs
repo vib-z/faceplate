@@ -55,6 +55,8 @@ pub enum PanelData {
         events: Vec<super::charts_model::Event>,
         days: Vec<i64>,
     },
+    /// Timeline, uptime, map and flow.
+    Plot(super::plots::Plot),
     /// Agents, tasks, log, kanban and the other collaboration panels.
     Collab(super::collab::Collab),
     /// Motion kinds: one item per row, or one for the whole result.
@@ -74,7 +76,8 @@ impl PanelData {
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
-            | PanelData::Agenda { .. } => super::charts_model::len(self),
+            | PanelData::Agenda { .. }
+            | PanelData::Plot(_) => super::charts_model::len(self),
             PanelData::Collab(c) => c.len(),
             PanelData::Motion(items) => items.len(),
             _ => 0,
@@ -106,7 +109,8 @@ impl PanelData {
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
-            | PanelData::Agenda { .. } => super::charts_model::row(self, i),
+            | PanelData::Agenda { .. }
+            | PanelData::Plot(_) => super::charts_model::row(self, i),
             PanelData::Collab(c) => c.row(i),
             PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             _ => None,
@@ -142,7 +146,8 @@ impl PanelData {
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
             | PanelData::Image { .. }
-            | PanelData::Agenda { .. } => super::charts_model::json(self, fmt),
+            | PanelData::Agenda { .. }
+            | PanelData::Plot(_) => super::charts_model::json(self, fmt),
             PanelData::Collab(c) => c.json(crate::views::now()),
             PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
                 "label": x.label,
@@ -188,7 +193,8 @@ impl PanelData {
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
-            | PanelData::Agenda { .. } => super::charts_model::caption(self, i, fmt),
+            | PanelData::Agenda { .. }
+            | PanelData::Plot(_) => super::charts_model::caption(self, i, fmt),
             PanelData::Collab(c) => c.caption(i, crate::views::now()),
             PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             _ => None,
@@ -325,6 +331,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     let root = data_root(result);
     if let Some(cfg) = &panel.collab {
         return super::collab::evaluate(panel.kind, cfg, &root).map(PanelData::Collab);
+    }
+    if let Some(cfg) = &panel.chart.plot {
+        return super::plots::evaluate(panel.kind, cfg, &root).map(PanelData::Plot);
     }
     let skip = panel.rows.as_ref().map_or(0, Vec::len);
     let rows: Vec<&Value> = match &panel.rows {
@@ -473,6 +482,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Calls
         | Kind::Quota
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
+        Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
     };
     let pie = panel.kind == Kind::Pie;
     // A pie keeps six slices by default and folds the rest into one "Other".

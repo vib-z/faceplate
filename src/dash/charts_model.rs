@@ -27,6 +27,8 @@ pub struct Chart {
     pub src: Option<String>,
     /// A gauge drawn as a dial.
     pub dial: bool,
+    /// Timeline, uptime, map and flow: rows read by role.
+    pub plot: Option<super::plots::Config>,
 }
 
 impl Chart {
@@ -100,6 +102,7 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
         bands: p.bands.clone(),
         src: p.src.clone(),
         dial: p.dial.unwrap_or(false),
+        plot: super::plots::compile(p).map_err(ctx)?,
     };
 
     let k = p.kind;
@@ -1044,6 +1047,7 @@ pub fn len(d: &PanelData) -> usize {
         PanelData::Bullets(b) => b.len(),
         PanelData::Scorecard(s) => s.history.len(),
         PanelData::Agenda { events, .. } => events.len(),
+        PanelData::Plot(p) => super::plots::len(p),
         _ => 0,
     }
 }
@@ -1150,6 +1154,7 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
             s
         }),
         PanelData::Scorecard(sc) => sc.history.get(i).map(|(l, v)| format!("{l} · {}", n(*v))),
+        PanelData::Plot(p) => super::plots::caption(p, i, fmt),
         PanelData::Agenda { events, .. } => events.get(i).map(|e| format!("{} · {}", e.title, when(e, crate::views::now()))),
         _ => None,
     }
@@ -1201,6 +1206,7 @@ pub fn row(d: &PanelData, i: usize) -> Option<Value> {
             .get(i)
             .map(|(l, v)| json!({"label": l, "value": v})),
         PanelData::Agenda { events, .. } => events.get(i).map(|e| e.row.clone()),
+        PanelData::Plot(p) => super::plots::row(p, i),
         _ => None,
     }
 }
@@ -1252,6 +1258,7 @@ pub fn json(d: &PanelData, fmt: &NumFmt) -> Value {
             "history": s.history.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
         }),
         PanelData::Image { src, alt } => json!({"src": short_src(src), "alt": alt}),
+        PanelData::Plot(p) => super::plots::json(p, fmt),
         PanelData::Agenda { events, .. } => {
             let now = crate::views::now();
             json!({
@@ -1317,6 +1324,7 @@ pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
             .join(", "),
         PanelData::Scorecard(s) => format!("shows {} over {} points", n(s.value), s.history.len()),
         PanelData::Image { src, .. } => format!("shows {}", short_src(src)),
+        PanelData::Plot(p) => super::plots::summary(p, fmt),
         PanelData::Agenda { events, .. } => {
             let now = crate::views::now();
             match next_event(events, now) {

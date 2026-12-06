@@ -390,7 +390,7 @@ What an agent should use: `--json` to read numbers and rows; `rex capture -b BLO
 
 ## Chart kinds
 
-Sixteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 227 · p99 570` and then `p50 180 · p99 570`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`. A gauge with a target joins the number strip.
+Twenty more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 227 · p99 570` and then `p50 180 · p99 570`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`, an uptime panel `web 99.89% ✕ · +3 · 90d`. A gauge with a target joins the number strip.
 
 Chart fields, on top of the panel fields above:
 
@@ -637,6 +637,88 @@ source = "photos"
 kind = "image"
 value = "photos[].file"         # or src = "data/sunset.png"
 label = "photos[].caption"
+```
+
+### timeline, uptime, map and flow
+
+These four need no paths, like the agents kinds. Each reads its rows from `items`, or else from the first list in the result. Each column, called a role, has default names it looks for, and `fields` points a role elsewhere when the names differ. A role a kind does not have is an error, so a typo shows up at once.
+
+| Kind | Role | Names it looks for |
+|---|---|---|
+| timeline | `label` | `name`, `label`, `title`, `operation`, `operationName`, `span`, `step`, `id` |
+| | `start`, `end` | `start`, `start_time`, `startTime`, `started_at`, `startTimeUnixNano`; `end`, `end_time`, `endTime`, `ended_at`, `finished_at`, `endTimeUnixNano` |
+| | `duration` | `duration`, `secs`, `seconds`, `took`, `elapsed` (used when there is no end) |
+| | `lane`, `id`, `parent` | `lane`; `id`, `span_id`, `spanId`; `parent`, `parent_id`, `parentId`, `parent_span_id` |
+| | `state` | `state`, `status`, `result`, `conclusion` |
+| uptime | `label` | `name`, `service`, `component`, `label`, `title`, `id` |
+| | `buckets` | `buckets`, `history`, `days`, `checks`, `statuses`: a list per service |
+| | `status`, `at` | `status`, `state`, `up`, `ok`, `uptime`, `value`; `at`, `date`, `day`, `time`, `timestamp` |
+| map | `label`, `value`, `state` | `name`, `label`, `city`, `title`, `region`, `id`; `value`, `count`, `total`; `state`, `status` |
+| | `lat`, `lon` | `lat`, `latitude`; `lon`, `lng`, `long`, `longitude` |
+| flow | `id`, `label` | `id`, `key`, `name`, `label`; `name`, `label`, `title`, `step`, `job` |
+| | `needs` | `needs`, `after`, `depends_on`, `dependencies`, `deps`, `upstream`, `upstream_task_ids`: an id or a list of ids |
+| | `state`, `secs` | `state`, `status`, `conclusion`, `result`; `duration`, `secs`, `seconds`, `took`, `elapsed` |
+
+A time is epoch seconds, milliseconds, microseconds or nanoseconds (told apart by size), or an ISO time such as `2026-12-05T09:05:00Z`. A small number is an offset, such as milliseconds from the start of a trace; the panel's `suffix` names its unit. States read as in the agents kinds: `✓ done`, `◐ working`, `○ todo`, `▲ blocked`, `✕ error`.
+
+#### timeline
+
+Spans on one shared time axis. When rows have parent ids that match other rows' ids, they draw as a waterfall, each span indented under its parent, as in a trace. Otherwise each lane gets a row (swimlanes) with every span named after its bar, or, without lanes, each span gets a row of its own. A bar starts on a half block and ends on an eighth block, so 17 minutes and 20 minutes differ on screen. Axis ticks land on round steps: clock times (`10:00`) for real times, round numbers with the suffix (`50 ms`) for offsets. A `┊` marks now when it falls in range. Each row starts with its state glyph, and a waterfall row also writes its duration. The last line counts spans and failures and names the longest: `9 spans · 412 ms · longest GET /api/orders 412 ms · ✕ 1 failed`. Arrows walk the spans and the bottom edge gives each one's times; the wheel scrolls a long trace.
+
+```toml
+[[panel]]
+title = "One request's trace"
+source = "trace"
+kind = "timeline"
+suffix = " ms"                  # the spans' start and end are ms from the start
+
+[[panel]]
+title = "Today's deploys"
+source = "rollouts"
+kind = "timeline"
+items = "runs"
+fields = { label = "name", lane = "service" }
+```
+
+#### uptime
+
+One row per service and one cell per bucket, newest on the right, with the share up as text after it: `api ███▄██ 99.96% · 90d`. A cell is `█` up, `▄` degraded, `▁` down, `▒` maintenance and `·` no data. When there are more buckets than columns, a cell covers several and shows the worst of them. A bucket's status can be a ratio (`0.9995`), a percent (`99.95` or `"99.95%"`), `true` or `false`, or a word from a status page (`operational`, `degraded_performance`, `partial_outage`, `major_outage`, `under_maintenance`). A ratio under `warn` percent (99.9 unless set) is degraded and under `bad` (95) is down. From 99% up the share keeps two decimals, and it never rounds up to 100%. The window (`90d`) comes from the buckets' times. Services come either with a list of buckets each, or as flat rows with a name and a time that are grouped by name. Arrows move along time; up and down move between services.
+
+```toml
+[[panel]]
+title = "Uptime"
+source = "status"
+kind = "uptime"
+items = "services"
+fields = { buckets = "days", status = "uptime", at = "date" }
+warn = 99.9
+bad = 95
+```
+
+#### map
+
+Places on a world map drawn in braille, from ratatui's built-in coastline (a finer one from 100 columns). Each place is a `●`, or `✕` when its state is an error, with its name and value beside it. Labels go right of the marker or left of it, whichever is free, and the selected place and then the biggest values get first pick, so a crowded corner keeps its most important names. The last line counts places and names the highest and the down: `10 places · highest Sydney 142 ms · ✕ 1 down`. Under 30 columns or 8 rows the map gives way to a list, biggest first.
+
+```toml
+[[panel]]
+title = "p95 by region"
+source = "regions"
+kind = "map"
+fields = { value = "p95_ms" }
+suffix = " ms"
+```
+
+#### flow
+
+A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A needs loop is cut, not drawn. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`.
+
+```toml
+[[panel]]
+title = "CI run"
+source = "ci"
+kind = "flow"
+items = "jobs"
+fields = { secs = "duration" }  # the default names already cover these rows
 ```
 
 ## Mapping language

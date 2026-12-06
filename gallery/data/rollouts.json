@@ -1,0 +1,60 @@
+{
+ "runs": [
+  {
+   "lane": "api",
+   "name": "deploy 4.2",
+   "start": "2026-12-05T09:05:00Z",
+   "end": "2026-12-05T09:22:00Z",
+   "status": "success"
+  },
+  {
+   "lane": "api",
+   "name": "deploy 4.3",
+   "start": "2026-12-05T14:40:00Z",
+   "end": "2026-12-05T15:01:00Z",
+   "status": "success"
+  },
+  {
+   "lane": "web",
+   "name": "deploy",
+   "start": "2026-12-05T10:10:00Z",
+   "end": "2026-12-05T10:24:00Z",
+   "status": "success"
+  },
+  {
+   "lane": "web",
+   "name": "rollback",
+   "start": "2026-12-05T16:02:00Z",
+   "end": "2026-12-05T16:09:00Z",
+   "status": "failed"
+  },
+  {
+   "lane": "worker",
+   "name": "backfill",
+   "start": "2026-12-05T11:00:00Z",
+   "end": "2026-12-05T13:45:00Z",
+   "status": "success"
+  },
+  {
+   "lane": "worker",
+   "name": "reindex",
+   "start": "2026-12-05T17:30:00Z",
+   "end": "2026-12-05T18:55:00Z",
+   "status": "success"
+  },
+  {
+   "lane": "db",
+   "name": "vacuum",
+   "start": "2026-12-05T08:00:00Z",
+   "end": "2026-12-05T08:40:00Z",
+   "status": "success"
+  },
+  {
+   "lane": "db",
+   "name": "upgrade window",
+   "start": "2026-12-05T19:30:00Z",
+   "end": "2026-12-05T21:00:00Z",
+   "status": "running"
+  }
+ ]
+}

@@ -6292,4 +6292,101 @@ suffix = "/min"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### routes
+
+```toml
+[[source]]
+id = "edges"
+file = "data/edges.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "routes · requests between regions (sim)"
+source = "edges"
+kind = "routes"
+items = "routes"
+suffix = "/s"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ routes · requests between r╮
+│● Singapore → Tokyo 2k/s    │
+│● London → Virginia 1.6k/s  │
+╰ Singapore → Tokyo 2k/s… ───╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ routes · requests between regions (sim) ─────── just now ╮
+│        ⢀⣤⣴⣶⣶⣶⣿⣿⣿⠿⠿⣍⡉⠉⠉⠉⢉⣷⠋   ⠲⠶⠶⠂ ⠐⠒⣠⡠⢤⣀⣀⣀⠶⠷⠶⣤⣀⣀⡀⢠⣤⣄     │
+│⠷⢦⣾⠍⢉⡉⠙⠉⠉⠉⠛⠛⠛⢛⡿⣿⣿⣿⡶⠈⢟⣀⡤⠒⠺⠷⠦  ⢀⠤⢪⣭⡉⠷⠶⠊⠛⠋⠙⠟⠈       ⠉⠉⠁⠈⢉⣉⢙⣋⡇│
+│  ⠛⠛⠋⠉⠉⠵⣄⡀ ⣀⣀⠈⠓⠲⠗⢈⣙1.6k/s⠒⠒⢾●⣬●⣟Frankfurt         ⠲⣯⠉⢹⠟⠉  │
+│  Oregon⠸●⠉1k/s⠲●⠟Virginia ⣖⣻⣖⣾⡷1k/s⢿⣧⡀        ⢤⣤⡖⣊● Tokyo│
+│         ⠉⢷⣄ ⡴⠖⢲⡍⢳⡀       ⡠⠏⠁ ⠉⠒⠛⠺⣇ ⢶⣭⣪⣑⠦⡀    2k/s⠉⣇      │
+│   ⠙⠂      ⠙⠢⠷⣻⡍521/s    ⢨⡇       ⠹⣧⣠⠴⠃⠈●⣬Mumbai⣇  ⢸      │
+│               ⢛⡏⠉⠉⢳⢦     ⠙⠦⠴⠲⡄    Singapore⣿●⣣⣾⣛952/s    │
+│               ⠸⡅   ⢯⠉⢑⡆      ⢱   ⠐⡇⢀       ⠈⠻⠯⢿⣿⢝⣿⣽⣿⠷⣤   │
+│⠂               ⠈⢲  ⠘●⡞São Paulo  ⡴⢳⡿         ⢀⠤⠞⠉⠙⠛⢾ ⠠⡗ ⠂│
+│                 ⡇ ⣄⡜⠁         ⢳⡤⠼ ⠈⠁        Sydney⡀●⠇  ⣀ │
+│                ⢸⠇⡞⠉                   ⢀           ⠙⠏  ⣴⠞⠁│
+│                ⠘⠺⠎⠋                   ⠈                  │
+│● Singapore → Tokyo 2k/s                                  │
+│● London → Virginia 1.6k/s                                │
+│● Virginia → Oregon 1k/s                                  │
+│8 routes · top Singapore → Tokyo 2k/s · ✕ 1 failed        │
+╰ Singapore → Tokyo 2k/s · 10,955 so far ──────────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ routes · requests between regions (sim) ─────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                         ⣀⡠⣤⣀⢤⣤⣀⡰⠤⣤⣤⣶⣶⣞⣿⣾⣿⣛⣁⢡⠯⠺⢸⣮⢺⠚⣙⠁⣈ ⠉⠈⠈⠁⠊ ⠉ ⠁⠈⠁⠈⠉⠘⣙⣔⠚ ⠂         ⠢⠰⢖⡲⠶⠶⠰⠒       ⠒⠒⠒⠂ ⡀⡀⢀⢀⣀⢀       ⢀⡀⡐⣒⢔⣰⢔⠖⢤⣄⡀⡀⣀         ⢀⡀⣀⢀⣀⣀⢀             │
+│⣖⣆⣄⣀⡀⣠⣤⣰⡂⠒⠂⠂⠒⠂⠂⠂⠒⠂⠤⠤⠤⠒⠒⠺⠟⠞⠟⠿⠿⠜⠭⠿⠽⠷⠽⠿⠿⠿⠛⠿⢷⣟⣫⡏⢻⣭⡦⠒⢰⣢⣄⣀  ⠻⣦⠖ 1.6k/s⣤⡄⣠⣺⣓⣋⣁⢀⣀           ⡀⠤ ⠂⡒⣐⠂⠒⠖⣠⢠⡀⣤⣠⣤⢤ ⠊⠯⠻⠥⠆⠄⠴⠲⢅⣿⡟⠊⠈⠊⠈⠉         ⠈⠈⠉⠁⠈ ⠈⠈⠙⠑⠒⠒⠐⠛⠉⠁  ⠃⠐ ⠂⠒⠤⠄⠄⠤⠆⠐⠂⠰⡆│
+│  ⠈⠉⠉⠱⠞⢭⣥⣤⡤⣤⡖⠶⠔⠠⠠⠤⠄⠤⣄⣀               ⠴⡌⣁⣉⣁⡛⠙⠺⡐⠛⠛⠾⠽⠵⢠⣀⡠⠤⠚⠓⠚⠙⠭⠋       ⠈⠉⠉⠑⠓⠢⠤⢀⣤⣤  ⠐⢦⣌⣥⣀⣤⠾⢥⣧⣤⡦⣦⣀⣈⣈⢁⣁⢀⣀⡀                                       ⡀⠠ ⠄⠠⠤⠠⢄⡦⠲⣰⠶⠄⠐⠖⠐ ⠛⠃│
+│      ⠈⠉           Oregon⡄●⡠⠤⠒⠒⠋⠉1k/s⠓⠒⠢⠤⣀⠈⠚⠛  ⢀⡠⠴⣮⣭⣠⢿⣷⣤               London⢿●⠞⠋⠛●⠛⢋⠉⠉⠁   ⢀1k/s⠑⠒⠢⢤⣉863/s⢀⡀                             ⠈⠈⡩⢾⡧    ⠈⠚⠈⠈        │
+│                        ⠮⡀                ⠉⠓●⣴Virginia                    ⢴⣉⣉⣉⣡⡒⣊⣈⣿⣗⣛⣿⠷⠦⣠⡖⣶⣟⣚⢋⣛⠛⠓⠂ ⠋⣮⢹⡖⠢⢄  ⠈⠈⠒⠠⢄⡀                 ⣤⣰⡄⣤⡤⡖⠘⢊⣈⣰⡻⠛⠁               │
+│                         ⠈⠉⠳⢴⣦⣀     ⣀⠤⠤⠤⠤⠤⢤⢖⣊⡉⠈⠙⠢⣄                      ⢀⣀⠖⠉⠉⠉⠉    ⠑⠒⠒⠢⠶⠚⠛⠓⠔⠺⣽⣋    ⢠⣤⣀⣀⣀ ⠉⠒⠤⡀    ⠑⠂⢄              2k/s⠋⠻⠛⠋⠊●⢧Tokyo            │
+│        ⠐⠲⢤⠄                 ⠈⠛⠉⠶⣀⣀⣘⢥⣀⣀⠤⣤⠐⠚⠛⢾⡤⣤⣤⣄521/s                 ⣶⠁                    ⠈⠺⣷⢤⡀  ⠈⠋⣉⣙⡿⠈⠉⠈⠛⠷● Mumbai⢶⢤ ⡀   ⣤⣦⢤⡲⠖⠋⣚⡁        ⢣                │
+│                                   ⠈⠉⠉⠙⠚⠛⢭⣧⣀⣄⣠⠤⣶⠦⠤⠤⠤⣕⣄                ⠈⠫⢤⡀                     ⠈⠉⠿⠶⠶⢮⠍        ⠈⠣⣄⣼⣉    ⠈⠙⢹⣖⠢⢤⣤⠵⠋  ⡤⠟⣷⣶      952/s             │
+│                                           ⣠⠞        ⠉⠻⡉⢳⣀⡀⣀             ⠈⠉⠊⠉⠉⠁⠉⠉⠓⢳⠂            ⢀⡠⠔⠒⠁            ⠈⠉     ⠙⠳⢟⢿●⠁Singapore⢄⣀⡀⣀⣀  ⠸⡄⢀             │
+│                                           ⠛⢄⡀         ⠈⢆  ⠁⠈⠁⣑⠖                   ⠙⢦          ⠸⡁   ⡀                      ⠁⠒⠓⠾⠿⠭⠥⠼⣯⢧⡬⠍⠉⣉⣛⣡⠦⢥⡭⠽⣷⣟⠋⠒⠲⠤⣄        │
+│⠂                                            ⠑⠐⠠⡄       ⠈⢳⡀ ⢀⡼⠁                    ⠰⣇        ⢀⡤⠔⠚⢠⡖⢚⠝                           ⢀⣀⣀⣠⠶⠊⠙⠋ ⠐⠓⠦⠞⠙⠲⣜⡆     ⣀⡒⠂   ⠴⠂│
+│                                               ⣰⠁       ⢀⠴●⠉São Paulo               ⠈⠦⣀    ⢀⡠⠞⠁  ⠘⠒⠋                            ⢻⡀      ⡀       ⢹⢱     ⠉      │
+│                                              ⣠⠋  ⡀⣀⢀⠷⠒⠋⠁                             ⠘⠒⠊⠉⠉⠁                                    ⠘⠓⠒⠉⠉⠉⠉⠁⠈⠙⠛⠳⠤⡤⣤⣤●⠉Sydney ⢀⣲⣦⣤ │
+│                                             ⢠⡟ ⣀⡶⠋⠁ ⡀                                                      ⢠⡀                                ⠙⠉       ⠖⠾⠟⠋⠉  │
+│                                             ⠈⠑⠚⠛⠒⠂⠈⠉⠁                                                                                                        │
+│● Singapore → Tokyo 2k/s                                                                                                                                      │
+│● London → Virginia 1.6k/s                                                                                                                                    │
+│● Virginia → Oregon 1k/s                                                                                                                                      │
+│● London → Mumbai 1k/s                                                                                                                                        │
+│● Tokyo → Sydney 952/s                                                                                                                                        │
+│● Frankfurt → Singapore 863/s                                                                                                                                 │
+│8 routes · top Singapore → Tokyo 2k/s · ✕ 1 failed                                                                                                            │
+╰ Singapore → Tokyo 2k/s · 10,955 so far ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

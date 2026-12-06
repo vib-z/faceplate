@@ -79,56 +79,56 @@
    "from": "London",
    "to": "Virginia",
    "rate": 1645,
-   "count": 299417666,
+   "count": 12866,
    "status": "ok"
   },
   {
    "from": "Frankfurt",
    "to": "Singapore",
    "rate": 863,
-   "count": 224564500,
+   "count": 10900,
    "status": "ok"
   },
   {
    "from": "Virginia",
    "to": "Oregon",
    "rate": 1027,
-   "count": 179653000,
+   "count": 10120,
    "status": "ok"
   },
   {
    "from": "Tokyo",
    "to": "Sydney",
    "rate": 952,
-   "count": 149712333,
+   "count": 9933,
    "status": "ok"
   },
   {
    "from": "London",
    "to": "Mumbai",
    "rate": 1000,
-   "count": 128326428,
+   "count": 10085,
    "status": "ok"
   },
   {
    "from": "S\u00e3o Paulo",
    "to": "Virginia",
    "rate": 521,
-   "count": 112287250,
+   "count": 10450,
    "status": "ok"
   },
   {
    "from": "Singapore",
    "to": "Tokyo",
    "rate": 2046,
-   "count": 99812555,
+   "count": 10955,
    "status": "ok"
   },
   {
    "from": "Frankfurt",
    "to": "London",
    "rate": 407,
-   "count": 89833000,
+   "count": 11560,
    "status": "failed"
   }
  ]

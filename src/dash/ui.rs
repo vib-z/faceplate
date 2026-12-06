@@ -1348,7 +1348,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
-            Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe => self.motion2_height(i),
+            Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes => self.motion2_height(i),
         }
     }
 

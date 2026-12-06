@@ -842,6 +842,24 @@ items = "places"
 
 Motion: in: the outline traces from 12 o'clock, the land sweeps in, the markers ping in one by one (`· ∘ ○ ◌`), then the routes trace · update: the globe turns to the newest event over six frames on 24 angles and its marker pings; a new route traces from its start · attention: a place that goes down turns to the front, shows `✕`, pulses reversed twice and posts a toast · rest: a still globe facing the newest event or the selection.
 
+### routes
+
+Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.
+
+The rows are the routes (`items`), each with `from` and `to` (a place's name, or an object with its own `lat` and `lon`), `rate`, `count` and `state`; the places come from `places` beside them, with the roles of `globe`. A route to a name that is not a place is a panel error.
+
+```toml
+[[panel]]
+title = "Requests between regions"
+source = "edge"
+kind = "routes"
+items = "routes"
+suffix = "/s"
+dots = true
+```
+
+Motion: in: the arcs trace from origin to end one after another, each endpoint pinging as its arc lands · update: a route whose `count` rose carries one pulse, `•` with a two-cell trail, along its arc in five steps; a changed rate flashes from its first changed character; a new route traces from its start · attention: a route that fails goes dashed with `✕`, pulses reversed twice and posts a toast · rest: arcs, rates and endpoint names.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

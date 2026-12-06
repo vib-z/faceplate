@@ -24,6 +24,7 @@ mod book;
 mod globe;
 mod notes;
 mod odometer;
+mod routes;
 mod thought;
 
 /// What a motion2 panel remembers between frames.
@@ -60,6 +61,7 @@ impl Dash {
                 Data::Notes(n) => (2 * n.len().min(8) + usize::from(n.len() > 8) + 2) as u16,
                 Data::Thought(t) => return self.thought_height(i, t).max(3),
                 Data::Globe(_) => 22,
+                Data::Routes(g) => 20 + g.routes.len().min(4) as u16,
             },
             _ => 8,
         }
@@ -80,6 +82,7 @@ impl Dash {
             Data::Notes(n) => self.draw_notes(f, i, r, n, hovered),
             Data::Thought(t) => self.draw_thought(f, i, r, t, hovered),
             Data::Globe(g) => self.draw_globe(f, i, r, g, color, hovered),
+            Data::Routes(g) => self.draw_routes(f, i, r, g, color, hovered),
         }
         let _ = color;
     }
@@ -91,6 +94,7 @@ impl Dash {
             Data::Notes(n) => self.notes_line(i, n, w),
             Data::Thought(t) => self.thought_line(i, t, w),
             Data::Globe(g) => self.globe_line(i, g, w),
+            Data::Routes(g) => self.routes_line(i, g, w),
         }
     }
 
@@ -105,7 +109,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) => return false,
+            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -125,6 +129,7 @@ impl Dash {
                 ("Enter", "the level's row"),
             ],
             Some(Kind::Reasoning) => vec![("Enter", "the whole text, every field")],
+            Some(Kind::Routes) => vec![("↑ ↓", "select a route"), ("Enter", "the route's row")],
             Some(Kind::Globe) => vec![
                 ("↑ ↓", "select a place; the globe turns to it"),
                 ("Enter", "the place's row"),
@@ -149,6 +154,7 @@ impl Dash {
     pub(super) fn motion2_toasts(&mut self, i: usize) {
         let news = match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) => self.globe_news(i, g),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) => self.routes_news(i, g),
             _ => vec![],
         };
         let title = self.dash.panels[i].title.clone();

@@ -598,7 +598,7 @@ def edges():
                "last_seen": iso((turn - (turn - k) % n) * step),
                "status": "down" if noise("edge", name, int(NOW // 60)) > 0.97 else "up"}
               for k, (name, lat, lon, base) in enumerate(REGIONS)]
-    beat = int(NOW // 2)
+    beat = int(NOW % 86400 // 2)  # counts since midnight
     routes = [{"from": a, "to": b,
                "rate": int(200 + 1800 * noise("route", a, b) * (0.9 + 0.2 * noise("rr", a, b, int(NOW // 10)))),
                "count": 1000 * (k + 1) + beat // (3 + k),

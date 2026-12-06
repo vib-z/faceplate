@@ -759,3 +759,10 @@ source = "edges"
 kind = "globe"
 items = "places"
 suffix = "/min"
+
+[[panel]]
+title = "routes · requests between regions (sim)"
+source = "edges"
+kind = "routes"
+items = "routes"
+suffix = "/s"

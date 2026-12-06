@@ -48,7 +48,7 @@ fn unit(lon: f64, lat: f64) -> [f64; 3] {
 
 /// Ratatui's high-resolution coastline as points on the unit sphere, half a
 /// degree apart: drawn once off screen and read back from the braille.
-fn coast() -> &'static [[f64; 3]] {
+pub(super) fn coast() -> &'static [[f64; 3]] {
     static COAST: OnceLock<Vec<[f64; 3]>> = OnceLock::new();
     COAST.get_or_init(|| {
         let area = Rect::new(0, 0, 360, 90);
@@ -112,19 +112,19 @@ pub(crate) fn facing(p: &Spot) -> (f64, f64) {
 
 /// Braille dots, `w` × `h` cells; each dot is in a layer and the highest
 /// layer in a cell gives it its colour.
-struct Dots {
-    w: usize,
-    h: usize,
-    bits: Vec<u8>,
-    layer: Vec<u8>,
+pub(super) struct Dots {
+    pub w: usize,
+    pub h: usize,
+    pub bits: Vec<u8>,
+    pub layer: Vec<u8>,
 }
 
 impl Dots {
-    fn new(w: usize, h: usize) -> Dots {
+    pub fn new(w: usize, h: usize) -> Dots {
         Dots { w, h, bits: vec![0; w * h], layer: vec![0; w * h] }
     }
 
-    fn set(&mut self, x: f64, y: f64, layer: u8) {
+    pub fn set(&mut self, x: f64, y: f64, layer: u8) {
         if x < 0.0 || y < 0.0 {
             return;
         }
@@ -139,8 +139,30 @@ impl Dots {
 }
 
 const LIMB: u8 = 1;
-const LAND: u8 = 2;
-const ARC: u8 = 3;
+pub(super) const LAND: u8 = 2;
+pub(super) const ARC: u8 = 3;
+
+impl Dots {
+    /// Each dot as a braille cell, in the colour its layer picks.
+    pub fn paint(&self, buf: &mut Buffer, at: Rect, color: impl Fn(u8) -> ratatui::style::Style) {
+        for cy in 0..self.h.min(at.height as usize) {
+            for cx in 0..self.w.min(at.width as usize) {
+                let k = cy * self.w + cx;
+                if self.bits[k] == 0 {
+                    continue;
+                }
+                let ch = char::from_u32(0x2800 + u32::from(self.bits[k])).unwrap_or(' ');
+                put(buf, at.x + cx as u16, at.y + cy as u16, &ch.to_string(), 1, color(self.layer[k]));
+            }
+        }
+    }
+}
+
+/// The coastline as (longitude, latitude) in degrees.
+pub(super) fn coast_deg() -> &'static [(f64, f64)] {
+    static DEG: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
+    DEG.get_or_init(|| coast().iter().map(|v| (v[1].atan2(v[0]).to_degrees(), v[2].clamp(-1.0, 1.0).asin().to_degrees())).collect())
+}
 
 impl Dash {
     /// The place the globe faces: a place that just went down, a selection
@@ -315,21 +337,13 @@ impl Dash {
             }
         }
         let buf = f.buffer_mut();
-        for cy in 0..dots.h {
-            for cx in 0..dots.w {
-                let k = cy * dots.w + cx;
-                if dots.bits[k] == 0 {
-                    continue;
-                }
-                let ch = char::from_u32(0x2800 + u32::from(dots.bits[k])).unwrap_or(' ');
-                let col = match dots.layer[k] {
-                    ARC => pal.accent,
-                    LAND => pal.muted,
-                    _ => pal.line,
-                };
-                put(buf, gr.x + cx as u16, gr.y + cy as u16, &ch.to_string(), 1, self.st(col));
-            }
-        }
+        dots.paint(buf, gr, |layer| {
+            self.st(match layer {
+                ARC => pal.accent,
+                LAND => pal.muted,
+                _ => pal.line,
+            })
+        });
 
         // Markers on the near side, then their names where there is room.
         let picked = sel.or(hov);

@@ -16,7 +16,7 @@ use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
 pub fn is_motion2(k: Kind) -> bool {
-    matches!(k, Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe)
+    matches!(k, Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes)
 }
 
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
@@ -50,7 +50,7 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
         ],
         // Places, and routes between them: a globe reads places as its rows
         // and routes beside them; routes the other way round.
-        Kind::Globe => &[
+        Kind::Globe | Kind::Routes => &[
             ("label", "name ?? label ?? city ?? title ?? region ?? id"),
             ("lat", "lat ?? latitude"),
             ("lon", "lon ?? lng ?? long ?? longitude"),
@@ -79,6 +79,8 @@ pub struct Config {
     pub fields: BTreeMap<&'static str, Expr>,
     /// Order book: bucket prices to this step.
     pub group: Option<f64>,
+    /// Routes: the land as a lattice of dots.
+    pub dots: bool,
 }
 
 pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
@@ -110,6 +112,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         items: p.items.as_deref().map(Expr::parse).transpose()?,
         fields,
         group: p.group,
+        dots: p.dots.unwrap_or(false),
     }))
 }
 
@@ -124,6 +127,8 @@ pub enum Data {
     Thought(Thought),
     /// Places on a globe; the items are the places.
     Globe(Geo),
+    /// Routes on a map; the items are the routes, highest rate first.
+    Routes(Geo),
 }
 
 /// Places and the routes between them.
@@ -163,7 +168,30 @@ pub struct Route {
     pub row: Value,
 }
 
+impl Route {
+    pub fn failed(&self) -> bool {
+        self.state == Some(super::collab::State::Error)
+    }
+}
+
 impl Geo {
+    /// "London → New York 1.2k/s": the rate short, in the panel's suffix.
+    pub fn route_text(&self, r: &Route, fmt: &NumFmt) -> String {
+        let rate = r
+            .rate
+            .map(|v| {
+                let short = NumFmt { format: super::mapping::Format::Compact, ..fmt.clone() };
+                format!(" {}", fmt_num(v, if fmt.format == super::mapping::Format::Number { &short } else { fmt }))
+            })
+            .unwrap_or_default();
+        format!("{} → {}{rate}", self.places[r.from].label, self.places[r.to].label)
+    }
+
+    /// What tells a route from another across refreshes.
+    pub fn route_key(&self, r: &Route) -> (String, String) {
+        (self.places[r.from].label.clone(), self.places[r.to].label.clone())
+    }
+
     /// The place with the newest event, if any has a time.
     pub fn newest(&self) -> Option<usize> {
         (0..self.places.len()).filter(|&k| self.places[k].at.is_some()).max_by_key(|&k| self.places[k].at)
@@ -382,6 +410,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Notifications => Ok(Data::Notes(notes(cfg, root, &f))),
         Kind::Reasoning => thought(&obj, &f).map(Data::Thought),
         Kind::Globe => geo(kind, cfg, root, &f).map(Data::Globe),
+        Kind::Routes => geo(kind, cfg, root, &f).map(Data::Routes),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
 }
@@ -444,6 +473,9 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
             state: super::plots::state_of(&f("state", r)),
             row: r.clone(),
         });
+    }
+    if kind == Kind::Routes {
+        routes.sort_by(|a, b| b.rate.unwrap_or(f64::MIN).total_cmp(&a.rate.unwrap_or(f64::MIN)));
     }
     Ok(Geo { places, routes })
 }
@@ -638,6 +670,7 @@ impl Data {
             // The header, then each step.
             Data::Thought(t) => 1 + t.steps.len(),
             Data::Globe(g) => g.places.len(),
+            Data::Routes(g) => g.routes.len(),
         }
     }
 
@@ -650,6 +683,7 @@ impl Data {
                 k => t.steps.get(k - 1).map(|s| s.row.clone()),
             },
             Data::Globe(g) => g.places.get(i).map(|p| p.row.clone()),
+            Data::Routes(g) => g.routes.get(i).map(|r| r.row.clone()),
         }
     }
 
@@ -687,6 +721,16 @@ impl Data {
                 let down = if p.down() { " · down" } else { "" };
                 format!("{}{v} · {}{down}", p.label, super::plots::latlon(p.lat, p.lon))
             }),
+            Data::Routes(g) => g.routes.get(i).map(|r| {
+                let mut s = g.route_text(r, fmt);
+                if let Some(c) = r.count {
+                    s.push_str(&format!(" · {} so far", fmt_num(c, &NumFmt::default())));
+                }
+                if r.failed() {
+                    s.push_str(" · failed");
+                }
+                s
+            }),
         }
     }
 
@@ -710,6 +754,17 @@ impl Data {
                 super::collab::count(t.lines(), "line", "lines"),
                 t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
+            Data::Routes(g) => {
+                let failed = g.routes.iter().filter(|r| r.failed()).count();
+                let mut s = super::collab::count(g.routes.len(), "route", "routes");
+                if let Some(top) = g.routes.first() {
+                    s.push_str(&format!(" · top {}", g.route_text(top, fmt)));
+                }
+                if failed > 0 {
+                    s.push_str(&format!(" · {failed} failed"));
+                }
+                s
+            }
             Data::Globe(g) => {
                 let down = g.places.iter().filter(|p| p.down()).count();
                 let mut s = super::collab::count(g.places.len(), "place", "places");
@@ -762,7 +817,7 @@ impl Data {
                 "ended": t.ended,
                 "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),
             }),
-            Data::Globe(g) => geo_json(g, fmt),
+            Data::Globe(g) | Data::Routes(g) => geo_json(g, fmt),
         }
     }
 }
@@ -894,6 +949,24 @@ mod tests {
         let mut bad = body;
         bad["routes"][0]["from"] = json!("Paris");
         assert_eq!(data("kind = \"globe\"\nitems = \"places\"", bad).unwrap_err(), "routes row 1: no place called Paris");
+    }
+
+    #[test]
+    fn routes_read_rows_of_pairs_highest_rate_first() {
+        let body = json!({
+            "places": [{"name": "London", "lat": 51.5, "lon": -0.1}, {"name": "New York", "lat": 40.7, "lon": -74.0}],
+            "routes": [
+                {"from": "London", "to": "New York", "rate": 1200, "count": 5000},
+                {"from": "New York", "to": "London", "rate": 4500, "status": "failed"},
+            ],
+        });
+        let Ok(d) = data("kind = \"routes\"\nitems = \"routes\"\nsuffix = \"/s\"", body) else { panic!() };
+        let Data::Routes(g) = &d else { panic!() };
+        assert_eq!(g.routes[0].rate, Some(4500.0));
+        assert!(g.routes[0].failed());
+        let fmt = NumFmt { suffix: Some("/s".into()), ..NumFmt::default() };
+        assert_eq!(d.caption(1, &fmt).unwrap(), "London → New York 1.2k/s · 5,000 so far");
+        assert_eq!(d.summary(&fmt), "2 routes · top New York → London 4.5k/s · 1 failed");
     }
 
     #[test]

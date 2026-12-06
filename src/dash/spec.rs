@@ -400,8 +400,11 @@ pub struct PanelSpec {
     pub panels: Vec<String>,
     /// Detail drawer: each row's history, a list of numbers (`rows[].trend`).
     pub history: Option<String>,
-    /// Detail drawer: a panel whose rows share a value with the row open.
+    /// Detail drawer: a panel whose rows share a key with the row open.
     pub related: Option<String>,
+    /// Detail drawer: the key, as this panel's path then the related
+    /// panel's (`["services[].name", "audits[].service"]`).
+    pub related_by: Option<Vec<String>>,
     /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
     pub period: Option<String>,
     /// Stat card: a muted line under the trend ("Visitors for the last 6 months").

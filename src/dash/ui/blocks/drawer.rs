@@ -42,16 +42,6 @@ pub(in crate::dash::ui) struct Motion {
     delay: u64,
 }
 
-/// A row's text values: what a related row shares with it.
-fn texts(row: &Value) -> Vec<&str> {
-    row.as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, v)| v.as_str())
-        .filter(|s| s.chars().count() >= 2)
-        .collect()
-}
-
 /// Move what was drawn in `r` right by `off`, with what was under it
 /// (`under`, row by row) showing in the columns it uncovers.
 fn slide_in(buf: &mut Buffer, r: Rect, under: &[Cell], off: u16) {
@@ -172,20 +162,24 @@ impl Dash {
         2 + tall
     }
 
-    /// The lines that name the related panel's rows sharing a text value
-    /// with panel `i`'s row open, for the drawer's fields.
+    /// The lines that name the related panel's rows whose key equals the
+    /// key of panel `i`'s row open, for the drawer's fields.
     pub(in crate::dash::ui) fn related_lines(&self, i: usize) -> Vec<String> {
         let Some(rel) = &self.dash.panels[i].blocks.related else { return vec![] };
         let Some(row) = self.panels[i].data.as_ref().ok().and_then(|d| d.row(self.panels[i].selected)) else {
             return vec![];
         };
-        let keys = texts(&row);
+        let skip = |k: usize| self.dash.panels[k].rows.as_ref().map_or(0, Vec::len);
+        let key = rel.here.at(&row, skip(i));
         let title = &self.dash.panels[rel.panel].title;
+        if key.is_null() {
+            return vec![String::new(), format!("{title}: this row has no {}", rel.here.src)];
+        }
         let Ok(other) = &self.panels[rel.panel].data else {
             return vec![format!("{title}: not loaded")];
         };
         let found: Vec<Value> = (0..other.len())
-            .filter_map(|j| other.row(j).filter(|r| texts(r).iter().any(|t| keys.contains(t))).map(|r| (j, r)))
+            .filter_map(|j| other.row(j).filter(|r| rel.there.at(r, skip(rel.panel)) == key).map(|r| (j, r)))
             .map(|(j, r)| match other {
                 PanelData::Table { headers, cells, .. } => {
                     Value::Object(headers.iter().cloned().zip(cells[j].iter().map(|c| json!(c))).collect())
@@ -194,7 +188,7 @@ impl Dash {
             })
             .collect();
         vec![String::new(), match found.len() {
-            0 => format!("{title}: none share a value with this row"),
+            0 => format!("{title}: none with {} {key}", rel.there.src),
             _ => format!("{title}: {}", Value::Array(found)),
         }]
     }
@@ -233,6 +227,7 @@ source = "s"
 kind = "table"
 history = "outline[].history"
 related = "people"
+related_by = ["outline[].reviewer", "people[].name"]
 columns = [{ path = "outline[].header", title = "Header" }, { path = "outline[].reviewer", title = "Reviewer" }]
 [[panel]]
 id = "people"
@@ -241,6 +236,46 @@ source = "s"
 kind = "table"
 columns = [{ path = "people[].name", title = "Name" }, { path = "people[].role", title = "Role" }]
 "#;
+
+    /// Review finding 12: related rows share the declared key, not any
+    /// text: a healthy Search audit is not Billing's.
+    #[test]
+    fn related_rows_share_the_key_the_spec_names() {
+        let board = r#"
+[[panel]]
+title = "Services"
+source = "s"
+kind = "table"
+related = "audits"
+related_by = ["services[].name", "audits[].service"]
+columns = [{ path = "services[].name", title = "Service" }, { path = "services[].state", title = "State" }]
+[[panel]]
+id = "audits"
+title = "Audits"
+source = "s"
+kind = "table"
+columns = [{ path = "audits[].service", title = "Service" }, { path = "audits[].state", title = "State" }, { path = "audits[].on", title = "On" }]
+"#;
+        let data = json!({
+            "services": [{"name": "Billing", "state": "healthy"}],
+            "audits": [
+                {"service": "Billing", "state": "healthy", "on": "2026-02-01"},
+                {"service": "Search", "state": "healthy", "on": "2026-02-02"},
+            ],
+        });
+        let mut d = fed(board, data, 100);
+        d.focus = 0;
+        d.open_detail(0);
+        let lines = d.related_lines(0).join("\n");
+        assert!(lines.contains("2026-02-01") && !lines.contains("Search"), "{lines}");
+        for (bad, why) in [
+            (board.replace("related_by = [\"services[].name\", \"audits[].service\"]\n", ""), "related needs related_by"),
+            (board.replace("[\"services[].name\", \"audits[].service\"]", "[\"services[].name\"]"), "related_by is two paths"),
+            (board.replace("related = \"audits\"\n", ""), "related_by is for related"),
+        ] {
+            assert!(problem(&bad).contains(why), "{why}: {}", problem(&bad));
+        }
+    }
 
     fn proposal() -> Value {
         serde_json::from_str(include_str!("../../../../gallery/data/proposal.json")).unwrap()

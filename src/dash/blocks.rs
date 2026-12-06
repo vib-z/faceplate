@@ -116,18 +116,21 @@ pub struct PanelCfg {
     pub related: Option<Related>,
 }
 
-/// A panel whose rows the detail drawer lists when they share a value
-/// with the row open: by name as written, by number once linked.
+/// A panel whose rows the detail drawer lists when they share a key with
+/// the row open: the panel by name as written, by number once linked, and
+/// the key as read in this panel's row (`here`) and in its (`there`).
 #[derive(Debug, Clone)]
 pub struct Related {
     pub panel: usize,
     name: String,
+    pub here: Expr,
+    pub there: Expr,
 }
 
 impl PanelCfg {
     /// The paths a block reads in each row, which walk the panel's rows.
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
-        self.range.iter().map(|r| &r.by).chain(&self.history)
+        self.range.iter().map(|r| &r.by).chain(&self.history).chain(self.related.iter().map(|r| &r.here))
     }
 }
 
@@ -160,7 +163,7 @@ pub fn parse_span(s: &str) -> Result<Span> {
 }
 
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
-    if (p.history.is_some() || p.related.is_some()) && !matches!(p.kind, Kind::Table | Kind::List) {
+    if (p.history.is_some() || p.related.is_some() || p.related_by.is_some()) && !matches!(p.kind, Kind::Table | Kind::List) {
         bail!("{what}: history and related are for table and list panels, whose rows open the detail drawer");
     }
     if p.kind == Kind::TabGroup {
@@ -216,7 +219,18 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
         }
     };
     let history = p.history.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.to_string()))?;
-    let related = p.related.clone().map(|name| Related { panel: usize::MAX, name });
+    let path = |s: &String| Expr::parse(s).map_err(|e| e.context(what.to_string()));
+    let related = match (&p.related, &p.related_by) {
+        (None, None) => None,
+        (None, Some(_)) => bail!("{what}: related_by is for related, the panel whose rows it matches"),
+        (Some(_), None) => bail!("{what}: related needs related_by, the key a row and its related rows share, as [\"this[].path\", \"that[].path\"]"),
+        (Some(name), Some(by)) => {
+            let [here, there] = by.as_slice() else {
+                bail!("{what}: related_by is two paths, this panel's key and the related panel's, such as [\"services[].name\", \"audits[].service\"]");
+            };
+            Some(Related { panel: usize::MAX, name: name.clone(), here: path(here)?, there: path(there)? })
+        }
+    };
     Ok(PanelCfg { range, tabs, group: None, history, related })
 }
 

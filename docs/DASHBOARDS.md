@@ -1973,7 +1973,7 @@ Motion. In: the tabs enter from the corner whole, one a frame, each with the sep
 
 ### Detail drawer
 
-A table or list panel with `history` or `related` opens its rows in a detail drawer, after dashboard-01's row drawer. It is the inspector (Enter on a row) with two more parts. `history` is a path to each row's list of numbers. The drawer draws it above the row's fields as columns, three rows tall when there is room and one row on a short screen, under a line of words: `history · 16 points · 0–9 · now 9 ▲ +8`. `related` names another panel by id or title. The drawer lists that panel's rows that share a text value with the row open, such as a reviewer's name: `Key personnel 1 item • Name ana · Role Delivery lead`. Both work on tables and lists, and `history` walks the panel's own rows.
+A table or list panel with `history` or `related` opens its rows in a detail drawer, after dashboard-01's row drawer. It is the inspector (Enter on a row) with two more parts. `history` is a path to each row's list of numbers. The drawer draws it above the row's fields as columns, three rows tall when there is room and one row on a short screen, under a line of words: `history · 16 points · 0–9 · now 9 ▲ +8`. `related` names another panel by id or title, and `related_by` the key they share: this panel's path, then that panel's, such as `["outline[].reviewer", "people[].name"]`. The drawer lists that panel's rows whose key equals the row open's: `Key personnel 1 item • Name ana · Role Delivery lead`. A row with no key says so, and no match reads `Key personnel: none with people[].name "ana"`. Both work on tables and lists; `history` and the first `related_by` path walk the panel's own rows.
 
 ```toml
 [[panel]]
@@ -1983,6 +1983,7 @@ source = "work"
 kind = "table"
 history = "outline[].history"
 related = "personnel"
+related_by = ["outline[].reviewer", "people[].name"]
 ```
 
 At 80 columns, with some of the row's fields left out here:

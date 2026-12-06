@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use crate::dash::charts_model::{Pick, matrix};
+use crate::dash::charts_model::{Pick, matrix, parse_day};
 use crate::dash::mapping::{NumFmt, fmt_num};
 use crate::dash::spec::Panel;
 
@@ -20,7 +20,36 @@ pub struct Cohort {
 
 pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Cohort {
     let m = matrix(panel, rows, skip, Pick::Cell);
-    Cohort { cohorts: m.labels, periods: m.series, cells: m.values }
+    // The first period is the baseline, so the periods go in their own
+    // order, not the order the rows happen to name them in.
+    let order = period_order(&m.series);
+    Cohort {
+        cohorts: m.labels,
+        periods: order.iter().map(|&c| m.series[c].clone()).collect(),
+        cells: m.values.iter().map(|row| order.iter().map(|&c| row.get(c).copied().flatten()).collect()).collect(),
+    }
+}
+
+/// The order periods run in: by the number in each label when every label
+/// is the same words around one number (`W0`, `W1`, `week 12`, `3`), else
+/// by date when every label is a date, else as the rows name them.
+fn period_order(periods: &[String]) -> Vec<usize> {
+    let num = |s: &str| -> Option<(String, i64)> {
+        let start = s.find(|c: char| c.is_ascii_digit())?;
+        let end = s[start..].find(|c: char| !c.is_ascii_digit()).map_or(s.len(), |e| start + e);
+        if s[end..].contains(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        Some((format!("{}#{}", &s[..start], &s[end..]), s[start..end].parse().ok()?))
+    };
+    let mut idx: Vec<usize> = (0..periods.len()).collect();
+    let keys: Option<Vec<(String, i64)>> = periods.iter().map(|p| num(p.trim())).collect();
+    if let Some(k) = keys.filter(|k| k.iter().all(|x| x.0 == k[0].0)) {
+        idx.sort_by_key(|&c| k[c].1);
+    } else if let Some(d) = periods.iter().map(|p| parse_day(p.trim())).collect::<Option<Vec<i64>>>() {
+        idx.sort_by_key(|&c| d[c]);
+    }
+    idx
 }
 
 impl Cohort {
@@ -63,6 +92,8 @@ impl Cohort {
         let head = format!("{} · {}", self.cohorts.get(r)?, self.periods.get(c)?);
         Some(match (self.share(r, c), self.cells[r].get(c).copied().flatten(), self.size(r)) {
             (Some(s), Some(v), Some(n)) => format!("{head} · {} · {} of {}", pct(s), fmt_num(v, fmt), fmt_num(n, fmt)),
+            // No baseline count: the share is unknown, not zero.
+            (_, Some(v), None) => format!("{head} · {} · no {} count to compare with", fmt_num(v, fmt), self.periods[0]),
             _ => format!("{head} · not reached yet"),
         })
     }

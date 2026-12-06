@@ -88,17 +88,21 @@ impl Dash {
 
     /// Show only the chosen card's series on the chart it drives: a
     /// column chart evaluates that series alone, the others hide the rest.
-    /// The card is found by its title, so new data that reorders the cards
-    /// keeps it; if it is gone, the first card shows and the footer says so.
+    /// The card is kept by what it is: a spec card by its place among the
+    /// spec's cards (titles may repeat), a card made per series by its
+    /// series, so new data that reorders the series keeps it. If its series
+    /// is gone, the first card shows and the footer says so.
     pub(super) fn drive(&mut self, i: usize) {
         let Some(d) = self.driven(i) else { return };
         let metrics = self.metrics_of(i);
+        let own = self.dash.panels[i].blocks.tabs.as_ref().is_some_and(|t| !t.cards.is_empty());
         let k = match self.blocks.tab.get(&i) {
-            Some((_, title)) => match metrics.iter().position(|c| &c.title == title) {
+            Some((k, _)) if own => (*k).min(metrics.len().saturating_sub(1)),
+            Some((_, series)) => match metrics.iter().position(|c| &c.series == series) {
                 Some(k) => k,
                 None => {
                     if let Some(first) = metrics.first() {
-                        let note = format!("{}: {title} is no longer in the data, so {} shows", self.dash.panels[i].title, first.title);
+                        let note = format!("{}: {series} is no longer in the data, so {} shows", self.dash.panels[i].title, first.title);
                         self.status = Some((note, false));
                     }
                     0
@@ -107,7 +111,7 @@ impl Dash {
             None => 0,
         };
         let Some(card) = metrics.get(k) else { return };
-        self.blocks.tab.insert(i, (k, card.title.clone()));
+        self.blocks.tab.insert(i, (k, card.series.clone()));
         let all = self.dash.panels[i].blocks.tabs.as_ref().map_or(vec![], |t| t.all.clone());
         if !all.is_empty() {
             let shown: Vec<_> = all.into_iter().filter(|(_, n)| *n == card.series).collect();
@@ -129,8 +133,8 @@ impl Dash {
         if k >= self.metrics_of(i).len() || k == from {
             return;
         }
-        let title = self.metrics_of(i)[k].title.clone();
-        self.blocks.tab.insert(i, (k, title));
+        let series = self.metrics_of(i)[k].series.clone();
+        self.blocks.tab.insert(i, (k, series));
         self.drive(i);
         let chart = self.driven(i);
         self.switched(i, from, chart);
@@ -505,6 +509,42 @@ agg = "sum"
     /// Review finding 8: the chosen card's series is the only one its chart
     /// shows, a series without a card included, and the chart, the card and
     /// the tabs panel give one total.
+    /// Verify finding 4: two cards titled alike stay two cards. Codex's
+    /// board: Alpha and Beta both titled "Same"; Right reaches Beta, total
+    /// 30, and a refresh keeps it.
+    #[test]
+    fn cards_with_one_title_are_still_each_reachable() {
+        let spec = r#"
+[[panel]]
+title = "Tabs"
+kind = "metric_tabs"
+drives = "chart"
+cards = [{ series = "alpha", title = "Same" }, { series = "beta", title = "Same" }]
+
+[[panel]]
+id = "chart"
+title = "Chart"
+source = "s"
+kind = "line"
+label = "rows[].day"
+series = ["rows[].alpha", "rows[].beta"]
+ranges = ["7d", "all"]
+range_by = "rows[].date"
+"#;
+        let rows = json!({"rows": [
+            {"day": "a", "date": "2026-02-04", "alpha": 2, "beta": 10},
+            {"day": "b", "date": "2026-02-05", "alpha": 3, "beta": 20},
+        ]});
+        let mut d = fed(spec, rows.clone(), 100);
+        d.focus = 0;
+        key(&mut d, KeyCode::Right);
+        let total = |d: &Dash| crate::dash::json_view(d)["panels"][1]["range"]["total"].clone();
+        assert_eq!((d.card_of(0), hidden(&d), total(&d)), (1, vec!["alpha".to_string()], json!(30.0)));
+        let result = json!({"content": [{"type": "text", "text": rows.to_string()}]});
+        d.set_fetched(0, crate::dash::ui::Fetched { at: crate::views::now(), result });
+        assert_eq!((d.card_of(0), total(&d)), (1, json!(30.0)), "a refresh keeps the second");
+    }
+
     #[test]
     fn a_series_without_a_card_hides_too_and_the_totals_agree() {
         let spec = r#"

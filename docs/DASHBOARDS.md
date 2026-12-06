@@ -1876,7 +1876,7 @@ cards = [                      # optional: one card per series, summed
 ]
 ```
 
-A card names a series by its legend name and may set `title`, `agg` (`sum` by default, or `avg`, `min`, `max`, `first`, `last`, `count`) and `format`, `prefix`, `suffix`. Cards narrower than 14 columns stack as rows, `▌[Desktop]  7,455 ▲ +9.9%`, and a one-row box reads `● Desktop 7,455 ▲ · Mobile 6,455 ▲`, whole cards only. With no rows in the window a card says `—`.
+A card names a series by its legend name and may set `title`, `agg` (`sum` by default, or `avg`, `min`, `max`, `first`, `last`, `count`) and `format`, `prefix`, `suffix`. Cards narrower than 14 columns stack as rows, `▌[Desktop]  7,455 ▲ +9.9%`, and a one-row box reads `● Desktop 7,455 ▲ +9.9% · Mobile 6,455 ▲ +9.2%`, or `● Desktop 7,455 ▲ · Mobile 6,455 ▲` when every change does not fit, whole cards only; `●` marks the chosen card. With no rows in the window a card says `—`.
 
 `←` and `→` choose the card before or after on the focused strip, and a click chooses one. Hovering a card gives its exact number and the window before: `Mobile · 6,455 · ▲ +9.2% vs prior 30d (5,909) · last 30 days · click to show`; the bottom border says the same of the chosen card. `--print` draws the chosen card bracketed and its chart with that series alone; `--json` adds `cards` (each title, series, value, prior and change), `selected` and `drives`.
 
@@ -1929,7 +1929,7 @@ kind = "table"
 
 The focus rests on the panel on show, so its own keys and clicks work as they would anywhere. `[` and `]` show the tab before or after, round, and a click on a tab shows it; a diff panel keeps `[` and `]` for its hunks, so there use the clicks. Tab walks the board past the hidden panels. Choosing a hidden panel by name (the palette, or anything that focuses it) brings its tab up. Hovering a tab gives that panel's one line in the bottom border (`Key personnel · 2 rows`).
 
-When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group is `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is named when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. `--json` gives the group `tabs` (each panel's id, title and count) and `active`.
+When the tabs do not fit the border, the tab on show stands with arrows and the count of the others, `‹[Outline 16]› +2`; the arrows are the tabs before and after. On one line the group names every tab, `Outline 16 on show · Past performance 3 · Key personnel 2`, then `Outline 16 · 2 more tabs`, then `Outline 16 +2`, then the tab alone; a hidden panel that failed is marked `✕`, and named in the shorter line when there is room (`· ✕ Past performance`). `--print` draws every panel under its own title, in the group's place. In `--json` the group's `data` is its `tabs` (each panel's id, title and count, and `shown` true for the one on show) and `shown`, the title of the tab on show.
 
 A panel sits in one group; a group holds panels, not groups, and needs two or more. A name that is no panel's id or title, or a name listed twice, is an error naming the group.
 

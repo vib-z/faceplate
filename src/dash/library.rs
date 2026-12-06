@@ -59,6 +59,8 @@ pub fn entries() -> Vec<Entry> {
                         } => url.clone(),
                         Fetch::File(p) => p.display().to_string(),
                         Fetch::Exec(argv) => argv[0].clone(),
+                        // Only actions run Via::Exec; a source never does.
+                        Fetch::Tool { via: Via::Exec, .. } => continue,
                     };
                     if !sources.contains(&who) {
                         sources.push(who);

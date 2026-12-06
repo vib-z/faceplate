@@ -153,7 +153,7 @@ impl Dash {
     /// `/`: start typing a filter for the focused table or list.
     pub(super) fn start_filter(&mut self, i: usize) {
         if !self.filters(i) {
-            self.status = Some(("/ filters a table or list: focus one first".into(), false));
+            self.status = Some(("nothing to filter in this panel".into(), false));
             return;
         }
         self.charts.arrange.entry(i).or_default();

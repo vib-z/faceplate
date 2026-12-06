@@ -1,0 +1,1 @@
+{"title": "Night shift", "lanes": ["research", "core", "motion", "charts", "agents", "recipes"], "limits": {"disk_gb": 2.5, "refresh": "5s", "connectors_floor": "5m"}, "owner": {"asleep": true, "wakes": "07:30"}, "flags": {"reduced_motion": false, "theme": "terminal"}, "notes": null}

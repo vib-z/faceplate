@@ -1,0 +1,7 @@
+[
+  {"id": "ap-17", "what": "Deploy web to production", "who": "lead", "risk": "high", "at": "2026-12-06T02:40:00Z", "call": "vercel deploy --prod"},
+  {"id": "ap-18", "what": "Delete 3 stale preview branches", "who": "core", "risk": "medium", "at": "2026-12-06T02:42:30Z", "call": "git push origin --delete p1 p2 p3"},
+  {"id": "ap-19", "what": "Read Gmail labels for the inbox recipe", "who": "recipes", "risk": "low", "at": "2026-12-06T02:44:00Z", "call": "Gmail list_labels"},
+  {"id": "ap-15", "what": "Run the full test suite", "who": "agents", "risk": "low", "at": "2026-12-06T02:15:00Z", "status": "approved"},
+  {"id": "ap-16", "what": "Force-push night/core", "who": "core", "risk": "high", "at": "2026-12-06T02:20:00Z", "status": "denied"}
+]

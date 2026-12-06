@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 15] = [
+const DATA: [(&str, &str); 24] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -22,7 +22,16 @@ const DATA: [(&str, &str); 15] = [
     ("deals", include_str!("../../gallery/data/deals.json")),
     ("goals", include_str!("../../gallery/data/goals.json")),
     ("hosts", include_str!("../../gallery/data/hosts.json")),
+    ("agents", include_str!("../../gallery/data/agents.json")),
+    ("tasks", include_str!("../../gallery/data/tasks.json")),
     ("jobs", include_str!("../../gallery/data/jobs.json")),
+    ("events", include_str!("../../gallery/data/events.json")),
+    ("approvals", include_str!("../../gallery/data/approvals.json")),
+    ("diff", include_str!("../../gallery/data/diff.json")),
+    ("thread", include_str!("../../gallery/data/thread.json")),
+    ("calls", include_str!("../../gallery/data/calls.json")),
+    ("usage", include_str!("../../gallery/data/usage.json")),
+    ("patch", include_str!("../../gallery/data/patch.json")),
     ("motion", include_str!("../../gallery/data/motion.json")),
 ];
 
@@ -60,6 +69,8 @@ mod tests {
     }
 
     fn capture(dash: &Dashboard, panel: usize, (w, h): (u16, u16)) -> String {
+        // The feeds' own moment (their "updated"), so ages and clocks hold still.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         let mut one = dash.clone();
         one.panels = vec![dash.panels[panel].clone()];
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
@@ -176,7 +187,7 @@ mod tests {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
         let kinds: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 35, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        assert_eq!(kinds.len(), 52, "add the new kind to gallery/gallery.toml: {kinds:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

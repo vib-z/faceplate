@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>faceplate showcase</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a product showcase built from real output, calm and exact
+   IDEA an instrument's faceplate: brushed aluminium, black glass screens, one orange pointer
+   PICTURE the hero recording in a bezel, then 91 live captures, each a small terminal screen
+   COLOUR aluminium #e9eaec ground, black ink, orange #ff4f00 pointer; night #141517. Inside each screen the terminal's own 16 colours lead
+   TYPE Geist for words, JetBrains Mono for the screens
+   LAYOUT laptop: title and install across the top, a scale of readouts, the hero full width beneath; phone: stacked in that order */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#f7f7f8,#1c1d20);--ink:light-dark(#111214,#ececee);--muted:light-dark(#555861,#9a9ca3);--rule:light-dark(#c6c8cd,#2e3035);--or:#ff4f00;--orink:light-dark(#b83800,#ff7a3d);--bezel:light-dark(#2a2b2f,#000);
+--scr:light-dark(#fbfbfa,#101116);--sfg:light-dark(#3c3f55,#cdd6f4);
+--a0:light-dark(#5c5f77,#45475a);--a1:light-dark(#d20f39,#f38ba8);--a2:light-dark(#2f8a1d,#a6e3a1);--a3:light-dark(#b0700a,#f9e2af);--a4:light-dark(#1e66f5,#89b4fa);--a5:light-dark(#8839ef,#f5c2e7);--a6:light-dark(#137f86,#94e2d5);--a7:light-dark(#9a9db0,#bac2de);
+--a8:light-dark(#7c7f93,#6c7086);--a9:light-dark(#d20f39,#f38ba8);--a10:light-dark(#2f8a1d,#a6e3a1);--a11:light-dark(#b0700a,#f9e2af);--a12:light-dark(#1e66f5,#89b4fa);--a13:light-dark(#c03d9e,#f5c2e7);--a14:light-dark(#0b84b8,#89dceb);--a15:light-dark(#4c4f69,#a6adc8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-color:var(--or);text-underline-offset:3px}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(44px,7vw,72px);line-height:1;letter-spacing:-.035em;margin:0;font-weight:700}
+h2{font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:700;text-wrap:balance}
+h3{font:500 15px/1.3 "JetBrains Mono",ui-monospace,Menlo,monospace;margin:0}
+p{margin:0 0 12px;max-width:68ch}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 40px;align-items:end}
+.lede{font-size:clamp(18px,2.2vw,22px);line-height:1.35;margin:10px 0 0;max-width:30ch;font-weight:500}
+.install{display:flex;align-items:center;gap:8px;background:var(--bezel);color:#eee;border-radius:10px;padding:6px 6px 6px 16px;font:14px "JetBrains Mono",ui-monospace,Menlo,monospace;max-width:100%}
+.install code{overflow-wrap:anywhere}
+.install small{display:block;color:#9a9ca3;font:12px Geist,sans-serif;margin-top:2px}
+button{font:500 14px Geist,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,input:focus-visible,summary:focus-visible,.screen:focus-visible{outline:2px solid var(--or);outline-offset:2px}
+.install button{background:var(--or);color:#000;border:0;flex:none}
+.scale{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:28px 0 18px;padding-top:22px;border-top:2px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 1px,transparent 1px 2.5%) top/100% 10px no-repeat}
+.scale::before{content:"";position:absolute;top:-2px;left:calc(91% - 7px);border:7px solid transparent;border-top:12px solid var(--or)}
+.scale div{padding-right:12px}.scale b{display:block;font-size:clamp(26px,3.4vw,40px);line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.scale span{color:var(--muted);font-size:14px}
+.bezel{background:var(--bezel);border-radius:14px;padding:clamp(6px,1.2vw,14px);box-shadow:inset 0 1px 0 #ffffff22,0 1px 0 #00000022}
+.bezel img{display:block;width:100%;height:auto;border-radius:6px}
+nav.scroll{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-block:1px solid var(--rule);display:flex;gap:4px 22px;padding:12px max(5vw,16px);overflow-x:auto;white-space:nowrap;font-weight:500}
+nav.scroll a{flex:none;text-decoration:none}nav.scroll a:hover{text-decoration:underline}
+@media(max-width:900px){nav.scroll{position:static}}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
+.chip{min-height:36px;padding:0 12px;border-radius:99px;font-size:14px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip i{font-style:normal;color:var(--orink);margin-left:5px}.chip[aria-pressed=true] i{color:var(--or)}
+input[type=search]{font:16px Geist,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);width:min(320px,100%);margin-left:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.card header{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.card header span{color:var(--muted);font-size:13px;white-space:nowrap}
+.card p{font-size:15px;margin:0;color:var(--ink)}
+.screen{container-type:inline-size;background:var(--scr);color:var(--sfg);border-radius:8px;border:6px solid var(--bezel);overflow:hidden;cursor:zoom-in}
+.screen pre{margin:0;padding:6px 4px;font:400 calc((100cqi - 12px) / (var(--cols) * .6)) / 1.18 "JetBrains Mono",ui-monospace,Menlo,monospace;white-space:pre;overflow:hidden}
+.f0{color:var(--a0)}.f1{color:var(--a1)}.f2{color:var(--a2)}.f3{color:var(--a3)}.f4{color:var(--a4)}.f5{color:var(--a5)}.f6{color:var(--a6)}.f7{color:var(--a7)}.f8{color:var(--a8)}.f9{color:var(--a9)}.f10{color:var(--a10)}.f11{color:var(--a11)}.f12{color:var(--a12)}.f13{color:var(--a13)}.f14{color:var(--a14)}.f15{color:var(--a15)}
+.b0{background:var(--a0)}.b1{background:var(--a1)}.b2{background:var(--a2)}.b3{background:var(--a3)}.b4{background:var(--a4)}.b5{background:var(--a5)}.b6{background:var(--a6)}.b7{background:var(--a7)}.b8{background:var(--a8)}.b9{background:var(--a9)}.b10{background:var(--a10)}.b11{background:var(--a11)}.b12{background:var(--a12)}.b13{background:var(--a13)}.b14{background:var(--a14)}.b15{background:var(--a15)}
+.ffg{color:var(--sfg)}.fbg{color:var(--scr)}.bfg{background:var(--sfg)}.bbg{background:var(--scr)}
+.B{font-weight:700}.D{opacity:.6}.I{font-style:italic}.U{text-decoration:underline}.S{text-decoration:line-through}
+details{border-top:1px solid var(--rule);padding-top:8px}
+summary{cursor:pointer;font-size:14px;color:var(--muted);min-height:28px}
+.code{position:relative;margin-top:8px}
+.code pre{background:var(--bg);border-radius:8px;padding:12px;margin:0;font:12.5px/1.5 "JetBrains Mono",ui-monospace,Menlo,monospace;overflow-x:auto;max-height:340px}
+.code button{position:absolute;top:6px;right:6px;min-height:32px;font-size:13px;padding:0 10px}
+.ok{color:var(--a2)}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:16px}
+.needs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:12px;margin-top:16px}
+.needs .card{gap:4px}.needs b{font-size:13px;color:var(--orink);font-weight:500}
+.file{font:13px "JetBrains Mono",ui-monospace,Menlo,monospace;color:var(--muted);overflow-wrap:anywhere}
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:32px;align-items:center}
+.cmd{background:var(--bezel);color:#eee;border-radius:8px;padding:12px 14px;font:13px/1.6 "JetBrains Mono",ui-monospace,Menlo,monospace;overflow-x:auto;white-space:pre;margin:12px 0}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+.three div{border-top:3px solid var(--ink);padding-top:12px}.three b{display:block;margin-bottom:4px}
+.dark{background:var(--bezel);color:#ececee}.dark a{color:#ececee}.dark .muted{color:#9a9ca3}
+.links{display:flex;flex-wrap:wrap;gap:10px 28px;font-weight:500;margin:12px 0 28px}
+footer p{font-size:14px;max-width:none}
+.muted{color:var(--muted)}
+dialog{border:0;padding:0;background:transparent;width:min(1200px,96vw);max-height:92vh}
+dialog::backdrop{background:#000a}
+dialog .screen{cursor:default;overflow:auto;max-height:86vh}
+dialog .screen pre{font-size:clamp(9px,calc((min(1200px,96vw) - 24px) / (var(--cols) * .6)),15px)}
+dialog form{text-align:right;margin-bottom:8px}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+@media(max-width:760px){.top{grid-template-columns:1fr}.scale{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.scale::before{left:calc(45% - 7px)}.split,.three{grid-template-columns:1fr}input[type=search]{margin-left:0;width:100%}}
+@media(prefers-reduced-motion:no-preference){.card{transition:border-color .15s}.card:hover{border-color:var(--muted)}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+ <div class="top">
+  <div>
+   <h1>faceplate</h1>
+   <p class="lede">Live terminal dashboards that you and your agents both read.</p>
+  </div>
+  <div>
+   <div class="install"><div><code id="inst">cargo install --git https://github.com/vib-z/faceplate --locked</code><small>Rust 1.90 or newer. Then: faceplate dash gallery</small></div><button type="button" data-copy="inst">Copy</button></div>
+  </div>
+ </div>
+ <div class="scale" aria-label="faceplate in numbers">
+  <div><b>91</b><span>panel kinds</span></div>
+  <div><b>33</b><span>ready recipes</span></div>
+  <div><b>1</b><span>TOML file per board</span></div>
+  <div><b>JSON</b><span>for agents, once or as a stream</span></div>
+ </div>
+ <div class="bezel"><img src="media/hero.gif" width="1200" height="760" alt="The motion gallery board opening in a terminal: panels draw in, then numbers and charts update live"></div>
+</div></header>
+
+<nav class="scroll" aria-label="Sections"><a href="#kinds">Panel kinds</a><a href="#recipes">Recipes</a><a href="#agents">For agents</a><a href="#safety">Safety</a><a href="#docs">Docs</a></nav>
+
+<section class="band" id="kinds"><div class="wrap">
+ <h2>Every panel kind, as faceplate draws it</h2>
+ <p>Each screen below is real output: a one-panel board cut from the gallery, drawn by the binary at 60 columns with motion at rest, and captured with its colours. The colours are your terminal's own 16, so they follow this page's light or dark theme. Open the TOML under a card to draw it yourself. All data is simulated.</p>
+ <div class="tools" role="toolbar" aria-label="Filter kinds"><span id="chips"></span><input type="search" id="q" placeholder="Search kinds, e.g. latency" aria-label="Search kinds"></div>
+ <div class="grid" id="kgrid"><p class="empty" id="kload">Loading the captures…</p></div>
+</div></section>
+
+<section class="band" id="recipes" style="background:var(--panel);border-block:1px solid var(--rule)"><div class="wrap">
+ <h2>33 recipes: whole boards to copy</h2>
+ <p id="rintro">Each recipe is one TOML file in <code>recipes/</code>. The ones below run on the gallery's simulated feeds, so they are drawn here at 120 columns; click one to see it larger.</p>
+ <div class="rgrid" id="rgrid"></div>
+ <h3 style="margin-top:36px;font-family:Geist,sans-serif;font-size:20px">Recipes for your own accounts</h3>
+ <p>These read connectors or tools you are signed into, so there is no simulated data to draw them with here. Open one with your own accounts.</p>
+ <div class="needs" id="ngrid"></div>
+</div></section>
+
+<section class="band" id="agents"><div class="wrap split">
+ <div>
+  <h2>Agents read the same board</h2>
+  <p>Every board can be read as JSON, once or as a stream of changes. Each panel comes with a one-line summary, the same line it draws when it folds, so an agent sees what you see without scraping the screen.</p>
+  <div class="cmd">faceplate --json dash fleet
+faceplate --json --follow dash fleet | jq -c \
+  'select(.event == "change") | .panels[] | {title, summary}'</div>
+  <p class="muted">In the picture: a board on the left, and <code>--json --follow</code> on the same board on the right.</p>
+ </div>
+ <div class="bezel"><img src="media/json.png" width="1200" height="760" alt="A market board on the left; on the right, one JSON line per changed panel, each with its title and a one-line summary" loading="lazy"></div>
+</div></section>
+
+<section class="band" id="safety"><div class="wrap">
+ <h2>It asks before it runs anything</h2>
+ <div class="three">
+  <div><b>Commands wait for your yes</b>A command a source runs, or an MCP tool not marked read-only, shows the exact program, arguments and folder first. The yes is remembered for that exact command.</div>
+  <div><b>Actions run only from their key</b>After a y/N that shows what will run. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</div>
+  <div><b>Server content is untrusted</b>App HTML is never run, control characters are stripped, and secret files are never read.</div>
+ </div>
+</div></section>
+
+<footer class="band dark" id="docs"><div class="wrap">
+ <h2>Read more</h2>
+ <div class="links">
+  <a href="https://github.com/vib-z/faceplate">Repository and README</a>
+  <a href="https://github.com/vib-z/faceplate/blob/main/docs/DASHBOARDS.md">Dashboards: the spec</a>
+  <a href="https://github.com/vib-z/faceplate/blob/main/docs/AGENTS.md">For agents</a>
+  <a href="https://github.com/vib-z/faceplate/blob/main/docs/GALLERY.md">The gallery</a>
+  <a href="https://github.com/vib-z/faceplate/blob/main/docs/RECIPES.md">Recipes</a>
+  <a href="https://github.com/vib-z/faceplate/blob/main/SECURITY.md">Security</a>
+ </div>
+ <p>MIT License. Copyright (c) 2026 vib-z.</p>
+ <p class="muted">Motion generators ported from <a href="https://github.com/vib-z/cell-motion">cell-motion</a> (MIT, vib-z). A2UI rendering from the vendored <a href="https://github.com/Liangdi/a2ui">a2ui-tui</a> (MIT, Liangdi). Colour tokens from rex-tui-kit (MIT). Recordings and captures on simulated data only.</p>
+</div></footer>
+
+<dialog id="zoom" aria-label="Capture, larger"><form method="dialog"><button>Close</button></form><div class="screen"><pre></pre></div></dialog>
+
+<script>
+{
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = s => document.querySelector(s);
+let kinds = [], group = 'All';
+
+// Captures are generated by docs/site/build.py from escaped terminal text, so their markup is ours.
+const screen = (html, cols, label) => `<div class="screen" tabindex="0" role="button" aria-label="Show ${esc(label)} larger" style="--cols:${cols}"><pre>${html}</pre></div>`;
+
+function kindCard(k, i) {
+  return `<article class="card" data-i="${i}">
+    <header><h3>${esc(k.kind)}</h3><span>${esc(k.group)}</span></header>
+    <p>${esc(k.line)}</p>
+    ${screen(k.html, 60, k.kind)}
+    <details><summary>TOML${k.check ? ' <span class="ok">· passes dash check</span>' : ''}</summary>
+      <div class="code"><pre id="t${i}">${esc(k.toml)}</pre><button type="button" data-copy="t${i}">Copy</button></div></details>
+  </article>`;
+}
+
+function renderKinds() {
+  const q = $('#q').value.trim().toLowerCase();
+  const shown = kinds.map((k, i) => [k, i]).filter(([k]) =>
+    (group === 'All' || k.group === group) &&
+    (!q || [k.kind, k.line, k.title, k.group].join(' ').toLowerCase().includes(q)));
+  $('#kgrid').innerHTML = shown.length ? shown.map(([k, i]) => kindCard(k, i)).join('')
+    : `<p class="empty">No kind matches “${esc(q)}”.</p>`;
+}
+
+function renderChips() {
+  const groups = ['All', ...new Set(kinds.map(k => k.group))];
+  $('#chips').innerHTML = groups.map(g => {
+    const n = g === 'All' ? kinds.length : kinds.filter(k => k.group === g).length;
+    return `<button type="button" class="chip" aria-pressed="${g === group}" data-g="${esc(g)}">${esc(g)}<i>${n}</i></button>`;
+  }).join(' ');
+}
+
+function renderRecipes(rs) {
+  const drawn = rs.filter(r => r.html), need = rs.filter(r => !r.html);
+  $('#rgrid').innerHTML = drawn.map(r => `<article class="card">
+      <header><h3>${esc(r.title)}</h3><span>${r.panels} panels</span></header>
+      <p>${esc(r.what)}</p>${screen(r.html, 120, r.title)}<div class="file">${esc(r.file)}</div></article>`).join('');
+  $('#ngrid').innerHTML = need.map(r => `<article class="card"><h3>${esc(r.title)}</h3>
+      <p>${esc(r.what)}</p><b>Needs ${esc(r.needs.join(', '))}</b><div class="file">${esc(r.file)}</div></article>`).join('');
+  $('#rintro').textContent = `Each recipe is one TOML file in recipes/. ${drawn.length} of them run on the gallery's simulated feeds, so they are drawn here at 120 columns; click one to see it larger.`;
+}
+
+document.addEventListener('click', async e => {
+  const c = e.target.closest('[data-copy]');
+  if (c) {
+    try { await navigator.clipboard.writeText(document.getElementById(c.dataset.copy).textContent); c.textContent = 'Copied'; }
+    catch { c.textContent = 'Select and copy'; }
+    setTimeout(() => c.textContent = 'Copy', 1600);
+    return;
+  }
+  const g = e.target.closest('[data-g]');
+  if (g) { group = g.dataset.g; renderChips(); renderKinds(); return; }
+  const s = e.target.closest('main .screen, section .screen');
+  if (s) openZoom(s);
+});
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('section .screen')) { e.preventDefault(); openZoom(e.target); }
+});
+function openZoom(s) {
+  const d = $('#zoom'), z = d.querySelector('.screen');
+  z.style.setProperty('--cols', s.style.getPropertyValue('--cols'));
+  z.querySelector('pre').innerHTML = s.querySelector('pre').innerHTML;
+  d.showModal();
+}
+$('#zoom').addEventListener('click', e => { if (e.target.id === 'zoom') e.target.close(); });
+$('#q').addEventListener('input', renderKinds);
+
+fetch('kinds.json').then(r => r.json()).then(k => { kinds = k; renderChips(); renderKinds(); })
+  .catch(() => { $('#kload').textContent = 'The captures did not load. Run docs/site/build.sh, then open this page from a server.'; });
+fetch('recipes.json').then(r => r.json()).then(renderRecipes).catch(() => {});
+}
+</script>
+</body>
+</html>

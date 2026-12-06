@@ -941,6 +941,10 @@ impl Dash {
             return;
         }
         match hit {
+            // Motion2's own wheels: a marquee scrolls an item a notch.
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i)) if crate::dash::motion2::wheels(self.dash.panels[i].kind) => {
+                self.motion2_wheel(i, d.signum())
+            }
             Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _) | Hit::Title(i))
                 if matches!(
                     self.dash.panels[i].kind,
@@ -1349,6 +1353,9 @@ impl Dash {
             Kind::Kpi | Kind::Odometer => 6,
             // The line of steps and the current step's detail.
             Kind::Stepper => 4,
+            // One row; `--print` lists every item.
+            Kind::Marquee if self.print => n.min(20) + 2,
+            Kind::Marquee => 3,
             Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
@@ -1519,6 +1526,7 @@ impl Dash {
             // Its digits roll instead of the number settling.
             PanelData::Kpi(v) if p.kind == Kind::Odometer => self.draw_odometer(f, i, inner, v, color),
             PanelData::Motion(items) if p.kind == Kind::Stepper => self.draw_stepper(f, i, inner, items, color, hovered),
+            PanelData::Motion(items) if p.kind == Kind::Marquee => self.draw_marquee(f, i, inner, items, color, hovered),
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
                 self.draw_waffle_ratio(f, i, inner, *value, *max, color)

@@ -1018,6 +1018,17 @@ label = "steps[].name"
 value = "steps[].state"
 elapsed = "steps[].seconds"
 
+[[source]]
+id = "headlines"
+file = "data/headlines.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "marquee · headlines (sim)"
+source = "headlines"
+kind = "marquee"
+value = "news[].title"
+
 [[panel]]
 title = "leaderboard · top accounts"
 source = "cards"

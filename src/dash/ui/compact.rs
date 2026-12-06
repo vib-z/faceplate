@@ -297,6 +297,7 @@ impl Dash {
             }
             PanelData::Collab(c) => self.collab_line(c, w, crate::views::now()),
             PanelData::Motion(items) if p.kind == Kind::Stepper => self.stepper_line(i, items, w),
+            PanelData::Motion(items) if p.kind == Kind::Marquee => self.marquee_line(i, items, w),
             PanelData::Motion(items) => self.motion_line(i, items, w),
             PanelData::Motion2(d) => self.motion2_line(i, d, w),
             other => vec![Span::styled(

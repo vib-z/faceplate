@@ -446,7 +446,7 @@ agg = "sum"
 
 ### line with several series, and area
 
-`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value, on a plain one-series line too. Its one series takes the name of the value's last field (`p95_ms`), as a `series` path does, so the legend never repeats the panel title. `area` stacks the series as filled bands, each with its own texture.
+`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value, on a plain one-series line too. It is a number, a path kept once in the result (`targets.p95_ms`, no `[]`), or a path per row that gives the same value on every row; one that changes from row to row is a panel error, since a threshold is one line. A path without `[]` is read once for a bullet or scorecard `target` or `compare` too. Its one series takes the name of the value's last field (`p95_ms`), as a `series` path does, so the legend never repeats the panel title. `area` stacks the series as filled bands, each with its own texture.
 
 ```toml
 [[panel]]

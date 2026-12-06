@@ -1116,14 +1116,6 @@ impl Dash {
         }
     }
 
-    /// The y value of a threshold line (`target` on a line chart).
-    fn threshold(&self, i: usize) -> Option<f64> {
-        match &self.dash.panels[i].chart.target {
-            Some(crate::dash::spec::Max::Number(n)) => Some(*n),
-            _ => None,
-        }
-    }
-
     fn draw_lines(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
@@ -1142,7 +1134,7 @@ impl Dash {
                     .collect()
             })
             .collect();
-        let thr = self.threshold(i);
+        let thr = m.target;
         let (lo, hi) = nice_bounds(
             lines
                 .iter()
@@ -3477,6 +3469,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_target_path_is_read_once_or_must_hold_on_every_row() {
+        let line = |target: &str, slo: [f64; 3]| {
+            let rows: Vec<serde_json::Value> = [120.0, 180.0, 161.0]
+                .iter()
+                .zip(slo)
+                .enumerate()
+                .map(|(k, (v, t))| serde_json::json!({"t": format!("10:0{k}"), "p95_ms": v, "slo": t}))
+                .collect();
+            adhoc(
+                &format!("[[panel]]\ntitle = \"p95\"\nsource = \"s\"\nkind = \"line\"\nvalue = \"series[].p95_ms\"\nlabel = \"series[].t\"\ntarget = \"{target}\"\n"),
+                serde_json::json!({ "series": rows, "targets": {"p95_ms": 250} }),
+            )
+        };
+        // Kept once in the result, or the same on every row: one threshold.
+        for d in [line("targets.p95_ms", [0.0; 3]), line("series[].slo", [250.0; 3])] {
+            let t = text(&panel(&d, 0, 60, 10));
+            assert!(t.lines().any(|l| l.contains("⠒⠒⠒ 250")), "{t}");
+        }
+        // A threshold that changes from row to row is not one line.
+        let d = line("series[].slo", [250.0, 250.0, 300.0]);
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("slo") && e.contains("250") && e.contains("300"), "{e}");
     }
 
     #[test]

@@ -324,7 +324,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     let Some(result) = result else {
         return match (&panel.text, panel.source) {
             (Some(t), None) => Ok(PanelData::Text(t.clone())),
-            (None, None) if panel.kind == Kind::Image => super::charts_model::evaluate(panel, &[], 0),
+            (None, None) if panel.kind == Kind::Image => super::charts_model::evaluate(panel, &Value::Null, &[], 0),
             _ => Err("no data yet".into()),
         };
     };
@@ -356,7 +356,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             skip,
         )),
         Kind::Gauge if super::charts_model::is_gauge_v2(panel) => {
-            super::charts_model::evaluate(panel, &rows, skip)?
+            super::charts_model::evaluate(panel, &root, &rows, skip)?
         }
         Kind::Gauge => {
             let value = to_number(&reduce(
@@ -376,7 +376,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             }
         }
         Kind::Bar | Kind::Line if super::charts_model::is_multi(panel) => {
-            super::charts_model::evaluate(panel, &rows, skip)?
+            super::charts_model::evaluate(panel, &root, &rows, skip)?
         }
         Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => {
             PanelData::Series(series(panel, &rows, skip))
@@ -467,7 +467,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Scorecard
         | Kind::Multiples
         | Kind::Image
-        | Kind::Agenda => super::charts_model::evaluate(panel, &rows, skip)?,
+        | Kind::Agenda => super::charts_model::evaluate(panel, &root, &rows, skip)?,
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress

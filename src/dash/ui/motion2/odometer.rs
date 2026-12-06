@@ -38,8 +38,12 @@ impl Dash {
                 Some(b) => (form(b), n >= b),
                 None => return rest(),
             },
-            // The entrance: every digit rolls up from zero.
-            (None, Some(_)) => (new.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect(), true),
+            // The entrance: every digit rolls up from zero, on the entrance clock.
+            (None, Some(_)) => {
+                let Some(e) = self.entry(i) else { return rest() };
+                let zeros: String = new.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+                return moves::rolled_big(&zeros, new, true, Some(e)).to_vec();
+            }
             _ => return rest(),
         };
         moves::rolled_big(&old, new, up, Some(s)).to_vec()

@@ -140,6 +140,32 @@ pub fn save(name: &str, file: &str, replace: bool) -> Result<()> {
     Ok(())
 }
 
+/// The picker's header after its title, for a screen `w` wide: how many
+/// dashboards, then their folder with the home folder as `~`, shortened
+/// from the left at a `/` with `…` to fit, or left out when even that
+/// does not.
+fn head(dir: &str, n: usize, w: usize) -> (String, String) {
+    let count = format!("  {n} dashboard{}", if n == 1 { "" } else { "s" });
+    let dir = super::ui::states::home_short(dir);
+    let room = w.saturating_sub(" Dashboards".len() + count.chars().count() + 3);
+    let len = dir.chars().count();
+    let dir = if len <= room {
+        dir
+    } else {
+        // The longest tail that starts at a `/` and fits after the `…`.
+        let cut = dir
+            .char_indices()
+            .filter(|&(_, c)| c == '/')
+            .map(|(b, _)| b)
+            .find(|&b| dir[b..].chars().count() < room);
+        match cut {
+            Some(b) => format!("…{}", &dir[b..]),
+            None => return (count, String::new()),
+        }
+    };
+    (count, format!("   {dir}"))
+}
+
 /// The picker. Opening a dashboard hands the terminal to it until it quits.
 pub fn pick(o: &Options) -> Result<()> {
     let pal = Palette::resolve(o.theme, &[&crate::theme::user_config()?], o.float)?;
@@ -156,9 +182,11 @@ pub fn pick(o: &Options) -> Result<()> {
                 term.draw(|f| {
                     let a = f.area();
                     let st = |c| Style::default().fg(c);
+                    let (count, dir) = head(&dashboards_dir().display().to_string(), all.len(), a.width as usize);
                     let head = Line::from(vec![
                         Span::styled(" Dashboards", st(pal.text).add_modifier(Modifier::BOLD)),
-                        Span::styled(format!("  {}", dashboards_dir().display()), st(pal.muted)),
+                        Span::styled(count, st(pal.text)),
+                        Span::styled(dir, st(pal.muted)),
                     ]);
                     f.render_widget(Paragraph::new(head), Rect::new(a.x, a.y, a.width, 1));
                     if all.is_empty() {
@@ -244,5 +272,22 @@ pub fn pick(o: &Options) -> Result<()> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::head;
+
+    #[test]
+    fn the_header_counts_and_shortens_the_folder_from_the_left() {
+        let home = std::env::var("HOME").unwrap();
+        let dir = format!("{home}/.config/rex-mcp-view/dashboards");
+        assert_eq!(head(&dir, 4, 120), ("  4 dashboards".into(), "   ~/.config/rex-mcp-view/dashboards".into()));
+        assert_eq!(head(&dir, 1, 120).0, "  1 dashboard");
+        let (count, short) = head(&dir, 4, 56);
+        assert_eq!(short, "   …/rex-mcp-view/dashboards");
+        assert!(" Dashboards".len() + count.len() + short.chars().count() <= 56);
+        assert_eq!(head(&dir, 4, 30).1, "", "no room: the folder gives way, the count stays");
     }
 }

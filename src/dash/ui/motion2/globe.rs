@@ -250,12 +250,10 @@ impl Dash {
     fn spot_glyph(&self, i: usize, g: &Geo, k: usize) -> Option<&'static str> {
         let p = &g.places[k];
         let rest = if p.down() { "✕" } else { "●" };
-        if let Some(e) = self.entrance(i) {
-            let at = 4 + k.min(8) as u64;
-            return match e.checked_sub(at) {
-                None => None,
-                Some(s) => Some(m::ping_glyph(s).unwrap_or(rest)),
-            };
+        // On the way in, markers come after the outline and the land; their
+        // pings run on after it, as for new data.
+        if let Some(e) = self.entry(i) {
+            return (e >= 2).then(|| m::ping_glyph(e).unwrap_or(rest));
         }
         let s = self.since(i, self.tick());
         let was = match self.before2(i) {
@@ -289,7 +287,7 @@ impl Dash {
         let aim = self.globe_aim(i, g, sel);
         let target = aim.map_or((0.0, 15.0), |k| facing(&g.places[k]));
         let face = self.globe_face(i, target);
-        let entrance = self.entrance(i);
+        let entrance = self.entry(i);
 
         // The outline from 12 o'clock, the land, then the routes.
         let mut dots = Dots::new(gw as usize, d as usize);
@@ -297,14 +295,14 @@ impl Dash {
         let rad = c - 1.0;
         let to_dot = |(x, y): (f64, f64)| (c + x * rad, c - y * rad);
         let limb = 4 * d as usize * 3;
-        let traced = moves::trace(limb, 4, 0, entrance);
+        let traced = moves::trace(limb, 2, 0, entrance);
         for k in 0..traced {
             let a = k as f64 / limb as f64 * std::f64::consts::TAU;
             let (x, y) = to_dot((a.sin(), a.cos()));
             dots.set(x, y, LIMB);
         }
-        if entrance.is_none_or(|e| e >= 2) {
-            let sweep = moves::along(entrance.map(|e| e - 2), 4);
+        if entrance.is_none_or(|e| e >= 1) {
+            let sweep = moves::along(entrance.map(|e| e - 1), 3);
             for &v in coast() {
                 if let Some(p) = project(v, face).filter(|p| (p.0 + 1.0) / 2.0 <= sweep) {
                     let (x, y) = to_dot(p);
@@ -317,11 +315,11 @@ impl Dash {
             Some(Data::Globe(b)) => b.routes.iter().map(|r| (b.places[r.from].label.clone(), b.places[r.to].label.clone())).collect(),
             _ => vec![],
         };
-        for (k, route) in g.routes.iter().enumerate() {
+        for route in &g.routes {
             let pts = great_circle(unit(g.places[route.from].lon, g.places[route.from].lat), unit(g.places[route.to].lon, g.places[route.to].lat), 96);
             let key = (g.places[route.from].label.clone(), g.places[route.to].label.clone());
             let shown = match (entrance, old_routes.contains(&key)) {
-                (Some(_), _) => moves::trace(pts.len(), 4, 4 + k.min(4) as u64, entrance),
+                (Some(_), _) => moves::trace(pts.len(), 2, 2, entrance),
                 (None, false) => moves::trace(pts.len(), 4, 0, since),
                 (None, true) => pts.len(),
             };
@@ -580,7 +578,7 @@ mod tests {
         feed(&mut d, 0, world("Tokyo", None));
         let dots = |s: &str| s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
         let counts: Vec<usize> = (0..8).map(|f| dots(&shot(&d, f, 100, 30))).collect();
-        assert!(counts.windows(2).take(3).all(|w| w[0] < w[1]) && counts[3] < counts[6], "{counts:?}");
+        assert!(counts.windows(2).take(3).all(|w| w[0] < w[1]), "{counts:?}");
         let (early, rest) = (shot(&d, 1, 100, 30), shot(&d, 40, 100, 30));
         assert!(early.matches('●').count() < rest.matches('●').count(), "markers come after the outline:\n{early}");
         let mut still = board(GLOBE);

@@ -46,7 +46,8 @@ impl Dash {
         }
         if st.error.is_some() {
             return Some(Fresh {
-                long: "✕ failed · R retries".into(),
+                // With no data, the panel itself says why and that R retries.
+                long: if st.now.is_some() { "✕ failed · R retries" } else { "✕ failed" }.into(),
                 short: "✕ failed".into(),
                 color: pal.bad,
                 dim: st.now.is_some(),

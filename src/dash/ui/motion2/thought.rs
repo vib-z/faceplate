@@ -42,7 +42,7 @@ impl Dash {
         let pal = &self.palette;
         let secs = self.thought_secs(t);
         if !t.streaming {
-            let g = match self.folding(i, t).or(self.entrance(i)) {
+            let g = match self.folding(i, t).or(self.entry(i)) {
                 Some(s) => m::check(s),
                 None => m::CHECK,
             };
@@ -79,8 +79,8 @@ impl Dash {
         let from = match self.before2(i) {
             Some(Data::Thought(b)) if t.text.starts_with(b.text.as_str()) => b.text.chars().count(),
             Some(_) => 0,
-            // The entrance: the header first, then the text.
-            None => return m::reveal(0, len, s.saturating_sub(1)) * usize::from(s > 0),
+            // The entrance: the header alone, then the text in thirds.
+            None => return self.entry(i).map_or(len, |e| len * e as usize / 3),
         };
         m::reveal(from, len, s)
     }

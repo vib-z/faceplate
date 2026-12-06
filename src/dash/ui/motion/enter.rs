@@ -1,0 +1,298 @@
+//! Entrance: a chart draws in once, when its first data arrives and when the
+//! board opens on data it already had. Lines and rows of cells trace left to
+//! right, bars and columns grow from their baseline, rings and dials sweep
+//! clockwise from twelve o'clock, tiles and boxes arrive one a frame. Five
+//! frames (500 ms), one direction, stepped. Reduced motion and `--print`
+//! draw the rest frame at once; a later change is an update, not an
+//! entrance.
+
+use ratatui::{Frame, layout::Rect};
+
+use crate::dash::ui::Dash;
+
+/// Frames an entrance takes, the rest frame included: 500 ms.
+pub const ENTER: u64 = 5;
+
+/// How far an entrance has come `s` frames after the first data: a fifth
+/// a frame (0.2, 0.4, 0.6, 0.8), then None: at rest.
+pub fn entering(s: u64) -> Option<f64> {
+    (s + 1 < ENTER).then(|| (s + 1) as f64 / ENTER as f64)
+}
+
+/// A length grown so far, eased out: a long first step, then it lands
+/// gently (0.36, 0.64, 0.84, 0.96, then whole).
+pub fn grown(u: Option<f64>) -> f64 {
+    u.map_or(1.0, |u| 1.0 - (1.0 - u) * (1.0 - u))
+}
+
+/// A sweep's share of a full turn, on one of 24 angles.
+pub fn swept(u: Option<f64>) -> f64 {
+    u.map_or(1.0, |u| (u * 24.0).ceil() / 24.0)
+}
+
+/// How many of `n` things (tiles, boxes, rows) have arrived: one more a
+/// step, in order, all of them at rest.
+pub fn arrived(n: usize, u: Option<f64>) -> usize {
+    u.map_or(n, |u| ((u * n as f64).ceil() as usize).clamp(1, n.max(1)).min(n))
+}
+
+/// A line traced as far as `front` on its x axis: the points before it, and
+/// one where the segment that crosses it meets it.
+pub fn traced(pts: &[(f64, f64)], front: f64) -> Vec<(f64, f64)> {
+    let mut out = vec![];
+    for (k, &(x, y)) in pts.iter().enumerate() {
+        if x <= front {
+            out.push((x, y));
+            continue;
+        }
+        if let Some(&(px, py)) = k.checked_sub(1).and_then(|p| pts.get(p))
+            && px < front
+        {
+            out.push((front, py + (y - py) * (front - px) / (x - px)));
+        }
+        break;
+    }
+    out
+}
+
+impl Dash {
+    /// How far panel `i` has drawn in: Some(u) for four frames after its
+    /// first data (0.2 to 0.8), None at rest, after an update, and when
+    /// still.
+    pub(crate) fn entrance(&self, i: usize) -> Option<f64> {
+        entering(self.entry(i)?)
+    }
+
+    /// Frames since panel `i`'s first data while it draws in, for `reveal`
+    /// and the other primitives that step on frames; None as `entrance`.
+    pub(crate) fn entry(&self, i: usize) -> Option<u64> {
+        if self.panels[i].before.is_some() {
+            return None;
+        }
+        self.since(i, self.tick()).filter(|s| s + 1 < ENTER)
+    }
+
+    /// The board opens: every panel that shows data it already had draws
+    /// in once, as on its first data.
+    pub fn enter(&mut self) {
+        let frame = self.tick().frame;
+        for ps in &mut self.panels {
+            if ps.data.is_ok() && ps.before.is_none() {
+                ps.changed = Some(frame);
+            }
+        }
+    }
+
+    /// Entrance, trace: blanks `plot`'s cells right of the front, so what
+    /// is drawn there arrives left to right. `plot` holds only the marks:
+    /// axes, labels and legends stay put.
+    pub(crate) fn unveil(&self, f: &mut Frame, i: usize, plot: Rect) {
+        let Some(u) = self.entrance(i) else {
+            return;
+        };
+        let front = plot.x + (f64::from(plot.width) * u).ceil() as u16;
+        let plot = plot.intersection(f.area());
+        let buf = f.buffer_mut();
+        for y in plot.top()..plot.bottom() {
+            for x in front.max(plot.x)..plot.right() {
+                buf[(x, y)].reset();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Clock;
+    use super::super::tests::{load, screen};
+    use super::*;
+
+    /// Cells that are not blank: an entrance only hides marks, never adds.
+    fn inked(s: &str) -> usize {
+        s.chars().filter(|c| !c.is_whitespace() && *c != '─').count()
+    }
+
+    /// A gallery panel opened at frame 100, drawn frame by frame: each frame
+    /// shows more than the last, the fifth is the rest frame, and reduced
+    /// motion draws the rest frame at once.
+    fn draws_in(title: &str, w: u16, h: u16) -> Vec<String> {
+        let rest = screen(&load("gallery/gallery.toml", 100, &[title]), w, h);
+        let frames: Vec<String> = (100..106)
+            .map(|f| {
+                let mut d = load("gallery/gallery.toml", 100, &[title]);
+                d.enter();
+                d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                screen(&d, w, h)
+            })
+            .collect();
+        let ink: Vec<usize> = frames.iter().map(|s| inked(s)).collect();
+        // A dial's needle moves across cells, so only its arc must grow.
+        let steady = title.contains("dial") || (ink.windows(2).all(|p| p[0] <= p[1]) && ink[0] < ink[1]);
+        assert!(steady && ink[0] < ink[4], "{title}: draws in step by step {ink:?}\n{}", frames[0]);
+        assert_eq!(frames[4], rest, "{title}: the fifth frame is the rest frame");
+        assert_eq!(frames[5], rest, "{title}: and stays");
+        let still = load("gallery/gallery.toml", 100, &[title]);
+        still.hold_still();
+        let mut still = still;
+        still.enter();
+        assert_eq!(screen(&still, w, h), rest, "{title}: reduced motion draws the rest frame");
+        frames
+    }
+
+    /// A list and the people and agents kinds cascade their rows in on
+    /// first data: top down, one a frame, all there by the eighth frame;
+    /// reduced motion draws them at once.
+    #[test]
+    fn rows_cascade_in_top_down_on_first_data() {
+        for title in ["list · health checks", "agents · the board", "tasks · the plan", "checks · services"] {
+            let at = |f: u64, enter: bool| {
+                let mut d = load("gallery/gallery.toml", f, &[title]);
+                if enter {
+                    d.clock.set(Clock { pinned: Some(100), ..d.clock.get() });
+                    d.enter();
+                    d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                }
+                screen(&d, 80, 20)
+            };
+            // Rows with ink inside the box, top to bottom.
+            let rows = |s: &str| -> Vec<bool> {
+                s.lines().filter(|l| l.starts_with('│')).map(|l| l.trim_matches(|c| c == '│' || c == ' ').chars().any(|c| !c.is_whitespace())).collect()
+            };
+            let frames: Vec<Vec<bool>> = (100..109).map(|f| rows(&at(f, true))).collect();
+            let rest = rows(&at(108, false));
+            let n = |r: &Vec<bool>| r.iter().filter(|x| **x).count();
+            assert!(n(&frames[0]) < n(&rest), "{title}: starts with fewer rows\n{}", at(100, true));
+            assert!(frames.windows(2).all(|p| n(&p[0]) <= n(&p[1])), "{title}: rows only arrive");
+            // Top down: no row is drawn below a row still to come.
+            for r in &frames {
+                let last = r.iter().rposition(|x| *x).unwrap_or(0);
+                let shown: Vec<&bool> = r[..=last].iter().zip(&rest).filter(|(_, want)| **want).map(|(x, _)| x).collect();
+                assert!(shown.iter().all(|x| **x), "{title}: {r:?}");
+            }
+            assert_eq!(at(107, true), at(107, false), "{title}: every row by the eighth frame");
+            let mut still = load("gallery/gallery.toml", 100, &[title]);
+            still.hold_still();
+            still.enter();
+            let rest_still = load("gallery/gallery.toml", 100, &[title]);
+            rest_still.hold_still();
+            assert_eq!(screen(&still, 80, 20), screen(&rest_still, 80, 20), "{title}: reduced motion");
+        }
+    }
+
+    /// The words and numbers on screen, wherever they sit: a count may ride
+    /// on top of a growing column.
+    fn words(s: &str) -> Vec<String> {
+        let mut w: Vec<String> = s
+            .split(|c: char| !(c.is_alphanumeric() || "%$.,·".contains(c)))
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect();
+        w.sort();
+        w
+    }
+
+    /// Rings and dials sweep from twelve o'clock, bars grow from their
+    /// baseline, waffle cells fill in reading order; every word and number
+    /// is final from the first frame.
+    #[test]
+    fn rings_sweep_and_bars_grow_with_final_numbers() {
+        for title in [
+            "pie · agents by state",
+            "pie · log levels",
+            "gauge · spend against budget",
+            "gauge · p95 ms as a dial: lower is better, target 250 ms",
+            "waffle · signup share by plan",
+        ] {
+            let frames = draws_in(title, 80, 20);
+            assert_eq!(words(&frames[0]), words(&frames[4]), "{title}: the numbers are final\n{}", frames[0]);
+        }
+        // The donut's first step lights only its top right: clockwise from
+        // twelve, a fifth of a turn.
+        let first = &draws_in("pie · log levels", 80, 20)[0];
+        let left: usize = first
+            .lines()
+            .skip(2)
+            .map(|l| l.chars().skip(1).take(7).filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count())
+            .sum();
+        assert_eq!(left, 0, "nothing left of twelve yet\n{first}");
+    }
+
+    /// Columns and stages grow from their baseline, tiles arrive largest
+    /// first, a pipeline draws in left to right; the numbers are final.
+    #[test]
+    fn columns_grow_and_tiles_cascade() {
+        for title in [
+            "histogram · p95 latency over the last minute (ms)",
+            "stacked · signups by day and plan",
+            "grouped · signups by weekday and plan",
+            "funnel · signup funnel",
+            "treemap · pipeline value by stage",
+            "flow · a CI run: e2e failed",
+        ] {
+            let frames = draws_in(title, 100, 24);
+            if !title.starts_with("flow") && !title.starts_with("treemap") {
+                assert_eq!(words(&frames[0]), words(&frames[4]), "{title}: the numbers are final\n{}", frames[0]);
+            }
+        }
+    }
+
+    /// Lines, series and rows of cells trace left to right: early frames
+    /// keep their marks on the left, and the axes stand from the start.
+    #[test]
+    fn series_trace_in_left_to_right() {
+        for title in [
+            "line · ACME 1-minute closes",
+            "line · p50 and p95 latency with a 500 ms threshold",
+            "sparkline · ACME volume",
+            "scatter · deals by days open and value (dot size: seats)",
+            "candles · ACME one-minute bars",
+            "scorecard · requests per second against a target of 150",
+            "multiples · CPU % by host",
+            "timeline · today's deploys and jobs on swimlanes",
+            "uptime · 90 days per service",
+        ] {
+            let frames = draws_in(title, 80, 20);
+            if title.starts_with("line") {
+                // The axes, their numbers and the x axis ends are there on
+                // frame one, as they rest.
+                let rest = frames.last().unwrap();
+                let first = &frames[0];
+                let axis = |s: &str| s.lines().map(|l| l.chars().take(5).collect::<String>()).collect::<Vec<_>>();
+                assert_eq!(axis(first), axis(rest), "{title}: axes stand\n{first}");
+                let ends = |s: &str| s.lines().skip_while(|l| !l.contains('└')).take(2).collect::<Vec<_>>().join("\n");
+                assert_eq!(ends(first), ends(rest), "{title}: x axis ends\n{first}");
+            }
+            if title == "line · ACME 1-minute closes" {
+                let rest = frames.last().unwrap();
+                let first = &frames[0];
+                // The right half of the plot is empty on frame one.
+                let right_half = |s: &str| s.lines().skip(3).take(8).map(|l| l.chars().skip(45).take(30).filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count()).sum::<usize>();
+                assert_eq!(right_half(first), 0, "{title}: nothing on the right yet\n{first}");
+                assert!(right_half(rest) > 0, "{title}\n{rest}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_entrance_steps_a_fifth_a_frame_then_rests() {
+        let us: Vec<Option<f64>> = (0..6).map(entering).collect();
+        assert_eq!(us, [Some(0.2), Some(0.4), Some(0.6), Some(0.8), None, None]);
+        // Each step grows and lands on the whole length; still is whole.
+        let gs: Vec<f64> = us.iter().map(|u| grown(*u)).collect();
+        assert!(gs.windows(2).all(|w| w[0] <= w[1]), "{gs:?}");
+        assert_eq!(gs[4], 1.0);
+        assert_eq!(swept(Some(0.2)), 5.0 / 24.0);
+        assert_eq!(swept(None), 1.0);
+        assert_eq!((0..5).map(|s| arrived(7, entering(s))).collect::<Vec<_>>(), [2, 3, 5, 6, 7]);
+        assert_eq!(arrived(0, Some(0.2)), 0);
+    }
+
+    #[test]
+    fn a_line_traces_to_its_front() {
+        let pts = [(0.0, 0.0), (1.0, 10.0), (2.0, 0.0)];
+        assert_eq!(traced(&pts, 0.5), [(0.0, 0.0), (0.5, 5.0)]);
+        assert_eq!(traced(&pts, 1.0), [(0.0, 0.0), (1.0, 10.0)]);
+        assert_eq!(traced(&pts, 2.0), pts);
+        assert_eq!(traced(&pts, -1.0), []);
+    }
+}

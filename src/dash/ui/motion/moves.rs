@@ -51,8 +51,9 @@ pub fn trail(head: usize) -> [Option<usize>; 2] {
     [head.checked_sub(1), head.checked_sub(2)]
 }
 
-/// How many of `len` cells a path shows `s` frames into its entrance,
-/// drawn over `frames` frames, starting after `delay` frames. Still: all.
+/// How many of `len` cells a path shows `s` frames into its entrance
+/// (`Dash::entry`, the board's one entrance clock), drawn over `frames`
+/// frames, starting after `delay` frames. None (at rest, or still): all.
 pub fn trace(len: usize, frames: u64, delay: u64, s: Option<u64>) -> usize {
     let Some(s) = s else { return len };
     if s < delay {

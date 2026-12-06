@@ -5,8 +5,10 @@
 //! Motion follows the dashboard's rules (`ui/motion.rs`): it plays only for
 //! a reason (data arrived, a value changed, someone must act, a line was
 //! crossed), steps under 3 Hz, and rests on a still frame that reads on its
-//! own. `since` gives the frames since the panel's data changed; with no
-//! data before (`before` is None) that change is the entrance.
+//! own. `since` gives the frames since the panel's data changed; the
+//! entrance runs on the board's one entrance clock, `Dash::entry` (500 ms,
+//! from the first data or the board's open), so every kind here fits its
+//! way in into frames 0 to 3 and rests on frame 4.
 
 use ratatui::{
     Frame,
@@ -175,13 +177,6 @@ impl Dash {
             Some(crate::dash::model::PanelData::Motion2(d)) => Some(d),
             _ => None,
         }
-    }
-
-    /// Frames since the panel's first data arrived, while its entrance
-    /// plays; None once it has (or when still).
-    pub(super) fn entrance(&self, i: usize) -> Option<u64> {
-        let s = self.since(i, self.tick())?;
-        self.panels[i].before.is_none().then_some(s)
     }
 }
 

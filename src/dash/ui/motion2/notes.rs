@@ -87,13 +87,13 @@ impl Dash {
         let more = |k: usize| k.min(n);
         let (newer, older) = (first, n - more(first + fit));
         let skip = self.pushed(i, notes);
-        let entrance = self.entrance(i);
+        let entrance = self.entry(i);
 
         let mut rows: Vec<(Line<'static>, usize)> = vec![];
         for k in first..more(first + fit + skip.div_ceil(2)) {
             let x = &notes[k];
-            // The entrance: one card a frame, top down, within eight frames.
-            let delay = ((k - first) * 8 / n.max(1)).min(k - first) as u64;
+            // The entrance: one card a frame, top down, within four frames.
+            let delay = ((k - first) * 4 / n.max(1)).min(k - first) as u64;
             if entrance.is_some_and(|e| e < delay) {
                 rows.push((Line::from(""), k));
                 rows.push((Line::from(""), k));

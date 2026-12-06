@@ -133,7 +133,7 @@ impl Dash {
             })
             .count();
         let calm = changed * 4 > ask_rows.len() + bid_rows.len();
-        let entrance = self.entrance(i);
+        let entrance = self.entry(i);
         let deepest = na.max(nb).max(1) as u64;
 
         // Columns: price, size, total, then the bar out to the right edge.
@@ -222,8 +222,9 @@ impl Dash {
                 continue;
             };
             // The entrance: a level appears a frame after the one nearer the spread.
-            let delay = d as u64 * 4 / deepest;
-            if entrance.is_some_and(|e| e < delay + 1) {
+            // The spread row alone on frame 0, then the levels out from it.
+            let delay = 1 + d as u64 * 3 / deepest;
+            if entrance.is_some_and(|e| e < delay) {
                 continue;
             }
             let idx = if side == Side::Ask { asks - 1 - d } else { asks + d };
@@ -264,7 +265,7 @@ impl Dash {
                     _ => l.total,
                 };
                 if let Some(e) = entrance {
-                    v *= moves::along(Some(e - delay - 1), 3);
+                    v *= moves::along(Some(e - delay), 2);
                 }
                 let bar = depth_bar(v / top_total, bar_w, fill);
                 put(buf, bar_x, ly, &bar, bar_w as u16, self.st(role));

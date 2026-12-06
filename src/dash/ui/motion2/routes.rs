@@ -88,25 +88,23 @@ impl Dash {
             }
             dots.set(x, y, LAND);
         }
-        let entrance = self.entrance(i);
+        let entrance = self.entry(i);
         let since = self.since(i, self.tick());
+        // The frame of the entrance each endpoint arrives on.
         let mut lands: Vec<Option<u64>> = vec![None; g.places.len()];
         let mut paths = vec![];
         for (k, rt) in g.routes.iter().enumerate() {
             let (a, b) = (&g.places[rt.from], &g.places[rt.to]);
             let pts = arc(to_dot(a.lon, a.lat), to_dot(b.lon, b.lat), 64);
             // One after another on the way in; a new route traces on its own.
-            let delay = 2 * k.min(6) as u64;
+            let delay = k.min(2) as u64;
             let shown = match (entrance, self.route_was(i, g, rt).is_some() || self.old_routes(i).is_none()) {
-                (Some(_), _) => moves::trace(pts.len(), 4, delay, entrance),
+                (Some(_), _) => moves::trace(pts.len(), 2, delay, entrance),
                 (None, false) => moves::trace(pts.len(), 4, 0, since),
                 (None, true) => pts.len(),
             };
-            if let Some(e) = entrance
-                && shown == pts.len()
-            {
-                lands[rt.to] = lands[rt.to].or(e.checked_sub(delay + 4));
-                lands[rt.from] = lands[rt.from].or(e.checked_sub(delay));
+            for (end, at) in [(rt.from, delay), (rt.to, delay + 1)] {
+                lands[end] = Some(lands[end].map_or(at, |a| a.min(at)));
             }
             for (j, &(x, y)) in pts.iter().enumerate().take(shown) {
                 if rt.failed() && j % 6 >= 3 {
@@ -130,9 +128,12 @@ impl Dash {
             if !g.routes.iter().any(|r| r.from == k || r.to == k) {
                 continue;
             }
-            let glyph = match (entrance, lands[k]) {
-                (Some(_), None) => continue,
-                (Some(_), Some(s)) => m::ping_glyph(s).unwrap_or("●"),
+            // After the first data an endpoint pings from when its arc lands.
+            let glyph = match (self.old_routes(i).is_none(), since, lands[k]) {
+                (true, Some(s), Some(at)) => match s.checked_sub(at) {
+                    None => continue,
+                    Some(d) => m::ping_glyph(d).unwrap_or("●"),
+                },
                 _ => "●",
             };
             let (x, y) = cell(to_dot(p.lon, p.lat));

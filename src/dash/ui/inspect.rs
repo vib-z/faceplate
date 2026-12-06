@@ -10,7 +10,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Paragraph, Wrap},
+    widgets::{Block, BorderType, Paragraph},
 };
 
 use super::{Dash, Effect, Hit, Popup};
@@ -147,19 +147,16 @@ impl Dash {
             .max()
             .unwrap_or(0)
             .min(inner.width as usize / 2);
+        let w = inner.width.saturating_sub(2) as usize;
         let body: Vec<Line> = lines
             .iter()
-            .map(|l| match l.split_once(": ") {
-                Some((k, v)) => Line::from(vec![
-                    Span::styled(format!("{k:<key_w$}  "), self.st(pal.muted)),
-                    Span::styled(v.to_string(), self.st(pal.text)),
-                ]),
-                None => Line::from(Span::styled(l.clone(), self.st(pal.text))),
+            .flat_map(|l| match l.split_once(": ") {
+                Some((k, v)) => self.field_rows(Some(k), v, key_w, w),
+                None => self.field_rows(None, l, 0, w),
             })
             .collect();
-        let text = Paragraph::new(body).wrap(Wrap { trim: false });
-        let total = text.line_count(inner.width.saturating_sub(2)) as usize;
-        let max = total.saturating_sub(inner.height as usize);
+        let max = body.len().saturating_sub(inner.height as usize);
+        let text = Paragraph::new(body);
         f.render_widget(
             text.scroll((scroll.min(max) as u16, 0)),
             Rect::new(
@@ -169,6 +166,70 @@ impl Dash {
                 inner.height,
             ),
         );
+    }
+}
+
+impl Dash {
+    /// One field as rows: the key in its column, the value wrapped under
+    /// the value column (a hanging indent). A list of numbers leads with its
+    /// shape and range, then every number; a list of objects puts one item a
+    /// row, its fields as `name value · name value`.
+    fn field_rows(&self, key: Option<&str>, value: &str, key_w: usize, w: usize) -> Vec<Line<'static>> {
+        let pal = &self.palette;
+        let pad = if key.is_some() && w >= key_w + 12 { key_w + 2 } else { 0 };
+        let vw = w.saturating_sub(pad).max(1);
+        let mut rows: Vec<(String, Style)> = vec![];
+        let text = self.st(pal.text);
+        let muted = self.st(pal.muted);
+        match value.starts_with(['[', '{']).then(|| serde_json::from_str::<serde_json::Value>(value).ok()).flatten() {
+            Some(serde_json::Value::Array(xs)) if xs.len() >= 2 && xs.iter().all(serde_json::Value::is_number) => {
+                let ns: Vec<f64> = xs.iter().filter_map(serde_json::Value::as_f64).collect();
+                let (lo, hi) = ns.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                let words = format!(" {} values · {lo}–{hi}", ns.len());
+                // The whole shape, sampled evenly when the row is narrow.
+                let room = vw.saturating_sub(words.chars().count()).min(ns.len()).max(1);
+                let pick = |k: usize| ns[if room == 1 { ns.len() - 1 } else { k * (ns.len() - 1) / (room - 1) }];
+                let levels: Vec<f64> = (0..room).map(pick).map(|v| if hi > lo { (v - lo) / (hi - lo) } else { 0.5 }).collect();
+                rows.push((format!("{}{words}", crate::motion::level_text(&levels)), text));
+                let all: Vec<String> = xs.iter().map(|x| x.to_string()).collect();
+                rows.extend(super::states::wrap(&all.join(", "), vw).into_iter().map(|l| (l, muted)));
+            }
+            Some(serde_json::Value::Array(xs)) if !xs.is_empty() && xs.iter().all(serde_json::Value::is_object) => {
+                rows.push((format!("{} items", xs.len()), muted));
+                for x in &xs {
+                    let fields: Vec<String> = x
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(k, v)| match v {
+                            serde_json::Value::String(s) => format!("{k} {s}"),
+                            serde_json::Value::Array(a) => format!("{k} [{} values]", a.len()),
+                            serde_json::Value::Object(_) => format!("{k} {{…}}"),
+                            other => format!("{k} {other}"),
+                        })
+                        .collect();
+                    let item = super::states::wrap(&fields.join(" · "), vw.saturating_sub(2).max(1));
+                    for (n, l) in item.into_iter().enumerate() {
+                        rows.push((format!("{}{l}", if n == 0 { "• " } else { "  " }), text));
+                    }
+                }
+            }
+            _ => rows.extend(super::states::wrap(value, vw).into_iter().map(|l| (l, text))),
+        }
+        if rows.is_empty() {
+            rows.push((String::new(), text));
+        }
+        // Too narrow for a key column: the key on a row of its own.
+        let head = key.filter(|_| pad == 0).map(|k| Line::from(Span::styled(k.to_string(), muted)));
+        head.into_iter()
+            .chain(rows.into_iter().enumerate().map(|(n, (l, st))| {
+                let lead = match key {
+                    Some(k) if n == 0 && pad > 0 => format!("{k:<key_w$}  "),
+                    _ => " ".repeat(pad),
+                };
+                Line::from(vec![Span::styled(lead, muted), Span::styled(l, st)])
+            }))
+            .collect()
     }
 }
 
@@ -226,6 +287,40 @@ mod tests {
         assert!(row.find("app ").unwrap() < 10, "{s}");
         let s = screen(&d, 40, 12);
         assert!(s.contains("state") && s.contains("ready"), "{s}");
+    }
+
+    /// Long values wrap under the value column; a list of numbers leads
+    /// with its shape and range and keeps every number; a list of objects
+    /// is one bulleted item a row.
+    #[test]
+    fn values_wrap_under_their_column_and_lists_read_as_lists() {
+        let d = board();
+        let lines = [
+            "note: one two three four five six seven eight nine ten eleven twelve".to_string(),
+            "trend: [1,2,3,4,5,6,7,8,9,10]".to_string(),
+            r#"hosts: [{"name":"web","cpu":42},{"name":"db","cpu":7}]"#.to_string(),
+        ];
+        let key_w = 5;
+        let rows: Vec<String> = lines
+            .iter()
+            .flat_map(|l| {
+                let (k, v) = l.split_once(": ").unwrap();
+                d.field_rows(Some(k), v, key_w, 30)
+            })
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .collect();
+        assert!(rows.iter().all(|r| r.chars().count() <= 30), "{rows:#?}");
+        // Continuations start under the value, never back at the key.
+        let note: Vec<&String> = rows.iter().take_while(|r| !r.starts_with("trend")).collect();
+        assert!(note.len() > 1 && note[1..].iter().all(|r| r.starts_with("       ")), "{rows:#?}");
+        let trend = rows.iter().find(|r| r.starts_with("trend")).unwrap();
+        assert!(trend.contains("10 values · 1–10") && trend.contains('▁') && trend.contains('█'), "{trend}");
+        assert!(rows.iter().any(|r| r.contains("1, 2, 3")), "every number stays: {rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("2 items")), "{rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("• name web · cpu 42")), "{rows:#?}");
+        // Too narrow for a key column: the key on its own row.
+        let narrow = d.field_rows(Some("note"), "a b c", 5, 10);
+        assert_eq!(narrow[0].spans[0].content, "note");
     }
 
     #[test]

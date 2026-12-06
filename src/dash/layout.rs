@@ -185,16 +185,53 @@ fn build(needs: &[Need], levels: &[Level], mode: Mode) -> Plan {
     }
 }
 
+/// `build(..).height()` without building: `plan` asks it at every step of
+/// its ladder, so a board of n panels asks it about n times.
+fn tall(needs: &[Need], levels: &[Level], mode: Mode) -> u16 {
+    let (mut total, mut row, mut used) = (0, 0, 12);
+    let (mut strip, mut folded) = (false, false);
+    for (need, level) in needs.iter().zip(levels) {
+        match level {
+            Level::Strip => strip = true,
+            Level::Folded => folded = true,
+            Level::Line => {
+                total += row;
+                row = 1;
+                used = 12;
+            }
+            Level::Natural | Level::Min => {
+                let span = mode.span(need);
+                if used + span > 12 {
+                    total += row;
+                    row = 0;
+                    used = 0;
+                }
+                row = row.max(height(need, *level));
+                used += span;
+            }
+        }
+    }
+    u16::from(strip) + total + row + u16::from(folded)
+}
+
 /// Rows the panels take at their natural heights: `--print` draws this tall.
 pub fn natural_height(needs: &[Need], mode: Mode) -> u16 {
     build(needs, &vec![Level::Natural; needs.len()], mode).height()
 }
 
 /// Lay out `needs` in `h` rows, keeping `focus` whole.
+#[cfg(test)]
+thread_local! {
+    /// How many plans were made, for the page split's test.
+    pub static PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
+    #[cfg(test)]
+    PLANS.with(|n| n.set(n.get() + 1));
     let n = needs.len();
     let mut levels = vec![Level::Natural; n];
-    let fits = |levels: &[Level]| build(needs, levels, mode).height() <= h;
+    let fits = |levels: &[Level]| tall(needs, levels, mode) <= h;
     let numbers: Vec<usize> = (0..n).filter(|&i| needs[i].number).collect();
     if !fits(&levels) {
         for level in levels.iter_mut().filter(|l| **l == Level::Natural) {
@@ -318,6 +355,28 @@ fn grow(plan: &mut Plan, needs: &[Need], mut spare: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tall` is `build`'s height, for every mix of sizes, levels and modes.
+    #[test]
+    fn tall_is_the_height_build_gives() {
+        let sizes = [Size::Small, Size::Medium, Size::Large, Size::Full];
+        let levels = [Level::Natural, Level::Min, Level::Line, Level::Strip, Level::Folded];
+        let mut seed = 7u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..2000 {
+            let n = 1 + next(30);
+            let needs: Vec<Need> = (0..n)
+                .map(|_| Need { number: next(3) == 0, ..need(sizes[next(4)], 1 + next(20) as u16, 1 + next(6) as u16, 30) })
+                .collect();
+            let lv: Vec<Level> = (0..n).map(|_| levels[next(5)]).collect();
+            for mode in [Mode::Tiny, Mode::Narrow, Mode::of_width(120), Mode::of_width(200)] {
+                assert_eq!(tall(&needs, &lv, mode), build(&needs, &lv, mode).height(), "{needs:?} {lv:?} {mode:?}");
+            }
+        }
+    }
 
     fn need(size: Size, natural: u16, min: u16, max: u16) -> Need {
         Need {

@@ -13,7 +13,7 @@ use ratatui::{
 };
 
 use super::{Dash, Hit};
-use crate::dash::layout::{self, Mode, Plan};
+use crate::dash::layout::{self, Mode, Need, Plan};
 
 /// Everything an automatic split into pages is made from.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +38,16 @@ impl Dash {
     /// The plan for some panels, in panel numbers.
     pub(super) fn plan_of(&self, ids: &[usize], h: u16, mode: Mode) -> Plan {
         let needs: Vec<_> = ids.iter().map(|&i| self.need(i)).collect();
+        self.plan_needs(ids, needs, h, mode)
+    }
+
+    /// `plan_of` with each panel's need already measured, from `all` (one
+    /// per panel of the board): a split plans many runs of the same panels.
+    fn plan_from(&self, all: &[Need], ids: &[usize], h: u16, mode: Mode) -> Plan {
+        self.plan_needs(ids, ids.iter().map(|&i| all[i]).collect(), h, mode)
+    }
+
+    fn plan_needs(&self, ids: &[usize], needs: Vec<Need>, h: u16, mode: Mode) -> Plan {
         let focus = ids.iter().position(|&i| i == self.slot(self.focus)).unwrap_or(0);
         let mut plan = layout::plan(&needs, focus, h, mode);
         for i in plan.strip.iter_mut().chain(&mut plan.folded) {
@@ -102,7 +112,7 @@ impl Dash {
         {
             return tabs.clone();
         }
-        let tabs = self.split_tabs(w, h, mode);
+        let tabs = self.split_tabs(w, h, mode, &key.needs);
         *self.tabs_memo.borrow_mut() = Some((key, tabs.clone()));
         tabs
     }
@@ -119,28 +129,52 @@ impl Dash {
             .collect()
     }
 
-    fn split_tabs(&self, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
+    fn split_tabs(&self, w: u16, h: u16, mode: Mode, needs: &[Need]) -> Vec<Tab> {
         let all = self.places(self.board_order());
         let fits = |ids: &[usize], h: u16| {
-            let plan = self.plan_of(ids, h, mode);
+            let plan = self.plan_from(needs, ids, h, mode);
             plan.height() <= h && self.out_of_sight(&plan, w, h) == 0
         };
-        let plan = self.plan_of(&all, h, mode);
-        if self.out_of_sight(&plan, w, h) * 3 <= all.len() {
+        let plan = self.plan_from(needs, &all, h, mode);
+        let hidden = self.out_of_sight(&plan, w, h);
+        if hidden * 3 <= all.len() {
             return vec![];
         }
         // In order, as many panels to a page as fit below the tab row: the
-        // longest run that fits, found by doubling then halving, so a big
-        // board plans a few runs a page rather than one per panel.
+        // longest run that fits. The search starts from a guess, what the
+        // whole board shows and then the page before, and gallops out from
+        // it, so a page costs a few plans near its size.
         let mut tabs: Vec<Tab> = vec![];
         let mut rest = &all[..];
+        let mut guess = all.len() - hidden;
         while !rest.is_empty() {
             let fits_n = |n: usize| n == 1 || fits(&rest[..n], h.saturating_sub(1));
-            let (mut lo, mut hi) = (1, 2);
-            while hi <= rest.len() && fits_n(hi) {
-                (lo, hi) = (hi, hi * 2);
+            let g = guess.clamp(1, rest.len());
+            // `lo` fits; `hi` does not, or is one past the end.
+            let (mut lo, mut hi);
+            if fits_n(g) {
+                (lo, hi) = (g, rest.len() + 1);
+                let mut step = 1;
+                while lo + step <= rest.len() {
+                    if !fits_n(lo + step) {
+                        hi = lo + step;
+                        break;
+                    }
+                    lo += step;
+                    step *= 2;
+                }
+            } else {
+                (lo, hi) = (1, g);
+                let mut step = 1;
+                while hi - step > 1 {
+                    if fits_n(hi - step) {
+                        lo = hi - step;
+                        break;
+                    }
+                    hi -= step;
+                    step = (step * 2).min(hi - 1);
+                }
             }
-            let mut hi = hi.min(rest.len() + 1);
             while hi - lo > 1 {
                 let mid = (lo + hi) / 2;
                 if fits_n(mid) {
@@ -151,6 +185,7 @@ impl Dash {
             }
             tabs.push(self.auto_tab(rest[..lo].to_vec()));
             rest = &rest[lo..];
+            guess = lo;
         }
         tabs
     }
@@ -510,5 +545,30 @@ panels = ["Meetings by team", "Meeting kinds", "Meeting minutes by team", "Deplo
         assert!(d.tabs().is_empty());
         screen(&d, 30, 6);
         assert!(d.tabs().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    /// A cold split of the gallery at 200x60 (117 panels, two pages): each
+    /// panel measured once, and a few plans a page near its size, not a
+    /// doubling search from two for each page.
+    #[test]
+    fn a_split_measures_each_panel_once_and_plans_a_few_runs_a_page() {
+        let d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 10, &[]);
+        let _ = crate::dash::ui::body::tests::screen(&d, 200, 60);
+        assert_eq!(d.tabs().len(), 2, "two pages");
+        let mode = crate::dash::layout::Mode::of_width(200);
+        *d.tabs_memo.borrow_mut() = None;
+        let count = || (crate::dash::layout::PLANS.with(|n| n.get()), crate::dash::ui::body::MEASURED.with(|n| n.get()));
+        let was = count();
+        let tabs = d.tabs_for(200, 58, mode);
+        let (plans, measured) = (count().0 - was.0, count().1 - was.1);
+        assert_eq!(tabs.len(), 2);
+        println!("split: {plans} plans, {measured} measures, {} panels", d.dash.panels.len());
+        let was = count().1;
+        let _ = d.needs();
+        assert_eq!(measured, count().1 - was, "one measure of the board");
+        assert!(plans <= 12, "{plans} plans");
     }
 }

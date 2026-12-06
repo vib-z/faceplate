@@ -15,12 +15,20 @@ use super::{Dash, Hit};
 use crate::dash::layout::{Mode, Need, Plan};
 use crate::dash::mapping::{NumFmt, display};
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a panel's need was measured, for the split's test.
+    pub static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Dash {
     pub(super) fn needs(&self) -> Vec<Need> {
         (0..self.dash.panels.len()).map(|i| self.need(i)).collect()
     }
 
     pub(super) fn need(&self, i: usize) -> Need {
+        #[cfg(test)]
+        MEASURED.with(|n| n.set(n.get() + 1));
         if let Some(need) = self.tab_group_need(i) {
             return need;
         }

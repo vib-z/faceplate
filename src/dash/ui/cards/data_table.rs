@@ -139,11 +139,17 @@ impl Dash {
             let offset = ps.offset.min(cells.len().saturating_sub(view));
             // The range and page, the range alone, or nothing when even
             // that is wider than the panel.
+            // A page number only where the view is on one: at a page's top,
+            // or at the end, the last page. Between pages, the range alone.
             let right = (cells.len() > view).then(|| {
                 let range = format!("{}–{} of {}", offset + 1, (offset + view).min(cells.len()), cells.len());
-                [format!("{range} · page {}/{}", offset / view + 1, cells.len().div_ceil(view)), range]
-                    .into_iter()
-                    .find(|t| width(t) <= w)
+                let pages = cells.len().div_ceil(view);
+                let page = match offset {
+                    o if o + view >= cells.len() => Some(pages),
+                    o if o % view == 0 => Some(o / view + 1),
+                    _ => None,
+                };
+                page.map(|pg| format!("{range} · page {pg}/{pages}")).into_iter().chain([range]).find(|t| width(t) <= w)
             }).flatten();
             let rw = right.as_deref().map_or(0, width);
             // Whole hints only: the count first, then actions, then keys.
@@ -207,6 +213,22 @@ impl Dash {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('c') => a.checklist = None,
                 _ => {}
             }
+            return Some(None);
+        }
+        // PgUp and PgDn go by whole pages, so every page, the last
+        // included, is one the footer can name.
+        if matches!(k.code, KeyCode::PageDown | KeyCode::PageUp) {
+            let (view, len) = (self.view(i), self.len(i));
+            let o = self.panels[i].offset;
+            let top = match k.code {
+                KeyCode::PageDown => (o / view + 1) * view,
+                _ if o % view == 0 => o.saturating_sub(view),
+                _ => o / view * view,
+            };
+            let top = top.min(len.saturating_sub(1) / view * view);
+            let ps = &mut self.panels[i];
+            ps.offset = top.min(len.saturating_sub(view));
+            ps.selected = top;
             return Some(None);
         }
         let selected = self.panels[i].selected;
@@ -421,6 +443,31 @@ select = true
         let d = fed(spec, json!({"r": [{"name": "num", "amount": 1}, {"name": "text", "amount": "1"}]}), 100);
         let counts = d.charts.arrange[&0].counts[0].1.clone();
         assert_eq!(counts, [("\"1\"".to_string(), 1), ("1".into(), 1)]);
+    }
+
+    /// Review finding 16: 17 rows, six to a page (85x11 here, with the
+    /// toolbar; the review's 85x12 had none).
+    #[test]
+    fn page_keys_reach_every_page_and_the_footer_names_it() {
+        let rows: Vec<Value> = (0..17).map(|k| json!({"id": format!("T-{}", 100 + k), "status": "todo", "priority": "low"})).collect();
+        let mut d = fed(SPEC, json!({"tasks": rows}), 100);
+        d.hold_still();
+        let foot = |d: &crate::dash::ui::Dash| {
+            let p = panel(d, 85, 11);
+            p.lines().rev().find(|l| l.contains(" of 17")).map(|l| l.trim_matches(|c: char| c == '│' || c == ' ').to_string()).unwrap_or(p)
+        };
+        assert!(foot(&d).ends_with("1–6 of 17 · page 1/3"), "{}", foot(&d));
+        press(&mut d, KeyCode::PageDown);
+        assert!(foot(&d).ends_with("7–12 of 17 · page 2/3"), "{}", foot(&d));
+        press(&mut d, KeyCode::PageDown);
+        assert!(foot(&d).ends_with("12–17 of 17 · page 3/3"), "{}", foot(&d));
+        press(&mut d, KeyCode::PageUp);
+        assert!(foot(&d).ends_with("7–12 of 17 · page 2/3"), "{}", foot(&d));
+        // Between pages, the range alone.
+        for _ in 0..6 {
+            press(&mut d, KeyCode::Down);
+        }
+        assert!(foot(&d).ends_with("8–13 of 17"), "{}", foot(&d));
     }
 
     #[test]

@@ -58,11 +58,19 @@ size = "full"
 [[panel]]
 title = "Value by owner"
 source = "pipe"
-kind = "pie"
+kind = "treemap"
 group_by = "deals[].owner"
 value = "deals[].amount"
+agg = "sum"
 format = "money"
-size = "medium"
+
+[[panel]]
+title = "Deals · amount by days to close"
+source = "pipe"
+kind = "scatter"
+x = "deals[].days_to_close"
+y = "deals[].amount"
+label = "deals[].name"
 
 [[panel]]
 title = "Deals closing soonest"

@@ -44,24 +44,13 @@ format = "number"
 size = "large"
 
 [[panel]]
-title = "Spend by ad"
+title = "Spend against CTR"
 source = "ads"
-kind = "bar"
-value = "ad_entities[].amount_spent.value"
+kind = "scatter"
+x = "ad_entities[].amount_spent.value"
+y = "ad_entities[].ctr"
 label = "ad_entities[].name"
-format = "money"
-limit = 10
-
-[[panel]]
-title = "CTR by ad"
-source = "ads"
-kind = "bar"
-value = "ad_entities[].ctr"
-label = "ad_entities[].name"
-sort = "desc"
-format = "number"
-suffix = "%"
-limit = 10
+size = "full"
 
 [[panel]]
 title = "Ads · 7d"

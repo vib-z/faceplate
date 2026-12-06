@@ -67,7 +67,7 @@ value = "[]"
 [[panel]]
 title = "Deploy outcome"
 source = "deploys"
-kind = "pie"
+kind = "waffle"
 group_by = "result.deployments.deployments[].state"
 
 [[panel]]
@@ -79,13 +79,12 @@ group_by = "workflow_runs[].conclusion ?? workflow_runs[].status"
 [[panel]]
 title = "Deploys per day"
 source = "deploys"
-kind = "bar"
+kind = "stacked"
 group_by = "result.deployments.deployments[].created | date"
+split_by = "result.deployments.deployments[].state"
 sort = "label"
 limit = 10
 size = "medium"
-
-# Row 3: what broke
 
 [[panel]]
 title = "Failed deploys"

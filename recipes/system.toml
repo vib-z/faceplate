@@ -59,11 +59,11 @@ bad = 90
 size = "large"
 
 [[panel]]
-title = "Network KiB/s in · last 2 minutes"
+title = "Network KiB/s · last 2 minutes"
 source = "sys"
 kind = "line"
-value = "history[].rx_kbps"
 label = "history[].t"
+series = [{ path = "history[].rx_kbps", title = "in" }, { path = "history[].tx_kbps", title = "out" }]
 size = "large"
 
 [[panel]]
@@ -76,10 +76,10 @@ bad = 92
 size = "large"
 
 [[panel]]
-title = "Network KiB/s out"
+title = "CPU % spread · last 2 minutes"
 source = "sys"
-kind = "sparkline"
-value = "history[].tx_kbps"
+kind = "histogram"
+value = "history[].cpu"
 size = "large"
 
 [[panel]]

@@ -28,11 +28,11 @@ args = { count = 120 }
 [[panel]]
 title = "Last close"
 source = "chart"
-kind = "kpi"
-size = "medium"
+kind = "scorecard"
 value = "bars[].close"
-agg = "last"
+label = "bars[].time | time"
 format = "number"
+size = "medium"
 
 [[panel]]
 title = "Range high"
@@ -62,11 +62,14 @@ delta = "symbols[].change"
 size = "full"
 
 [[panel]]
-title = "Chart · close, last 120 bars"
+title = "Chart · last 120 bars"
 source = "chart"
-kind = "line"
-value = "bars[].close"
+kind = "candles"
 label = "bars[].time | time"
+open = "bars[].open"
+high = "bars[].high"
+low = "bars[].low"
+close = "bars[].close"
 size = "full"
 
 [[panel]]

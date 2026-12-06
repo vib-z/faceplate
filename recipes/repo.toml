@@ -39,16 +39,15 @@ format = "int"
 [[panel]]
 title = "Commits per day"
 source = "git"
-kind = "bar"
+kind = "calendar"
+label = "per_day[].day"
 value = "per_day[].commits"
-label = "per_day[].day | day"
 
 [[panel]]
 title = "By author"
 source = "git"
-kind = "pie"
+kind = "treemap"
 group_by = "commits[].author"
-size = "large"
 
 [[panel]]
 title = "Latest commits"

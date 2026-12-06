@@ -57,11 +57,9 @@ size = "small"
 [[panel]]
 title = "Next meetings"
 source = "next"
-kind = "countdown"
+kind = "agenda"
 label = "events[].title"
 value = "events[].start"
-max = "24h"
-size = "large"
 
 [[panel]]
 title = "In progress"

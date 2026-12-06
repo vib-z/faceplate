@@ -74,7 +74,7 @@ size = "medium"
 [[panel]]
 title = "Visitors per day"
 source = "traffic"
-kind = "sparkline"
+kind = "scorecard"
 value = "results[].visitors"
 label = "results[].day | day"
 
@@ -89,6 +89,6 @@ size = "large"
 [[panel]]
 title = "Deploy outcome"
 source = "deploys"
-kind = "pie"
+kind = "waffle"
 group_by = "result.deployments.deployments[].state"
-size = "large"
+

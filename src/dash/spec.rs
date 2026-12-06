@@ -36,6 +36,8 @@ pub struct Spec {
     pub actions: Vec<ActionSpec>,
     #[serde(default)]
     pub theme: ThemeSpec,
+    /// `motion = false` rests every animation on its still frame.
+    pub motion: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -83,10 +85,23 @@ pub enum Kind {
     Needs,
     /// Commands and tool calls with their exit and an output tail.
     Calls,
-    /// Context, token, spend and rate-limit meters.
-    Meters,
+    /// Usage against a limit: context, tokens, spend, rate limits, with when
+    /// each resets. `meter` is the general one: any number against a max.
+    Quota,
     /// A unified diff with hunks and line numbers.
     Diff,
+    // Motion kinds, drawn in ui/motion.rs.
+    Progress,
+    Steps,
+    Meter,
+    Heartbeat,
+    Status,
+    Queue,
+    Transfer,
+    Level,
+    Tape,
+    Countdown,
+    Typewriter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -178,6 +193,20 @@ pub struct PanelSpec {
     pub since: Option<String>,
     /// Log: wrap long lines instead of cutting them.
     pub wrap: Option<bool>,
+    /// Meter and level: a reading at or past `warn` (or `bad`) takes that tone.
+    pub warn: Option<f64>,
+    pub bad: Option<f64>,
+    /// Heartbeat: how old the last ping may be before it is stale ("5m").
+    pub stale: Option<String>,
+    /// Tape: each item's change.
+    pub delta: Option<String>,
+    /// Queue: items processed a second.
+    pub rate: Option<String>,
+    /// Transfer: the two directions.
+    pub up: Option<String>,
+    pub down: Option<String>,
+    /// Progress and steps: seconds taken; a finished line shows it.
+    pub elapsed: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -298,6 +327,14 @@ pub struct Panel {
     pub rows: Option<Vec<Step>>,
     /// Collaboration panels (agents, tasks, log...): rows, roles and options.
     pub collab: Option<super::collab::Config>,
+    pub warn: Option<f64>,
+    pub bad: Option<f64>,
+    pub stale_secs: Option<u64>,
+    pub delta: Option<Expr>,
+    pub rate: Option<Expr>,
+    pub up: Option<Expr>,
+    pub down: Option<Expr>,
+    pub elapsed: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -323,10 +360,12 @@ pub struct Dashboard {
     pub panels: Vec<Panel>,
     pub actions: Vec<Action>,
     pub theme: ThemeSpec,
+    /// False rests every animation on its still frame (`motion = false`).
+    pub motion: bool,
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhl/";
+pub const RESERVED_KEYS: &str = "qrR?jkhl/@";
 
 fn via(
     what: &str,
@@ -618,6 +657,7 @@ impl Dashboard {
             panels,
             actions,
             theme: spec.theme,
+            motion: spec.motion.unwrap_or(true),
         })
     }
 }
@@ -782,11 +822,23 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         ),
         None if p.kind == Kind::Text && p.text.is_some() => None,
         None if p.kind == Kind::Clock => None,
+        None if p.kind == Kind::Typewriter && p.text.is_some() => None,
         None => bail!("{what}: needs a source"),
     };
     let value = expr(&p.value)?;
     let label = expr(&p.label)?;
     let group_by = expr(&p.group_by)?;
+    let delta = expr(&p.delta)?;
+    let rate = expr(&p.rate)?;
+    let up = expr(&p.up)?;
+    let down = expr(&p.down)?;
+    let elapsed = expr(&p.elapsed)?;
+    let stale_secs = p
+        .stale
+        .as_deref()
+        .map(views::parse_duration)
+        .transpose()
+        .map_err(|e| e.context(what.clone()))?;
     let fmt = NumFmt {
         format: p.format.unwrap_or_default(),
         prefix: p.prefix.clone(),
@@ -825,6 +877,12 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     let max = match &p.max {
         None => None,
         Some(MaxSpec::Number(n)) => Some(Max::Number(*n)),
+        // A countdown's whole span may be written as a duration: max = "25m".
+        Some(MaxSpec::Path(s))
+            if p.kind == Kind::Countdown && views::parse_duration(s).is_ok() =>
+        {
+            views::parse_duration(s).ok().map(|n| Max::Number(n as f64))
+        }
         Some(MaxSpec::Path(s)) => Some(Max::Expr(
             Expr::parse(s).map_err(|e| e.context(what.clone()))?,
         )),
@@ -868,8 +926,28 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Thread
         | Kind::Needs
         | Kind::Calls
-        | Kind::Meters
+        | Kind::Quota
         | Kind::Diff => {}
+        Kind::Typewriter => need(
+            p.text.is_some() || value.is_some(),
+            "a typewriter needs text or value",
+        )?,
+        Kind::Steps => need(
+            value.is_some() && label.is_some(),
+            "steps need label (each step's name) and value (its state or 0-1 progress)",
+        )?,
+        Kind::Transfer => need(
+            up.is_some() && down.is_some(),
+            "a transfer needs up and down",
+        )?,
+        Kind::Progress
+        | Kind::Meter
+        | Kind::Heartbeat
+        | Kind::Status
+        | Kind::Queue
+        | Kind::Level
+        | Kind::Tape
+        | Kind::Countdown => need(value.is_some(), "needs value")?,
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
@@ -879,14 +957,26 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     if p.agg.is_some()
         && !matches!(
             p.kind,
-            Kind::Kpi | Kind::Gauge | Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie
+            Kind::Kpi
+                | Kind::Gauge
+                | Kind::Bar
+                | Kind::Line
+                | Kind::Sparkline
+                | Kind::Pie
+                | Kind::Progress
+                | Kind::Meter
+                | Kind::Queue
+                | Kind::Transfer
         )
     {
-        bail!("{what}: agg works on kpi, gauge, bar, line, sparkline and pie panels");
+        bail!(
+            "{what}: agg works on kpi, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
+        );
     }
 
     let mut all: Vec<&Expr> = [&value, &label, &group_by].into_iter().flatten().collect();
     all.extend(columns.iter().map(|c| &c.expr));
+    all.extend([&delta, &rate, &up, &down, &elapsed].into_iter().flatten());
     if let Some(Max::Expr(e)) = &max {
         all.push(e);
     }
@@ -898,7 +988,13 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             all[0].src
         );
     }
-    if (group_by.is_some() || p.kind == Kind::Table || p.kind == Kind::List) && rows.is_none() {
+    if (group_by.is_some()
+        || matches!(
+            p.kind,
+            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape
+        ))
+        && rows.is_none()
+    {
         bail!("{what}: needs rows: put [] in the paths, e.g. issues[].status");
     }
     let color = p
@@ -911,6 +1007,20 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
         k if k.is_collab() => super::collab::default_size(k),
+        Kind::Tape => Size::Full,
+        Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,
+        Kind::Progress
+        | Kind::Meter
+        | Kind::Heartbeat
+        | Kind::Status
+        | Kind::Queue
+        | Kind::Countdown => {
+            if rows.is_some() {
+                Size::Medium
+            } else {
+                Size::Small
+            }
+        }
         _ => Size::Large,
     });
     Ok(Panel {
@@ -934,6 +1044,14 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         color,
         rows,
         collab,
+        warn: p.warn,
+        bad: p.bad,
+        stale_secs,
+        delta,
+        rate,
+        up,
+        down,
+        elapsed,
     })
 }
 

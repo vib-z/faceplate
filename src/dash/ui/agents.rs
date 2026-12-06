@@ -112,17 +112,26 @@ impl Dash {
         &self.panels[i].collab
     }
 
-    fn state_glyph(&self, s: State) -> (String, Color) {
+    /// A bar in eighths on a shade track, drawn like the motion kinds' bars.
+    fn bar(&self, ratio: f64, w: usize, color: Color) -> [Span<'static>; 2] {
+        let (fill, track) = crate::motion::meter_text(ratio, w);
+        [Span::styled(fill, self.st(color)), Span::styled(track, self.st(self.palette.line))]
+    }
+
+    /// Rex's glyph for a state, from the motion kinds' table so the two agree.
+    fn collab_glyph(&self, s: State) -> (String, Color) {
+        use super::motion::State as M;
         let p = &self.palette;
-        match s {
-            State::Working => ("◐".into(), p.accent),
-            State::Idle => ("○".into(), p.idle),
-            State::Blocked => ("▲".into(), p.warn),
-            State::Error => ("✕".into(), p.bad),
-            State::Done => ("✓".into(), p.good),
-            State::Todo => ("○".into(), p.muted),
-            State::Unknown => ("·".into(), p.muted),
-        }
+        let (m, c) = match s {
+            State::Working => (M::Working, p.accent),
+            State::Idle => (M::Idle, p.idle),
+            State::Blocked => (M::Blocked, p.warn),
+            State::Error => (M::Error, p.bad),
+            State::Done => (M::Done, p.good),
+            State::Todo => (M::Idle, p.muted),
+            State::Unknown => (M::Unknown, p.muted),
+        };
+        (m.glyph().into(), c)
     }
 
     fn level_glyph(&self, l: Level) -> (&'static str, Color) {
@@ -230,7 +239,7 @@ impl Dash {
 
     /// Rows with their items: scroll (following, or revealing the
     /// selection), highlight, record hits, and a scrollbar on the right edge.
-    fn draw_rows(
+    fn collab_rows(
         &self,
         f: &mut Frame,
         i: usize,
@@ -391,7 +400,7 @@ impl Dash {
             Kind::DiffStat => (n + 3).clamp(5, 14),
             Kind::Needs => (n * 4 + 2).clamp(4, 16),
             Kind::Calls => (n * 3 + 2).clamp(6, 16),
-            Kind::Meters => (n + 2).clamp(3, 10),
+            Kind::Quota => (n + 2).clamp(3, 10),
             Kind::Diff => (n + 2).clamp(6, 30),
             Kind::Kanban => match data {
                 Some(PanelData::Collab(Collab::Kanban { lanes, cards })) => {
@@ -445,7 +454,7 @@ impl Dash {
             Collab::Thread(m) => self.draw_thread(f, i, r, m, &vis, hovered),
             Collab::Needs(a) => self.draw_needs(f, i, r, a, &vis, hovered, now),
             Collab::Calls(x) => self.draw_calls(f, i, r, x, &vis, hovered),
-            Collab::Meters(m) => self.draw_meters(f, i, r, m, &vis, hovered, color, now),
+            Collab::Quota(m) => self.draw_quota(f, i, r, m, &vis, hovered, color, now),
             Collab::Patch(x) => self.draw_patch(f, i, r, x, &vis, hovered),
         }
         self.filter_prompt(f, i, r);
@@ -454,7 +463,7 @@ impl Dash {
     /// Under 12 columns: the most urgent glyph and one number.
     fn draw_tiny(&self, f: &mut Frame, r: Rect, c: &Collab, now: i64) {
         let pal = &self.palette;
-        let worst = |s: Option<State>| s.map(|s| self.state_glyph(s));
+        let worst = |s: Option<State>| s.map(|s| self.collab_glyph(s));
         let count = |n: usize| n.to_string();
         let (glyph, text) = match c {
             Collab::Agents(a) => {
@@ -491,7 +500,7 @@ impl Dash {
                 n => (worst(a.iter().map(|x| x.state).min()), format!("{n} wait")),
             },
             Collab::Calls(x) => (worst(x.iter().map(|c| c.state).min()), count(x.len())),
-            Collab::Meters(m) => {
+            Collab::Quota(m) => {
                 let top = m.iter().filter_map(|m| m.ratio()).fold(0.0, f64::max);
                 (None, format!("{:.0}%", top * 100.0))
             }
@@ -523,7 +532,7 @@ impl Dash {
         };
         let mut spans = vec![];
         if let Some(s) = worst {
-            let (g, col) = self.state_glyph(s);
+            let (g, col) = self.collab_glyph(s);
             spans.push(Span::styled(format!("{g} "), self.st(col)));
         }
         let room = (r.width as usize).saturating_sub(spans.iter().map(Span::width).sum());
@@ -559,7 +568,7 @@ impl Dash {
         .into_iter()
         .filter_map(|s| {
             let n = a.iter().filter(|x| x.state == s).count();
-            let (g, col) = self.state_glyph(s);
+            let (g, col) = self.collab_glyph(s);
             (n > 0).then(|| (s, Span::styled(format!("{g} {n} {}", s.word()), self.st(col))))
         })
         .collect();
@@ -587,7 +596,7 @@ impl Dash {
             .iter()
             .enumerate()
             .map(|(k, (s, _))| {
-                let (g, col) = self.state_glyph(*s);
+                let (g, col) = self.collab_glyph(*s);
                 let n = a.iter().filter(|x| x.state == *s).count();
                 Span::styled(format!("{}{g}{n}", if k > 0 { " " } else { "" }), self.st(col))
             })
@@ -629,7 +638,7 @@ impl Dash {
             .iter()
             .map(|&j| {
                 let x = &a[j];
-                let (g, col) = self.state_glyph(x.state);
+                let (g, col) = self.collab_glyph(x.state);
                 let mut spans = vec![Span::styled(format!("{g} "), self.st(col))];
                 if state_w > 2 {
                     spans.push(Span::styled(pad(&x.word, word_w + 1), self.st(col)));
@@ -649,7 +658,7 @@ impl Dash {
                 (Line::from(spans), Some(j))
             })
             .collect();
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -683,11 +692,8 @@ impl Dash {
             Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
         )];
         if !t.is_empty() {
-            let bar = 10usize;
-            let fill = (done * bar).div_ceil(t.len().max(1)).min(bar);
             note.push(Span::raw(" "));
-            note.push(Span::styled("━".repeat(fill), self.st(pal.good)));
-            note.push(Span::styled("─".repeat(bar - fill), self.st(pal.line)));
+            note.extend(self.bar(done as f64 / t.len() as f64, 10, pal.good));
         }
         if self.view_of(i).filter.is_empty() {
             self.note(f, i, r, note);
@@ -730,7 +736,7 @@ impl Dash {
                 (Line::from(spans), Some(j))
             })
             .collect();
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -769,7 +775,7 @@ impl Dash {
             // Small: the step that runs now, then how far along.
             let (g, col, name) = match t.current.and_then(|c| steps.get(c)) {
                 Some(s) => {
-                    let (g, col) = self.state_glyph(s.state);
+                    let (g, col) = self.collab_glyph(s.state);
                     (g, col, format!("{} ({}/{}) {}", s.name, t.current.unwrap_or(0) + 1, steps.len(), s.word))
                 }
                 None => ("✓".into(), pal.good, format!("all {} steps done", steps.len())),
@@ -796,7 +802,7 @@ impl Dash {
             .iter()
             .map(|&j| {
                 let s = &steps[j];
-                let (g, col) = self.state_glyph(s.state);
+                let (g, col) = self.collab_glyph(s.state);
                 let took = collab::step_secs(s, now)
                     .map(|d| collab::dur_precise(d as i64))
                     .unwrap_or_default();
@@ -823,7 +829,7 @@ impl Dash {
             })
             .collect();
         if list.height > 0 {
-            self.draw_rows(f, i, list, rows, hovered, false);
+            self.collab_rows(f, i, list, rows, hovered, false);
         }
         let pct = format!("{:.0}%", t.ratio * 100.0);
         let mut times = vec![];
@@ -840,13 +846,7 @@ impl Dash {
         if foot == 2 {
             let gw = r.width.saturating_sub(width(&pct) as u16 + 1);
             f.render_widget(
-                LineGauge::default()
-                    .ratio(t.ratio.clamp(0.0, 1.0))
-                    .label("")
-                    .filled_symbol(symbols::line::THICK.horizontal)
-                    .unfilled_symbol(symbols::line::THICK.horizontal)
-                    .filled_style(self.st(color))
-                    .unfilled_style(self.st(pal.line)),
+                Paragraph::new(Line::from(self.bar(t.ratio, gw.saturating_sub(1) as usize, color).to_vec())),
                 Rect::new(r.x, y, gw, 1),
             );
             f.render_widget(
@@ -955,7 +955,7 @@ impl Dash {
                 rows.push((Line::from(head), Some(j)));
             }
         }
-        self.draw_rows(f, i, r, rows, hovered, true);
+        self.collab_rows(f, i, r, rows, hovered, true);
     }
 
     // -----------------------------------------------------------------------
@@ -1025,7 +1025,7 @@ impl Dash {
             }
             rows.push((Line::from(spans), Some(j)));
         }
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -1170,7 +1170,7 @@ impl Dash {
                 (Line::from(spans), Some(j))
             })
             .collect();
-        self.draw_rows(f, i, Rect::new(r.x, r.y + 1, r.width, r.height - 1), rows, hovered, false);
+        self.collab_rows(f, i, Rect::new(r.x, r.y + 1, r.width, r.height - 1), rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -1250,7 +1250,7 @@ impl Dash {
                 (Line::from(spans), Some(j))
             })
             .collect();
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -1318,7 +1318,7 @@ impl Dash {
         if a.len() > 1 && r.height > 1 {
             self.note(f, i, r, vec![Span::styled(format!("{} active", a.len()), self.st(pal.muted))]);
         }
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -1504,7 +1504,7 @@ impl Dash {
         };
         if cols == 1 {
             let rows: Rows = vis.iter().map(|&j| (cell(j, w), Some(j))).collect();
-            return self.draw_rows(f, i, r, rows, hovered, false);
+            return self.collab_rows(f, i, r, rows, hovered, false);
         }
         let grid_rows = vis.len().div_ceil(cols);
         let h = r.height as usize;
@@ -1593,7 +1593,7 @@ impl Dash {
                 (Line::from(spans), Some(j))
             })
             .collect();
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -1659,7 +1659,7 @@ impl Dash {
             })
             .collect();
         if list.height > 0 {
-            self.draw_rows(f, i, list, rows, hovered, false);
+            self.collab_rows(f, i, list, rows, hovered, false);
         }
         if foot == 1 {
             let n = d.len();
@@ -1748,7 +1748,7 @@ impl Dash {
                 ));
             }
         }
-        self.draw_rows(f, i, r, rows, hovered, true);
+        self.collab_rows(f, i, r, rows, hovered, true);
     }
 
     // -----------------------------------------------------------------------
@@ -1809,7 +1809,7 @@ impl Dash {
             if k > 0 {
                 rows.push((Line::from(""), None));
             }
-            let (g, col) = self.state_glyph(x.state);
+            let (g, col) = self.collab_glyph(x.state);
             let mut head = vec![
                 Span::styled(format!("{g} {} ", x.word), Style::default().fg(col).add_modifier(Modifier::BOLD)),
                 Span::styled(x.label.clone(), Style::default().fg(pal.text).add_modifier(Modifier::BOLD)),
@@ -1851,7 +1851,7 @@ impl Dash {
                 ));
             }
         }
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -1897,7 +1897,7 @@ impl Dash {
         let mut rows: Rows = vec![];
         for &j in vis {
             let c = &x[j];
-            let (g, col) = self.state_glyph(c.state);
+            let (g, col) = self.collab_glyph(c.state);
             let took = c.secs.map(|s| {
                 if s < 10.0 { format!("{s:.1}s") } else { collab::dur_precise(s.round() as i64) }
             });
@@ -1944,15 +1944,15 @@ impl Dash {
                 gutter = "    ";
             }
         }
-        self.draw_rows(f, i, r, rows, hovered, true);
+        self.collab_rows(f, i, r, rows, hovered, true);
     }
 
     // -----------------------------------------------------------------------
-    // meters: context, tokens, spend, rate limits
+    // quota: context, tokens, spend, rate limits
     // -----------------------------------------------------------------------
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_meters(
+    fn draw_quota(
         &self,
         f: &mut Frame,
         i: usize,
@@ -1965,7 +1965,7 @@ impl Dash {
     ) {
         let pal = &self.palette;
         if vis.is_empty() {
-            return self.quiet(f, r, if m.is_empty() { "no meters" } else { "nothing matches" });
+            return self.quiet(f, r, if m.is_empty() { "no quotas" } else { "nothing matches" });
         }
         let w = r.width as usize;
         let name_w = vis.iter().map(|&j| width(&m[j].name)).max().unwrap_or(0).min(16);
@@ -1992,9 +1992,7 @@ impl Dash {
                         _ => color,
                     };
                     if bar_w >= 4 {
-                        let fill = ((ratio.clamp(0.0, 1.0) * bar_w as f64).round() as usize).min(bar_w);
-                        spans.push(Span::styled("━".repeat(fill), self.st(col)));
-                        spans.push(Span::styled("─".repeat(bar_w - fill), self.st(pal.line)));
+                        spans.extend(self.bar(ratio, bar_w, col));
                         spans.push(Span::raw(" "));
                     }
                     spans.push(Span::styled(
@@ -2012,7 +2010,7 @@ impl Dash {
                 (Line::from(spans), Some(j))
             })
             .collect();
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
     }
 
     // -----------------------------------------------------------------------
@@ -2102,7 +2100,45 @@ impl Dash {
             };
             rows.push((line, Some(j)));
         }
-        self.draw_rows(f, i, r, rows, hovered, false);
+        self.collab_rows(f, i, r, rows, hovered, false);
+    }
+
+    /// A toast for each row that turned done, error or blocked since the last
+    /// fetch, as the motion kinds do; more than three make one toast.
+    pub(super) fn collab_toasts(&mut self, i: usize) {
+        use super::motion::State as M;
+        let (Ok(PanelData::Collab(now)), Some(PanelData::Collab(was))) = (&self.panels[i].data, &self.panels[i].before)
+        else {
+            return;
+        };
+        let was = was.states();
+        let news: Vec<(State, String)> = now
+            .states()
+            .into_iter()
+            .filter(|(name, st, _)| {
+                matches!(st, State::Done | State::Error | State::Blocked)
+                    && was.iter().any(|(n, old, _)| n == name && old != st)
+            })
+            .map(|(name, st, word)| (st, format!("{name} {word}")))
+            .collect();
+        let m = |s: State| match s {
+            State::Done => M::Done,
+            State::Error => M::Error,
+            _ => M::Blocked,
+        };
+        let title = self.dash.panels[i].title.clone();
+        match news.len() {
+            0 => {}
+            1..=3 => {
+                for (st, text) in news {
+                    self.toast(m(st), format!("{title}: {text}"));
+                }
+            }
+            n => {
+                let worst = news.iter().map(|x| x.0).min().unwrap_or(State::Done);
+                self.toast(m(worst), format!("{title}: {n} changed"));
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2594,6 +2630,20 @@ mod tests {
         let d = dash(&all);
         let (t, _) = render(&d, 160, 60);
         assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+    }
+
+    #[test]
+    fn an_agent_that_turns_blocked_or_done_raises_a_toast() {
+        let mut d = dash(&[title_index("Agents")]);
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/gallery/agents/fleet.json")).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["blocks"][1]["state"] = json!("blocked");
+        v["blocks"][3]["state"] = json!("done");
+        v["blocks"][6]["state"] = json!("working");
+        let src = d.dash.panels[0].source.unwrap();
+        d.set_fetched(src, Fetched { at: 0, result: json!({"content": [{"type": "text", "text": v.to_string()}]}) });
+        let toasts: Vec<&str> = d.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(toasts, ["Agents: core blocked", "Agents: charts done"], "idle to working is not news");
     }
 
     #[test]

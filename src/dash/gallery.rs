@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 15] = [
+const DATA: [(&str, &str); 16] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -24,6 +24,7 @@ const DATA: [(&str, &str); 15] = [
     ("calls", include_str!("../../gallery/data/calls.json")),
     ("usage", include_str!("../../gallery/data/usage.json")),
     ("patch", include_str!("../../gallery/data/patch.json")),
+    ("motion", include_str!("../../gallery/data/motion.json")),
 ];
 
 pub fn open(o: &Options) -> Result<()> {
@@ -65,6 +66,8 @@ mod tests {
         let mut one = dash.clone();
         one.panels = vec![dash.panels[panel].clone()];
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
+        // Captures are snapshots: every animation rests on its still frame.
+        d.hold_still();
         for (i, s) in dash.sources.iter().enumerate() {
             let text = DATA.iter().find(|(n, _)| *n == s.id).expect("data").1;
             let result = json!({"content": [{"type": "text", "text": text}]});
@@ -176,7 +179,7 @@ mod tests {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
         let kinds: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 26, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        assert_eq!(kinds.len(), 37, "add the new kind to gallery/gallery.toml: {kinds:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

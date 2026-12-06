@@ -33,7 +33,7 @@ impl Kind {
                 | Kind::Thread
                 | Kind::Needs
                 | Kind::Calls
-                | Kind::Meters
+                | Kind::Quota
                 | Kind::Diff
         )
     }
@@ -42,7 +42,7 @@ impl Kind {
 pub fn default_size(kind: Kind) -> Size {
     match kind {
         Kind::Alert | Kind::Agents | Kind::Kanban | Kind::Diff => Size::Full,
-        Kind::Clock | Kind::Meters => Size::Medium,
+        Kind::Clock | Kind::Quota => Size::Medium,
         _ => Size::Large,
     }
 }
@@ -129,7 +129,7 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("output", "output ?? stdout ?? result ?? tail ?? text"),
             ("at", "at ?? time ?? started ?? ts"),
         ],
-        Kind::Meters => &[
+        Kind::Quota => &[
             ("name", "name ?? label ?? title ?? metric"),
             ("used", "used ?? value ?? spent ?? current ?? count"),
             ("limit", "limit ?? max ?? budget ?? quota ?? total ?? capacity"),
@@ -647,7 +647,7 @@ pub enum Collab {
     /// Blocked or failed agents, the one waiting longest first.
     Needs(Vec<Agent>),
     Calls(Vec<Call>),
-    Meters(Vec<Meter>),
+    Quota(Vec<Meter>),
     #[serde(rename = "diff")]
     Patch(Vec<PatchLine>),
 }
@@ -761,7 +761,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                 })
                 .collect(),
         ),
-        Kind::Meters => Collab::Meters(
+        Kind::Quota => Collab::Quota(
             rows(items(cfg, root))
                 .into_iter()
                 .filter_map(|r| {
@@ -1242,7 +1242,7 @@ impl Collab {
             Collab::Thread(x) => x.len(),
             Collab::Needs(x) => x.len(),
             Collab::Calls(x) => x.len(),
-            Collab::Meters(x) => x.len(),
+            Collab::Quota(x) => x.len(),
             Collab::Patch(x) => x.len(),
         }
     }
@@ -1286,7 +1286,7 @@ impl Collab {
             Collab::Thread(x) => x.get(i)?.row.clone(),
             Collab::Needs(x) => x.get(i)?.row.clone(),
             Collab::Calls(x) => x.get(i)?.row.clone(),
-            Collab::Meters(x) => x.get(i)?.row.clone(),
+            Collab::Quota(x) => x.get(i)?.row.clone(),
             Collab::Patch(x) => serde_json::to_value(x.get(i)?).unwrap_or(Value::Null),
         })
     }
@@ -1379,7 +1379,7 @@ impl Collab {
                 let took = c.secs.map(|s| dur_precise(s.round() as i64)).unwrap_or_default();
                 join(&[&format!("{} {}", c.verb, c.call), &c.word, &took])
             }
-            Collab::Meters(x) => meter_text(x.get(i)?, now),
+            Collab::Quota(x) => meter_text(x.get(i)?, now),
             Collab::Patch(x) => {
                 let l = x.get(i)?;
                 match l.kind {
@@ -1547,9 +1547,9 @@ impl Collab {
                 }
                 parts.join(" · ")
             }
-            Collab::Meters(x) => {
+            Collab::Quota(x) => {
                 if x.is_empty() {
-                    return "no meters".into();
+                    return "no quotas".into();
                 }
                 x.iter()
                     .map(|m| match m.ratio() {
@@ -1565,6 +1565,20 @@ impl Collab {
                 let hunks = x.iter().filter(|l| l.kind == PatchKind::Hunk).count();
                 format!("{} · +{a} −{r} · {}", count(files.len(), "file", "files"), count(hunks, "hunk", "hunks"))
             }
+        }
+    }
+}
+
+impl Collab {
+    /// Each row's name and state, for kinds whose rows have one: what a
+    /// toast compares between two fetches.
+    pub fn states(&self) -> Vec<(&str, State, &str)> {
+        match self {
+            Collab::Agents(x) | Collab::Needs(x) => x.iter().map(|a| (a.label.as_str(), a.state, a.word.as_str())).collect(),
+            Collab::Tasks(x) => x.iter().map(|t| (t.title.as_str(), t.state, t.word.as_str())).collect(),
+            Collab::Job(x) => x.iter().map(|s| (s.name.as_str(), s.state, s.word.as_str())).collect(),
+            Collab::Checks(x) => x.iter().map(|c| (c.name.as_str(), c.state, c.word.as_str())).collect(),
+            _ => vec![],
         }
     }
 }
@@ -2070,9 +2084,9 @@ mod tests {
     }
 
     #[test]
-    fn meters_say_the_level_in_words_and_when_they_reset() {
+    fn quota_says_the_level_in_words_and_when_it_resets() {
         let c = data(
-            "meters",
+            "quota",
             "",
             json!({"meters": [
                 {"name": "context", "used": 124000, "limit": 200000, "unit": "tokens"},

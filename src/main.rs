@@ -3,6 +3,7 @@
 mod dash;
 mod fleet;
 mod mcp;
+mod motion;
 mod rex;
 mod theme;
 mod translate;

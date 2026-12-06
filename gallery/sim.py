@@ -385,8 +385,24 @@ def fleet():
             "counts": a["counts"], "approvals": approvals()["approvals"], "tasks": tasks()["tasks"], "log": log}
 
 
+def motion():
+    """For the motion kinds: queues with a backlog and a drain rate, a sync
+    with gigabytes up and down, and timers in seconds left (negative: overdue)."""
+    s = int(NOW)
+    queues = [{"name": "email", "backlog": int(24 + 22 * math.sin(s / 9)), "per_sec": 3.5},
+              {"name": "webhooks", "backlog": 0, "per_sec": 9.0},
+              {"name": "exports", "backlog": 7, "per_sec": 0.0}]
+    size = 3.5
+    sync = {"sent_gb": round(size * (s % 70) / 70, 2), "received_gb": round(min(size, size * ((s + 20) % 50) / 40), 2),
+            "size_gb": size}
+    timers = [{"name": name, "left_s": span - (s + off) % span, "span_s": span}
+              for name, span, off in [("Focus", 1500, 0), ("Standup", 3600, 900), ("Code freeze", 14400, 3000)]]
+    timers.append({"name": "Invoice run", "left_s": -60 - s % 600, "span_s": 3600})
+    return {"queues": queues, "sync": sync, "timers": timers}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
-                                  funnel, activity, jobs, approvals, pipeline, thread, diff, fleet]}
+                                  funnel, activity, jobs, approvals, pipeline, thread, diff, fleet, motion]}
 
 
 def write_all(folder):

@@ -1,0 +1,46 @@
+{
+ "queues": [
+  {
+   "name": "email",
+   "backlog": 28,
+   "per_sec": 3.5
+  },
+  {
+   "name": "webhooks",
+   "backlog": 0,
+   "per_sec": 9.0
+  },
+  {
+   "name": "exports",
+   "backlog": 7,
+   "per_sec": 0.0
+  }
+ ],
+ "sync": {
+  "sent_gb": 2.5,
+  "received_gb": 1.75,
+  "size_gb": 3.5
+ },
+ "timers": [
+  {
+   "name": "Focus",
+   "left_s": 500,
+   "span_s": 1500
+  },
+  {
+   "name": "Standup",
+   "left_s": 3500,
+   "span_s": 3600
+  },
+  {
+   "name": "Code freeze",
+   "left_s": 12200,
+   "span_s": 14400
+  },
+  {
+   "name": "Invoice run",
+   "left_s": -460,
+   "span_s": 3600
+  }
+ ]
+}

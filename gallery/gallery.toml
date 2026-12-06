@@ -32,6 +32,16 @@ id = "logs"
 file = "data/logs.json"
 refresh_every = "2s"
 
+[[source]]
+id = "jobs"
+file = "data/jobs.json"
+refresh_every = "2s"
+
+[[source]]
+id = "motion"
+file = "data/motion.json"
+refresh_every = "2s"
+
 [[panel]]
 title = "kpi · ACME last price"
 source = "prices"
@@ -195,11 +205,6 @@ file = "data/tasks.json"
 refresh_every = "5s"
 
 [[source]]
-id = "jobs"
-file = "data/jobs.json"
-refresh_every = "2s"
-
-[[source]]
 id = "events"
 file = "data/events.json"
 refresh_every = "5s"
@@ -324,12 +329,115 @@ kind = "calls"
 size = "large"
 
 [[panel]]
-title = "meters · context and limits"
+title = "quota · context and limits"
 source = "usage"
-kind = "meters"
+kind = "quota"
 size = "medium"
 
 [[panel]]
 title = "diff · the change itself"
 source = "patch"
 kind = "diff"
+[[panel]]
+title = "progress · build steps"
+source = "jobs"
+kind = "progress"
+label = "steps[].name"
+value = "steps[].seconds"
+max = "steps[].expected"
+elapsed = "steps[].seconds"
+format = "int"
+suffix = "s"
+size = "large"
+
+[[panel]]
+title = "steps · the build"
+source = "jobs"
+kind = "steps"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
+size = "medium"
+
+[[panel]]
+title = "meter · check latency"
+source = "checks"
+kind = "meter"
+label = "checks[].name"
+value = "checks[].latency_ms"
+max = 1000
+warn = 300
+bad = 600
+format = "int"
+suffix = " ms"
+size = "large"
+
+[[panel]]
+title = "heartbeat · agent activity"
+source = "fleet"
+kind = "heartbeat"
+label = "agents[].label"
+value = "agents[].for_secs"
+stale = "1m"
+size = "medium"
+
+[[panel]]
+title = "status · agents"
+source = "fleet"
+kind = "status"
+label = "agents[].label"
+value = "agents[].state"
+size = "large"
+
+[[panel]]
+title = "queue · backlogs"
+source = "motion"
+kind = "queue"
+label = "queues[].name"
+value = "queues[].backlog"
+rate = "queues[].per_sec"
+size = "medium"
+
+[[panel]]
+title = "transfer · sync"
+source = "motion"
+kind = "transfer"
+up = "sync.sent_gb"
+down = "sync.received_gb"
+max = "sync.size_gb"
+suffix = " GB"
+size = "large"
+
+[[panel]]
+title = "level · requests per second"
+source = "metrics"
+kind = "level"
+value = "series[].rps"
+warn = 130
+bad = 145
+size = "medium"
+
+[[panel]]
+title = "tape · watchlist"
+source = "prices"
+kind = "tape"
+label = "symbols[].symbol"
+value = "symbols[].last"
+delta = "symbols[].change"
+size = "full"
+
+[[panel]]
+title = "countdown · timers"
+source = "motion"
+kind = "countdown"
+label = "timers[].name"
+value = "timers[].left_s"
+max = "timers[].span_s"
+size = "large"
+
+[[panel]]
+title = "typewriter · log tail types in"
+source = "logs"
+kind = "typewriter"
+value = "text"
+size = "large"

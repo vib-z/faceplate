@@ -185,7 +185,7 @@ kind = "calls"
 [[panel]]
 title = "Usage"
 source = "usage"
-kind = "meters"
+kind = "quota"
 
 [[panel]]
 title = "Diff"

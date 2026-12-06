@@ -130,10 +130,13 @@ def sample():
     ifaces = [i for i in ifaces if i["rx_total_gb"] + i["tx_total_gb"] >= 0.01][:4]
     mem = memory()
     load = os.getloadavg()
-    point = {"t": time.strftime("%H:%M:%S", time.localtime(now)), "cpu": round(cpu, 1), "mem": mem["percent"],
+    point = {"e": round(now, 1), "t": time.strftime("%H:%M:%S", time.localtime(now)), "cpu": round(cpu, 1), "mem": mem["percent"],
              "rx_kbps": round(sum(i["rx_kbps"] for i in ifaces), 1),
              "tx_kbps": round(sum(i["tx_kbps"] for i in ifaces), 1), "load1": round(load[0], 2)}
-    history = (state.get("history") or [])[-(KEEP - 1):] + [point]
+    # Only this run's last two minutes: a sample from before a pause would
+    # stretch the chart across the gap.
+    recent = [p for p in state.get("history") or [] if now - p.get("e", 0) <= 2 * KEEP]
+    history = recent[-(KEEP - 1):] + [point]
     try:
         tmp = STATE + ".tmp"
         with open(tmp, "w") as f:

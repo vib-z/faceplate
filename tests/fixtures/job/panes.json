@@ -1,0 +1,9 @@
+{
+ "session": "made-up",
+ "blocks": [
+  {"block_id": "block:g1", "label": "night-gamma", "state": "working", "msg": "porting the toggle"},
+  {"block_id": "block:g2", "label": "gamma-preview", "state": "idle", "msg": "a preview, not the lane"},
+  {"block_id": "block:b1", "label": "beta", "state": "idle", "msg": ""},
+  {"block_id": "block:d1", "label": "delta", "state": "blocked", "msg": "Run the migration now?"}
+ ]
+}

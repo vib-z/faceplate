@@ -14,13 +14,13 @@ exec = ["gh", "api", "repos/<owner>/<repo>/actions/runs?per_page=50", "--jq", "{
 refresh_every = "1m"
 
 [[panel]]
-title = "Open PRs (up to 50)"
+title = "Open PRs"   # up to 50: the gh pr list --limit
 source = "prs"
 kind = "kpi"
 value = "[]"
 
 [[panel]]
-title = "Lines added in open PRs"
+title = "Lines added"
 source = "prs"
 kind = "kpi"
 value = "[].additions"
@@ -29,8 +29,9 @@ format = "int"
 [[panel]]
 title = "Latest CI run"
 source = "runs"
-kind = "kpi"
+kind = "status"
 value = "workflow_runs[0].conclusion ?? workflow_runs[0].status"
+size = "small"
 
 [[panel]]
 title = "Drafts"

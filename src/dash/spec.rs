@@ -1006,8 +1006,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Quota
         | Kind::Diff => {}
         Kind::Typewriter => need(
-            p.text.is_some() || value.is_some(),
-            "a typewriter needs text or value",
+            p.text.is_some() || value.is_some() || p.source.is_some(),
+            "a typewriter needs text, value or a source (its whole text)",
         )?,
         Kind::Steps => need(
             value.is_some() && label.is_some(),

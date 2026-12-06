@@ -26,7 +26,7 @@ args = { projectId = "<project-id>", teamId = "<team-slug>", since = "24h" }
 
 [[source]]
 id = "runs"
-exec = ["gh", "api", "repos/<owner>/<repo>/actions/runs?per_page=50", "--jq", "{total_count, workflow_runs: [.workflow_runs[] | {name, display_title, status, conclusion, head_branch, event, created_at, run_number}]}"]
+exec = ["gh", "api", "repos/<owner>/<repo>/actions/runs?per_page=50", "--jq", "{total_count, workflow_runs: [.workflow_runs[] | {name, display_title, status, conclusion, head_branch, event, created_at, run_number}], latest: [.workflow_runs | unique_by(.name)[] | {name, status, conclusion, created_at}]}"]
 refresh_every = "60s"
 
 [[source]]
@@ -39,23 +39,25 @@ refresh_every = "120s"
 [[panel]]
 title = "Latest deploy"
 source = "deploys"
-kind = "kpi"
+kind = "status"
 value = "result.deployments.deployments[0].state"
+size = "small"
 
 [[panel]]
 title = "Latest CI run"
 source = "runs"
-kind = "kpi"
+kind = "status"
 value = "workflow_runs[0].conclusion ?? workflow_runs[0].status"
+size = "small"
 
 [[panel]]
-title = "Failed deploys · last 20"
+title = "Failed · last 20"
 source = "failed"
 kind = "kpi"
 value = "result.deployments.deployments[]"
 
 [[panel]]
-title = "Open PRs (up to 30)"
+title = "Open PRs"   # up to 30: the gh pr list --limit
 source = "prs"
 kind = "kpi"
 value = "[]"
@@ -63,13 +65,13 @@ value = "[]"
 # Row 2: outcomes
 
 [[panel]]
-title = "Deploy outcome · last 100"
+title = "Deploy outcome"
 source = "deploys"
 kind = "pie"
 group_by = "result.deployments.deployments[].state"
 
 [[panel]]
-title = "CI outcome · last 50 runs"
+title = "CI · last 50 runs"
 source = "runs"
 kind = "pie"
 group_by = "workflow_runs[].conclusion ?? workflow_runs[].status"
@@ -88,13 +90,9 @@ size = "medium"
 [[panel]]
 title = "Failed deploys"
 source = "failed"
-kind = "table"
-columns = [
-  { path = "result.deployments.deployments[].name", title = "Project" },
-  { path = "result.deployments.deployments[].meta.githubCommitRef ?? \"-\"", title = "Branch" },
-  { path = "result.deployments.deployments[].created | day", title = "Day" },
-  { path = "result.deployments.deployments[].meta.githubCommitMessage ?? \"-\"", title = "Commit" },
-]
+kind = "feed"
+items = "result.deployments.deployments"
+fields = { at = "created", who = "name", what = "meta.githubCommitMessage ?? state" }
 
 [[panel]]
 title = "Runtime errors · 24h"
@@ -104,16 +102,11 @@ kind = "text"
 # Row 4: what is moving
 
 [[panel]]
-title = "CI runs"
+title = "CI · latest per workflow"
 source = "runs"
-kind = "table"
-limit = 15
-columns = [
-  { path = "workflow_runs[].name", title = "Workflow" },
-  { path = "workflow_runs[].head_branch", title = "Branch" },
-  { path = "workflow_runs[].conclusion ?? workflow_runs[].status", title = "Result" },
-  { path = "workflow_runs[].created_at | day", title = "Day" },
-]
+kind = "checks"
+items = "latest"   # the newest run of each workflow
+fields = { status = "conclusion ?? status", last = "created_at" }
 
 [[panel]]
 title = "Pull requests"

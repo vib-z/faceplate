@@ -36,7 +36,7 @@ value = "ad_entities[].amount_spent.value"
 format = "money"
 
 [[panel]]
-title = "Spend · latest day"
+title = "Spend · last day"
 source = "daily"
 kind = "kpi"
 value = "ad_entities[].amount_spent.value"
@@ -51,7 +51,7 @@ value = "ad_entities[].clicks"
 format = "int"
 
 [[panel]]
-title = "ROAS · 14d average"
+title = "ROAS · 14d avg"
 source = "daily"
 kind = "kpi"
 value = "ad_entities[].purchase_roas"

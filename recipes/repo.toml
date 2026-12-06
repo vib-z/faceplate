@@ -53,13 +53,22 @@ size = "large"
 [[panel]]
 title = "Latest commits"
 source = "git"
-kind = "table"
+kind = "feed"
+items = "commits"
+fields = { what = "subject" }
 size = "full"
-columns = [
-  { path = "commits[].sha", title = "Commit" },
-  { path = "commits[].day | day", title = "Day" },
-  { path = "commits[].author", title = "Author" },
-  { path = "commits[].subject", title = "Subject" },
-  { path = "commits[].added", title = "+", format = "int" },
-  { path = "commits[].removed", title = "-", format = "int" },
-]
+
+[[panel]]
+title = "Files changed · 30 days"
+source = "git"
+kind = "diffstat"
+items = "files"
+size = "large"
+
+[[panel]]
+title = "Latest commit"
+source = "git"
+kind = "diff"
+items = "latest_patch"
+size = "large"
+height = 20

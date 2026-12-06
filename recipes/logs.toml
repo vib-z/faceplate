@@ -63,12 +63,8 @@ limit = 12
 id = "lines"
 title = "Newest lines"
 source = "logs"
-kind = "table"
+kind = "log"
+items = "lines"
 size = "full"
 height = 18
-columns = [
-  { path = "lines[].time | time", title = "At" },
-  { path = "lines[].level", title = "Level" },
-  { path = "lines[].source", title = "Source" },
-  { path = "lines[].message", title = "Message" },
-]
+

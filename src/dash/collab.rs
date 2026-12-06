@@ -703,7 +703,14 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                     state: st,
                     word: st.word().into(),
                     since: epoch(&f("since", &r)),
-                    last: s(if kind == Kind::Needs { "question" } else { "last" }, &r),
+                    // A question keeps its line breaks: it is shown verbatim.
+                    last: match kind {
+                        Kind::Needs => match f("question", &r) {
+                            Value::String(q) => clean(&q).replace('\t', "    ").trim().to_string(),
+                            v => text(&v),
+                        },
+                        _ => s("last", &r),
+                    },
                     place: s("where", &r),
                     row: r,
                 }
@@ -1372,7 +1379,7 @@ impl Collab {
             Collab::Needs(x) => {
                 let a = x.get(i)?;
                 let wait = a.since.map(|t| format!("{} for {}", a.word, dur(now - t)));
-                join(&[&a.label, wait.as_deref().unwrap_or(&a.word), &a.place, &a.last])
+                join(&[&a.label, wait.as_deref().unwrap_or(&a.word), &a.place, &a.last.replace('\n', " ")])
             }
             Collab::Calls(x) => {
                 let c = x.get(i)?;

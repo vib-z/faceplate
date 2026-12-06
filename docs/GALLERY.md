@@ -2008,9 +2008,9 @@ size = "medium"
 ```text
 ● live · 2s  updated just now
 ╭ inspect · the fleet file ──╮
-│▾ (root) {8 keys}           │
+│▾ (root) {9 keys}           │
 │    updated: "2026-12-05T19…│
-╰ (root) · 8 keys ───── 1/9 ─╯
+╰ (root) · 9 keys ──── 1/10 ─╯
                ? help  q quit
 ```
 
@@ -2018,8 +2018,8 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ inspect · the fleet file ───────────────── 311 nodes ────╮
-│▾ (root) {8 keys}                                         │
+╭ inspect · the fleet file ───────────────── 323 nodes ────╮
+│▾ (root) {9 keys}                                         │
 │    updated: "2026-12-05T19:46:40Z"                       │
 │    budget_usd: 25                                        │
 │    spent_usd: 4.07                                       │
@@ -2028,10 +2028,10 @@ size = "medium"
 │  ▸ approvals [3]                                         │
 │  ▸ tasks [10]                                            │
 │  ▸ log [29]                                              │
+│  ▸ quota [2]                                             │
 │                                                          │
 │                                                          │
-│                                                          │
-╰ (root) · 8 keys ─────────────────────────────────────────╯
+╰ (root) · 9 keys ─────────────────────────────────────────╯
 
 
 
@@ -2043,8 +2043,8 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ inspect · the fleet file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 311 nodes ────╮
-│▾ (root) {8 keys}                                                                                                                                             │
+╭ inspect · the fleet file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 323 nodes ────╮
+│▾ (root) {9 keys}                                                                                                                                             │
 │    updated: "2026-12-05T19:46:40Z"                                                                                                                           │
 │    budget_usd: 25                                                                                                                                            │
 │    spent_usd: 4.07                                                                                                                                           │
@@ -2053,10 +2053,10 @@ size = "medium"
 │  ▸ approvals [3]                                                                                                                                             │
 │  ▸ tasks [10]                                                                                                                                                │
 │  ▸ log [29]                                                                                                                                                  │
+│  ▸ quota [2]                                                                                                                                                 │
 │                                                                                                                                                              │
 │                                                                                                                                                              │
-│                                                                                                                                                              │
-╰ (root) · 8 keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╰ (root) · 9 keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

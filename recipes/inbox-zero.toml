@@ -47,7 +47,7 @@ value = "resultCountEstimate ?? 0"
 format = "int"
 
 [[panel]]
-title = "Unread over 30 days"
+title = "Unread · 30d+"
 source = "old"
 kind = "kpi"
 value = "resultCountEstimate ?? 0"

@@ -26,11 +26,13 @@ kind = "kpi"
 value = "job"
 
 [[panel]]
-title = "Steps done"
+title = "Build progress"
 source = "job"
-kind = "gauge"
+kind = "progress"
 value = "done"
 max = "total"
+elapsed = "elapsed"
+size = "small"
 
 [[panel]]
 title = "Lines added"
@@ -51,22 +53,16 @@ color = "red"
 [[panel]]
 title = "Steps"
 source = "job"
-kind = "table"
+kind = "jobprogress"
+items = "steps"
 size = "large"
-columns = [
-  { path = "steps[].name", title = "Step" },
-  { path = "steps[].state", title = "State" },
-  { path = "steps[].seconds ?? \"-\"", title = "Took (s)" },
-  { path = "steps[].expected", title = "Usually (s)" },
-]
 
 [[panel]]
-title = "Files changed · lines added"
+title = "Files changed"
 source = "diff"
-kind = "bar"
-value = "files[].added"
-label = "files[].path"
-sort = "desc"
+kind = "diffstat"
+items = "files"
+size = "large"
 
 [[panel]]
 title = "Deploy outcome"
@@ -85,3 +81,11 @@ title = "Builds · seconds per deploy"
 source = "deploys"
 kind = "sparkline"
 value = "deployments[].duration_s"
+
+[[panel]]
+title = "The change"
+source = "diff"
+kind = "diff"
+items = "patch"
+size = "full"
+height = 20

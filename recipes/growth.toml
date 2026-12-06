@@ -30,14 +30,14 @@ value = "results[].pageviews"
 format = "int"
 
 [[panel]]
-title = "Visitor-days · 30d"
+title = "Visitor-days 30d"
 source = "daily"
 kind = "kpi"
 value = "results[].visitors"
 format = "int"
 
 [[panel]]
-title = "Signups started · 30d"
+title = "Signups · 30d"
 source = "daily"
 kind = "kpi"
 value = "results[].signups"

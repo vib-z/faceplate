@@ -274,7 +274,11 @@ def checks():
         out.append({"name": name, "status": status,
                     "latency_ms": None if status == "down" else int(20 + 400 * noise("lat", name, int(NOW // 10)) ** 2),
                     "uptime": round(99.0 + 0.99 * noise("up", name), 2), "checked": iso(int(NOW // 10) * 10)})
-    return {"checks": out, "up": sum(c["status"] == "up" for c in out), "total": len(out)}
+    # The open conditions, worst first, for an alert banner.
+    alerts = [{"severity": "critical" if c["status"] == "down" else "warning",
+               "message": f'{c["name"]} is {c["status"]}', "since": c["checked"]}
+              for c in sorted(out, key=lambda c: c["status"] != "down") if c["status"] != "up"]
+    return {"checks": out, "up": sum(c["status"] == "up" for c in out), "total": len(out), "alerts": alerts}
 
 
 def funnel():
@@ -285,7 +289,8 @@ def funnel():
                        ("Verified email", 0.71), ("Created project", 0.55), ("Paid", 0.18)]:
         n = int(n * rate * (0.97 + 0.06 * noise("rate", name, int(NOW // 60))))
         steps.append({"step": name, "people": n})
-    return {"steps": steps}
+    # Launch is at the next six-hour mark, so the countdown always runs.
+    return {"steps": steps, "launch_at": iso((NOW // 21600 + 1) * 21600)}
 
 
 def activity(days=182):
@@ -368,7 +373,27 @@ def thread():
 def diff():
     files = ["src/dash/ui.rs", "src/dash/model.rs", "src/dash/spec.rs", "docs/GALLERY.md", "gallery/sim.py", "recipes/ads.toml"]
     out = [{"path": f, "added": int(300 * noise("add", f, int(NOW // 120)) ** 2), "removed": int(80 * noise("rm", f, int(NOW // 120)) ** 2)} for f in files]
-    return {"files": out, "added": sum(f["added"] for f in out), "removed": sum(f["removed"] for f in out)}
+    return {"files": out, "added": sum(f["added"] for f in out), "removed": sum(f["removed"] for f in out),
+            "patch": patch(out[:2])}
+
+
+def patch(files):
+    """A short made-up unified diff for the first files, for a diff panel."""
+    out = []
+    for f in files:
+        n = 10 + int(200 * noise("ln", f["path"], int(NOW // 120)))
+        out += [f"diff --git a/{f['path']} b/{f['path']}", f"--- a/{f['path']}", f"+++ b/{f['path']}",
+                f"@@ -{n},5 +{n},7 @@ fn draw_panels(&self, f: &mut Frame, body: Rect) {{",
+                "     let rows = self.rows(body.width);",
+                "-    let heights: Vec<u16> = rows.iter().map(|r| self.tallest(r)).collect();",
+                "+    // Short screens squash every row to its compact form first.",
+                "+    let heights: Vec<u16> = rows.iter().map(|r| self.fit(r, body.height)).collect();",
+                "+    let squashed = heights.iter().sum::<u16>() > body.height;",
+                "     let focus_row = self.focus_row(&rows);",
+                "-    let mut page = self.page.get();",
+                "+    let mut page = if squashed { 0 } else { self.page.get() };",
+                "     let mut y = body.y;"]
+    return "\n".join(out) + "\n"
 
 
 def fleet():
@@ -381,8 +406,12 @@ def fleet():
     spent = round(sum(r["cost_usd"] for r in a["agents"]), 2)
     log = [{"time": r["time"], "who": pick(AGENTS, "lw", r["time"]), "level": r["level"], "message": r["message"]}
            for r in logs(30)["lines"]]
+    tokens = sum(r["tokens"] for r in a["agents"])
+    quota = [{"name": "Spend", "used": spent, "limit": 25, "unit": "$"},
+             {"name": "Tokens", "used": tokens, "limit": 2_000_000, "unit": "tokens",
+              "resets": iso((NOW // 86400 + 1) * 86400)}]
     return {"updated": iso(NOW), "budget_usd": 25, "spent_usd": spent, "agents": a["agents"],
-            "counts": a["counts"], "approvals": approvals()["approvals"], "tasks": tasks()["tasks"], "log": log}
+            "counts": a["counts"], "approvals": approvals()["approvals"], "tasks": tasks()["tasks"], "log": log, "quota": quota}
 
 
 def motion():

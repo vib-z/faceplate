@@ -21,7 +21,7 @@ use super::super::motion::moves;
 use super::super::{Dash, Hit};
 use super::globe::{ARC, Dots, LAND, coast_deg};
 use super::ladder;
-use crate::dash::motion2::{Data, Geo, Route};
+use crate::dash::motion2::{Data, Geo, Route, short_rate};
 use crate::motion as m;
 
 /// The latitudes drawn, as the map draws them.
@@ -231,7 +231,7 @@ impl Dash {
                 continue;
             }
             let mid = cell(pts[pts.len() / 2]);
-            let rate = rt.rate.map(|_| g.route_text(rt, fmt)).map(|t| t.rsplit_once(' ').map_or(t.clone(), |(_, r)| r.to_string()));
+            let rate = rt.rate.map(|v| short_rate(v, fmt));
             let mut text = rate.unwrap_or_default();
             if rt.failed() {
                 text = if text.is_empty() { "✕".into() } else { format!("✕ {text}") };
@@ -252,8 +252,9 @@ impl Dash {
             if picked == Some(k) {
                 st = st.add_modifier(Modifier::REVERSED);
             }
-            // A changed rate flashes from its first changed character.
-            let old = was.and_then(|w| w.rate.map(|_| g.route_text(w, fmt))).and_then(|t| t.rsplit_once(' ').map(|(_, r)| r.to_string()));
+            // A changed rate flashes from its first changed character. The old
+            // route's ends index the old places, so only its rate is read.
+            let old = was.and_then(|w| w.rate).map(|v| short_rate(v, fmt));
             let mut cx = x;
             for sp in self.flash(i, old.as_deref(), &text, st) {
                 let n = width(&sp.content);
@@ -417,6 +418,22 @@ mod tests {
         assert_eq!(ARCS.with(|c| c.get()), made, "redraws, moving or at rest, reuse the arcs");
         shot(&d, 140, 100, 24);
         assert!(ARCS.with(|c| c.get()) > made, "a new box makes them again");
+    }
+
+    #[test]
+    fn a_refresh_that_drops_unused_places_keeps_each_route_on_its_own() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lon: f64| json!({"name": n, "lat": 10.0, "lon": lon});
+        let unused: Vec<Value> = (0..4).map(|k| p(&format!("U{k}"), -150.0 + 20.0 * k as f64)).collect();
+        let mut places = unused.clone();
+        places.extend([p("A", 0.0), p("B", 40.0)]);
+        feed(&mut d, 0, json!({"places": places, "routes": [{"from": "A", "to": "B", "rate": 10}]}));
+        shot(&d, 40, 80, 24);
+        feed(&mut d, 100, json!({"places": [p("A", 0.0), p("B", 40.0)], "routes": [{"from": "A", "to": "B", "rate": 11}]}));
+        for f in [100, 101, 102, 140] {
+            let s = shot(&d, f, 80, 24);
+            assert!(s.contains("11/s"), "{s}");
+        }
     }
 
     #[test]

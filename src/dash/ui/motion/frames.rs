@@ -272,14 +272,21 @@ value = "jobs[].state"
         let was = count();
         let refresh = feed(&mut d, &data);
         let (parsed, read) = (count().0 - was.0, count().1 - was.1);
+        // Each settling frame, the fastest of five draws, so a busy machine
+        // running other tests does not move it.
         let after = (101..104)
             .map(|frame| {
                 d.clock.set(Clock { pinned: Some(frame), ..Clock::default() });
-                f.touch();
-                f.shown = None;
-                let start = std::time::Instant::now();
-                f.draw(&mut t.0, &d).unwrap();
-                start.elapsed()
+                (0..5)
+                    .map(|_| {
+                        f.touch();
+                        f.shown = None;
+                        let start = std::time::Instant::now();
+                        f.draw(&mut t.0, &d).unwrap();
+                        start.elapsed()
+                    })
+                    .min()
+                    .unwrap()
             })
             .max()
             .unwrap();

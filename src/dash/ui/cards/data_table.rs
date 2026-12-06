@@ -352,6 +352,34 @@ select = true
     }
 
     #[test]
+    fn the_focused_row_stays_on_its_task_when_one_is_inserted_above() {
+        let mut d = fed(SPEC, tasks(0), 100);
+        let id = |d: &crate::dash::ui::Dash| d.panels[0].data.as_ref().ok().and_then(|x| x.row(d.panels[0].selected)).map(|r| r["id"].clone());
+        d.panels[0].selected = 1;
+        assert_eq!(id(&d), Some(json!("T-101")));
+        let mut more = tasks(0);
+        more["tasks"].as_array_mut().unwrap().insert(0, json!({"id": "T-099", "status": "todo", "priority": "low"}));
+        feed(&mut d, more);
+        assert_eq!(id(&d), Some(json!("T-101")), "focus stays on T-101");
+        // T-101 leaves: focus falls to the task that followed it.
+        let mut fewer = tasks(0);
+        fewer["tasks"].as_array_mut().unwrap().remove(1);
+        feed(&mut d, fewer);
+        assert_eq!(id(&d), Some(json!("T-102")));
+    }
+
+    #[test]
+    fn a_spec_key_keeps_the_focus_on_a_row_whose_values_change() {
+        let spec = "[[panel]]\ntitle = \"Svc\"\nsource = \"s\"\nkind = \"table\"\nkey = \"name\"\ncolumns = [\"svc[].name\", \"svc[].p95\"]\n";
+        let rows = |names: &[(&str, i64)]| json!({"svc": names.iter().map(|(n, p)| json!({"name": n, "p95": p})).collect::<Vec<_>>()});
+        let mut d = fed(spec, rows(&[("alpha", 10), ("beta", 20)]), 100);
+        d.panels[0].selected = 1;
+        feed(&mut d, rows(&[("new", 5), ("alpha", 11), ("beta", 25)]));
+        let row = d.panels[0].data.as_ref().ok().and_then(|x| x.row(d.panels[0].selected)).unwrap();
+        assert_eq!(row["name"], "beta", "{row}");
+    }
+
+    #[test]
     fn a_data_table_footer_fits_its_page_range_or_drops_it() {
         let d = fed(SPEC, tasks(0), 100);
         d.hold_still();

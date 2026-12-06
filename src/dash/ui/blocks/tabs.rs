@@ -185,31 +185,36 @@ impl Dash {
         Some(fit_parts(parts, width.saturating_sub(6) as usize))
     }
 
-    /// `● Desktop 24.8k ▲ · Mobile 25.0k ▼`, whole cards only.
+    /// `● Desktop 24.8k ▲ +8.1% · Mobile 25.0k ▼ −2.0%`, then the arrows
+    /// alone when every card does not fit with its change, whole cards only.
     pub(super) fn tabs_line(&self, i: usize, w: usize) -> Option<Vec<Span<'static>>> {
         let pal = &self.palette;
         let metrics = self.metrics_of(i);
         let chosen = self.card_of(i);
-        let parts = metrics
-            .iter()
-            .enumerate()
-            .map(|(k, c)| {
-                let mut part = vec![];
-                if k == chosen {
-                    part.push(Span::styled("● ", self.st(pal.accent)));
-                }
-                part.push(Span::styled(c.title.clone(), self.st(if k == chosen { pal.text } else { pal.muted })));
-                part.push(Span::raw(" "));
-                let v = c.value.map_or("—".into(), |v| short(v, &c.fmt));
-                part.push(Span::styled(v, self.st(pal.text).add_modifier(if k == chosen { Modifier::BOLD } else { Modifier::empty() })));
-                if let Some(d) = self.card_delta(c) {
-                    let glyph: String = d.content.chars().take(1).collect();
-                    part.push(Span::styled(format!(" {glyph}"), d.style));
-                }
-                part
-            })
-            .collect();
-        Some(fit_spans(self, parts, 1, w))
+        let parts = |whole: bool| -> Vec<Vec<Span<'static>>> {
+            metrics
+                .iter()
+                .enumerate()
+                .map(|(k, c)| {
+                    let mut part = vec![];
+                    if k == chosen {
+                        part.push(Span::styled("● ", self.st(pal.accent)));
+                    }
+                    part.push(Span::styled(c.title.clone(), self.st(if k == chosen { pal.text } else { pal.muted })));
+                    part.push(Span::raw(" "));
+                    let v = c.value.map_or("—".into(), |v| short(v, &c.fmt));
+                    part.push(Span::styled(v, self.st(pal.text).add_modifier(if k == chosen { Modifier::BOLD } else { Modifier::empty() })));
+                    if let Some(d) = self.card_delta(c) {
+                        let change: String = if whole { d.content.to_string() } else { d.content.chars().take(1).collect() };
+                        part.push(Span::styled(format!(" {change}"), d.style));
+                    }
+                    part
+                })
+                .collect()
+        };
+        let whole = parts(true);
+        let wide = whole.iter().flatten().map(Span::width).sum::<usize>() + 3 * whole.len().saturating_sub(1);
+        Some(fit_spans(self, if wide <= w { whole } else { parts(false) }, 1, w))
     }
 
     pub(super) fn tabs_json(&self, i: usize, o: &mut Value) {
@@ -473,6 +478,8 @@ range = "30d"
         assert!(mid.contains("│ [Desktop]         │ Mobile"), "{mid}");
         let narrow = screen(&d, 40, 12);
         assert!(narrow.contains("▌[Desktop]") && narrow.contains("Busiest day"), "narrow cards stack as rows: {narrow}");
+        let line: String = d.compact_line(0, 100).spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(line, "● Desktop 7,455 ▲ +9.9% · Mobile 6,455 ▲ +9.2% · Busiest day 335 ▲ +14.7%", "every change, with room");
         let line: String = d.compact_line(0, 60).spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(line, "● Desktop 7,455 ▲ · Mobile 6,455 ▲ · Busiest day 335 ▲");
         let line: String = d.compact_line(0, 36).spans.iter().map(|s| s.content.as_ref()).collect();

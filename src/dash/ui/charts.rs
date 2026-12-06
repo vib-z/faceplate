@@ -173,7 +173,7 @@ pub(super) fn part_rows(s: &str, w: usize, rows: usize) -> Vec<String> {
         }
         out.push(line);
     }
-    if k < parts.len() {
+    if k < parts.len() && rows > 0 {
         // Drop whole parts from the end of the last row until "· …" fits.
         let last = out.pop().unwrap_or_default();
         let mut kept: Vec<&str> = if last.is_empty() { vec![] } else { last.split(" · ").collect() };
@@ -197,9 +197,12 @@ pub(super) fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
     }
 }
 
-/// A horizontal bar `cells` long in eighth blocks.
+/// A horizontal bar `cells` long in eighth blocks, never longer than a
+/// terminal is wide: a bar settling from a value far past its new axis
+/// stops there for its caller to clip, and one that is not a positive
+/// number is empty.
 pub(super) fn hbar(cells: f64) -> String {
-    let cells = cells.max(0.0);
+    let cells = if cells > 0.0 { cells.min(f64::from(u16::MAX)) } else { 0.0 };
     let full = cells.floor() as usize;
     let rem = ((cells - full as f64) * 8.0).round() as usize;
     let mut s = "█".repeat(full);
@@ -311,13 +314,16 @@ fn split(vals: &[f64], cells: usize) -> Vec<usize> {
 /// Squarified treemap (Bruls, Huizing, van Wijk) of `vals` (largest first)
 /// into a w x h box in square units. Returns (x, y, w, h) per value.
 fn squarify(vals: &[f64], w: f64, h: f64) -> Vec<(f64, f64, f64, f64)> {
-    let total: f64 = vals.iter().sum();
+    // Shares of the largest first, so values at either end of f64 neither
+    // overflow the scale nor sum to infinity.
+    let top = vals.iter().copied().fold(0.0, f64::max);
+    let shares: Vec<f64> = vals.iter().map(|v| v / top).collect();
+    let total: f64 = shares.iter().sum();
     let mut out = vec![(0.0, 0.0, 0.0, 0.0); vals.len()];
-    if total <= 0.0 || w <= 0.0 || h <= 0.0 {
+    if !(total > 0.0) || w <= 0.0 || h <= 0.0 {
         return out;
     }
-    let scale = w * h / total;
-    let areas: Vec<f64> = vals.iter().map(|v| v * scale).collect();
+    let areas: Vec<f64> = shares.iter().map(|v| v / total * w * h).collect();
     let (mut x, mut y, mut rw, mut rh) = (0.0, 0.0, w, h);
     let worst = |row: &[f64], side: f64| {
         let s: f64 = row.iter().sum();
@@ -1156,8 +1162,7 @@ impl Dash {
         let max = (0..n)
             .flat_map(|l| shown.iter().map(move |s| (l, *s)))
             .map(|(l, s)| m.get(l, s))
-            .fold(0.0, f64::max)
-            .max(f64::EPSILON);
+            .fold(0.0, f64::max);
         let vw = (0..n)
             .flat_map(|l| shown.iter().map(move |s| (l, *s)))
             .map(|(l, s)| width(&fmt_num(m.get(l, s), fmt)))
@@ -1214,11 +1219,6 @@ impl Dash {
     fn draw_lines(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        if r.height < 5 {
-            return self.series_rows(f, i, r, m);
-        }
-        let lh = self.legend(f, i, r, m, true, 2);
-        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
         let shown = self.shown(i, m);
         let n = m.labels.len();
         let lines: Vec<Vec<(f64, f64)>> = shown
@@ -1237,6 +1237,13 @@ impl Dash {
                 .map(|p| p.1)
                 .chain(thr),
         );
+        // Under five rows a chart cannot be read, and past ratatui's reach
+        // it cannot be drawn: each series' last value in words.
+        if r.height < 5 || !super::plottable(lo, hi) {
+            return self.series_rows(f, i, r, m);
+        }
+        let lh = self.legend(f, i, r, m, true, 2);
+        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
         // Entrance: each line traces left to right on the axes of the whole
         // data; the threshold stays.
         let enter = self.entrance(i);
@@ -3714,6 +3721,7 @@ mod tests {
         assert_eq!(part_rows("18 points · x 6–57 · y 2,015–43.2k · r 0.42", 38, 1), ["18 points · x 6–57 · y 2,015–43.2k · …"]);
         assert_eq!(part_rows("18 points · x 6–57 · y 2,015–43.2k · r 0.42", 24, 2), ["18 points · x 6–57", "y 2,015–43.2k · r 0.42"]);
         assert_eq!(part_rows("a · b · c", 0, 1), ["…"]);
+        assert!(part_rows("a · b · c", 10, 0).is_empty(), "no rows asked, none given");
     }
 
     #[test]
@@ -4087,6 +4095,8 @@ value = "status"
     fn helpers_round_and_fit() {
         assert_eq!(hbar(2.5), "██▌");
         assert_eq!(hbar(0.0), "");
+        assert_eq!(hbar(f64::NAN), "");
+        assert_eq!(hbar(f64::INFINITY).chars().count(), usize::from(u16::MAX));
         assert_eq!(spark(&[0.0, 5.0, 10.0], 2), "▁█");
         assert_eq!(spark(&[3.0, 3.0], 2), "▁▁");
         assert_eq!(level(0.0, 10.0), 0);

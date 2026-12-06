@@ -45,6 +45,9 @@ pub struct Spec {
     /// `nav = "sidebar"`: the pages in a rail down the left, not a tab row.
     #[serde(default)]
     pub nav: super::blocks::Nav,
+    /// A bento grid, a letter a cell: `["abb", "acd"]`.
+    #[serde(default)]
+    pub layout: Vec<String>,
 }
 
 /// A page of panels, named by id or title; digits and a tab row switch pages.
@@ -413,6 +416,9 @@ pub struct PanelSpec {
     pub facets: Vec<String>,
     /// A data table: space ticks rows, the footer counts them.
     pub select: Option<bool>,
+    /// The field that tells one row from another across refreshes, when
+    /// rows have no `id`: a selection stays on its row by it.
+    pub key: Option<String>,
     /// Order book: bucket prices to this step (0.5 groups 62,874.3 into 62,874.0).
     pub group: Option<f64>,
     /// Routes: draw the land as a lattice of dots.
@@ -594,6 +600,8 @@ pub struct Panel {
     /// A data table's facet columns and whether rows tick.
     pub facets: Vec<usize>,
     pub select: bool,
+    /// What tells rows apart across refreshes, when they have no `id`.
+    pub key: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -629,6 +637,8 @@ pub struct Dashboard {
     pub filters: super::blocks::Filters,
     /// How the pages are named: a tab row, or the sidebar.
     pub nav: super::blocks::Nav,
+    /// The bento grid of `layout`, when it has one.
+    pub bento: Option<super::blocks::Bento>,
 }
 
 #[derive(Debug, Clone)]
@@ -869,6 +879,11 @@ impl Dashboard {
             })();
             note(r);
         }
+        let titles: Vec<String> = spec.panels.iter().map(|p| p.title.clone()).collect();
+        let bento = super::blocks::bento(&spec.layout, &titles, !spec.pages.is_empty()).unwrap_or_else(|e| {
+            note(Err(e));
+            None
+        });
         if spec.nav == super::blocks::Nav::Sidebar && spec.pages.is_empty() {
             note(Err(anyhow::anyhow!("nav = \"sidebar\" lists the board's pages: add [[page]] blocks")));
         }
@@ -1011,6 +1026,7 @@ impl Dashboard {
             motion: spec.motion.unwrap_or(true),
             filters,
             nav: spec.nav,
+            bento,
         })
     }
 }
@@ -1104,27 +1120,14 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
             if f.trim().is_empty() {
                 bail!("{what}: file is empty");
             }
-            if views::looks_secret(f) {
-                bail!(
-                    "{what}: {f:?} looks like it holds a secret, and dashboards never read secrets"
-                );
-            }
+            check_fetch(what, &Fetch::File(f.into()))?;
             Ok(Fetch::File(expand_home(f)))
         }
         (None, Some(argv)) => {
             if argv.first().is_none_or(|p| p.trim().is_empty()) {
                 bail!("{what}: exec needs a program, e.g. exec = [\"gh\", \"pr\", \"list\"]");
             }
-            if let Some(w) = writer_word(argv) {
-                bail!(
-                    "{what}: {w:?} looks like it writes or changes something; exec sources only read"
-                );
-            }
-            if let Some(a) = argv.iter().find(|a| views::looks_secret(a)) {
-                bail!(
-                    "{what}: {a:?} looks like it holds a secret, and spec files never hold secrets"
-                );
-            }
+            check_fetch(what, &Fetch::Exec(argv.clone()))?;
             let mut argv = argv.clone();
             argv[0] = expand_home(&argv[0]).display().to_string();
             Ok(Fetch::Exec(argv))
@@ -1144,10 +1147,39 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
                 bail!("{what}: args must be a table");
             }
             let via = via(what, &s.connector, &s.command, &s.url)?;
-            no_secrets(what, &via, &args)?;
-            Ok(Fetch::Tool { via, tool, args })
+            let fetch = Fetch::Tool { via, tool, args };
+            check_fetch(what, &fetch)?;
+            Ok(fetch)
         }
     }
+}
+
+/// A source only reads and names no secret: checked on the spec as written,
+/// and again on every value a board filter fills in.
+pub(crate) fn check_fetch(what: &str, fetch: &Fetch) -> Result<()> {
+    match fetch {
+        Fetch::File(p) => {
+            let f = p.to_string_lossy();
+            if views::looks_secret(&f) {
+                bail!("{what}: {f:?} looks like it holds a secret, and dashboards never read secrets");
+            }
+        }
+        Fetch::Exec(argv) => {
+            if let Some(w) = writer_word(argv) {
+                bail!("{what}: {w:?} looks like it writes or changes something; exec sources only read");
+            }
+            if let Some(a) = argv.iter().find(|a| views::looks_secret(a)) {
+                bail!("{what}: {a:?} looks like it holds a secret, and spec files never hold secrets");
+            }
+        }
+        Fetch::Tool { via, tool, args } => {
+            if views::write_verb(tool) {
+                bail!("{what}: {tool} looks like a tool that writes or sends; sources only read (use an [[action]])");
+            }
+            no_secrets(what, via, args)?;
+        }
+    }
+    Ok(())
 }
 
 fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel]) -> Result<Panel> {
@@ -1521,6 +1553,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         cards,
         facets,
         select: p.select.unwrap_or(false),
+        key: p.key.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?,
     })
 }
 

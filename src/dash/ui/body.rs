@@ -73,11 +73,14 @@ impl Dash {
             self.after_panel(f, self.slot(self.focus), body);
             return;
         }
+        if self.draw_bento(f, body) {
+            return;
+        }
         let mode = self.mode(body.width, body.height);
         let tabs = self.tabs_for(body.width, body.height, mode);
         let mut body = body;
         let ids: Vec<usize> = if tabs.is_empty() || body.height < 2 {
-            self.places(0..self.dash.panels.len())
+            self.places(self.board_order())
         } else {
             let t = self.current_tab(&tabs);
             // A sidebar board names its pages in the rail or the header.

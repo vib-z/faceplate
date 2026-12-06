@@ -72,7 +72,7 @@ large = 250
 size = "medium"
 
 [[panel]]
-title = "Day range · low 0 to high 100"
+title = "Day range · % low→high"
 source = "desk"
 kind = "bullet"
 label = "ranges[].symbol"

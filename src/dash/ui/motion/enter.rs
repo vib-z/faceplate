@@ -69,7 +69,9 @@ impl Dash {
         if self.panels[i].before.is_some() {
             return None;
         }
-        self.since(i, self.tick()).filter(|s| s + 1 < ENTER)
+        // On a bento grid the panels come in by turns, in reading order.
+        let lag = self.bento_lag(i);
+        self.since(i, self.tick()).and_then(|s| s.checked_sub(lag)).filter(|s| s + 1 < ENTER)
     }
 
     /// Frames since panel `i`'s data changed from data it already showed,

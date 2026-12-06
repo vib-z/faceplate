@@ -16,6 +16,9 @@ use crate::dash::mapping::{Format, NumFmt, display, fmt_num, to_number};
 use crate::dash::model::PanelData;
 use crate::dash::spec::Kind;
 
+/// How wide a panel's summary is: the line a 160-column pane draws.
+pub const SUMMARY_WIDTH: u16 = 160;
+
 /// Eighth blocks from low to high.
 const SPARKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -308,6 +311,17 @@ impl Dash {
             )],
         };
         fit(spans, w)
+    }
+
+    /// What the panel says in one line, for `--json`: its compact line at
+    /// rest and `SUMMARY_WIDTH` wide, as text. A line prints its numbers and
+    /// its states as glyph plus word, so the text carries what colour shows.
+    pub fn panel_summary(&self, i: usize) -> String {
+        let clock = self.clock.get();
+        self.clock.set(super::motion::Clock { still: true, ..clock });
+        let line = self.compact_line(i, SUMMARY_WIDTH);
+        self.clock.set(clock);
+        line.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim().to_string()
     }
 
     /// A number panel as a strip pair: its label, value and change mark.

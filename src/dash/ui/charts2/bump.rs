@@ -9,6 +9,12 @@ use super::*;
 /// One mark per item, so lines read apart without colour.
 const MARKS: [&str; 6] = ["●", "▲", "◆", "■", "○", "◇"];
 
+/// An item the latest period leaves out, with its rank then: `a #1 in W1`.
+fn dated(b: &c2::Bump, s: usize) -> Option<String> {
+    let (l, rank) = b.last(s).filter(|_| !b.current(s))?;
+    Some(format!("{} #{rank} in {}", b.m.series[s], b.m.labels[l]))
+}
+
 /// `▲2`, `▼1` or `=`: an item's last move in places, up being better.
 fn moved(b: &c2::Bump, s: usize) -> (String, Role) {
     match b.last_move(s) {
@@ -22,7 +28,7 @@ fn moved(b: &c2::Bump, s: usize) -> (String, Role) {
 pub(super) fn bump_summary(b: &c2::Bump) -> String {
     let m = &b.m;
     let mut parts = vec![];
-    if let Some(&top) = b.standing().first() {
+    if let Some(&top) = b.standing().first().filter(|s| b.current(**s)) {
         let since = (0..b.ranks.len()).rev().take_while(|l| b.ranks[*l][top] == Some(1)).last();
         parts.push(match since {
             Some(l) if l > 0 => format!("leader {} since {}", m.series[top], m.labels[l]),
@@ -49,8 +55,14 @@ impl Dash {
         let mut used = 0;
         for (k, s) in b.standing().into_iter().enumerate() {
             let Some((_, rank)) = b.last(s) else { continue };
-            let (mv, role) = moved(b, s);
-            let head = format!("{}#{rank} {} ", if k > 0 { " · " } else { "" }, b.m.series[s]);
+            let (mv, role) = match dated(b, s) {
+                Some(_) => (String::new(), Role::Muted),
+                None => moved(b, s),
+            };
+            let head = match dated(b, s) {
+                Some(t) => format!("{}{t}", if k > 0 { " · " } else { "" }),
+                None => format!("{}#{rank} {} ", if k > 0 { " · " } else { "" }, b.m.series[s]),
+            };
             if used + width(&head) as usize + width(&mv) as usize > w && k > 0 {
                 break;
             }
@@ -72,14 +84,17 @@ impl Dash {
         let (sel, hov) = self.picks(i, hovered);
         let picked = hov.or(sel).filter(|s| *s < items);
         let order = b.standing();
-        // Names at the right by their last rank: `#1 signup ▲4`.
-        let names: Vec<String> = (0..items).map(|s| format!("{} {}", m.series[s], moved(b, s).0)).collect();
+        // Names at the right by their rank now (`signup ▲4`); one the latest
+        // period leaves out, dated, on a row below them (`a #1 in W1`).
+        let names: Vec<String> = (0..items).map(|s| dated(b, s).unwrap_or_else(|| format!("{} {}", m.series[s], moved(b, s).0))).collect();
         let nw = (names.iter().map(|t| width(t)).max().unwrap_or(0) + 2).min(r.width / 3);
         let rw = width(&format!("#{items}"));
         let sh = u16::from(r.height >= 6);
         let g = Rect::new(r.x + rw + 1, r.y, r.width.saturating_sub(rw + 2 + nw + 1), r.height - sh - 1);
-        // One row per rank at least, and two columns per period.
-        if usize::from(g.height) < items || usize::from(g.width) < n * 2 || n < 2 {
+        // One row per rank at least, two columns per period, and every
+        // dated name whole, or the list.
+        let cut = (0..items).any(|s| dated(b, s).is_some_and(|t| width(&t) + 2 > nw));
+        if usize::from(g.height) < items || usize::from(g.width) < n * 2 || n < 2 || cut {
             return self.bump_list(f, i, r, b, &order, &summary, hovered);
         }
         let motion = self.chart_motion(i);
@@ -138,31 +153,43 @@ impl Dash {
             let t = format!("{:>w$}", format!("#{rank}"), w = rw as usize);
             put(buf, r.x, y, &t, rw, self.st(pal.muted));
         }
-        for &s in &order {
+        let now = order.iter().filter(|s| b.current(**s)).count();
+        for (k, &s) in order.iter().enumerate() {
             let Some((_, rank)) = b.last(s) else { continue };
-            let y = g.y + ((y_of(motion.settle(was(n - 1, s), rank as f64)) / 4) as u16).min(g.height - 1);
-            let (mv, role) = moved(b, s);
             let nx = g.right() + 1;
-            let name = trunc(&m.series[s], usize::from(nw).saturating_sub(width(&mv) as usize + 3));
-            let line = Line::from(vec![
-                Span::styled(format!("{} ", MARKS[s % MARKS.len()]), self.st(colour(s))),
-                Span::styled(format!("{name} "), self.label_style(s, sel, hov)),
-                Span::styled(mv, self.st(role.pick(pal))),
-            ]);
-            f.buffer_mut().set_line(nx, y, &line, r.right().saturating_sub(nx));
+            let mark = Span::styled(format!("{} ", MARKS[s % MARKS.len()]), self.st(colour(s)));
+            let (y, line) = match dated(b, s) {
+                // Rows below the ranked ones are free: one per item left out.
+                Some(t) => {
+                    let y = g.y + ((y_of((now + 1 + k - now) as f64) / 4) as u16).min(g.height - 1);
+                    let t = trunc(&t, usize::from(nw).saturating_sub(2));
+                    (y, Line::from(vec![mark, Span::styled(t, self.label_style(s, sel, hov).patch(self.st(pal.muted)))]))
+                }
+                None => {
+                    let y = g.y + ((y_of(motion.settle(was(n - 1, s), rank as f64)) / 4) as u16).min(g.height - 1);
+                    let (mv, role) = moved(b, s);
+                    let name = trunc(&m.series[s], usize::from(nw).saturating_sub(width(&mv) as usize + 3));
+                    (y, Line::from(vec![mark, Span::styled(format!("{name} "), self.label_style(s, sel, hov)), Span::styled(mv, self.st(role.pick(pal)))]))
+                }
+            };
+            put_line(f.buffer_mut(), nx, y, &line, r.right().saturating_sub(nx));
             self.hit(Rect::new(nx, y, r.right().saturating_sub(nx), 1), Hit::Item(i, s));
         }
         // Periods under the plot: the first and the last.
         let ly = g.bottom();
         let buf = f.buffer_mut();
-        let (first, last) = (&m.labels[0], &m.labels[n - 1]);
-        put(buf, g.x, ly, first, width(first), self.st(pal.muted));
-        put(buf, g.right().saturating_sub(width(last)), ly, last, width(last), self.st(pal.muted));
+        // Each in at most half the plot, so the two never meet.
+        let half = usize::from(g.width.saturating_sub(1) / 2);
+        let (first, last) = (trunc(&m.labels[0], half), trunc(&m.labels[n - 1], half));
+        put(buf, g.x, ly, &first, width(&first), self.st(pal.muted));
+        if n > 1 {
+            put(buf, g.right() - width(&last), ly, &last, width(&last), self.st(pal.muted));
+        }
         // In: the lines trace period by period, left to right.
         self.unveil(f, i, g);
         if sh > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 
@@ -179,15 +206,20 @@ impl Dash {
         for (row, &s) in order.iter().skip(offset).take(view.min(arrived)).enumerate() {
             let y = r.y + row as u16;
             let Some((_, rank)) = b.last(s) else { continue };
-            let (mv, role) = moved(b, s);
-            let first = (0..b.ranks.len()).find_map(|l| b.ranks[l][s].map(|r| (l, r)));
-            let from = first.filter(|(l, _)| *l + 1 < b.ranks.len()).map_or(String::new(), |(l, r0)| format!(" · was #{r0} in {}", b.m.labels[l]));
-            let line = Line::from(vec![
-                Span::styled(format!("#{rank} {} ", b.m.series[s]), self.label_style(s, sel, hov)),
-                Span::styled(mv, self.st(role.pick(pal))),
-                Span::styled(from, self.st(pal.muted)),
-            ]);
-            f.buffer_mut().set_line(r.x, y, &Line::from(fit_spans(line.spans, r.width)), r.width);
+            let line = match dated(b, s) {
+                Some(t) => Line::from(Span::styled(t, self.label_style(s, sel, hov).patch(self.st(pal.muted)))),
+                None => {
+                    let (mv, role) = moved(b, s);
+                    let first = (0..b.ranks.len()).find_map(|l| b.ranks[l][s].map(|r| (l, r)));
+                    let from = first.filter(|(l, _)| *l + 1 < b.ranks.len()).map_or(String::new(), |(l, r0)| format!(" · was #{r0} in {}", b.m.labels[l]));
+                    Line::from(vec![
+                        Span::styled(format!("#{rank} {} ", b.m.series[s]), self.label_style(s, sel, hov)),
+                        Span::styled(mv, self.st(role.pick(pal))),
+                        Span::styled(from, self.st(pal.muted)),
+                    ])
+                }
+            };
+            put_line(f.buffer_mut(), r.x, y, &Line::from(fit_spans(line.spans, r.width)), r.width);
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, s));
         }
         if sh > 0 {

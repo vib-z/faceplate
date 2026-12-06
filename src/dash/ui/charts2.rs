@@ -15,6 +15,14 @@ use ratatui::{
 };
 
 use super::charts::{axis, cells, fit_parts, put, trunc, width};
+
+/// A line from `(x, y)` in at most `w` cells, drawn only when it starts on
+/// the buffer: a line that would start off it is left out, not wrapped.
+fn put_line(buf: &mut ratatui::buffer::Buffer, x: u16, y: u16, line: &Line, w: u16) {
+    if w > 0 && buf.area.contains(ratatui::layout::Position { x, y }) {
+        buf.set_line(x, y, line, w);
+    }
+}
 use super::motion::grow::{self, Motion};
 use super::{Dash, Hit};
 use crate::dash::charts_model::{self as cm, Matrix};
@@ -92,7 +100,42 @@ impl Dash {
         }
     }
 
+    /// Every charts2 kind draws into a buffer of its own box, then only the
+    /// box is copied in: a label or a mark that runs long is cut at the
+    /// box's edge, never written over the border or a neighbour, and no hit
+    /// reaches past it. Tests draw into a buffer as wide as the screen and
+    /// fail on anything written outside the box, so a kind that runs past
+    /// its room is caught rather than quietly cut.
     pub(super) fn draw_charts2(&self, f: &mut Frame, i: usize, r: Rect, d: &PanelData, hovered: Option<usize>) {
+        let r = r.intersection(f.buffer_mut().area);
+        let hits = self.hits.borrow().len();
+        let room = if cfg!(test) { Rect::new(f.area().x, r.y.saturating_sub(1), f.area().width, r.height + 2).intersection(f.area()) } else { r };
+        let mut own = ratatui::buffer::Buffer::empty(room);
+        std::mem::swap(f.buffer_mut(), &mut own);
+        self.draw_charts2_in(f, i, r, d, hovered);
+        std::mem::swap(f.buffer_mut(), &mut own);
+        let buf = f.buffer_mut();
+        for y in r.top()..r.bottom() {
+            for x in r.left()..r.right() {
+                buf[(x, y)] = own[(x, y)].clone();
+            }
+        }
+        for h in &mut self.hits.borrow_mut()[hits..] {
+            h.0 = h.0.intersection(r);
+        }
+        #[cfg(test)]
+        {
+            let blank = ratatui::buffer::Cell::EMPTY;
+            let spilled: Vec<(u16, u16, String)> = (0..own.content.len())
+                .map(|k| (own.pos_of(k), &own.content[k]))
+                .filter(|((x, y), c)| !r.contains(ratatui::layout::Position { x: *x, y: *y }) && **c != blank)
+                .map(|((x, y), c)| (x, y, c.symbol().to_string()))
+                .collect();
+            assert!(spilled.is_empty(), "{:?} drew outside its box {r:?}: {:?}", self.dash.panels[i].kind, spilled);
+        }
+    }
+
+    fn draw_charts2_in(&self, f: &mut Frame, i: usize, r: Rect, d: &PanelData, hovered: Option<usize>) {
         if r.width < 4 || r.height == 0 {
             return;
         }
@@ -142,7 +185,7 @@ impl Dash {
         let mut shown = String::new();
         if let Some(line) = self.charts2_line(i, d, r.width as usize) {
             shown = line.iter().map(|s| s.content.as_ref()).collect();
-            f.buffer_mut().set_line(r.x, r.y, &Line::from(line), r.width);
+            put_line(f.buffer_mut(), r.x, r.y, &Line::from(line), r.width);
         }
         // The summary's parts the first line does not already say.
         let said = |p: &str| {
@@ -220,7 +263,7 @@ impl Dash {
             }
             PanelData::Charts2(Data::Depth(b)) => {
                 let plain = |v: f64| fmt_num(v, &NumFmt::default());
-                let (bids, asks) = depth_totals(b);
+                let (bids, asks) = b.within();
                 let mid = b.mid().map_or("—".into(), n);
                 let core = vec![
                     Span::styled(format!("bid {} ", plain(bids)), self.st(pal.good)),
@@ -361,8 +404,10 @@ impl Dash {
                 let label = m.labels.get(item)?;
                 let shown = self.shown(i, m);
                 let total: f64 = shown.iter().filter_map(|s| m.values[item][*s]).sum();
-                let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], cm::share_text(m.values[item][*s].unwrap_or(0.0), total))).collect();
-                Some(format!("{label} · {} · of {}", parts.join(" · "), fmt_num(total, &p.fmt)))
+                let sh = share_area::shares(m, &shown, |l, s| m.values[l][s].unwrap_or(0.0));
+                let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], share_area::pct(sh[item][*s]))).collect();
+                let of = if total.is_finite() { fmt_num(total, &p.fmt) } else { "a total too large to add up".into() };
+                Some(format!("{label} · {} · of {of}", parts.join(" · ")))
             }
             _ => None,
         }
@@ -387,7 +432,7 @@ impl Dash {
             Some(Kind::RangeBar) => vec![("↑ ↓", "walk the rows; the edge gives each one's range, where it sits and its move from the mark")],
             Some(Kind::Radar) => vec![("← → / ↑ ↓", "walk the axes, clockwise from the top; the edge gives every series there")],
             Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
-            Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
+            Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, then the nodes; the picked one draws in the accent")],
             _ => vec![],
         }
     }
@@ -439,6 +484,10 @@ impl Dash {
         let ticks = if lo < 0.0 { [hi, 0.0, lo] } else { [hi, hi / 2.0, 0.0] };
         let labels: Vec<String> = ticks.iter().map(|t| axis(*t, fmt)).collect();
         let yw = labels.iter().map(|l| width(l)).max().unwrap_or(1);
+        // Ticks too wide to leave a plot: the short form says it in words.
+        if body.width < yw + 1 + 8 {
+            return self.draw_short(f, i, r, &PanelData::Matrix(m.clone()), &summary);
+        }
         // Plot rows, then a row of x labels.
         let g = Rect::new(body.x + yw + 1, body.y, body.width.saturating_sub(yw + 1), body.height - 1);
         let ph = usize::from(g.height);
@@ -475,7 +524,7 @@ impl Dash {
                 .count()
         });
         let few = grow::few_changed(changed, n * shown.len());
-        let tone_last = self.tone(i, m.total_of(n - 1, &shown));
+        let tone_last = known_total(m, n - 1, &shown).and_then(|t| self.tone(i, t));
         for (slot, l) in (start..start + view).enumerate() {
             let x0 = g.x + slot as u16 * gw;
             let grow_k = grow::wave(entering, slot, view);
@@ -517,10 +566,12 @@ impl Dash {
             // The value over its column, once the column has landed.
             let total = if stack { m.total_of(l, &shown) } else { f64::NAN };
             let group_w = usize::from(gw - gap);
+            // A cell with no value says so: `—`, never a 0 it was not given.
+            let said = |v: Option<f64>| v.map_or((0.0, "—".to_string()), |v| (v, axis(v, fmt)));
             let tops_here: Vec<(f64, String)> = if stack {
-                vec![(total, axis(total, fmt))]
+                vec![said(known_total(m, l, &shown).map(|_| total))]
             } else {
-                shown.iter().map(|s| (m.get(l, *s), axis(m.get(l, *s), fmt))).collect()
+                shown.iter().map(|s| said(m.values[l][*s])).collect()
             };
             let text_w: usize = if stack || tops_here.len() == 1 { cells(&tops_here[0].1) } else { usize::MAX };
             if grow_k >= 1.0 && text_w <= group_w {
@@ -550,7 +601,7 @@ impl Dash {
                     let tw = text_w as u16;
                     let tx = x0 + (gw - 1).saturating_sub(tw) / 2;
                     let line = Line::from(spans);
-                    f.buffer_mut().set_line(tx, y, &line, tw.min(g.right().saturating_sub(tx)));
+                    put_line(f.buffer_mut(), tx, y, &line, tw.min(g.right().saturating_sub(tx)));
                 }
             }
             self.hit(Rect::new(x0, g.y, gw.min(g.right().saturating_sub(x0)), g.height + 1), Hit::Item(i, l));
@@ -559,7 +610,7 @@ impl Dash {
         if sh > 0 {
             let y = r.bottom() - 1;
             let line = self.summary_line(i, &summary, r.width, tone_last.map(|t| t.0), m.total_of(n - 1, &shown));
-            f.buffer_mut().set_line(r.x, y, &line, r.width);
+            put_line(f.buffer_mut(), r.x, y, &line, r.width);
         }
     }
 
@@ -601,21 +652,22 @@ impl Dash {
     fn column_summary(&self, i: usize, m: &Matrix, shown: &[usize]) -> String {
         let fmt = &self.dash.panels[i].fmt;
         let n = |v: f64| fmt_num(v, fmt);
-        let totals: Vec<f64> = (0..m.labels.len()).map(|l| m.total_of(l, shown)).collect();
-        let (hi, lo) = extremes(&totals);
+        // Columns with no value are left out of every figure, and the last
+        // one, missing, reads `—`.
+        let totals: Vec<Option<f64>> = (0..m.labels.len()).map(|l| known_total(m, l, shown)).collect();
         let last = totals.len() - 1;
-        let word = self.tone(i, totals[last]).map_or(String::new(), |t| format!(" {}", t.1));
-        format!(
-            "last {} {}{word} · total {} · max {} {} · min {} {} · {} columns",
-            m.labels[last],
-            n(totals[last]),
-            n(totals.iter().sum()),
-            m.labels[hi],
-            n(totals[hi]),
-            m.labels[lo],
-            n(totals[lo]),
-            totals.len(),
-        )
+        let word = totals[last].and_then(|t| self.tone(i, t)).map_or(String::new(), |t| format!(" {}", t.1));
+        let mut parts = vec![format!("last {} {}{word}", m.labels[last], totals[last].map_or("—".into(), n))];
+        let known: Vec<(usize, f64)> = totals.iter().enumerate().filter_map(|(l, t)| t.map(|t| (l, t))).collect();
+        if !known.is_empty() {
+            let vals: Vec<f64> = known.iter().map(|k| k.1).collect();
+            let (hi, lo) = extremes(&vals);
+            parts.push(format!("total {}", n(vals.iter().sum())));
+            parts.push(format!("max {} {}", m.labels[known[hi].0], n(known[hi].1)));
+            parts.push(format!("min {} {}", m.labels[known[lo].0], n(known[lo].1)));
+        }
+        parts.push(format!("{} columns", totals.len()));
+        parts.join(" · ")
     }
 
     /// A summary of " · " parts on one row, muted, whole parts only; the part
@@ -676,6 +728,10 @@ impl Dash {
         // A column for `warn` or `bad` when any row is past a line, so values stay aligned.
         let ww = pts.iter().filter_map(|p| self.tone(i, p.value)).map(|t| width(t.1) + 1).max().unwrap_or(0);
         let bw = r.width.saturating_sub(lw + vw + ww + 2);
+        // Values too wide to leave bars both ways of a zero: the short form.
+        if bw < 6 {
+            return self.draw_short(f, i, r, &PanelData::Series(pts.to_vec()), &summary);
+        }
         let lo = pts.iter().map(|p| p.value).fold(0.0, f64::min);
         let hi = pts.iter().map(|p| p.value).fold(0.0, f64::max);
         let span = (hi - lo).max(f64::EPSILON);
@@ -719,7 +775,7 @@ impl Dash {
             let line = Line::from(spans);
             let tw = line.width() as u16;
             let tx = r.right().saturating_sub(ww + tw);
-            f.buffer_mut().set_line(tx, y, &line, tw);
+            put_line(f.buffer_mut(), tx, y, &line, tw);
             if let Some((c, word)) = tone {
                 put(f.buffer_mut(), r.right() - ww + 1, y, word, ww, self.st(c).add_modifier(self.alarm(i, Some(p.value), was, self.tick())));
             }
@@ -727,7 +783,7 @@ impl Dash {
         }
         if sh > 0 && r.height as usize > view {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 
@@ -782,7 +838,7 @@ impl Dash {
                 }
             }
         }
-        f.buffer_mut().set_line(r.x, r.y, &Line::from(legend), r.width);
+        put_line(f.buffer_mut(), r.x, r.y, &Line::from(legend), r.width);
         // Two axes, each in its own unit.
         let cols: Vec<f64> = (0..n).filter_map(|l| m.values[l][0]).collect();
         let hi0 = cm::nice_ceil(cols.iter().copied().fold(0.0, f64::max));
@@ -795,6 +851,10 @@ impl Dash {
         let right = [axis(hi1, c.fmt(1)), axis((hi1 + lo1) / 2.0, c.fmt(1)), axis(lo1, c.fmt(1))];
         let lw = left.iter().map(|l| width(l)).max().unwrap_or(1);
         let rw = right.iter().map(|l| width(l)).max().unwrap_or(1);
+        // Both axes' ticks and a plot worth reading, or the short form.
+        if r.width < lw + rw + 2 + 8 {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Combo(c.clone())), &summary);
+        }
         let body = Rect::new(r.x, r.y + 1, r.width, r.height - 2);
         let room = Rect::new(body.x + lw + 1, body.y, body.width.saturating_sub(lw + rw + 2), body.height - 1);
         let (sel, hov) = self.picks(i, hovered);
@@ -884,7 +944,7 @@ impl Dash {
         }
         self.x_labels(f, g, &m.labels, start, view, gw, sel, hov, r.right());
         let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-        f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+        put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
     }
 
     // -----------------------------------------------------------------------
@@ -933,18 +993,19 @@ impl Dash {
         let words = |s: &c2::Step| if s.total { fmt_num(s.to, fmt) } else { c2::signed(s.delta(), fmt) };
         let summary_row = |f: &mut Frame| {
             let style = if w.mismatch.is_some() { self.st(pal.bad) } else { self.st(pal.muted) };
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &Line::from(Span::styled(fit_parts(&summary, r.width), style)), r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &Line::from(Span::styled(fit_parts(&summary, r.width), style)), r.width);
         };
         // Columns when the box is tall and the steps fit two cells wide; rows otherwise.
         let yw = [hi, lo].iter().map(|v| width(&axis(*v, fmt))).max().unwrap_or(1) + u16::from(broken);
         let room = Rect::new(r.x + yw + 1, r.y, r.width.saturating_sub(yw + 1), r.height.saturating_sub(2));
         let lay = slots(n, 1, room, sel);
-        if r.height >= 9 && lay.cw >= 2 && lay.view == n {
+        if r.height >= 9 && room.width >= 8 && lay.cw >= 2 && lay.view == n {
             let Slots { cw, gw, g, .. } = lay;
             self.visible.borrow_mut()[i] = n;
             let ph = usize::from(g.height);
             let span = (hi - lo).max(f64::EPSILON);
-            let e = |v: f64| (((v - lo) / span) * (ph * 8) as f64).round() as usize;
+            // On the plot: a bar settling from a value off the new scale stops at its edge.
+            let e = |v: f64| (((v - lo) / span) * (ph * 8) as f64).round().clamp(0.0, (ph * 8) as f64) as usize;
             let row_y = |eighths: usize| g.y + (ph - 1 - (eighths / 8).min(ph - 1)) as u16;
             let buf = f.buffer_mut();
             for (t, v) in [hi, (hi + lo) / 2.0, lo].iter().enumerate() {
@@ -959,7 +1020,9 @@ impl Dash {
                 let (style, fill) = style_of(s);
                 let (e0, e1) = (e(a.min(b).max(lo)), e(a.max(b).max(lo)));
                 let buf = f.buffer_mut();
-                for (row, glyph) in vspan(e0, e1, ph, fill) {
+                // A change of nothing draws nothing, not a sliver.
+                let spans = if a == b { vec![] } else { vspan(e0, e1, ph, fill) };
+                for (row, glyph) in spans {
                     // A total that starts below a broken axis says so at its foot.
                     let glyph = if broken && s.total && row == 0 { "≈" } else { glyph };
                     for dx in 0..cw {
@@ -1006,8 +1069,12 @@ impl Dash {
         let vw = steps.iter().map(|s| width(&words(s))).max().unwrap_or(1);
         let tw = steps.iter().filter(|s| !s.total).map(|s| width(&fmt_num(s.to, fmt))).max().unwrap_or(0);
         let bw = r.width.saturating_sub(lw + vw + tw + 3);
+        // Numbers too wide to leave a bridge: the short form.
+        if bw < 4 {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Waterfall(w.clone())), &summary);
+        }
         let x0 = r.x + lw + 1;
-        let cell = |v: f64| (v - lo) / (hi - lo).max(f64::EPSILON) * f64::from(bw);
+        let cell = |v: f64| ((v - lo) / (hi - lo).max(f64::EPSILON) * f64::from(bw)).clamp(0.0, f64::from(bw));
         for (slot, k) in (offset..offset + view).enumerate() {
             let s = &steps[k];
             let y = r.y + slot as u16;
@@ -1015,7 +1082,7 @@ impl Dash {
             let (style, fill) = style_of(s);
             let buf = f.buffer_mut();
             put(buf, r.x, y, &format!("{:<w$}", trunc(&s.label, lw as usize), w = lw as usize), lw, self.label_style(k, sel, hov));
-            if (b - a).abs() > 0.0 || s.total {
+            if (b - a).abs() > 0.0 {
                 for (c, glyph) in hspan(cell(a.min(b).max(lo)), cell(a.max(b).max(lo)), fill) {
                     let glyph = if broken && s.total && c == 0 { "≈" } else { glyph };
                     put(buf, x0 + c.min(bw.saturating_sub(1)), y, glyph, 1, style);
@@ -1043,7 +1110,7 @@ impl Dash {
         let fmt = &self.dash.panels[i].fmt;
         let plain = |v: f64| fmt_num(v, &NumFmt::default());
         let summary = depth_summary(b);
-        let (Some(mid), Some(half)) = (b.mid(), depth_half(b)) else {
+        let (Some(mid), Some(half)) = (b.mid(), b.half()) else {
             return self.draw_short(f, i, r, &PanelData::Charts2(Data::Depth(b.clone())), &summary);
         };
         if r.height < 7 || r.width < 24 {
@@ -1067,7 +1134,7 @@ impl Dash {
             }
             None => {}
         }
-        let (bids, asks) = depth_totals(b);
+        let (bids, asks) = b.within();
         let imb = imbalance(b);
         // Either way: the lines apply to the imbalance's size.
         let alarm = imb
@@ -1077,21 +1144,35 @@ impl Dash {
         head.push(Span::styled(plain(bids), self.st(pal.good)));
         head.push(Span::styled(" · asks ", self.st(pal.muted)));
         head.push(Span::styled(plain(asks), self.st(pal.bad)));
+        // The sizes are the window's: say so, and give the book's when it holds more.
+        if let Some(w) = b.window {
+            head.push(Span::styled(format!(" within {}%", plain(w)), self.st(pal.muted)));
+        }
+        if b.windowed() {
+            head.push(Span::styled(format!(" · book {} / {}", plain(b.bid_total()), plain(b.ask_total())), self.st(pal.muted)));
+        }
         if let Some((c, word, m)) = alarm {
             head.push(Span::styled(format!(" · imbalance {}% {word}", c2::signed(imb.unwrap_or(0.0).round(), &NumFmt::default())), self.st(c).add_modifier(m)));
         }
         let head = Line::from(head);
-        f.buffer_mut().set_line(r.x, r.y, &Line::from(fit_spans(head.spans, r.width)), r.width);
+        put_line(f.buffer_mut(), r.x, r.y, &Line::from(fit_spans(head.spans, r.width)), r.width);
         // The plot: price across, the mid in the middle; cumulative size up.
         let left_size = depth_at(b, mid - half, true).0;
         let right_size = depth_at(b, mid + half, false).0;
         let ymax = cm::nice_ceil(left_size.max(right_size));
         let ticks = [plain(ymax), plain(ymax / 2.0), plain(0.0)];
         let yw = ticks.iter().map(|t| width(t)).max().unwrap_or(1);
+        if r.width < yw + 1 + 8 {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Depth(b.clone())), &summary);
+        }
         let g = Rect::new(r.x + yw + 1, r.y + 1, r.width - yw - 1, r.height - 3);
         let ph = usize::from(g.height);
-        let halfw = f64::from(g.width.saturating_sub(1)) / 2.0;
-        let midx = g.x + halfw.round() as u16;
+        // The mid takes a column of its own. Each side maps its own cells out
+        // to its edge: the k-th cell from the mid holds the depth to
+        // mid ∓ half·k/cells, so the outermost cell reaches mid ∓ half exactly.
+        let midx = g.x + (g.width - 1) / 2;
+        let cells = |bid: bool| if bid { midx - g.x } else { g.right() - midx - 1 };
+        let edge = |k: u16, bid: bool| if bid { mid - half * f64::from(k) / f64::from(cells(true)) } else { mid + half * f64::from(k) / f64::from(cells(false)) };
         let buf = f.buffer_mut();
         for (t, l) in ticks.iter().enumerate() {
             let y = [g.y, g.y + g.height / 2, g.bottom() - 1][t];
@@ -1099,25 +1180,27 @@ impl Dash {
             put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
         }
         // In: both sides trace outward from the mid.
-        let reach = grow::sweep(motion.entering()) * halfw;
+        let reach = grow::sweep(motion.entering());
         let (sel, hov) = self.picks(i, hovered);
-        let price = |x: u16| mid + (f64::from(x) - f64::from(midx - g.x)) / halfw.max(1.0) * half;
-        for x in 0..g.width {
-            let gx = g.x + x;
+        for gx in g.x..g.right() {
             if gx == midx {
                 continue;
             }
-            if (f64::from(gx) - f64::from(midx)).abs() > reach + 0.5 {
+            let bid = gx < midx;
+            let k = gx.abs_diff(midx);
+            if f64::from(k) > reach * f64::from(cells(bid)) + 0.5 {
                 continue;
             }
-            let p = price(x);
-            let bid = gx < midx;
+            let p = edge(k, bid);
             let (now, level) = depth_at(b, p, bid);
             let v = motion.settle(old.map(|o| depth_at(o, p, bid).0), now);
             let e = ((v / ymax) * (ph * 8) as f64).round() as usize;
             let (fill, style) = if bid { ("█", self.st(pal.good)) } else { ("▓", self.st(pal.bad)) };
-            for (row, glyph) in vspan(0, e, ph, fill) {
-                put(buf, gx, g.y + (ph - 1 - row) as u16, glyph, 1, style);
+            // No depth, no mark: an empty price stays empty.
+            if v > 0.0 {
+                for (row, glyph) in vspan(0, e, ph, fill) {
+                    put(buf, gx, g.y + (ph - 1 - row) as u16, glyph, 1, style);
+                }
             }
             if let Some(k) = level {
                 self.hit(Rect::new(gx, g.y, 1, g.height + 1), Hit::Item(i, k));
@@ -1129,26 +1212,32 @@ impl Dash {
         // Prices under the plot: the window's ends and the mid; the picked level marked.
         let ly = g.bottom();
         // The picked level first; the window's ends and the mid where they leave it room.
-        let mut taken: Option<(u16, u16)> = None;
+        // Prices under the plot: the picked level's first, then the window's
+        // edges and the mid, each whole and clear of the others, or left out.
+        let mut taken: Vec<(u16, u16)> = vec![];
         if let Some((bid, l)) = hov.or(sel).and_then(|k| b.level(k)) {
-            let x = (midx as f64 + (l.price - mid) / half * halfw).round();
-            if x >= f64::from(g.x) && x < f64::from(g.right()) {
-                let side = if bid { "bid" } else { "ask" };
-                let t = format!("▲ {side} {}", fmt_num(l.price, fmt));
-                let tx = (x as u16).min(g.right().saturating_sub(width(&t))).max(g.x);
+            // The first cell from the mid whose depth takes the level in.
+            let k = (1..=cells(bid)).find(|&k| if bid { l.price >= edge(k, true) } else { l.price <= edge(k, false) });
+            let side = if bid { "bid" } else { "ask" };
+            let t = format!("▲ {side} {}", fmt_num(l.price, fmt));
+            if let Some(k) = k.filter(|_| width(&t) <= g.width) {
+                let x = if bid { midx - k } else { midx + k };
+                let tx = x.min(g.right() - width(&t)).max(g.x);
                 put(buf, tx, ly, &t, width(&t), self.label_style(hov.or(sel).unwrap_or(0), sel, hov));
-                taken = Some((tx.saturating_sub(1), tx + width(&t) + 1));
+                taken.push((tx.saturating_sub(1), tx + width(&t) + 1));
             }
         }
         let (lo_t, mid_t, hi_t) = (fmt_num(mid - half, fmt), fmt_num(mid, fmt), fmt_num(mid + half, fmt));
         for (x, t) in [(g.x, lo_t), (midx.saturating_sub(width(&mid_t) / 2), mid_t.clone()), (g.right().saturating_sub(width(&hi_t)), hi_t)] {
-            let free = taken.is_none_or(|(a, z)| x + width(&t) <= a || x >= z);
-            if free {
+            let fits = x >= g.x && x + width(&t) <= g.right();
+            let free = taken.iter().all(|&(a, z)| x + width(&t) <= a || x >= z);
+            if fits && free {
                 put(buf, x, ly, &t, width(&t), self.st(pal.muted));
+                taken.push((x.saturating_sub(1), x + width(&t) + 1));
             }
         }
         let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-        f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+        put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
     }
 
     /// What a charts2 panel watches for crossings: (label, now, before).
@@ -1169,10 +1258,10 @@ impl Dash {
                 .iter()
                 .map(|x| {
                     let was = match before {
-                        Some(PanelData::Charts2(Data::Rings(o))) => o.iter().find(|y| y.label == x.label).map(|y| y.frac() * 100.0),
+                        Some(PanelData::Charts2(Data::Rings(o))) => o.iter().find(|y| y.label == x.label).map(|y| y.ratio() * 100.0),
                         _ => None,
                     };
-                    (format!("{} ", x.label), Some(x.frac() * 100.0), was)
+                    (format!("{} ", x.label), Some(x.ratio() * 100.0), was)
                 })
                 .collect(),
             Ok(PanelData::Charts2(Data::Sankey(s))) => {
@@ -1280,29 +1369,9 @@ fn waterfall_summary(w: &c2::Waterfall, fmt: &NumFmt) -> String {
 
 /// The price range a depth chart shows either side of the mid: `window`
 /// percent of it, else the farthest level.
-fn depth_half(b: &c2::Book) -> Option<f64> {
-    let mid = b.mid()?;
-    let far = b.bids.last().map_or(0.0, |l| mid - l.price).max(b.asks.last().map_or(0.0, |l| l.price - mid));
-    let half = match b.window {
-        Some(w) => mid.abs() * w / 100.0,
-        None => far,
-    };
-    (half > 0.0 && half.is_finite()).then_some(half)
-}
-
-/// Size on each side within the window.
-fn depth_totals(b: &c2::Book) -> (f64, f64) {
-    let (Some(mid), Some(half)) = (b.mid(), depth_half(b)) else {
-        return (b.bid_total(), b.ask_total());
-    };
-    let bids = b.bids.iter().filter(|l| l.price >= mid - half).map(|l| l.size).sum();
-    let asks = b.asks.iter().filter(|l| l.price <= mid + half).map(|l| l.size).sum();
-    (bids, asks)
-}
-
 /// Bids against asks in the window, in percent: + when bids lead.
 fn imbalance(b: &c2::Book) -> Option<f64> {
-    let (bids, asks) = depth_totals(b);
+    let (bids, asks) = b.within();
     (bids + asks > 0.0).then(|| (bids - asks) / (bids + asks) * 100.0)
 }
 
@@ -1320,11 +1389,14 @@ fn depth_at(b: &c2::Book, p: f64, bid: bool) -> (f64, Option<usize>) {
 /// `bids 312.4 within 0.08% · asks 287.1 · imbalance +4%`.
 fn depth_summary(b: &c2::Book) -> String {
     let plain = |v: f64| fmt_num(v, &NumFmt::default());
-    let (bids, asks) = depth_totals(b);
+    let (bids, asks) = b.within();
     let within = b.window.map_or(String::new(), |w| format!(" within {}%", plain(w)));
     let mut parts = vec![format!("bids {}{within}", plain(bids)), format!("asks {}", plain(asks))];
     if let Some(imb) = imbalance(b) {
         parts.push(format!("imbalance {}%", c2::signed(imb.round(), &NumFmt::default())));
+    }
+    if b.windowed() {
+        parts.push(format!("book {} bid / {} ask", plain(b.bid_total()), plain(b.ask_total())));
     }
     parts.push(format!("{} levels", b.bids.len() + b.asks.len()));
     parts.join(" · ")
@@ -1383,6 +1455,11 @@ fn vspan(lo: usize, hi: usize, rows: usize, fill: &'static str) -> Vec<(usize, &
             (row, glyph)
         })
         .collect()
+}
+
+/// The shown series' total at a label, or None when none of them has a value.
+fn known_total(m: &Matrix, l: usize, shown: &[usize]) -> Option<f64> {
+    shown.iter().any(|s| m.values[l][*s].is_some()).then(|| m.total_of(l, shown))
 }
 
 /// Spans cut to `w` cells, whole spans first, the last one cut with `…`.
@@ -1840,6 +1917,61 @@ pub(crate) mod tests {
         assert!(bits[..4].iter().all(|b| *b == 0xC0) && bits[4..].iter().all(|b| *b == 0), "{bits:?}");
     }
 
+    /// Every kind with long and wide labels, long titles and long
+    /// prefixes (the review's inputs among them), at every width from 1 to
+    /// 80: nothing panics and nothing is written over the right border.
+    #[test]
+    fn every_kind_survives_any_width_with_long_and_wide_labels() {
+        let wide = "漢".repeat(40);
+        let long = "label-".repeat(13);
+        let p26 = "p".repeat(26);
+        let p52 = "p".repeat(52);
+        let p78 = "p".repeat(78);
+        let t50 = "t".repeat(50);
+        let cases: Vec<(&str, String, Value)> = vec![
+            ("column_chart", format!("kind = \"column_chart\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nprefix = \"{p26}\""), json!({"r": [{"k": wide, "v": 1}, {"k": long, "v": -3}, {"k": "c", "v": 1e6}]})),
+            ("column_chart stacked", format!("kind = \"column_chart\"\nlabel = \"r[].k\"\nstack = true\nseries = [{{ path = \"r[].a\", title = \"{t50}\" }}, {{ path = \"r[].b\", title = \"{wide}\" }}]"), json!({"r": [{"k": wide, "a": 1, "b": 2}, {"k": long, "a": 3, "b": 4}]})),
+            ("diverging_bar", format!("kind = \"diverging_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nprefix = \"{p26}\""), json!({"r": [{"k": wide, "v": -10}, {"k": long, "v": 10}]})),
+            ("combo", format!("kind = \"combo\"\nlabel = \"r[].k\"\nseries = [{{ path = \"r[].a\", title = \"{t50}\", prefix = \"{p26}\" }}, {{ path = \"r[].b\", title = \"{wide}\", prefix = \"{p26}\" }}]\ntarget = 3"), json!({"r": [{"k": wide, "a": 1, "b": 2}, {"k": long, "a": 3, "b": 4}]})),
+            ("waterfall", format!("kind = \"waterfall\"\nitems = \"r\"\nprefix = \"{p78}\""), json!({"r": [{"step": wide, "amount": 1, "type": "start"}, {"step": long, "amount": 2}]})),
+            ("depth", format!("kind = \"depth\"\nitems = \"b\"\nprefix = \"{p52}\""), json!({"b": {"symbol": wide, "bids": [[90, 5], [89, 1]], "asks": [[110, 8], [111, 2]]}})),
+            ("sankey", "kind = \"sankey\"\nitems = \"r\"".into(), json!({"r": [{"source": wide, "target": long, "value": 10}, {"source": long, "target": "z", "value": 4}]})),
+            ("radial", format!("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].m\"\nprefix = \"{p52}\""), json!({"r": [{"k": wide, "v": 1, "m": 2}, {"k": long, "v": 3, "m": 3}, {"k": "c", "v": 0, "m": 5}]})),
+            ("radial one", format!("kind = \"radial\"\nvalue = \"v\"\nmax = 100\nprefix = \"{p52}\""), json!({"v": 40})),
+            ("share_area", "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]".into(), json!({"r": [{"k": "漢".repeat(80), "a": 2, "b": 3}]})),
+            ("share_area two", format!("kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [{{ path = \"r[].a\", title = \"{t50}\" }}, {{ path = \"r[].b\", title = \"{wide}\" }}]"), json!({"r": [{"k": wide, "a": 2, "b": 3}, {"k": long, "a": 1, "b": 1}]})),
+            ("radar", format!("kind = \"radar\"\nlabel = \"r[].k\"\nseries = [{{ path = \"r[].a\", title = \"{t50}\" }}, {{ path = \"r[].b\", title = \"{wide}\" }}]"), json!({"r": [{"k": wide, "a": 1, "b": 2}, {"k": long, "a": 3, "b": 1}, {"k": "c", "a": 2, "b": 2}]})),
+            ("range_bar", format!("kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"\nprefix = \"{p52}\""), json!({"r": [{"k": wide, "lo": 1, "v": 2, "hi": 3}, {"k": long, "lo": 0, "v": 9, "hi": 10}]})),
+            ("bump", format!("kind = \"bump\"\nlabel = \"r[].k\"\nseries = [{{ path = \"r[].a\", title = \"{t50}\" }}, {{ path = \"r[].b\", title = \"{wide}\" }}]"), json!({"r": [{"k": wide, "a": 1, "b": 2}, {"k": long, "a": 3, "b": 1}]})),
+            ("boxplot", format!("kind = \"boxplot\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nprefix = \"{p52}\""), json!({"r": [{"k": wide, "v": [1, 2, 3, 40]}, {"k": long, "v": [5, 6]}]})),
+            ("icicle", format!("kind = \"icicle\"\nprefix = \"{p52}\""), json!([{"path": format!("{wide}/{long}"), "value": 3}, {"path": long, "value": 1}])),
+        ];
+        let mut broken = vec![];
+        for (name, spec, data) in &cases {
+            let d = one(spec, data.clone());
+            d.hold_still();
+            'sizes: for h in [1u16, 2, 3, 4, 5, 6, 8, 12, 20] {
+                for w in 1u16..=80 {
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(&d, w, h))) {
+                        Err(e) => {
+                            let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                            broken.push(format!("{name} at {w}x{h}: panics: {why}"));
+                            break 'sizes;
+                        }
+                        Ok(s) if s.lines().next().is_some_and(|top| top.starts_with('╭') && top.ends_with('╮')) => {
+                            if let Some(row) = s.lines().skip(1).take(usize::from(h) - 2).find(|l| !l.ends_with('│')) {
+                                broken.push(format!("{name} at {w}x{h}: over the border: {row}\n{s}"));
+                                break 'sizes;
+                            }
+                        }
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+        assert!(broken.is_empty(), "{}", broken.join("\n"));
+    }
+
     #[test]
     fn a_combo_grows_its_columns_then_traces_its_line() {
         let spec = "kind = \"combo\"\nlabel = \"m[].k\"\nseries = [\"m[].a\", \"m[].b\"]";
@@ -1963,6 +2095,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_waterfall_of_nothing_draws_without_panicking() {
+        // Polish's sweep (waterfall_zero, _neg_zero, _tiny): every number 0,
+        // -0.0 or 1e-308 overflowed an add while drawing.
+        let spec = "kind = \"waterfall\"\nitems = \"mrr\"\nformat = \"compact\"\nprefix = \"$\"";
+        let rows = |x: f64| json!({"mrr": [
+            {"step": "start", "amount": 40000.0f64.min(1.0) * x, "type": "start"}, {"step": "new", "amount": x},
+            {"step": "churn", "amount": x}, {"step": "end", "amount": x, "type": "end"},
+        ]});
+        for x in [0.0, -0.0, 1e-308] {
+            let mut d = one(spec, rows(1.0));
+            at(&d, 200);
+            feed(&mut d, rows(x));
+            for frame in [200, 202, 400] {
+                at(&d, frame);
+                for (w, h) in [(40, 12), (80, 50), (200, 12), (200, 50)] {
+                    let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(&d, w, h)));
+                    assert!(s.is_ok(), "{x} at {w}x{h}@{frame} panicked");
+                    let s = s.unwrap();
+                    assert!(!s.contains("NaN"), "{x} at {w}x{h}@{frame}");
+                    // At rest, steps of nothing draw no sliver of a bar.
+                    assert!(frame < 400 || count(&s, BLOCKS) == 0 || x != 0.0, "{x} at {w}x{h}@{frame}:\n{s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn depth_says_its_sizes_are_the_windows_and_gives_the_books() {
+        // Review 16: the header gave the window's 5 and 8 with nothing to say so.
+        let d = one("kind = \"depth\"\nwindow = 2", json!({"bids": [[99, 5], [50, 500]], "asks": [[101, 8], [150, 800]]}));
+        d.hold_still();
+        let s = draw(&d, 100, 14);
+        assert!(s.contains("bids 5 · asks 8 within 2% · book 505 / 808"), "{s}");
+        assert!(s.contains("book 505 bid / 808 ask"), "{s}");
+    }
+
+    #[test]
+    fn depth_reaches_both_edges_and_draws_nothing_where_there_is_no_depth() {
+        // Review 6: at 60 wide the ask at the window's edge was never drawn,
+        // and every empty price showed a sliver of depth.
+        let d = one("kind = \"depth\"", json!({"bids": [[90, 5]], "asks": [[110, 8]]}));
+        d.hold_still();
+        for w in [40, 59, 60, 61, 80, 121] {
+            let s = draw(&d, w, 14);
+            assert!(count(&s, "█") >= 4 && count(&s, "▓") >= 8, "a side is missing at {w}:\n{s}");
+            assert!(!s.contains('▁'), "depth drawn where there is none at {w}:\n{s}");
+            let cols: Vec<usize> = s.lines().filter_map(|l| l.chars().position(|c| c == '┊')).collect();
+            assert!(cols.len() >= 8 && cols.iter().all(|c| *c == cols[0]), "the mid keeps its own column at {w}:\n{s}");
+        }
+    }
+
+    #[test]
     fn depth_traces_out_from_the_mid_and_settles() {
         let spec = "kind = \"depth\"";
         let book = |top: f64| json!({"bids": [[99.5, top], [99, 2], [98, 3]], "asks": [[100.5, 1], [101, 2], [102, 3]]});
@@ -2021,6 +2205,78 @@ pub(crate) mod tests {
             let s = draw(&odd, w, h);
             assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
         }
+    }
+
+    #[test]
+    fn a_sankey_says_when_a_node_sends_out_other_than_it_takes_in() {
+        let braille = |s: &str| s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
+        // Review 9: Y took in 10 and sent out 100, and read only `Y 100`.
+        let d = one("kind = \"sankey\"", json!([{"from": "X", "to": "Y", "value": 10}, {"from": "Y", "to": "Z", "value": 100}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert!(s.contains("Y 10 in · 100 out") && s.contains("Y in 10 ≠ out 100"), "{s}");
+        // A balanced middle node keeps one number.
+        let d = one("kind = \"sankey\"", json!([{"from": "X", "to": "Y", "value": 0.1}, {"from": "W", "to": "Y", "value": 0.2}, {"from": "Y", "to": "Z", "value": 0.3}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert!(!s.contains('≠') && !s.contains(" out"), "{s}");
+        // Review 9: a flow of 0 drew a band between two nodes, with hits along it.
+        let d = one("kind = \"sankey\"", json!([{"from": "X", "to": "Y", "value": 0}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert_eq!(braille(&s), 0, "{s}");
+        assert!(!s.contains("top X"), "{s}");
+        let hits = d.hits.borrow();
+        assert!(hits.iter().all(|(r, _)| !(20..40).contains(&r.x)), "no hits along a band of nothing: {hits:?}");
+    }
+
+    #[test]
+    fn a_bump_leads_with_the_latest_period_and_dates_an_old_rank() {
+        // Review 10: the footer said `leader a` though only B ranked in W2.
+        let spec = "kind = \"bump\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        let d = one(spec, json!({"m": [{"t": "W1", "a": 100, "b": 20}, {"t": "W2", "b": 30}]}));
+        d.hold_still();
+        for (w, h) in [(60, 10), (60, 3), (30, 8)] {
+            let s = draw(&d, w, h);
+            assert!(!s.contains("leader a"), "{w}x{h}:\n{s}");
+            assert!(s.contains("a #1 in W1"), "{w}x{h}:\n{s}");
+        }
+        assert!(draw(&d, 60, 10).contains("leader b"), "{}", draw(&d, 60, 10));
+    }
+
+    #[test]
+    fn a_crowded_sankey_lists_its_flows_and_hits_follow_the_ink() {
+        use crate::dash::ui::Hit;
+        // Review 15: 24 sources into one sink overran the box at 60 wide, ten never shown.
+        let rows: Vec<Value> = (1..=24).map(|k| json!({"from": format!("Source{k:02}"), "to": "Sink", "value": 1})).collect();
+        let d = one("kind = \"sankey\"", Value::Array(rows));
+        d.hold_still();
+        let s = draw(&d, 60, 20);
+        assert!(s.contains("Source01 → Sink") && !s.contains('█'), "a stage that cannot fit lists the flows:\n{s}");
+        // Review 15: hits covered only each band's middle line, and a node picked its first link.
+        let d = one("kind = \"sankey\"", json!([{"from": "A", "to": "B", "value": 30}, {"from": "A", "to": "C", "value": 10}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        let hits = d.hits.borrow();
+        let cells = |k: usize| hits.iter().filter(|(r, h)| *h == Hit::Item(0, k) && r.width == 1 && r.height == 1).count();
+        let ink = s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
+        assert!(cells(0) + cells(1) >= ink, "every painted band cell is a hit: {} + {} of {ink}\n{s}", cells(0), cells(1));
+        assert!(cells(0) > cells(1) && cells(1) > 0, "each band's own cells");
+        // Nodes are items of their own, after the flows: A, B and C.
+        let nodes: Vec<usize> = hits.iter().filter_map(|(_, h)| match h { Hit::Item(0, k) if *k >= 2 => Some(*k), _ => None }).collect();
+        assert!([2, 3, 4].iter().all(|k| nodes.contains(k)), "{nodes:?}");
+        drop(hits);
+        let data = d.panels[0].data.clone().unwrap();
+        assert_eq!(d.data_caption(0, &data, 2).unwrap(), "A · out 40 to 2 flows");
+        assert_eq!(d.data_caption(0, &data, 3).unwrap(), "B · in 30 from A");
+    }
+
+    #[test]
+    fn a_ring_past_its_max_can_cross_a_line_past_full() {
+        // Review 17: the alarm read the fill, capped at 100%, so 150 of 100 never crossed warn = 120.
+        let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"\nwarn = 120", json!({"r": [{"k": "Move", "v": 150, "max": 100}]}));
+        let watch = d.charts2_watch(0);
+        assert_eq!(watch[0].1, Some(150.0), "{watch:?}");
     }
 
     #[test]
@@ -2145,16 +2401,16 @@ pub(crate) mod tests {
         let d = gallery("share_area · visits by channel, share");
         for (w, h) in [(30, 6), (60, 20), (160, 40)] {
             let s = draw(&d, w, h);
-            assert!(s.contains("37%"), "{w}x{h}:\n{s}");
+            assert!(s.contains("36%"), "{w}x{h}:\n{s}");
         }
         let s = draw(&d, 80, 14);
-        for needle in ["█ organic 37% ▼", "▓ paid 30% ▲", "░ referral 8% ▼", "100%┤", "W1", "W12", "organic ▼ −15 pts since W1"] {
+        for needle in ["█ organic 36% ▼", "▓ paid 30% ▲", "░ referral 7% ▼", "100%┤", "W1", "W12", "organic ▼ −15 pts since W1"] {
             assert!(s.contains(needle), "{needle}:\n{s}");
         }
         // Every column is full: no blank cell inside the plot.
         let plot: Vec<&str> = s.lines().skip(3).take(8).collect();
         assert!(plot.iter().all(|l| !l.chars().skip(6).take(70).any(|c| c == ' ')), "{s}");
-        assert!(draw(&d, 80, 3).contains("organic 37% ▼ · paid 30% ▲ · social 25% ▲ · referral 8% ▼"), "{}", draw(&d, 80, 3));
+        assert!(draw(&d, 80, 3).contains("organic 36% ▼ · paid 30% ▲ · social 24% ▲ · referral 7% ▼"), "{}", draw(&d, 80, 3));
         // Odd data: a negative part, a point with nothing, one point, empty.
         let spec = "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]";
         assert!(draw(&one(spec, json!({"r": [{"k": "x", "a": -1, "b": 2}]})), 60, 10).contains("✕"));
@@ -2168,6 +2424,28 @@ pub(crate) mod tests {
             let s = draw(&gap, w, h);
             assert!(!s.contains("NaN"), "{s}");
         }
+    }
+
+    #[test]
+    fn a_share_area_splits_a_huge_whole_and_cuts_its_shares() {
+        let spec = "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]";
+        // Review 7: two parts of 1e308 overflowed the whole to ∞ and drew as 0% and 0%.
+        let d = one(spec, json!({"r": [{"k": "W1", "a": 1e308, "b": 1e308}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 12);
+        assert!(s.contains("a 50%") && s.contains("b 50%") && count(&s, "█") > 20 && count(&s, "▓") > 20, "{s}");
+        let data = d.panels[0].data.clone().unwrap();
+        let cap = d.data_caption(0, &data, 0).unwrap();
+        assert_eq!(cap, "W1 · a 50% · b 50% · of a total too large to add up");
+        let json = crate::dash::charts_model::json(&data, &NumFmt::default());
+        assert!(!json.to_string().contains('∞'), "{json}");
+        // Review 7: 29.9 and 70.1 read 30% and 70%; shares are cut, never rounded up.
+        let d = one(spec, json!({"r": [{"k": "W1", "a": 29.9, "b": 70.1}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 12);
+        assert!(s.contains("a 29%") && s.contains("b 70%") && s.contains("largest b 70%"), "{s}");
+        let data = d.panels[0].data.clone().unwrap();
+        assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 29% · b 70% · of 100");
     }
 
     #[test]
@@ -2404,6 +2682,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn ranges_and_boxes_place_values_on_spans_too_wide_to_subtract() {
+        // Review 13: a range of -1e308 to 1e308 put 0 at the left edge, `0% of range`.
+        let d = one("kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"", json!({"r": [{"k": "x", "v": 0, "lo": -1e308, "hi": 1e308}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 6);
+        assert!(s.contains("50% of range") && !s.contains(" 0% of range"), "{s}");
+        let row = s.lines().nth(1).unwrap();
+        let (dot, left, right) = (row.chars().position(|c| c == '●').unwrap(), row.find("e308").unwrap(), row.rfind("1.0e308").unwrap());
+        let (dot, left, right) = (dot, row[..left].chars().count(), row[..right].chars().count());
+        assert!(dot > left + 8 && dot + 8 < right, "the dot sits mid-track: {row}");
+        // Review 13: -1e308 in A and 1e308 in B gave `—` ticks and both medians at the left.
+        let d = one("kind = \"boxplot\"\nlabel = \"b[].g\"\nvalue = \"b[].v\"", json!({"b": [{"g": "A", "v": -1e308}, {"g": "B", "v": 1e308}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 6);
+        assert!(!s.contains('—'), "{s}");
+        let at = |l: usize| s.lines().nth(l).unwrap().chars().skip(1).position(|c| c == '│' || c == '┃').unwrap();
+        assert!(at(2) > at(1) + 10, "B's median sits right of A's:\n{s}");
+    }
+
+    #[test]
     fn boxes_open_from_the_median_then_whiskers_reach_out_and_settle() {
         let spec = "kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].v\"";
         let data = |top: f64| json!({"r": [{"g": "a", "v": [10, 20, 30, 40, 50, 60, top]}]});
@@ -2513,6 +2811,19 @@ pub(crate) mod tests {
         for (w, h) in [(20, 3), (30, 6), (60, 12)] {
             assert!(!draw(&wide, w, h).contains("NaN"));
         }
+    }
+
+    #[test]
+    fn a_column_with_no_value_reads_as_missing_not_zero() {
+        // Review 12: a missing cell was labelled 0, and the last line said `last Mar 0`.
+        let d = one("kind = \"column_chart\"\nlabel = \"r[].m\"\nvalue = \"r[].v\"", json!({"r": [{"m": "Jan", "v": 4}, {"m": "Feb", "v": 3}, {"m": "Mar"}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert!(s.contains("last Mar —") && s.contains("total 7") && s.contains("min Feb 3"), "{s}");
+        assert!(!s.contains(" 0 ") && !s.contains("Mar 0"), "{s}");
+        let data = d.panels[0].data.clone().unwrap();
+        let cap = d.data_caption(0, &data, 2).unwrap();
+        assert!(!cap.contains('0'), "{cap}");
     }
 
     #[test]

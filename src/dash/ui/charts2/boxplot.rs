@@ -81,7 +81,7 @@ impl Dash {
         let show_words = r.width >= lw + 1 + 16 + 1 + ww;
         let tx = r.x + lw + 1;
         let tw = r.width - lw - 1 - if show_words { ww + 1 } else { 0 };
-        let cell = |v: f64| (((v - lo) / (hi - lo)) * f64::from(tw - 1)).round().clamp(0.0, f64::from(tw - 1)) as u16;
+        let cell = |v: f64| (c2::along(v, lo, hi) * f64::from(tw - 1)).round().clamp(0.0, f64::from(tw - 1)) as u16;
         // In: each box grows out from its median, then its whiskers reach out.
         let open = grow::stage(motion.entering(), 0.0, 0.6);
         let reach = grow::stage(motion.entering(), 0.5, 1.0);
@@ -119,16 +119,21 @@ impl Dash {
                 let mut spans = vec![Span::styled("p50 ", self.st(pal.muted))];
                 spans.extend(self.flash(i, w.map(|w| fmt_num(w.median, fmt)).as_deref().filter(|_| few), &fmt_num(x.median, fmt), self.st(pal.text)));
                 spans.push(Span::styled(format!(" · IQR {}–{}", fmt_num(x.q1, fmt), fmt_num(x.q3, fmt)), self.st(pal.muted)));
-                buf.set_line(tx + tw + 1, y, &Line::from(spans), ww);
+                put_line(buf, tx + tw + 1, y, &Line::from(spans), ww);
             }
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
         }
         if axis_row > 0 {
             let y = r.y + view as u16;
+            // Each tick whole, on the track and clear of the others, or left out.
             let (a, m, z) = (axis(lo, fmt), axis((lo + hi) / 2.0, fmt), axis(hi, fmt));
-            put(buf, tx, y, &a, width(&a), self.st(pal.muted));
-            put(buf, (tx + tw / 2).saturating_sub(width(&m) / 2), y, &m, width(&m), self.st(pal.muted));
-            put(buf, (tx + tw).saturating_sub(width(&z)), y, &z, width(&z), self.st(pal.muted));
+            let mut taken: Vec<(u16, u16)> = vec![];
+            for (x, t) in [(tx, a), ((tx + tw / 2).saturating_sub(width(&m) / 2), m.clone()), ((tx + tw).saturating_sub(width(&z)), z)] {
+                if x >= tx && x + width(&t) <= tx + tw && taken.iter().all(|&(p, q)| x + width(&t) < p || x > q) {
+                    put(buf, x, y, &t, width(&t), self.st(pal.muted));
+                    taken.push((x, x + width(&t)));
+                }
+            }
         }
         if sh > 0 {
             put(buf, r.x, r.bottom() - 1, &fit_parts(&summary, r.width), r.width, self.st(pal.muted));

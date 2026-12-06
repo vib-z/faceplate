@@ -540,6 +540,45 @@ mod tests {
         assert!(row(103).is_none(), "then the row closes:\n{}", rows(103));
     }
 
+    fn book_of(d: &crate::dash::ui::Dash) -> crate::dash::motion2::Book {
+        let Ok(crate::dash::model::PanelData::Motion2(crate::dash::motion2::Data::Book(b))) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+        b.clone()
+    }
+
+    #[test]
+    fn distinct_prices_stay_distinct_and_groups_never_lock_the_spread() {
+        let mut d = board(BOOK);
+        feed(&mut d, 0, json!({"book": {"asks": [["1.0000000005", "1"]], "bids": [["1.0000000001", "2"], ["1.0000000002", "3"]]}}));
+        let b = book_of(&d);
+        assert_eq!(b.bids.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>(), vec![(1.0000000002, 3.0), (1.0000000001, 2.0)]);
+        // And they read apart: no two levels, nor the spread, print the same.
+        d.hold_still();
+        let s = shot(&d, 0, 80, 14);
+        assert!(s.contains("1.0000000001") && s.contains("1.0000000002") && s.contains("spread 0.0000000003"), "{s}");
+        let mut d = board(&format!("{BOOK}\ngroup = 0.5"));
+        feed(&mut d, 0, json!({"book": {"asks": [["1.5000000001", "1"]], "bids": [["1.4999999999", "1"]]}}));
+        let b = book_of(&d);
+        assert_eq!((b.bids[0].price, b.asks[0].price), (1.0, 2.0), "bids group down, asks up");
+        assert!(b.spread().is_some_and(|s| s > 0.0));
+        // On a bucket's edge a price stays in its own bucket.
+        feed(&mut d, 100, json!({"book": {"asks": [["1.5", "1"], ["0.3", "1"]], "bids": [["1.5", "1"], ["0.3", "1"]]}}));
+        let b = book_of(&d);
+        assert_eq!(b.asks.iter().map(|l| l.price).collect::<Vec<_>>(), vec![0.5, 1.5]);
+        assert_eq!(b.bids.iter().map(|l| l.price).collect::<Vec<_>>(), vec![1.5, 0.0]);
+    }
+
+    #[test]
+    fn running_depth_holds_sizes_near_the_largest_number() {
+        let mut d = board(BOOK);
+        d.hold_still();
+        feed(&mut d, 0, json!({"book": {"asks": [["101", "1"]], "bids": [["100", 1e300], ["99", 1e300]]}}));
+        let b = book_of(&d);
+        assert_eq!(b.bids.iter().map(|l| l.total).collect::<Vec<_>>(), vec![1e300, 2e300]);
+        let j = crate::dash::motion2::Data::Book(b).json(&Default::default());
+        assert_eq!(j["bids"][1]["total"], json!(2e300), "{j}");
+        assert!(!shot(&d, 0, 80, 14).contains('∞'));
+    }
+
     #[test]
     fn odd_books_say_so() {
         let mut d = board(BOOK);

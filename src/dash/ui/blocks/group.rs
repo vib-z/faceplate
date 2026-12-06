@@ -276,8 +276,9 @@ impl Dash {
         Some(format!("{title} · {}", line.trim()))
     }
 
-    /// One line: `Outline 12 · 2 more tabs`, a failed hidden tab named
-    /// when there is room, then `Outline 12 +2`, then the tab alone.
+    /// One line: every tab, `Outline 12 on show · Past performance 3 · Key
+    /// personnel 2`, then `Outline 12 · 2 more tabs` with a failed hidden tab
+    /// named when there is room, then `Outline 12 +2`, then the tab alone.
     pub(super) fn tab_group_line(&self, g: usize, w: usize) -> Option<Vec<Span<'static>>> {
         let pal = &self.palette;
         let kids = self.tab_panels(g)?;
@@ -287,7 +288,13 @@ impl Dash {
         let tabs = if more == 1 { "tab" } else { "tabs" };
         let muted = self.st(pal.muted);
         let failed = kids.iter().enumerate().find(|&(j, &c)| j != k && self.failing(c));
+        let mut every = vec![Span::styled(" on show", muted)];
+        for j in (0..kids.len()).filter(|&j| j != k) {
+            every.push(Span::styled(" · ", self.st(pal.line)));
+            every.extend(self.tab_spans(g, j, muted));
+        }
         let tails = [
+            Some(every),
             failed.map(|(_, &c)| {
                 vec![
                     Span::styled(format!(" · {more} more {tabs} · "), muted),
@@ -307,16 +314,20 @@ impl Dash {
         Some(lead)
     }
 
-    /// `--json`: the tabs, each panel's id, title and count, and the one on
-    /// show.
+    /// `--json`: the group's data is its tabs, each panel's id, title and
+    /// count and whether it is on show, and the title of the one on show.
     pub(super) fn tab_group_json(&self, g: usize, o: &mut Value) {
         let Some(kids) = self.tab_panels(g) else { return };
+        let on = self.tab_of(g);
         let tabs: Vec<Value> = kids
             .iter()
-            .map(|&c| json!({"panel": self.dash.panels[c].id, "title": self.dash.panels[c].title, "count": self.tab_count(c)}))
+            .enumerate()
+            .map(|(k, &c)| {
+                let p = &self.dash.panels[c];
+                json!({"panel": p.id, "title": p.title, "count": self.tab_count(c), "shown": k == on})
+            })
             .collect();
-        o["tabs"] = json!(tabs);
-        o["active"] = json!(self.tab_of(g));
+        o["data"] = json!({"tabs": tabs, "shown": self.dash.panels[kids[on]].title});
     }
 }
 
@@ -438,6 +449,7 @@ value = "sections"
             assert!(s.contains(&format!("╭ {t} ")), "{t}:\n{s}");
         }
         d.print = false;
+        assert_eq!(line(&d, 80), "Outline 16 on show · Past performance 3 · Key personnel 2");
         assert_eq!(line(&d, 40), "Outline 16 · 2 more tabs");
         assert_eq!(line(&d, 20), "Outline 16 +2");
         assert_eq!(line(&d, 8), "Outline 16");
@@ -470,8 +482,10 @@ value = "sections"
         key(&mut d, KeyCode::Char(']'));
         let mut o = json!({});
         d.blocks_json(0, &mut o);
-        assert_eq!(o["active"], 1);
-        assert_eq!(o["tabs"][0], json!({"panel": "outline", "title": "Outline", "count": 16}));
+        assert_eq!(o["data"]["shown"], "Past performance");
+        assert_eq!(o["data"]["tabs"][0], json!({"panel": "outline", "title": "Outline", "count": 16, "shown": false}));
+        assert_eq!(o["data"]["tabs"][1]["shown"], true);
+        assert_eq!(d.panel_summary(0), "Past performance 3 on show · Outline 16 · Key personnel 2");
     }
 
     #[test]

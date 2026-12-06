@@ -211,7 +211,7 @@ impl Dash {
         } else {
             spans_top.push(Span::styled(crumb.clone(), self.st(pal.text).add_modifier(Modifier::BOLD)));
         }
-        buf.set_line(r.x, r.y, &Line::from(spans_top), r.width);
+        put_line(buf, r.x, r.y, &Line::from(spans_top), r.width);
         if cw + 2 + ww <= r.width {
             put(buf, r.right() - ww, r.y, &worth, ww, self.st(pal.muted));
         }
@@ -279,7 +279,7 @@ impl Dash {
                     } else if lw >= 4 || width(n) <= lw {
                         line.push(Span::styled(trunc(n, lw as usize), name_style));
                     }
-                    buf.set_line(r.x + lx, ly, &Line::from(line), lw);
+                    put_line(buf, r.x + lx, ly, &Line::from(line), lw);
                 }
                 let rows = if tall { 2 } else { 1 };
                 self.hit(Rect::new(r.x + c0, bar_y, cells_w, rows), Hit::Item(i, pos));

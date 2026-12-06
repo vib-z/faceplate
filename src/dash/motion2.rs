@@ -442,10 +442,14 @@ impl Tape {
         (times.len() >= 2 && hi > lo).then(|| (times.len() - 1) as f64 / (hi - lo))
     }
 
-    /// The volume-weighted average price.
+    /// The volume-weighted average price. Each size is weighed against the
+    /// largest, so neither price × size nor the sum of sizes overflows.
     pub fn vwap(&self) -> Option<f64> {
-        let size: f64 = self.prints.iter().map(|p| p.size).sum();
-        (size > 0.0).then(|| self.prints.iter().map(|p| p.price * p.size).sum::<f64>() / size)
+        let top = self.prints.iter().map(|p| p.size).fold(0.0, f64::max);
+        (top > 0.0).then(|| {
+            let (sum, weight) = self.prints.iter().fold((0.0, 0.0), |(s, w), p| (s + p.price * (p.size / top), w + p.size / top));
+            sum / weight
+        })
     }
 
     /// "buy 61% · 20/s · vwap 62,871.2".
@@ -699,18 +703,39 @@ pub fn tab(v: f64, dp: usize, fmt: &NumFmt) -> String {
     if !v.is_finite() || v.abs() >= 1e15 || fmt.format != super::mapping::Format::Number {
         return fmt_num(v, fmt);
     }
+    // A nonzero value never reads as zero: two significant digits, or past
+    // DP decimals, e notation.
+    let (pre, suf) = (fmt.prefix.as_deref().unwrap_or(""), fmt.suffix.as_deref().unwrap_or(""));
+    let dp = match v != 0.0 && (v * 10f64.powi(dp as i32)).round() == 0.0 {
+        true if -v.abs().log10() + 1.0 > DP as f64 => return format!("{pre}{v:.1e}{suf}"),
+        true => (-v.abs().log10()).ceil() as usize + 1,
+        false => dp,
+    };
     let sign = if v < 0.0 && (v * 10f64.powi(dp as i32)).round() != 0.0 {
         "-"
     } else {
         ""
     };
-    format!(
-        "{sign}{}{}{}",
-        fmt.prefix.as_deref().unwrap_or(""),
-        fixed(v, dp, false),
-        fmt.suffix.as_deref().unwrap_or("")
-    )
+    format!("{sign}{pre}{}{suf}", fixed(v, dp, false))
 }
+
+/// The bucket a price falls in when levels group by `g`: up for an ask,
+/// down for a bid, so grouping never crosses or locks the spread. It works
+/// in whole ticks of the written decimals, so 1.4999999999 stays under 1.5;
+/// past what a float holds exactly it divides as floats.
+fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
+    let scale = 10f64.powi(decimals(written, 18).max(decimals(&json!(g), 18)) as i32);
+    let (p, t) = ((price * scale).round(), (g * scale).round());
+    if p.abs() < 9e15 && t >= 1.0 {
+        let (p, t) = (p as i64, t as i64);
+        let n = if up { -(-p).div_euclid(t) } else { p.div_euclid(t) };
+        return (n * t) as f64 / scale;
+    }
+    if up { (price / g).ceil() * g } else { (price / g).floor() * g }
+}
+
+/// The most decimals a market price or size keeps as written.
+const DP: usize = 12;
 
 /// Decimals a number is written with in the data (at most `cap`): "0.500"
 /// has three, as an exchange writes it; the number 62874.5 has one.
@@ -841,8 +866,8 @@ fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result
         if size < 0.0 {
             return Err(format!("row {}: size {} is below zero", k + 1, text(&s)));
         }
-        pdp = pdp.max(decimals(&p, 4));
-        sdp = sdp.max(decimals(&s, 4));
+        pdp = pdp.max(decimals(&p, DP));
+        sdp = sdp.max(decimals(&s, DP));
         let buy = match text(&side).to_lowercase().as_str() {
             "buy" | "b" | "bid" | "long" | "up" | "taker_buy" => Some(true),
             "sell" | "s" | "ask" | "short" | "down" | "taker_sell" => Some(false),
@@ -862,7 +887,11 @@ fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result
     }
     // Newest first; prints without a time keep their order at the end.
     prints.sort_by(|a, b| b.at.unwrap_or(f64::MIN).total_cmp(&a.at.unwrap_or(f64::MIN)));
-    Ok(Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert })
+    let t = Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert };
+    if t.vwap().is_some_and(|v| !v.is_finite()) {
+        return Err("the volume-weighted price is past the largest number".into());
+    }
+    Ok(t)
 }
 
 fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Geo, String> {
@@ -1058,18 +1087,17 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
             if size < 0.0 {
                 return Err(format!("{name} row {}: size {} is below zero", k + 1, text(&s)));
             }
-            pdp = pdp.max(decimals(&p, 4));
-            sdp = sdp.max(decimals(&s, 4));
+            pdp = pdp.max(decimals(&p, DP));
+            sdp = sdp.max(decimals(&s, DP));
             // A size of zero is a level the exchange removed.
             if size == 0.0 {
                 continue;
             }
             let price = match cfg.group {
-                Some(g) if ask => (price / g - 1e-9).ceil() * g,
-                Some(g) => (price / g + 1e-9).floor() * g,
+                Some(g) => bucket(&p, price, g, ask),
                 None => price,
             };
-            match out.iter_mut().find(|l| (l.price - price).abs() < 1e-9) {
+            match out.iter_mut().find(|l| l.price == price) {
                 Some(l) => l.size += size,
                 None => out.push(Level {
                     price,
@@ -1087,18 +1115,23 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
                 b.price.total_cmp(&a.price)
             }
         });
+        // Off the float noise of a running sum (2.8120000000000003), at the
+        // sizes' own decimals, where that scale cannot overflow.
+        let scale = 10f64.powi(sdp as i32);
         let mut run = 0.0;
         for l in &mut out {
             run += l.size;
-            // Off the float noise of a running sum (2.8120000000000003).
-            l.total = (run * 1e9).round() / 1e9;
+            l.total = if (run * scale).abs() < 9e15 { (run * scale).round() / scale } else { run };
+        }
+        if !run.is_finite() {
+            return Err(format!("{name}: the depth adds up past the largest number"));
         }
         Ok(out)
     };
     let asks = side("asks", true)?;
     let bids = side("bids", false)?;
     if let Some(g) = cfg.group {
-        pdp = decimals(&json!(g), 4);
+        pdp = decimals(&json!(g), DP);
     }
     Ok(Book {
         asks,
@@ -1125,6 +1158,25 @@ impl Data {
             Data::Beam(b) => b.edges.len(),
             Data::Deck(d) => d.len(),
             Data::Orbit(o) => o.sats.len(),
+        }
+    }
+
+    /// What the kind tells item `i` from the others by, across refreshes
+    /// (`PanelData::identity` asks the row's `id` first).
+    pub fn key(&self, i: usize) -> Option<String> {
+        match self {
+            Data::Book(b) => b.level(i).map(|(side, l)| format!("{side:?} {}", l.price)),
+            Data::Notes(n) => n.get(i).map(Note::key),
+            Data::Thought(t) => match i {
+                0 => Some(String::new()),
+                k => t.steps.get(k - 1).map(|s| s.label.clone()),
+            },
+            Data::Globe(g) => g.places.get(i).map(|p| p.label.clone()),
+            Data::Routes(g) => g.routes.get(i).map(|r| format!("{} → {}", g.places[r.from].label, g.places[r.to].label)),
+            Data::Tape(t) => t.prints.get(i).map(Print::key),
+            Data::Beam(b) => b.edges.get(i).map(|e| format!("{:?}", e.key())),
+            Data::Deck(d) => d.get(i).map(|c| c.label.clone()),
+            Data::Orbit(o) => o.sats.get(i).map(|s| s.name.clone()),
         }
     }
 
@@ -1225,13 +1277,12 @@ impl Data {
                 let when = p.at.map(|a| format!(" · {}", stamp(a, "%Y-%m-%d %H:%M:%S%.3f"))).unwrap_or_else(|| {
                     if p.when.is_empty() { String::new() } else { format!(" · {}", p.when) }
                 });
-                format!(
-                    "{} {} @ {} · {} notional{when}",
-                    p.word(),
-                    t.size(p.size),
-                    t.price(p.price, fmt),
-                    fmt_num(p.price * p.size, &NumFmt { format: super::mapping::Format::Number, ..fmt.clone() })
-                )
+                let notional = p.price * p.size;
+                let notional = match notional.is_finite() {
+                    true => fmt_num(notional, &NumFmt { format: super::mapping::Format::Number, ..fmt.clone() }),
+                    false => "past the largest number in".into(),
+                };
+                format!("{} {} @ {} · {notional} notional{when}", p.word(), t.size(p.size), t.price(p.price, fmt))
             }),
         }
     }

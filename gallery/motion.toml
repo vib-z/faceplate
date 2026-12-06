@@ -1,6 +1,7 @@
 # Every motion kind, from made-up data in gallery/data/. Open it with
 #   mcp-view dash gallery/motion.toml
-# and run gallery/simulate-motion.py beside it to see the data move.
+# Its times are fixed around 2026-12-06 10:04 UTC, so ages and countdowns
+# read against that hour; gallery/motion-live.toml moves with the real clock.
 title = "Motion gallery"
 refresh_every = "1s"
 

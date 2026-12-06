@@ -314,7 +314,7 @@ pub struct Dashboard {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhln";
+pub const RESERVED_KEYS: &str = "qrR?jkhl@";
 
 fn via(
     what: &str,

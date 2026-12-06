@@ -545,7 +545,7 @@ impl Dash {
             KeyCode::End | KeyCode::Char('G') => self.select(self.focus, usize::MAX),
             KeyCode::Enter => self.open_detail(self.focus),
             KeyCode::Char('?') => self.popup = Some(Popup::Help),
-            KeyCode::Char('n') => self.open_toasts(),
+            KeyCode::Char('@') => self.open_toasts(),
             KeyCode::Char('r') => return self.refresh_all(),
             KeyCode::Char('R') => {
                 if self.busy() {
@@ -1804,7 +1804,7 @@ impl Dash {
                     "wheel               scroll the panel under the pointer",
                     "r  or  ⟳ refresh    refresh every source",
                     "R                   refresh the focused panel's source",
-                    "n                   notifications: every toast so far",
+                    "@                   messages: every toast so far",
                     "q                   quit",
                 ]
                 .into_iter()

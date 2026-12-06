@@ -49,7 +49,7 @@ impl Tick {
 }
 
 /// A note that something finished, failed or now waits for the owner. It
-/// shows for four seconds; every one stays in the log `n` opens.
+/// shows for four seconds; every one stays in the log `@` opens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
     pub frame: u64,
@@ -483,7 +483,7 @@ impl Dash {
                 ratatui::widgets::Block::bordered()
                     .border_type(ratatui::widgets::BorderType::Rounded)
                     .border_style(self.st(pal.line))
-                    .title(Line::from(Span::styled(" n log ", self.st(pal.muted))).right_aligned()),
+                    .title(Line::from(Span::styled(" @ log ", self.st(pal.muted))).right_aligned()),
             ),
             r,
         );
@@ -737,8 +737,16 @@ impl Dash {
                 };
             }
             Kind::Heartbeat => {
-                parts.graphic = true;
+                // Rows hold still: a shade whose strength steps down with
+                // age. Only a panel with one heartbeat pulses.
                 let stale = p.stale_secs.unwrap_or(300) as f64;
+                let (g, c) = match self.age(i, it) {
+                    Some(a) if a < stale / 4.0 => ("█", color),
+                    Some(a) if a < stale / 2.0 => ("▓", color),
+                    Some(a) if a < stale => ("▒", color),
+                    _ => ("░", pal.line),
+                };
+                parts.glyph = Some(Span::styled(g, self.st(c)));
                 parts.text = vec![match self.age(i, it) {
                     Some(a) if a >= stale * 2.5 => {
                         Span::styled(format!("✕ stale {}", short(a)), self.st(pal.bad))
@@ -1588,12 +1596,18 @@ mod tests {
     fn states_are_rex_words_with_static_glyphs_and_one_loop_in_the_title() {
         let a = screen(&sample(3), 160, 120);
         let b = screen(&sample(4), 160, 120);
-        for want in ["◐ agent-1", "▲ agent-2", "✓ agent-3", "✕ agent-4", "○ agent-5", "1 blocked"] {
+        for want in [
+            "◐ agent-1", "▲ agent-2", "✓ agent-3", "✕ agent-4", "○ agent-5", "1 blocked", "█ api",
+            "░ cache", "✕ stale 3h",
+        ] {
             assert!(a.contains(want), "{want:?} missing:\n{a}");
         }
         // Rows hold still between frames; only the title's mark may move.
         let rows = |s: &str| -> Vec<String> {
-            s.lines().filter(|l| l.contains("agent-")).map(String::from).collect()
+            s.lines()
+                .filter(|l| ["agent-", "api", "cache", "worker"].iter().any(|w| l.contains(w)))
+                .map(String::from)
+                .collect()
         };
         assert_eq!(rows(&a), rows(&b));
     }
@@ -1712,7 +1726,7 @@ mod tests {
         d.clock.set(Clock { pinned: Some(141), ..d.clock.get() });
         let gone = screen(&d, 160, 120);
         assert!(!gone.contains("Build jobs: build done"), "gone after 4 s:\n{gone}");
-        d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('n')));
+        d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('@')));
         let log = screen(&d, 160, 120);
         assert!(log.contains("10:04:05  ✓ Build jobs: build done"), "kept in the log:\n{log}");
         // The same panel changing again soon after is a feed, not news.

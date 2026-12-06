@@ -104,7 +104,7 @@ Eleven more kinds show work in flight. Each one reads as text: a glyph plus the 
 | `progress` | a bar per item; a finished line becomes `✓ name 3.1s` | `value`, `max`, `label`, `elapsed` |
 | `steps` | a checklist: `✓` done, a moon for how far, `○ pending` | `label`, `value` (a 0-1 fraction or a state word), `elapsed` |
 | `meter` | a bar that takes the warn or bad role past `warn` and `bad` and says so | `value`, `max`, `label`, `warn`, `bad` |
-| `heartbeat` | a pulse while pings are fresh; `○ stale 2h` and still once they are not | `value` (a time, or an age in seconds), `label`, `stale` (default 5m) |
+| `heartbeat` | one heartbeat pulses while fresh; rows show a shade that fades with age (`█ ▓ ▒ ░`) and the age; `○ stale 2h` once stale | `value` (a time, or an age in seconds), `label`, `stale` (default 5m) |
 | `status` | Rex's state words: `✓ done`, `◐ working`, `▲ blocked`, `○ idle`, `✕ error`, `· unknown` | `value` (the state word), `label` |
 | `queue` | a row of dots with its count, rate and drain time | `value` (backlog), `rate` (per second), `label` |
 | `transfer` | up fills left to right, down right to left | `up`, `down`, `max` |
@@ -206,7 +206,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A step or status that turns done draws its check in once (`⠄ ⢄ ⢤ ⢼ ✓`).
 - A panel with anything blocked breathes in its title: `▓ 1 blocked`. The confirm and read-only prompts breathe the same way while they wait for you.
 - A panel with no data yet shows its shape in shade glyphs with a scan across it, and the word `loading`.
-- Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `n` opens the log of every toast so far.
+- Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `@` opens the log of every toast so far.
 
 `motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. Numbers, ages and countdowns stay live. Every `--print` snapshot is drawn still.
 
@@ -383,4 +383,4 @@ size = "large"
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `n` opens the notification log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.

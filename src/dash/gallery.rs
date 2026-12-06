@@ -107,6 +107,58 @@ mod tests {
         }
     }
 
+    /// Every recipe parses and draws at the three sizes. The simulated ones
+    /// read the frozen feeds in gallery/data, and every panel must find data.
+    #[test]
+    fn every_recipe_draws_and_sim_recipes_fill_every_panel() {
+        use crate::dash::spec::Fetch;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut n = 0;
+        for entry in std::fs::read_dir(root.join("recipes")).expect("recipes/") {
+            let path = entry.expect("entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            let name = path.display().to_string();
+            let dash = Dashboard::parse(&std::fs::read_to_string(&path).expect("read"))
+                .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+            let mut results = vec![None; dash.sources.len()];
+            let mut simulated = !dash.sources.is_empty();
+            for (i, s) in dash.sources.iter().enumerate() {
+                let file = match &s.fetch {
+                    Fetch::Exec(argv) if argv.iter().any(|a| a.ends_with("gallery/sim.py")) => {
+                        root.join("gallery/data").join(format!("{}.json", argv[argv.len() - 1]))
+                    }
+                    Fetch::File(f) => root.join("recipes").join(f),
+                    _ => {
+                        simulated = false;
+                        continue;
+                    }
+                };
+                let text = std::fs::read_to_string(&file)
+                    .unwrap_or_else(|e| panic!("{name}: {}: {e}", file.display()));
+                let result = json!({"content": [{"type": "text", "text": text}]});
+                results[i] = Some(result.clone());
+                d.set_fetched(i, Fetched { at: crate::views::now(), result });
+            }
+            for (w, h) in SIZES {
+                let mut term = Terminal::new(TestBackend::new(w, h)).expect("backend");
+                term.draw(|f| d.draw(f)).expect("draw");
+            }
+            if simulated {
+                for (p, ps) in dash.panels.iter().zip(&d.panels) {
+                    assert!(ps.data.is_ok(), "{name}: panel {:?}: {:?}", p.title, ps.data.as_ref().err());
+                    let Some(result) = p.source.and_then(|s| results[s].as_ref()) else { continue };
+                    let empty = crate::dash::empty_paths(p, result);
+                    assert!(empty.is_empty(), "{name}: panel {:?}: {empty:?}", p.title);
+                }
+            }
+            n += 1;
+        }
+        assert!(n >= 25, "only {n} recipes");
+    }
+
     #[test]
     fn every_kind_is_in_the_gallery() {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");

@@ -13,6 +13,13 @@ use crate::translate::clean;
 /// Buttons a panel reads; more are drawn but not pressable.
 pub const MAX_BUTTONS: usize = 32;
 
+/// What one button's resolved context may hold, and all buttons' together,
+/// in serialized bytes: a context path may name the whole data model.
+pub const BUTTON_BYTES: usize = 4 * 1024;
+pub const ALL_BUTTON_BYTES: usize = 64 * 1024;
+/// A context value past the budget, in place of the value.
+pub const TOO_BIG: &str = "[too big to pass]";
+
 /// The note over an MCP App's text fallback.
 pub const APP_NOTE: &str = "MCP App: its HTML is not drawn here; this is its text.";
 
@@ -62,7 +69,7 @@ pub fn evaluate(result: &Value, path: Option<&Expr>) -> Result<Ui, String> {
     let surface = crate::ui::Surface::new(&messages).map_err(|e| format!("{e:#}"))?;
     let (buttons, heading, components) = surface
         .with_model(|comps, data| {
-            let mut walk = Walk { comps, data, buttons: vec![], heading: None, text: None, seen: Default::default() };
+            let mut walk = Walk { comps, data, buttons: vec![], heading: None, text: None, seen: Default::default(), context_bytes: 0 };
             walk.node("root", 0);
             (walk.buttons, walk.heading.or(walk.text), comps.len())
         })
@@ -115,6 +122,8 @@ struct Walk<'a> {
     heading: Option<String>,
     text: Option<String>,
     seen: std::collections::HashSet<String>,
+    /// Context bytes the buttons so far hold, at most `ALL_BUTTON_BYTES`.
+    context_bytes: usize,
 }
 
 impl Walk<'_> {
@@ -141,10 +150,21 @@ impl Walk<'_> {
                 {
                     let label = p.get("child").and_then(Value::as_str).and_then(|k| self.label(k, 0)).unwrap_or_else(|| name.clone());
                     let mut row = Map::new();
-                    if let Some(ctx) = event.get("context").and_then(Value::as_object) {
-                        for (k, v) in ctx {
-                            row.insert(k.clone(), self.value(v));
-                        }
+                    // Measured before it is cloned: each entry costs its key
+                    // and value, a value past the budget becomes `TOO_BIG`,
+                    // and entries stop when even that does not fit.
+                    let mut left = BUTTON_BYTES.min(ALL_BUTTON_BYTES.saturating_sub(self.context_bytes));
+                    for (k, v) in event.get("context").and_then(Value::as_object).into_iter().flatten() {
+                        let v = self.resolve(v).unwrap_or(&Value::Null);
+                        let room = left.saturating_sub(k.len());
+                        let (v, n) = match bytes_within(v, room) {
+                            Some(n) => (v.clone(), n),
+                            None if TOO_BIG.len() + 2 <= room => (json!(TOO_BIG), TOO_BIG.len() + 2),
+                            None => break,
+                        };
+                        left -= k.len() + n;
+                        self.context_bytes += k.len() + n;
+                        row.insert(k.clone(), v);
                     }
                     row.insert("name".into(), json!(name));
                     row.insert("label".into(), json!(label));
@@ -177,24 +197,42 @@ impl Walk<'_> {
         kids.filter_map(Value::as_str).find_map(|k| self.label(k, depth + 1))
     }
 
-    /// A dynamic value: a literal, or what an absolute path holds now.
-    fn value(&self, v: &Value) -> Value {
+    /// A dynamic value, not cloned: a literal, or what an absolute path
+    /// holds now.
+    fn resolve<'v>(&'v self, v: &'v Value) -> Option<&'v Value> {
         match v {
             Value::Object(o) => match o.get("path").and_then(Value::as_str) {
-                Some(path) if path.starts_with('/') => self.data.get(path).cloned().unwrap_or(Value::Null),
-                _ => Value::Null,
+                Some(path) if path.starts_with('/') => self.data.get(path),
+                _ => None,
             },
-            other => other.clone(),
+            other => Some(other),
         }
     }
 
     fn string(&self, v: Option<&Value>) -> Option<String> {
-        match self.value(v?) {
-            Value::String(s) => Some(s),
+        match self.resolve(v?)? {
+            Value::String(s) => Some(s.clone()),
             Value::Number(n) => Some(n.to_string()),
             _ => None,
         }
     }
+}
+
+/// `v`'s serialized size if it is at most `max` bytes; it stops writing
+/// once past `max`, so a large value costs no more than the budget.
+fn bytes_within(v: &Value, max: usize) -> Option<usize> {
+    struct Count(usize, usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            if self.0 > self.1 { Err(std::io::ErrorKind::WriteZero.into()) } else { Ok(b.len()) }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0, max);
+    serde_json::to_writer(&mut c, v).ok().map(|_| c.0)
 }
 
 /// The first non-empty line, cleaned and cut to 120 characters.
@@ -264,6 +302,40 @@ mod tests {
             Some(json!({"surfaceId": "s", "components": [{"id": "a", "component": "Card", "child": "root"}]})),
         );
         assert!(evaluate(&split, None).unwrap_err().contains("contains itself"));
+    }
+
+    #[test]
+    fn button_context_stays_within_its_budget() {
+        // A model near its budget, and fifty buttons whose context names
+        // its root, twice, and a part of it.
+        let big: Map<String, Value> = (0..150).map(|k| (format!("k{k}"), json!("x".repeat(3000)))).collect();
+        let ids: Vec<String> = (0..50).map(|k| format!("b{k}")).collect();
+        let mut comps = vec![json!({"id": "root", "component": "Column", "children": ids})];
+        for id in &ids {
+            comps.push(json!({"id": id, "component": "Button", "child": "l", "action": {"event": {"name": "go", "context": {"all": {"path": "/"}, "again": {"path": "/"}, "one": {"path": "/k1"}, "n": 7}}}}));
+        }
+        comps.push(json!({"id": "l", "component": "Text", "text": "Go"}));
+        let m = msgs(json!({"surfaceId": "s", "catalogId": "x", "dataModel": big}), Some(json!({"surfaceId": "s", "components": comps})));
+        let u = evaluate(&m, None).unwrap();
+        assert_eq!(u.buttons.len(), MAX_BUTTONS);
+        let ctx = |b: &Button| {
+            let mut r = b.row.as_object().unwrap().clone();
+            for k in ["name", "label", "button"] {
+                r.remove(k);
+            }
+            Value::Object(r).to_string().len()
+        };
+        // About: keys, values and the separators the budget leaves out.
+        assert!(u.buttons.iter().all(|b| ctx(b) <= BUTTON_BYTES + 64), "{:?}", u.buttons.iter().map(ctx).collect::<Vec<_>>());
+        assert!(u.buttons.iter().map(ctx).sum::<usize>() <= ALL_BUTTON_BYTES + 64 * MAX_BUTTONS);
+        let b = &u.buttons[0].row;
+        assert_eq!((&b["all"], &b["again"], &b["n"]), (&json!(TOO_BIG), &json!(TOO_BIG), &json!(7)));
+        assert_eq!(b["one"].as_str().map(str::len), Some(3000));
+        // Later buttons find the total spent: markers, never the model.
+        let last = &u.buttons[MAX_BUTTONS - 1].row;
+        assert_ne!(last["one"], b["one"], "{last}");
+        let out = u.json().get("buttons").unwrap().to_string();
+        assert!(out.len() <= ALL_BUTTON_BYTES + 128 * MAX_BUTTONS, "{}", out.len());
     }
 
     #[test]

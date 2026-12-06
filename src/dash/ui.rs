@@ -239,6 +239,7 @@ pub struct Dash {
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
+    tabs_memo: RefCell<pages::TabsMemo>,
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
@@ -288,6 +289,7 @@ impl Dash {
             page: Cell::new(0),
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
+            tabs_memo: RefCell::new(None),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),

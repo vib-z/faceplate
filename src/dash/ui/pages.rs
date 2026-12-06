@@ -15,6 +15,11 @@ use ratatui::{
 use super::{Dash, Hit};
 use crate::dash::layout::{self, Mode, Plan};
 
+/// The automatic pages of the last box, kept while the box, the focus and
+/// every panel's need and strip widths stay the same: planning them is a
+/// layout per panel.
+pub(super) type TabsMemo = Option<((u16, u16, Mode, usize, Vec<(layout::Need, usize, usize)>), Vec<Tab>)>;
+
 /// A page as drawn: its name and its panels in order.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Tab {
@@ -66,6 +71,31 @@ impl Dash {
             return vec![];
         }
         let all: Vec<usize> = (0..self.dash.panels.len()).collect();
+        let key = (
+            w,
+            h,
+            mode,
+            self.focus,
+            all.iter()
+                .map(|&i| {
+                    let (label, value) = self.strip_pair(i);
+                    (self.need(i), label.chars().count(), value.iter().map(|s| s.width()).sum())
+                })
+                .collect(),
+        );
+        if let Some((k, tabs)) = self.tabs_memo.borrow().as_ref()
+            && *k == key
+        {
+            return tabs.clone();
+        }
+        let tabs = self.plan_tabs(all, w, h, mode);
+        *self.tabs_memo.borrow_mut() = Some((key, tabs.clone()));
+        tabs
+    }
+
+    /// In order, as many panels to a page as fit below the tab row; none
+    /// when nearly every panel fits.
+    fn plan_tabs(&self, all: Vec<usize>, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
         let fits = |ids: &[usize], h: u16| {
             let plan = self.plan_of(ids, h, mode);
             plan.height() <= h && self.out_of_sight(&plan, w) == 0

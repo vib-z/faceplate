@@ -55,8 +55,8 @@ Panel fields:
 |---|---|---|
 | `value` | all but text and table | the number (kpi, gauge, bar, line, sparkline) or the right-hand text (list) |
 | `label` | bar, line, sparkline, pie, list | each item's name |
-| `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
-| `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
+| `group_by` | bar, line, sparkline, pie; table | one item per distinct value, in first-seen order; a table gathers its rows under a header per value (see [grouped_table](#grouped_table)) |
+| `agg` | kpi, gauge, grouped series, grouped table subtotals | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
 | `columns` | table | paths, or `{ path, title, format, priority, meter, spark, delta, range }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
@@ -761,6 +761,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
@@ -794,6 +795,41 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### grouped_table
+
+After shadcn's data table with grouped rows and TanStack Table's grouping. A `table` panel with `group_by` gathers its rows under a header row per group:
+
+```text
+Item                   Status             Amount
+▾ Engineering  4 rows                 $39,000.00
+  Cloud hosting        approved       $18,400.00
+  Laptops              pending        $12,600.00
+▸ Design  3 rows                       $7,900.00
+```
+
+The header row carries the group's name, how many rows it has and a subtotal under each number column: their sum, or `agg` (`avg`, `min`, `max`, `count`, `first`, `last`). Rows keep the table's sort inside their group; groups go by the sort column's subtotal when it has one, else by the first subtotal, high to low, else by size. Sorting by the first column puts groups in name order too. Rows with no group value gather under `(none)`. The filter works on rows; a group with none left goes.
+
+It is a table option rather than a kind of its own: every table column works here, and a grouped table can be a data table too.
+
+- Keys: `←` folds the selected row's group, `→` opens a folded group, `F` folds every group, or opens them all when all are folded.
+- One line: `4 groups · 12 rows · top Engineering $39,000.00`, whole parts only, with `▲ 1 blocked` when a fold hides one.
+- Hover a header: `Design · 3 rows · Amount: $7,900.00 · 1 blocked or failed`.
+- `--print` shows every group open. `--json` adds `groups`, each with its `group`, `rows`, `folded`, `subtotals` and `items`; `rows` holds the data rows alone.
+- **Motion**: in, the headers arrive top down, then the open groups' rows. Update: a changed subtotal goes bold from its first changed digit, as table cells do. Opening a group cascades its rows in, one a frame; folding is immediate. Attention: a folded group that hides a blocked, failed or error row turns its `▸` to the bad role, and the title says so with a breathing `▓ 1 blocked or failed in Design`, the panel's one loop. Rest: groups, sizes and subtotals.
+
+```toml
+[[panel]]
+title = "Spend by team"
+source = "finance"
+kind = "table"
+group_by = "spend[].team"
+columns = [
+  { path = "spend[].item", title = "Item" },
+  { path = "spend[].status", title = "Status" },
+  { path = "spend[].amount", title = "Amount", format = "money" },
+]
 ```
 
 ### leaderboard

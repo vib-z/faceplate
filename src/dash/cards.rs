@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 mod board;
+pub mod groups;
 pub use board::Entry;
 
 use anyhow::{Result, bail};
@@ -608,6 +609,7 @@ pub fn stat_text(s: &Stat, fmt: &NumFmt) -> String {
 /// delta or range columns is a spark table.
 pub fn variant(p: &Panel) -> Option<&'static str> {
     match p.kind {
+        Kind::Table if groups::is_grouped(p) => Some("grouped_table"),
         Kind::Table if !p.facets.is_empty() || p.select => Some("data_table"),
         Kind::Calls if p.collab.as_ref().is_some_and(|c| c.tool_calls) => Some("tool_calls"),
         Kind::Bar if is_board(p) => Some("leaderboard"),
@@ -680,9 +682,12 @@ pub fn series(v: &Value) -> Vec<f64> {
 /// column title, in the rows' shown order.
 pub fn table_json(p: &Panel, d: &super::model::PanelData) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
-    let super::model::PanelData::Table { rows, .. } = d else { return out };
+    let super::model::PanelData::Table { rows, cells, .. } = d else { return out };
     if let Some(v) = variant(p) {
         out.insert("variant".into(), json!(v));
+    }
+    if groups::is_grouped(p) {
+        out.extend(groups::json(cells, rows));
     }
     let skip = p.rows.as_ref().map_or(0, Vec::len);
     let by: serde_json::Map<String, Value> = p

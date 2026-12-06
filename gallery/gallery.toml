@@ -800,6 +800,17 @@ select = true
 size = "large"
 
 [[panel]]
+title = "grouped_table · spend by team"
+source = "cards"
+kind = "table"
+group_by = "spend[].team"
+columns = [
+  { path = "spend[].item", title = "Item" },
+  { path = "spend[].status", title = "Status" },
+  { path = "spend[].amount", title = "Amount", format = "money" },
+]
+
+[[panel]]
 title = "tool_calls · an assistant's tools"
 source = "cards"
 kind = "calls"

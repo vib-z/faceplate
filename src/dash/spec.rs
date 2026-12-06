@@ -1315,9 +1315,10 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 | Kind::Transfer
         )
         && !super::charts_model::takes_agg(p.kind)
+        && !(p.kind == Kind::Table && p.group_by.is_some())
     {
         bail!(
-            "{what}: agg works on kpi, stat_card, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
+            "{what}: agg works on kpi, stat_card, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels, and on a table with group_by"
         );
     }
 

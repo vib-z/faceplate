@@ -384,6 +384,8 @@ pub struct Node {
     pub stage: usize,
     pub inflow: f64,
     pub outflow: f64,
+    /// A node flows both in and out, and sends out other than it takes in.
+    pub unbalanced: bool,
 }
 
 impl Node {
@@ -724,7 +726,7 @@ impl Data {
                 "asks": b.asks.iter().map(|l| json!({"price": l.price, "size": l.size, "cum": l.cum})).collect::<Vec<_>>(),
             }),
             Data::Sankey(s) => json!({
-                "nodes": s.nodes.iter().map(|x| json!({"id": x.id(), "name": x.name, "stage": x.stage, "in": x.inflow, "out": x.outflow})).collect::<Vec<_>>(),
+                "nodes": s.nodes.iter().map(|x| json!({"id": x.id(), "name": x.name, "stage": x.stage, "in": x.inflow, "out": x.outflow, "unbalanced": x.unbalanced})).collect::<Vec<_>>(),
                 "links": s.links.iter().map(|l| json!({"from": s.nodes[l.from].id(), "to": s.nodes[l.to].id(), "value": l.value})).collect::<Vec<_>>(),
                 "left_out": s.cut,
             }),
@@ -1124,7 +1126,7 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
     let mut seen: HashMap<(Option<usize>, String), usize> = HashMap::new();
     let mut id = |(index, name): (Option<usize>, String), nodes: &mut Vec<Node>| -> usize {
         *seen.entry((index, if index.is_some() { String::new() } else { name.clone() })).or_insert_with(|| {
-            nodes.push(Node { name, index, stage: 0, inflow: 0.0, outflow: 0.0 });
+            nodes.push(Node { name, index, stage: 0, inflow: 0.0, outflow: 0.0, unbalanced: false });
             nodes.len() - 1
         })
     };
@@ -1163,9 +1165,18 @@ fn sankey(cfg: &Config, root: &Value) -> Result<Sankey, String> {
         let stage = links.iter().filter(|l| l.to == n).map(|l| nodes[l.from].stage + 1).max().unwrap_or(0);
         nodes[n].stage = stage;
     }
+    let (mut ins, mut outs) = (vec![false; nodes.len()], vec![false; nodes.len()]);
     for l in &links {
         nodes[l.from].outflow += l.value;
         nodes[l.to].inflow += l.value;
+        (outs[l.from], ins[l.to]) = (true, true);
+    }
+    // In and out differ when they are farther apart than half a unit of the
+    // finest decimal the flows use, past the binary rounding of their sums.
+    let half = links.iter().map(|l| 0.5 * 10f64.powi(-(decimals(l.value) as i32))).fold(0.5, f64::min);
+    for (n, x) in nodes.iter_mut().enumerate() {
+        let noise = f64::EPSILON * links.len() as f64 * x.inflow.max(x.outflow);
+        x.unbalanced = ins[n] && outs[n] && (x.inflow - x.outflow).abs() > half.max(noise);
     }
     Ok(Sankey { nodes, links, cut })
 }

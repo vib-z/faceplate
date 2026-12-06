@@ -2200,6 +2200,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_sankey_says_when_a_node_sends_out_other_than_it_takes_in() {
+        let braille = |s: &str| s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
+        // Review 9: Y took in 10 and sent out 100, and read only `Y 100`.
+        let d = one("kind = \"sankey\"", json!([{"from": "X", "to": "Y", "value": 10}, {"from": "Y", "to": "Z", "value": 100}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert!(s.contains("Y 10 in · 100 out") && s.contains("Y in 10 ≠ out 100"), "{s}");
+        // A balanced middle node keeps one number.
+        let d = one("kind = \"sankey\"", json!([{"from": "X", "to": "Y", "value": 0.1}, {"from": "W", "to": "Y", "value": 0.2}, {"from": "Y", "to": "Z", "value": 0.3}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert!(!s.contains('≠') && !s.contains(" out"), "{s}");
+        // Review 9: a flow of 0 drew a band between two nodes, with hits along it.
+        let d = one("kind = \"sankey\"", json!([{"from": "X", "to": "Y", "value": 0}]));
+        d.hold_still();
+        let s = draw(&d, 60, 14);
+        assert_eq!(braille(&s), 0, "{s}");
+        assert!(!s.contains("top X"), "{s}");
+        let hits = d.hits.borrow();
+        assert!(hits.iter().all(|(r, _)| !(20..40).contains(&r.x)), "no hits along a band of nothing: {hits:?}");
+    }
+
+    #[test]
     fn a_sankey_grows_its_nodes_then_traces_its_bands() {
         let spec = "kind = \"sankey\"";
         let data = |v: f64| json!([{"source": "a", "target": "b", "value": v}, {"source": "a", "target": "c", "value": 4}, {"source": "b", "target": "d", "value": 2}]);

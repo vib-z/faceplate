@@ -48,7 +48,13 @@ impl Dash {
         }
         let value: Vec<f64> = (0..s.nodes.len()).map(|n| inflow[n].max(outflow[n])).collect();
         let (sel, hov) = self.picks(i, hovered);
-        let names: Vec<String> = s.nodes.iter().enumerate().map(|(n, x)| format!("{} {}", x.name, axis(value[n], fmt))).collect();
+        // A node that sends out other than it takes in gives both.
+        let names: Vec<String> = s
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(n, x)| if x.unbalanced { format!("{} {} in · {} out", x.name, axis(inflow[n], fmt), axis(outflow[n], fmt)) } else { format!("{} {}", x.name, axis(value[n], fmt)) })
+            .collect();
         let lw_first = (0..s.nodes.len()).filter(|n| s.nodes[*n].stage == 0).map(|n| width(&names[n])).max().unwrap_or(0).min(r.width / 4);
         let lw_last = (0..s.nodes.len()).filter(|n| s.nodes[*n].stage + 1 == stages).map(|n| width(&names[n])).max().unwrap_or(0).min(r.width / 4);
         let sh = u16::from(r.height >= 6);
@@ -168,6 +174,10 @@ impl Dash {
                 let l = &s.links[k];
                 let (a, b) = (placed[l.from], placed[l.to]);
                 let mut dots = Dots::new(g);
+                // A flow of nothing draws no band.
+                if flow[k] <= 0.0 {
+                    return dots;
+                }
                 let (xa, xb) = (i64::from(a.x - g.x + 1) * 2, i64::from(b.x - g.x) * 2 - 1);
                 let ((ya0, ya1), (yb0, yb1)) = ends[k];
                 for x in xa..=xb {
@@ -204,7 +214,7 @@ impl Dash {
                 put(buf, g.x + x, g.y + y, &c.to_string(), 1, self.st(color));
             }
         }
-        for k in 0..s.links.len() {
+        for k in (0..s.links.len()).filter(|k| flow[*k] > 0.0) {
             let l = &s.links[k];
             let (a, b) = (placed[l.from], placed[l.to]);
             let (xa, xb) = (i64::from(a.x - g.x + 1) * 2, i64::from(b.x - g.x) * 2 - 1);
@@ -228,7 +238,7 @@ impl Dash {
             // Its name and value: left of the first stage, right of the others.
             let label = &names[n];
             let y = p.y0 + p.rows / 2 - u16::from(p.rows % 2 == 0 && p.rows > 1);
-            let text_style = self.st(pal.text);
+            let text_style = self.st(if s.nodes[n].unbalanced { pal.warn } else { pal.text });
             if s.nodes[n].stage == 0 {
                 let t = trunc(label, lw_first as usize);
                 put(buf, p.x - 1 - width(&t), y, &t, width(&t), text_style);
@@ -277,12 +287,20 @@ impl Dash {
 /// `12.1k in · 3 stages · 9 flows · top Google → Signup 31%`, and loops left out.
 pub(super) fn sankey_summary(s: &c2::Sankey, fmt: &NumFmt) -> String {
     let mut parts = vec![format!("{} in", fmt_num(s.inflow(), fmt)), format!("{} stages", s.stages()), format!("{} flows", s.links.len())];
-    if let Some(top) = s.links.iter().max_by(|a, b| a.value.total_cmp(&b.value)) {
+    if let Some(top) = s.links.iter().max_by(|a, b| a.value.total_cmp(&b.value)).filter(|l| l.value > 0.0) {
         let (a, b) = (&s.nodes[top.from], &s.nodes[top.to]);
         parts.insert(2, format!("top {} → {} {}", a.name, b.name, cm::share_text(top.value, a.outflow)));
     }
     if s.cut > 0 {
         parts.push(format!("{} looping {} left out", s.cut, if s.cut == 1 { "flow" } else { "flows" }));
+    }
+    // A node sending out other than it takes in leads, so it is never cut.
+    let odd: Vec<&c2::Node> = s.nodes.iter().filter(|x| x.unbalanced).collect();
+    if let Some(x) = odd.first() {
+        if odd.len() > 1 {
+            parts.insert(0, format!("+{} more nodes in ≠ out", odd.len() - 1));
+        }
+        parts.insert(0, format!("{} in {} ≠ out {}", x.name, fmt_num(x.inflow, fmt), fmt_num(x.outflow, fmt)));
     }
     parts.join(" · ")
 }

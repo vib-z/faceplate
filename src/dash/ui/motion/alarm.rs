@@ -29,12 +29,17 @@ impl Dash {
     /// bold while it stays past the line. Reduced motion goes straight to
     /// bold.
     pub(in crate::dash::ui) fn alarm(&self, i: usize, now: Option<f64>, was: Option<f64>, tick: Tick) -> Modifier {
-        let r = self.rank(i, now);
-        if r == 0 {
+        self.crossing(i, self.rank(i, now), self.rank(i, was), tick)
+    }
+
+    /// The same for any ranked level (0 fine, 1 warn, 2 bad): reversed for
+    /// two pulses after a rise, then bold while it stays up.
+    pub(in crate::dash::ui) fn crossing(&self, i: usize, now: u8, was: u8, tick: Tick) -> Modifier {
+        if now == 0 {
             return Modifier::empty();
         }
         match self.since(i, tick) {
-            Some(s) if self.rank(i, was) < r && s < 3 * PULSE && (s / PULSE) % 2 == 0 => Modifier::REVERSED,
+            Some(s) if was < now && s < 3 * PULSE && (s / PULSE) % 2 == 0 => Modifier::REVERSED,
             _ => Modifier::BOLD,
         }
     }
@@ -62,10 +67,12 @@ impl Dash {
         let ps = &self.panels[i];
         let now = match &ps.data {
             Ok(PanelData::Kpi(v)) => to_number(v),
+            Ok(PanelData::Card(c @ crate::dash::cards::Card::Stat(_))) => c.number(),
             _ => None,
         };
         let was = match &ps.before {
             Some(PanelData::Kpi(v)) => to_number(v),
+            Some(PanelData::Card(c @ crate::dash::cards::Card::Stat(_))) => c.number(),
             _ => None,
         };
         (now, was)
@@ -85,7 +92,7 @@ impl Dash {
     pub(super) fn toast_crossings(&mut self, i: usize) {
         let p = &self.dash.panels[i];
         let pairs: Vec<(String, Option<f64>, Option<f64>)> = match &self.panels[i].data {
-            Ok(PanelData::Kpi(_)) => {
+            Ok(PanelData::Kpi(_) | PanelData::Card(crate::dash::cards::Card::Stat(_))) => {
                 let (now, was) = self.kpi_numbers(i);
                 vec![(String::new(), now, was)]
             }

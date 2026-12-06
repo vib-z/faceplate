@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 35] = [
+const DATA: [(&str, &str); 36] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -39,6 +39,7 @@ const DATA: [(&str, &str); 35] = [
     ("usage", include_str!("../../gallery/data/usage.json")),
     ("patch", include_str!("../../gallery/data/patch.json")),
     ("motion", include_str!("../../gallery/data/motion.json")),
+    ("cards", include_str!("../../gallery/data/cards.json")),
     ("markets", include_str!("../../gallery/data/markets.json")),
     ("inbox", include_str!("../../gallery/data/inbox.json")),
     ("thinking", include_str!("../../gallery/data/thinking.json")),
@@ -105,7 +106,8 @@ mod tests {
         let mut out = String::new();
         let mut seen = vec![];
         for (i, p) in dash.panels.iter().enumerate().rev() {
-            let kind = p.kind.name();
+            // A table variant (a spark table) gets its own capture.
+            let kind = crate::dash::cards::variant(p).map_or_else(|| p.kind.name(), str::to_string);
             if seen.contains(&kind) {
                 continue;
             }
@@ -216,9 +218,22 @@ mod tests {
     #[test]
     fn every_kind_is_in_the_gallery() {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
-        let kinds: std::collections::BTreeSet<String> =
+        let shown: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 77, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        // Every variant of Kind, read from its source, so no count needs updating.
+        let src = include_str!("spec.rs");
+        let body = &src[src.find("pub enum Kind {").expect("enum Kind")..];
+        let body = &body[..body.find("\n}").expect("end of enum Kind")];
+        // Declared ahead of their lane's work; remove each as its panel lands.
+        const PENDING: &[&str] = &["Boxplot", "Icicle"];
+        let missing: Vec<&str> = body
+            .lines()
+            .filter_map(|l| l.trim().strip_suffix(','))
+            .filter(|v| v.starts_with(|c: char| c.is_ascii_uppercase()))
+            .filter(|v| v.chars().all(|c| c.is_ascii_alphanumeric()))
+            .filter(|v| !shown.contains(*v) && !PENDING.contains(v))
+            .collect();
+        assert!(missing.is_empty(), "add these kinds to gallery/gallery.toml: {missing:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

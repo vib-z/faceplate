@@ -72,6 +72,13 @@ impl Dash {
         self.since(i, self.tick()).filter(|s| s + 1 < ENTER)
     }
 
+    /// Frames since panel `i`'s data changed from data it already showed,
+    /// while a changed number settles (300 ms); None otherwise.
+    pub(in crate::dash::ui) fn updating(&self, i: usize, tick: super::Tick) -> Option<u64> {
+        self.panels[i].before.as_ref()?;
+        self.since(i, tick).filter(|s| *s < crate::motion::SETTLE)
+    }
+
     /// The board opens: every panel that shows data it already had draws
     /// in once, as on its first data.
     pub fn enter(&mut self) {

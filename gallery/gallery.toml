@@ -705,6 +705,82 @@ kind = "listening"
 value = "voice.level"
 elapsed = "voice.seconds"
 
+# Cards: data display (cards.rs, ui/cards.rs).
+
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "stat_card · cloud spend, lower is better"
+source = "cards"
+kind = "stat_card"
+value = "stats.spend.now"
+compare = "stats.spend.before"
+period = "last month"
+format = "money"
+good = "down"
+note = "Budget $400 a month"
+
+[[panel]]
+title = "stat_card · revenue against last month"
+source = "cards"
+kind = "stat_card"
+value = "stats.revenue.now"
+compare = "stats.revenue.before"
+period = "last month"
+format = "money"
+note = "Visitors for the last 6 months"
+size = "medium"
+
+[[panel]]
+title = "table · spark table: watchlist with trends"
+source = "prices"
+kind = "table"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].name", title = "Name", priority = 9 },
+  { path = "symbols[].last", title = "Last", format = "number", spark = "symbols[].trend", range = true },
+  { path = "symbols[].change_percent", title = "Change", format = "percent", delta = true },
+]
+size = "large"
+
+[[panel]]
+title = "token_meter · agents' context windows"
+source = "cards"
+kind = "token_meter"
+items = "agents"
+
+[[panel]]
+title = "token_meter · one context window"
+source = "cards"
+kind = "token_meter"
+items = "context"
+size = "large"
+
+[[panel]]
+title = "data_table · tasks"
+source = "cards"
+kind = "table"
+columns = [
+  { path = "tasks[].id", title = "Task" },
+  { path = "tasks[].title", title = "Title" },
+  { path = "tasks[].status", title = "Status" },
+  { path = "tasks[].priority", title = "Priority" },
+  { path = "tasks[].points", title = "Points", format = "number" },
+]
+facets = ["Status", "Priority"]
+select = true
+size = "large"
+
+[[panel]]
+title = "tool_calls · an assistant's tools"
+source = "cards"
+kind = "calls"
+items = "tool_calls"
+fields = { input = "input", at = "started" }
+
 # Things that move (motion2): markets, notifications, places, flows.
 
 [[source]]

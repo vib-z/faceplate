@@ -94,6 +94,7 @@ fn row_key(d: &PanelData, k: usize) -> Option<String> {
         PanelData::Collab(Collab::Log(x)) => x.get(k).map(|x| format!("{} {}", x.time, x.text)),
         PanelData::Collab(Collab::Feed(x)) => x.get(k).map(|x| format!("{} {} {}", x.when, x.who, x.what)),
         PanelData::Collab(Collab::Thread(x)) => x.get(k).map(|x| format!("{:?} {} {}", x.at, x.who, x.text)),
+        PanelData::Card(c) => c.key(k),
         _ => None,
     }
 }
@@ -554,8 +555,14 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
-        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::Odometer) || kind.is_charts2() {
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::StatCard | Kind::Odometer) || kind.is_charts2() {
             return self.toast_crossings(i);
+        }
+        if kind.is_card() {
+            return self.card_toasts(i);
+        }
+        if kind == Kind::Calls {
+            return self.tool_call_toasts(i);
         }
         if crate::dash::motion2::is_motion2(kind) {
             return self.motion2_toasts(i);
@@ -751,6 +758,7 @@ impl Dash {
                 })
                 .collect(),
             Kind::Tape | Kind::Status | Kind::Countdown => (0..rows.min(1)).map(|_| (0, w)).collect(),
+            k if k.is_card() => self.card_shape(i, w, rows),
             _ => (0..rows)
                 .map(|k| (0, ((w as f64) * frac(k)).round() as usize))
                 .collect(),
@@ -829,6 +837,9 @@ impl Dash {
     /// The panel's one loop, for its title: a breathing shade and a count
     /// while anything in it waits for the owner.
     pub(super) fn blocked_mark(&self, i: usize) -> Option<String> {
+        if let Ok(PanelData::Card(c)) = &self.panels[i].data {
+            return self.card_mark(i, c);
+        }
         let Ok(PanelData::Motion(items)) = &self.panels[i].data else {
             return None;
         };

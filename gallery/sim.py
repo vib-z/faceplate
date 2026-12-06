@@ -531,6 +531,72 @@ def motion():
     return {"queues": queues, "sync": sync, "timers": timers, "flags": flags, "voice": voice}
 
 
+def cards():
+    """For the card kinds: section stats with last month's figures (they
+    tick every few seconds, so a stat card's change line moves)."""
+    s = int(NOW)
+    tick = s // 5
+    stats = {
+        "revenue": {"now": round(1250 + 40 * math.sin(tick / 3), 2), "before": 1111.11},
+        "customers": {"now": 1234 + int(6 * math.sin(tick / 4)), "before": 1408},
+        "accounts": {"now": 45678, "before": 45678},
+        "growth": {"now": round(4.5 + 0.3 * math.sin(tick / 5), 1), "before": 0},
+        "spend": {"now": round(342.5 + 12 * math.sin(tick / 6), 2), "before": 298},
+    }
+    # A context window that fills over twenty minutes and starts again, and
+    # three agents' contexts. Prices per million tokens: in 3, out 15,
+    # reasoning 15, cache read 0.3.
+    def context(label, start, span, window):
+        t = ((s + start) % span) / span
+        used = 0.05 + 0.97 * t
+        parts = {"input": used * 0.55, "output": used * 0.3, "reasoning": used * 0.05, "cache_read": used * 0.1}
+        tokens = {k: int(v * window) for k, v in parts.items()}
+        price = {"input": 3, "output": 15, "reasoning": 15, "cache_read": 0.3}
+        costs = {k: round(tokens[k] * price[k] / 1e6, 4) for k in tokens}
+        row = dict(tokens, context_window=window, costs=costs, cost=round(sum(costs.values()), 4))
+        if label:
+            row["label"] = label
+        return row
+    agents = [context(name, off, span, 200000) for name, off, span in
+              [("research", 300, 1500), ("charts", 900, 1100), ("review", 100, 2600)]]
+    # Sixty-eight made-up tasks, as in shadcn's tasks example; a few change
+    # state each minute.
+    verbs = ["Fix", "Write", "Review", "Ship", "Test", "Refactor", "Document", "Measure"]
+    things = ["the login form", "the export job", "the sync retry", "dark mode", "the billing page",
+              "the search index", "the release notes", "the cache layer", "the onboarding email"]
+    states = ["working", "done", "done", "todo", "blocked", "done", "todo", "working"]
+    tasks = []
+    for k in range(68):
+        st = states[int(noise("task", k, s // 60) * len(states))] if k % 7 == 0 else pick(states, "task", k)
+        tasks.append({"id": f"TASK-{8700 + k * 13}", "title": f"{pick(verbs, 'v', k)} {pick(things, 't', k)}",
+                      "status": st, "priority": pick(["low", "medium", "high", "medium"], "p", k),
+                      "label": pick(["bug", "feature", "docs"], "l", k), "points": 1 + int(noise("pts", k) * 8)})
+    # An assistant's tool calls in the AI SDK's shape. Every twenty seconds
+    # the last call moves on a step: awaiting approval, done, then a new
+    # one working, then denied.
+    phase = (s // 20) % 4
+    last = [("approval-requested", None), ("output-available", "Sent to 3 people"),
+            ("input-available", None), ("output-denied", None)][phase]
+    tool_calls = [
+        {"toolCallId": "call_1", "toolName": "search_web", "state": "output-available",
+         "input": {"query": "shadcn charts", "limit": 5}, "output": "5 results · ui.shadcn.com/charts first",
+         "duration": 1.4},
+        {"toolCallId": "call_2", "toolName": "fetch_page", "state": "output-available",
+         "input": {"url": "https://example.com/pricing"}, "output": "200 OK · 14 kB of HTML", "duration": 2.4},
+        {"toolCallId": "call_3", "toolName": "run_sql", "state": "output-error",
+         "input": {"query": "select plan, count(*) from usage group by 1"},
+         "errorText": "relation \"usage\" does not exist", "duration": 0.3},
+        {"toolCallId": "call_4", "toolName": "summarize", "state": "input-available",
+         "input": {"pages": 3, "style": "bullets"}, "started": iso(NOW - 4 - s % 20)},
+        {"toolCallId": "call_5", "toolName": "send_email", "state": last[0],
+         "input": {"to": "team@example.com", "subject": "Weekly digest"},
+         **({"output": last[1], "duration": 0.8} if last[1] else {}),
+         **({"started": iso(NOW - s % 20)} if last[0] == "input-available" else {})},
+    ]
+    return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
+            "tasks": tasks, "tool_calls": tool_calls}
+
+
 def markets():
     """For the market kinds: an order book around the made-up BTC price, in
     steps of 0.5, whose sizes shift a few levels at a time."""
@@ -656,7 +722,7 @@ def thinking():
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, markets, inbox, thinking, edges]}
+                                  fleet, motion, cards, markets, inbox, thinking, edges]}
 
 
 def write_all(folder):

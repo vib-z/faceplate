@@ -626,7 +626,48 @@ fn start_refresh(
     for i in ask {
         d.set_failed(i, NOT_CONFIRMED.into());
     }
-    d.start_refresh(&run);
+    launch(d, rt, tx, &run, false);
+}
+
+/// After the read-only question: remember a yes, fail what is still not
+/// confirmed, and fetch the rest.
+fn resume(
+    d: &mut Dash,
+    rt: &tokio::runtime::Runtime,
+    tx: &Sender<Msg>,
+    ids: Vec<usize>,
+    yes: bool,
+) -> Result<()> {
+    if yes {
+        let tools: Vec<String> = unconfirmed(&d.dash, &ids)
+            .iter()
+            .filter_map(|i| connector_label(&d.dash.sources[*i]))
+            .collect();
+        remember_read_only(&tools)?;
+    }
+    let ask = unconfirmed(&d.dash, &ids);
+    for i in &ask {
+        d.set_failed(*i, NOT_CONFIRMED.into());
+    }
+    let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
+    launch(d, rt, tx, &run, false);
+    Ok(())
+}
+
+/// Every fetch starts here. A source already fetching is skipped, so two
+/// fetches of one source never run at once. A live fetch shows no needle.
+fn launch(d: &mut Dash, rt: &tokio::runtime::Runtime, tx: &Sender<Msg>, ids: &[usize], live: bool) {
+    let mut run: Vec<usize> = vec![];
+    for &i in ids {
+        if !d.sources[i].refreshing && !run.contains(&i) {
+            run.push(i);
+        }
+    }
+    if live {
+        d.start_live(&run);
+    } else {
+        d.start_refresh(&run);
+    }
     spawn_refresh(rt, &d.dash, &run, tx);
 }
 
@@ -639,8 +680,7 @@ fn start_live(d: &mut Dash, rt: &tokio::runtime::Runtime, tx: &Sender<Msg>) {
     }
     let ask = unconfirmed(&d.dash, &due);
     let run: Vec<usize> = due.into_iter().filter(|i| !ask.contains(i)).collect();
-    d.start_live(&run);
-    spawn_refresh(rt, &d.dash, &run, tx);
+    launch(d, rt, tx, &run, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -760,21 +800,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                 Some(Effect::Quit) => return Ok(()),
                 Some(Effect::Refresh(ids)) => start_refresh(&mut d, &rt, &tx, ids, &mut pending),
                 Some(Effect::ReadOnly(yes)) => {
-                    let ids = std::mem::take(&mut pending);
-                    if yes {
-                        let tools: Vec<String> = unconfirmed(&d.dash, &ids)
-                            .iter()
-                            .filter_map(|i| connector_label(&d.dash.sources[*i]))
-                            .collect();
-                        remember_read_only(&tools)?;
-                    }
-                    let ask = unconfirmed(&d.dash, &ids);
-                    for i in &ask {
-                        d.set_failed(*i, NOT_CONFIRMED.into());
-                    }
-                    let run: Vec<usize> = ids.into_iter().filter(|i| !ask.contains(i)).collect();
-                    d.start_refresh(&run);
-                    spawn_refresh(&rt, &d.dash, &run, &tx);
+                    resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
                 }
                 Some(Effect::Copy(text)) => d.status = Some((ui::copy(&text), false)),
                 Some(Effect::Run { action, args }) => {
@@ -1239,6 +1265,25 @@ mod tests {
             source_key(&exec(&["echo", "a b"]), here),
             source_key(&exec(&["echo", "a", "b"]), here)
         );
+    }
+
+    #[test]
+    fn a_source_already_fetching_is_not_started_again_after_a_confirm() {
+        let (_, dash) = load(fixtures().join("dash_local.toml").to_str().unwrap()).unwrap();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        // A live fetch of source 0 is in flight (its answer not yet applied)
+        // when the owner answers a question that also held source 0.
+        launch(&mut d, &rt, &tx, &[0], true);
+        resume(&mut d, &rt, &tx, vec![0, 1], false).unwrap();
+        let mut starts = [0; 3];
+        while let Ok(m) = rx.recv_timeout(Duration::from_millis(500)) {
+            if let Msg::Fetched(i, _) | Msg::Failed(i, _) = m {
+                starts[i] += 1;
+            }
+        }
+        assert_eq!(starts, [1, 1, 0]);
     }
 
     #[test]

@@ -38,7 +38,7 @@ Every panel prints numbers, and states as glyph plus word, so the text carries w
 
 - Actions belong to the owner. A dashboard action runs only from its key, after a y/N confirm that shows the exact command or tool call. Do not press those keys for the owner.
 - `mcp-view rex-status --json` lists every pane in the Rex session: `label`, `block_id`, `state`, `msg`, `since`, `window`, `title` and `program`. `--others` leaves out your own pane.
-- `rex send --submit -b BLOCK "text"` types into another pane. Send it only after the owner has said yes to that text for that pane.
+- `rex send --submit -b BLOCK -- "text"` types into another pane (`--` keeps text that starts with `-` from reading as a flag). Send it only after the owner has said yes to that text for that pane.
 - To ask the owner something, set your pane to `blocked` with the question as its message (your harness reports it to Rex), or write `QUESTION.md` in your lane folder. The fleet board (`gallery/fleet.toml`) and the job board (`gallery/job.toml`) show it verbatim in a needs card, where the owner can answer it.
 
 ## State words

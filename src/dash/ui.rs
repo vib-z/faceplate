@@ -580,7 +580,7 @@ impl Dash {
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
             let command = match action.via {
-                Via::Exec => Some(super::command::Command::resolve(&super::exec_argv(&args), &self.dash.dir)?),
+                Via::Exec => Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?),
                 _ => None,
             };
             Ok((args, command))

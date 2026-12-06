@@ -2823,6 +2823,74 @@ mod tests {
         assert_eq!(command, Some(shown), "what runs is what was shown");
     }
 
+    /// A dashboard in its own folder with a stub that prints the argv it
+    /// gets, NUL-separated, and a Send action wired to it like the shipped
+    /// one.
+    fn stub_dash(exec: &str, block: &str) -> (Dash, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mcp-view-stub-{}-{}", std::process::id(), block.len() + exec.len()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("stub");
+        std::fs::write(&stub, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n").unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut spec = Dashboard::parse(&format!(
+            "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"rows.json\"\n[[panel]]\nid = \"agents\"\ntitle = \"Agents\"\nsource = \"s\"\nkind = \"agents\"\n[[action]]\nkey = \"m\"\nlabel = \"Send\"\npanel = \"agents\"\ninput = \"Message\"\nexec = {exec}\n"
+        ))
+        .unwrap();
+        spec.dir = dir.clone();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let rows = json!([{"label": "lead", "state": "blocked", "block_id": block}]).to_string();
+        d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows}]}) });
+        (d, dir)
+    }
+
+    fn answer(d: &mut Dash, text: &str) {
+        d.request_action(0);
+        if let Some(Popup::Input { text: t, .. }) = &mut d.popup {
+            *t = text.into();
+        }
+        key(d, KeyCode::Enter);
+    }
+
+    #[test]
+    fn a_value_never_becomes_a_flag_and_the_child_gets_the_argv_shown() {
+        let send = r#"["./stub", "send", "--submit", "-b", "{block_id}", "--", "{input}"]"#;
+        for typed in ["--help", "two\nlines", "-b block:other"] {
+            let (mut d, dir) = stub_dash(send, "block:a3");
+            answer(&mut d, typed);
+            let (_, s) = render(&d, 100, 40);
+            let Some(Effect::Run { command: Some(c), .. }) = key(&mut d, KeyCode::Char('y')) else {
+                panic!("{typed:?}: {:?}\n{s}", d.status)
+            };
+            assert_eq!(c.args, ["send", "--submit", "-b", "block:a3", "--", typed]);
+            for a in &c.args {
+                assert!(s.contains(&format!("{a:?}")), "the preview shows {a:?}:\n{s}");
+            }
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let out = rt.block_on(crate::dash::fetch_local(&crate::dash::spec::Fetch::Exec(c.argv()), &c.cwd)).unwrap();
+            let got: Vec<&str> = out["content"][0]["text"].as_str().unwrap().split_terminator('\0').collect();
+            assert_eq!(got, c.args, "the child's argv is the preview's");
+            std::fs::remove_dir_all(dir).ok();
+        }
+        // No `--` before the value: one that starts with - is refused.
+        let (mut d, dir) = stub_dash(r#"["./stub", "send", "{input}"]"#, "block:a3");
+        answer(&mut d, "--help");
+        assert!(!matches!(d.popup, Some(Popup::Confirm { .. })));
+        assert!(d.status.as_ref().is_some_and(|(m, err)| *err && m.contains("could act as an option")), "{:?}", d.status);
+        std::fs::remove_dir_all(dir).ok();
+        // A block ID from data must be one.
+        for bad in ["--help", "lead", "block:", "block:a3 x"] {
+            let (mut d, dir) = stub_dash(send, bad);
+            answer(&mut d, "hi");
+            assert!(d.status.as_ref().is_some_and(|(m, _)| m.contains("not a Rex block ID")), "{bad}: {:?}", d.status);
+            std::fs::remove_dir_all(dir).ok();
+        }
+        // The program is the spec's, never a row's.
+        let e = Dashboard::parse("title = \"t\"\n[[action]]\nkey = \"x\"\nlabel = \"X\"\nexec = [\"{tool}\", \"a\"]\n").unwrap_err();
+        assert!(format!("{e:#}").contains("program cannot be a {template}"), "{e:#}");
+    }
+
     #[test]
     fn no_popup_panics_however_small_the_terminal() {
         let (mut d, popups) = every_popup();

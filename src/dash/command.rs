@@ -2,7 +2,8 @@
 //! confirm shows exactly this and the runner runs exactly this, so what the
 //! owner approves is what starts.
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
 use ratatui::text::{Line, Span};
 use std::path::{Path, PathBuf};
 
@@ -18,6 +19,33 @@ pub struct Command {
 }
 
 impl Command {
+    /// An exec action's command: its spec argv filled from the row, then
+    /// resolved. A value never becomes an option: one that begins an
+    /// argument before any `--` cannot start with `-`. A `{block_id}` must be
+    /// a Rex block ID.
+    pub fn new(spec: &Value, row: Option<&Value>, dir: &Path) -> Result<Command> {
+        let raw: Vec<&str> = spec.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let argv = super::exec_argv(&super::spec::fill(spec, row)?);
+        if raw.first().is_some_and(|p| p.contains('{')) {
+            bail!("the program cannot be a {{template}}");
+        }
+        let end = raw.iter().position(|r| *r == "--").unwrap_or(raw.len());
+        for (i, (r, v)) in raw.iter().zip(&argv).enumerate() {
+            for path in r.split('{').skip(1).filter_map(|t| t.split_once('}')).map(|(p, _)| p.trim()) {
+                if path.rsplit('.').next() == Some("block_id") {
+                    let id = super::exec_argv(&Value::from(vec![super::spec::fill(&Value::from(format!("{{{path}}}")), row)?]));
+                    if !is_block_id(&id[0]) {
+                        bail!("{:?} is not a Rex block ID (block:…)", id[0]);
+                    }
+                }
+            }
+            if i < end && r.starts_with('{') && v.starts_with('-') {
+                bail!("{v:?} starts with '-', so it could act as an option; the spec needs \"--\" before {r}");
+            }
+        }
+        Command::resolve(&argv, dir)
+    }
+
     pub fn resolve(argv: &[String], dir: &Path) -> Result<Command> {
         let (first, args) = argv.split_first().ok_or_else(|| anyhow!("exec needs a program"))?;
         let cwd = std::fs::canonicalize(dir)
@@ -50,6 +78,12 @@ impl Command {
         out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {a:?}", i + 1)));
         out
     }
+}
+
+/// `block:` then letters, digits and dashes, as Rex writes a block's ID.
+fn is_block_id(s: &str) -> bool {
+    s.strip_prefix("block:")
+        .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
 /// Text from data with invisible characters (bidi controls, zero widths,

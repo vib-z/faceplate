@@ -2758,6 +2758,48 @@ mod tests {
         assert!(s.contains("1/5 up · ✕ 2 down"), "startup_failure and timed_out are down:\n{s}");
     }
 
+    /// Every popup the dashboard can open, over the agents gallery plus a
+    /// tool action.
+    fn every_popup() -> (Dash, Vec<Popup>) {
+        let extra = Dashboard::parse(
+            "title = \"t\"\n[[action]]\nkey = \"x\"\nlabel = \"Call\"\ncommand = [\"server\"]\ntool = \"ping\"\nargs = { to = \"a long value that wraps across lines\" }\n",
+        )
+        .unwrap();
+        let all: Vec<usize> = (0..gallery().panels.len()).collect();
+        let mut d = dash(&all);
+        d.dash.actions.extend(extra.actions);
+        d.interactive = true;
+        let exec = d.dash.actions.iter().position(|a| a.via == Via::Exec && a.input.is_some()).unwrap();
+        let tool = d.dash.actions.len() - 1;
+        let mut out = vec![];
+        d.request_action(exec);
+        out.push(d.popup.take().unwrap());
+        for (a, input) in [(exec, Some("hello".to_string())), (tool, None)] {
+            d.confirm_action(a, input);
+            out.push(d.popup.take().expect("a confirm"));
+        }
+        out.extend([
+            Popup::Detail { title: "row".into(), lines: vec!["a: 1".into(); 30], scroll: 3, panel: Some(1) },
+            Popup::Detail { title: "toasts".into(), lines: vec!["toast".into(); 30], scroll: 0, panel: None },
+            Popup::Result { title: "ran".into(), lines: vec!["ok".into(); 30], error: false, scroll: 2 },
+            Popup::ReadOnly { tools: vec!["gmail.search".into()] },
+            Popup::Help,
+            Popup::Commands { query: "re".into(), selected: 0 },
+        ]);
+        (d, out)
+    }
+
+    #[test]
+    fn no_popup_panics_however_small_the_terminal() {
+        let (mut d, popups) = every_popup();
+        for p in popups {
+            for (w, h) in [(0, 0), (1, 1), (20, 3), (1, 30), (90, 1), (12, 5)] {
+                d.popup = Some(p.clone());
+                let _ = render(&d, w, h);
+            }
+        }
+    }
+
     #[test]
     fn folded_into_one_line_each_kind_says_its_summary() {
         let all: Vec<usize> = (0..gallery().panels.len()).collect();

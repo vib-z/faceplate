@@ -2250,7 +2250,7 @@ impl Dash {
             body.scroll((scroll.min(max_scroll) as u16, 0)),
             Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
         );
-        if !buttons.is_empty() {
+        if !buttons.is_empty() && !inner.is_empty() {
             let y = inner.bottom() - 1;
             let spans: Vec<Span> = buttons
                 .iter()

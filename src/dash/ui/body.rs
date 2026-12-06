@@ -256,13 +256,18 @@ mod tests {
 
     /// The made-up fourteen-panel board, fetched a minute and a half ago.
     fn board() -> Dash {
+        board_aged(90)
+    }
+
+    /// The board, fetched `secs` ago (its source refreshes every minute).
+    fn board_aged(secs: i64) -> Dash {
         let (_, dash) = crate::dash::load(&format!("{DIR}dash_board.toml")).unwrap();
         let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
         let text = std::fs::read_to_string(format!("{DIR}local/board.json")).unwrap();
         d.set_fetched(
             0,
             Fetched {
-                at: crate::views::now() - 90,
+                at: crate::views::now() - secs,
                 result: json!({"content": [{"type": "text", "text": text}]}),
             },
         );
@@ -563,5 +568,62 @@ mod tests {
             head(30)
         );
         assert!(head(30).starts_with(" ◆ Acme pulse"), "{}", head(30));
+    }
+
+    /// The cells of the first panel box whose title holds `title`.
+    fn dimmed(d: &Dash, w: u16, h: u16, title: &str) -> bool {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let buf = t.backend().buffer();
+        let s = screen(d, w, h);
+        let (y, line) = s
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains(title))
+            .unwrap();
+        let x = line[..line.find(title).unwrap()].chars().count() as u16;
+        buf[(x, y as u16 + 2)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    }
+
+    #[test]
+    fn every_panel_says_how_fresh_it_is_and_stale_values_dim() {
+        let s = screen(&board_aged(90), 120, 40);
+        assert!(
+            s.contains("╭ Deploy states ─") && s.contains(" 1m ago ╮"),
+            "{s}"
+        );
+        assert!(!dimmed(&board_aged(90), 120, 40, "Deploy states"));
+
+        // Twice the one-minute interval: stale, in words, values dimmed.
+        let d = board_aged(150);
+        let s = screen(&d, 120, 40);
+        assert!(s.contains(" stale 2m ╮"), "{s}");
+        assert!(dimmed(&d, 120, 40, "Deploy states"));
+        // Five times: stale in the bad role, still drawn.
+        let s = screen(&board_aged(330), 120, 40);
+        assert!(s.contains(" ✕ stale 5m ╮") && s.contains("● ready"), "{s}");
+        // One-line forms carry the short word.
+        let s = screen(&board_aged(150), 60, 20);
+        let events = s.lines().find(|l| l.contains("Events")).unwrap();
+        assert!(events.ends_with(" stale"), "{s}");
+    }
+
+    #[test]
+    fn a_failed_or_running_fetch_keeps_the_data_on_screen() {
+        let mut d = board();
+        d.set_failed(0, "board.json: gone".into());
+        let s = screen(&d, 120, 40);
+        assert!(
+            s.contains(" ✕ failed · R retries ╮") && s.contains("● ready"),
+            "{s}"
+        );
+        assert!(dimmed(&d, 120, 40, "Deploy states"));
+
+        let mut d = board();
+        d.start_refresh(&[0]);
+        let s = screen(&d, 120, 40);
+        assert!(s.contains(" refreshing ╮") && s.contains("● ready"), "{s}");
     }
 }

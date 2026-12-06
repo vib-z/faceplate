@@ -82,7 +82,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ kpi · requests per second ───────────────────────────────╮
+╭ kpi · requests per second ───────────────────── just now ╮
 │                     ▀█  █▀▀ █▀█   ▀█                     │
 │                      █  ▀▀█ █ █    █                     │
 │                     ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                    │
@@ -107,7 +107,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ kpi · requests per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ kpi · requests per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                       ▀█  █▀▀ █▀█   ▀█                                                                       │
 │                                                                        █  ▀▀█ █ █    █                                                                       │
 │                                                                       ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                                                                      │
@@ -182,7 +182,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ gauge · p95 ms against target ───────────────────────────╮
+╭ gauge · p95 ms against target ───────────────── just now ╮
 │                     570 ms of 250 ms                     │
 │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
 │                           100%                           │
@@ -207,7 +207,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ gauge · p95 ms against target ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ gauge · p95 ms against target ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                       570 ms of 250 ms                                                                       │
 │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
 │                                                                             100%                                                                             │
@@ -280,7 +280,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ bar · log lines by source ───────────────────────────────╮
+╭ bar · log lines by source ───────────────────── just now ╮
 │worker              ███████████████████████████████████ 23│
 │cache               ████████████████                    11│
 │db                  █████████████                        9│
@@ -305,7 +305,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ bar · log lines by source ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ bar · log lines by source ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │worker                   ██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████ 23│
 │cache                    ██████████████████████████████████████████████████████████████                                                                     11│
 │db                       ██████████████████████████████████████████████████                                                                                  9│
@@ -378,7 +378,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ line · requests per second ──────────────────────────────╮
+╭ line · requests per second ──────────────────── just now ╮
 │160│⡇                                                     │
 │   │⡇                                                     │
 │   │⡇                                             ⢀⢄     ⡜│
@@ -403,7 +403,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ line · requests per second ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ line · requests per second ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │160│⡇                                                                                                                                                         │
 │   │⡇                                                                                                                                                         │
 │   │⡇                                                                                                                                                         │
@@ -475,7 +475,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ sparkline · errors per second ───────────────────────────╮
+╭ sparkline · errors per second ───────────────── just now ╮
 │                                                         █│
 │                                                         █│
 │    ▂                           ▂  ▂                     █│
@@ -500,7 +500,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ sparkline · errors per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ sparkline · errors per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                                                                      ██                                      │
 │                                                                                                                      ██                                      │
 │            ▂▂                                                      ▂▂    ▂▂                                          ██                                      │
@@ -572,7 +572,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ pie · log levels ────────────────────────────────────────╮
+╭ pie · log levels ────────────────────────────── just now ╮
 │    ⣀⣤⣤⣶⣶⣦⣄                                               │
 │  ⣴⣿⣿⠿⠿⠿⠿⣿⣿⣿⣄  ● info                              35  61%│
 │ ⣼⣿⡟⠁    ⠈⢻⣿⣿⡆ ● debug                             12  21%│
@@ -597,7 +597,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ pie · log levels ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ pie · log levels ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │    ⣀⣤⣤⣶⣶⣦⣄                                                                                                                                                   │
 │  ⣴⣿⣿⠿⠿⠿⠿⣿⣿⣿⣄  ● info                                                                                                                                  35  61%│
 │ ⣼⣿⡟⠁    ⠈⢻⣿⣿⡆ ● debug                                                                                                                                 12  21%│
@@ -670,7 +670,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ list · checklist ────────────────────────────────────────╮
+╭ list · checklist ────────────────────────────── just now ╮
 │• Read the brief                                      done│
 │• Port the generators                                 done│
 │• Add the kinds to spec.rs                            done│
@@ -695,7 +695,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ list · checklist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ list · checklist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │• Read the brief                                                                                                                                          done│
 │• Port the generators                                                                                                                                     done│
 │• Add the kinds to spec.rs                                                                                                                                done│
@@ -761,7 +761,7 @@ columns = [
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ table · agents ────────────╮
+╭ table · agents ── just now ╮
 │Age  Sta  Last line     Cost│
 │res  ▲ b  needs a mer  $0.60│
 ╰ Agent: research · State: ──╯
@@ -772,7 +772,7 @@ columns = [
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ table · agents ──────────────────────────────────────────╮
+╭ table · agents ──────────────────────────────── just now ╮
 │Agent    State     Last line                          Cost│
 │researc  ▲ blocke  needs a merge from main           $0.60│
 │core     ◐ workin  writing docs/GALLERY.md           $0.53│
@@ -797,7 +797,7 @@ columns = [
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ table · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ table · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │Agent                    State                      Last line                                                                                             Cost│
 │research                 ▲ blocked                  needs a merge from main                                                                              $0.60│
 │core                     ◐ working                  writing docs/GALLERY.md                                                                              $0.53│
@@ -869,7 +869,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ text · log tail ─────────────────────────────────────────╮
+╭ text · log tail ─────────────────────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys              │
 │19:43:45 DEBUG cache  pool size 470                       │
 │19:43:46 INFO  worker job 5918 finished                   │
@@ -894,7 +894,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ text · log tail ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ text · log tail ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys                                                                                                                  │
 │19:43:45 DEBUG cache  pool size 470                                                                                                                           │
 │19:43:46 INFO  worker job 5918 finished                                                                                                                       │
@@ -971,7 +971,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ progress · build steps ──────────────────────────────────╮
+╭ progress · build steps ──────────────────────── just now ╮
 │✓ fetch sources                                      20.0s│
 │  parse           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%│
 │  evaluate panels ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
@@ -996,7 +996,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ progress · build steps ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ progress · build steps ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │✓ fetch sources                                                                                                                                          20.0s│
 │  parse           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%│
 │  evaluate panels ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
@@ -1070,7 +1070,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ steps · the build ───────────────────────────────────────╮
+╭ steps · the build ───────────────────────────── just now ╮
 │✓ fetch sources                                      20.0s│
 │◐ parse                                            running│
 │○ evaluate panels                                  pending│
@@ -1095,7 +1095,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ steps · the build ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ steps · the build ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │✓ fetch sources                                                                                                                                          20.0s│
 │◐ parse                                                                                                                                                running│
 │○ evaluate panels                                                                                                                                      pending│
@@ -1173,7 +1173,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ meter · check latency ───────────────────────────────────╮
+╭ meter · check latency ───────────────────────── just now ╮
 │api    ██████████▊░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  26%     │
 │web    █████▎░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  13%     │
 │db     █▌░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4%     │
@@ -1198,7 +1198,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ meter · check latency ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ meter · check latency ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │api    █████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  26%     │
 │web    ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  13%     │
 │db     █████▏░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4%     │
@@ -1272,7 +1272,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ heartbeat · agent activity ──────────────────────────────╮
+╭ heartbeat · agent activity ──────────────────── just now ╮
 │▒ research                                         32s ago│
 │▒ core                                             56s ago│
 │▒ motion                                           48s ago│
@@ -1297,7 +1297,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ heartbeat · agent activity ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ heartbeat · agent activity ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │▒ research                                                                                                                                             32s ago│
 │▒ core                                                                                                                                                 56s ago│
 │▒ motion                                                                                                                                               48s ago│
@@ -1370,7 +1370,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ status · agents ──────────────────────────── ▓ 2 blocked ╮
+╭ status · agents ───────────────── ▓ 2 blocked ─ just now ╮
 │▲ research                                         blocked│
 │◐ core                                             working│
 │▲ motion                                           blocked│
@@ -1395,7 +1395,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ status · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▓ 2 blocked ╮
+╭ status · agents ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▓ 2 blocked ─ just now ╮
 │▲ research                                                                                                                                             blocked│
 │◐ core                                                                                                                                                 working│
 │▲ motion                                                                                                                                               blocked│
@@ -1469,7 +1469,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ queue · backlogs ────────────────────────────────────────╮
+╭ queue · backlogs ────────────────────────────── just now ╮
 │email    ●∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙           28 · 3.5/s│
 │webhooks                                           ✓ empty│
 │exports  ●∙∙∙∙∙∙                               7 · stalled│
@@ -1494,7 +1494,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ queue · backlogs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ queue · backlogs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │email    ●∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙                                                                                                               28 · 3.5/s│
 │webhooks                                                                                                                                               ✓ empty│
 │exports  ●∙∙∙∙∙∙                                                                                                                                   7 · stalled│
@@ -1569,7 +1569,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ transfer · sync ─────────────────────────────────────────╮
+╭ transfer · sync ─────────────────────────────── just now ╮
 │ ███████████████████▎░░░░░░░ ░░░░░░░░░░░░░░██████████████ │
 │ ↑ 71% 2.5 GB of 3.5 GB           1.75 GB of 3.5 GB 50% ↓ │
 │                                                          │
@@ -1594,7 +1594,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ transfer · sync ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ transfer · sync ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │ ███████████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░███████████████████████████████████████ │
 │ ↑ 71% 2.5 GB of 3.5 GB                                                                                                               1.75 GB of 3.5 GB 50% ↓ │
 │                                                                                                                                                              │
@@ -1668,7 +1668,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ level · requests per second ─────────────────────────────╮
+╭ level · requests per second ─────────────────── just now ╮
 │       ▂   ▁ ▁    ▂ ▃▄▄ ▄▂▁▄▄▁▁▁▂▅▅▄▆▅▆▇▇▆▆▅▆▃▅█          │
 │▂▇▅█▇█▄█▇▅█████▆▆██▆███▇████████████████████████          │
 │████████████████████████████████████████████████          │
@@ -1693,7 +1693,7 @@ size = "medium"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ level · requests per second ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ level · requests per second ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                  ▂       ▁   ▁         ▂   ▃ ▄ ▄   ▄ ▂ ▁ ▄ ▄ ▁ ▁ ▁ ▂ ▅ ▅ ▄ ▆ ▅ ▆ ▇ ▇ ▆ ▆ ▅ ▆ ▃ ▅ █           │
 │                            ▁ ▁ ▄ ▂ ▆ ▅ ▆ ▁ ▃ ▄ ▃ ▂ ▂ ▇ ▅ █ ▇ █ ▄ █ ▇ ▅ █ █ █ █ █ ▆ ▆ █ █ ▆ █ █ █ ▇ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
 │                            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
@@ -1767,7 +1767,7 @@ size = "full"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ tape · watchlist ────────────────────────────────────────╮
+╭ tape · watchlist ────────────────────────────── just now ╮
 │ACME 176.83 ▼2.53  ·  GLOBX 67.07 ▲6.87  ·  INITC 25.26 ▲3│
 ╰ ACME · 176.83 · -2.53 ───────────────────────────────────╯
 
@@ -1792,7 +1792,7 @@ size = "full"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ tape · watchlist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ tape · watchlist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │ACME 176.83 ▼2.53  ·  GLOBX 67.07 ▲6.87  ·  INITC 25.26 ▲3.36  ·  UMBR 415.51 ▲9.95  ·  HOOLI 97.69 ▼4.41  ·  BTC 62,874.87 ▲3,894.72                         │
 ╰ ACME · 176.83 · -2.53 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -1866,7 +1866,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ countdown · timers ──────────────────────────────────────╮
+╭ countdown · timers ──────────────────────────── just now ╮
 │⠀⠹ Focus                                         8:20 left│
 │⣏⣹ Standup                                        58m left│
 │⣇⣹ Code freeze                                 3h 23m left│
@@ -1891,7 +1891,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ countdown · timers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ countdown · timers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │⠀⠹ Focus                                                                                                                                             8:20 left│
 │⣏⣹ Standup                                                                                                                                            58m left│
 │⣇⣹ Code freeze                                                                                                                                     3h 23m left│
@@ -1963,7 +1963,7 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ typewriter · log tail types in ──────────────────────────╮
+╭ typewriter · log tail types in ──────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys              │
 │19:43:45 DEBUG cache  pool size 470                       │
 │19:43:46 INFO  worker job 5918 finished                   │
@@ -1988,7 +1988,7 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ typewriter · log tail types in ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ typewriter · log tail types in ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys                                                                                                                  │
 │19:43:45 DEBUG cache  pool size 470                                                                                                                           │
 │19:43:46 INFO  worker job 5918 finished                                                                                                                       │

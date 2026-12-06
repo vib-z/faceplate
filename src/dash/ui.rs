@@ -27,6 +27,7 @@ use crate::theme::Palette;
 mod body;
 mod commands;
 mod compact;
+mod fresh;
 mod keys;
 mod motion;
 
@@ -1071,25 +1072,11 @@ impl Dash {
                     .fg(if focused { pal.accent } else { pal.text })
                     .add_modifier(Modifier::BOLD),
             )));
-        if src.is_some_and(|s| s.refreshing && !s.live) {
+        let fresh = self.freshness(i);
+        let title_w = p.title.chars().count() as u16;
+        for (text, color) in self.corner_marks(i, fresh.as_ref(), r.width, title_w) {
             block = block.title(
-                Line::from(Span::styled(
-                    format!(" {} ", self.spinner()),
-                    self.st(pal.accent),
-                ))
-                .right_aligned(),
-            );
-        } else if src.is_some_and(|s| s.error.is_some()) {
-            block = block.title(Line::from(Span::styled(" ✕ ", self.st(pal.bad))).right_aligned());
-        } else if let Some(g) = self.ping(i) {
-            block = block.title(Line::from(Span::styled(format!(" {g} "), self.st(pal.accent))).right_aligned());
-        } else if let Some(b) = self.blocked_mark(i) {
-            block = block.title(Line::from(Span::styled(format!(" {b} "), self.st(pal.warn))).right_aligned());
-        }
-        if self.zoom && focused {
-            block = block.title(
-                Line::from(Span::styled(" zoom · Esc to go back ", self.st(pal.muted)))
-                    .right_aligned(),
+                Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
             );
         }
         let hovered = match self.hover {
@@ -1106,6 +1093,11 @@ impl Dash {
         if inner.width == 0 || inner.height == 0 {
             return;
         }
+        if fresh.as_ref().is_some_and(|fr| fr.dim) {
+            // Stale values dim; what draws over them keeps the dim.
+            f.buffer_mut()
+                .set_style(inner, Style::default().add_modifier(Modifier::DIM));
+        }
         let data = match &ps.data {
             Ok(d) => d,
             Err(e) => {
@@ -1115,7 +1107,10 @@ impl Dash {
                 let (msg, color) = if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
                     ("loading…".to_string(), pal.muted)
                 } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
-                    (format!("✕ {err}"), pal.bad)
+                    (
+                        format!("✕ {err}\n\nR retries this source, r every source."),
+                        pal.bad,
+                    )
                 } else if e == "no data yet" {
                     ("no data yet: press r".to_string(), pal.muted)
                 } else {

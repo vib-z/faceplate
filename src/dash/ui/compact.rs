@@ -337,13 +337,10 @@ impl Dash {
         let ts = Style::default()
             .fg(if focused { pal.accent } else { pal.text })
             .add_modifier(Modifier::BOLD);
-        let busy = p
-            .source
-            .is_some_and(|s| self.sources[s].refreshing && !self.sources[s].live);
-        let tail = if busy {
-            format!(" {}", self.spinner())
-        } else {
-            String::new()
+        // Refreshing, failed or stale: the short form follows the title.
+        let (tail, tail_color) = match self.freshness(i) {
+            Some(fr) if !fr.short.is_empty() => (format!(" {}", fr.short), fr.color),
+            _ => (String::new(), pal.muted),
         };
         if r.height >= 2 {
             f.render_widget(
@@ -351,7 +348,7 @@ impl Dash {
                     vec![
                         Span::styled(mark, self.st(pal.accent)),
                         Span::styled(title, ts),
-                        Span::styled(tail, self.st(pal.accent)),
+                        Span::styled(tail, self.st(tail_color)),
                     ],
                     r.width as usize,
                 )),
@@ -383,7 +380,7 @@ impl Dash {
             )
             .spans,
         );
-        spans.push(Span::styled(tail, self.st(pal.accent)));
+        spans.push(Span::styled(tail, self.st(tail_color)));
         f.render_widget(Paragraph::new(fit(spans, r.width as usize)), r);
     }
 

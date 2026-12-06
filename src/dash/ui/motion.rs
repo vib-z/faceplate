@@ -27,6 +27,7 @@ use crate::dash::spec::Kind;
 use crate::motion as m;
 
 mod alarm;
+pub(crate) mod enter;
 mod frames;
 mod line;
 mod pace;

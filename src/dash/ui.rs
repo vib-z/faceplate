@@ -1938,14 +1938,19 @@ impl Dash {
             .map(|(j, x)| (j as f64, x.value))
             .collect();
         let (lo, hi) = nice_bounds(pts.iter().map(|x| x.value));
+        let n = pts.len();
+        let xmax = (n.max(2) - 1) as f64;
+        // Entrance: the line traces left to right on its fixed axes.
+        let data = match self.entrance(i) {
+            Some(u) => motion::enter::traced(&data, u * xmax),
+            None => data,
+        };
         let ylabels = [
             fmt_num(lo, &p.fmt),
             fmt_num((lo + hi) / 2.0, &p.fmt),
             fmt_num(hi, &p.fmt),
         ];
         let yw = ylabels.iter().map(|l| l.chars().count()).max().unwrap_or(1) as u16;
-        let n = pts.len();
-        let xmax = (n.max(2) - 1) as f64;
         let sel = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ if i == self.focus => Some(ps.selected),
@@ -2059,6 +2064,9 @@ impl Dash {
             })
             .collect();
         f.render_widget(Sparkline::default().data(bars).style(self.st(color)), r);
+        // Entrance: the bars arrive left to right, oldest first.
+        let used = ((shown.len() * k) as u16).min(r.width);
+        self.unveil(f, i, Rect::new(r.x, r.y, used, r.height));
         for j in 0..shown.len() {
             let x = r.x + (j * k) as u16;
             self.hit(

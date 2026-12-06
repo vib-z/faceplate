@@ -1184,6 +1184,13 @@ impl Dash {
                 .map(|p| p.1)
                 .chain(thr),
         );
+        // Entrance: each line traces left to right on the axes of the whole
+        // data; the threshold stays.
+        let enter = self.entrance(i);
+        let lines: Vec<Vec<(f64, f64)>> = match enter {
+            Some(u) => lines.iter().map(|l| super::motion::enter::traced(l, u * (n.max(2) - 1) as f64)).collect(),
+            None => lines,
+        };
         let ylabels = [fmt_num(lo, fmt), fmt_num((lo + hi) / 2.0, fmt), fmt_num(hi, fmt)];
         let yw = ylabels.iter().map(|l| width(l)).max().unwrap_or(1);
         let xmax = (n.max(2) - 1) as f64;
@@ -1256,7 +1263,7 @@ impl Dash {
             let label = format!(" {} ", fmt_num(t, fmt));
             put(f.buffer_mut(), g.right().saturating_sub(width(&label)), y.min(g.bottom().saturating_sub(1)), &label, width(&label), self.st(pal.warn));
         }
-        if m.series.len() > 1 && g.height > 0 {
+        if m.series.len() > 1 && g.height > 0 && enter.is_none() {
             for s in &shown {
                 if let Some((_, v)) = m.last(*s) {
                     let y = g.y + ((hi - v) / (hi - lo).max(f64::EPSILON) * f64::from(g.height - 1)).round() as u16;
@@ -1786,6 +1793,8 @@ impl Dash {
                 ctx.draw(&Points { coords: &chosen, color: pal.accent });
             });
         f.render_widget(canvas, g);
+        // Entrance: the dots arrive left to right along x.
+        self.unveil(f, i, g);
         // Every cell a disc covers is its hit; larger discs go first, so a
         // small dot drawn on a big one stays its own.
         let mut by_size: Vec<usize> = (0..dots.len()).collect();
@@ -1884,6 +1893,9 @@ impl Dash {
             }
             self.hit(Rect::new(x, top, cw, rows + 1), Hit::Item(i, start + k));
         }
+        // Entrance: the candles arrive left to right, oldest first.
+        self.unveil(f, i, Rect::new(r.x, top, (shown.len() as u16 * cw).min(cols), rows));
+        let buf = f.buffer_mut();
         // Axis: high, middle, low, and the last close tagged where it sits.
         let ax = (r.right() + 1).saturating_sub(aw);
         for (row, v) in [(0, hi), (rows / 2, (hi + lo) / 2.0), (rows - 1, lo)] {
@@ -2703,13 +2715,15 @@ impl Dash {
                 let rows = (eighths(t) as u16).div_ceil(8).clamp(1, spark_h);
                 bottom + 1 - rows
             });
+            // Entrance: the bars grow from the baseline; the target stays.
+            let grow = super::motion::enter::grown(self.entrance(i));
             let buf = f.buffer_mut();
             if let Some(ty) = ty {
                 put(buf, r.x, ty, &"┈".repeat(r.width as usize), r.width, self.st(pal.muted));
             }
             for (j, v) in shown.iter().enumerate() {
                 let x = r.x + j as u16 * k;
-                let e = eighths(*v);
+                let e = ((eighths(*v) as f64 * grow).round() as usize).max(1);
                 let style = self.st(if picked == Some(start + j) { pal.accent } else { color });
                 for dx in 0..k {
                     vcol(buf, x + dx, bottom, spark_h, e, style);
@@ -2778,6 +2792,7 @@ impl Dash {
                 let e = ((v - lo) / span * f64::from(sh) * 8.0).round().max(1.0) as usize;
                 vcol(buf, t.x + j as u16, bottom, sh, e, self.st(color));
             }
+            self.unveil(f, i, Rect::new(t.x, t.y + 1, t.width, sh));
             self.hit(Rect::new(t.x, t.y, tw, th), Hit::Item(i, s));
         }
     }
@@ -2915,6 +2930,8 @@ mod tests {
             let result = serde_json::json!({"content": [{"type": "text", "text": text}]});
             d.set_fetched(k, Fetched { at: crate::views::now(), result });
         }
+        // The data is already in place: these draw rest frames, not the entrance.
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         crate::dash::images::prefetch(&d, false);
         crate::dash::images::settle(std::time::Duration::from_secs(5));
         d
@@ -2927,6 +2944,7 @@ mod tests {
         let mut d = Dash::new(Dashboard::parse(&spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
         let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
         d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         d
     }
 

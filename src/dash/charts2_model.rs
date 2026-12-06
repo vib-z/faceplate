@@ -965,15 +965,20 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             let mut m = matrix(Pick::Series);
             finite(&m)?;
             time_order(&mut m);
-            unrankable(panel, &m, skip)?;
+            let exact = rankable(panel, &mut m, skip)?;
             let asc = panel.sort == Some(Sort::Asc);
             let ranks = (0..m.labels.len())
                 .map(|l| {
                     let mut have: Vec<usize> = (0..m.series.len()).filter(|&s| m.values[l][s].is_some()).collect();
+                    // By the exact totals when every cell has one, so 0.3 ties 0.1 + 0.2.
+                    let whole = have.iter().all(|&s| exact[l][s].is_some());
                     have.sort_by(|&a, &b| {
-                        // Adding 0 makes -0 a plain 0, so the two tie.
-                        let (x, y) = (m.get(l, a) + 0.0, m.get(l, b) + 0.0);
-                        (if asc { x.total_cmp(&y) } else { y.total_cmp(&x) }).then(m.series[a].cmp(&m.series[b]))
+                        let ord = |a: usize, b: usize| match exact[l][a].zip(exact[l][b]).and_then(|(x, y)| aligned(x, y)).filter(|_| whole) {
+                            Some((x, y, _)) => x.cmp(&y),
+                            // Adding 0 makes -0 a plain 0, so the two tie.
+                            None => (m.get(l, a) + 0.0).total_cmp(&(m.get(l, b) + 0.0)),
+                        };
+                        (if asc { ord(a, b) } else { ord(b, a) }).then(m.series[a].cmp(&m.series[b]))
                     });
                     let mut r = vec![None; m.series.len()];
                     for (k, s) in have.into_iter().enumerate() {
@@ -1147,31 +1152,79 @@ fn whole(v: &Value) -> Option<i128> {
     }
 }
 
-/// Ranks need every value exact: a whole number past 2^53 lands on its
-/// float neighbour, where two that differ read equal. Each sample a cell
-/// reads is checked, and so is a sum of whole samples, worked out whole.
-fn unrankable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
+/// A sample as the data wrote it, in whole units of its last decimal
+/// place: `"0.30"` is (30, 2), a JSON number by its shortest text. None
+/// for anything else, or past what an i128 holds.
+fn exact_of(v: &Value) -> Option<(i128, u32)> {
+    match v {
+        Value::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)).map(|i| (i, 0)).or_else(|| decimal(n.as_f64()?)),
+        Value::String(s) => {
+            let t = s.trim().replace(',', "");
+            let (int, frac) = t.split_once('.').unwrap_or((&t, ""));
+            let digits = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
+            let body = int.strip_prefix(['-', '+']).unwrap_or(int);
+            if body.len() + frac.len() == 0 || !digits(body) || !digits(frac) {
+                return None;
+            }
+            Some((format!("{int}{frac}").parse().ok()?, frac.len() as u32))
+        }
+        _ => None,
+    }
+}
+
+/// An exact decimal written out: (30, 2) is `0.30`.
+fn decimal_text((i, d): (i128, u32)) -> String {
+    let d = d as usize;
+    let s = format!("{:0>w$}", i.unsigned_abs(), w = d + 1);
+    let (a, b) = s.split_at(s.len() - d);
+    format!("{}{a}{}{b}", if i < 0 { "-" } else { "" }, if d > 0 { "." } else { "" })
+}
+
+/// Ranks need every value exact: a number past 2^53 lands on its float
+/// neighbour, where two that differ read equal. Each whole sample a cell
+/// reads is checked. A sum or an average is added once, in the data's own
+/// decimals, and that one total is what the cell holds, what ranks it and
+/// what the export shows; a total no number holds exactly is said. Returns
+/// each summed cell's exact total, for the ranks.
+fn rankable(panel: &Panel, m: &mut Matrix, skip: usize) -> Result<Vec<Vec<Option<(i128, u32)>>>, String> {
     use super::mapping::Agg;
     let agg = panel.agg.unwrap_or(Agg::Sum);
+    let mut exact = vec![vec![None; m.series.len()]; m.labels.len()];
     if agg == Agg::Count {
-        return Ok(());
+        return Ok(exact);
     }
-    let exact = |i: i128| (i as f64) as i128 == i;
+    let fits = |i: i128| (i as f64) as i128 == i;
     let past = "past the 2^53 a number holds exactly, so it cannot be ranked against values near it";
+    let mut totals = vec![];
     samples(panel, m, skip, |l, s, vals| {
-        let wholes: Vec<i128> = vals.iter().filter_map(whole).collect();
-        if let Some(i) = wholes.iter().find(|i| !exact(**i)) {
-            return Err(format!("{} at {} is {i}, {past}", m.series[s], m.labels[l]));
+        let (name, at) = (&m.series[s], &m.labels[l]);
+        if let Some(i) = vals.iter().filter_map(whole).find(|i| !fits(*i)) {
+            return Err(format!("{name} at {at} is {i}, {past}"));
         }
-        if matches!(agg, Agg::Sum | Agg::Avg) && wholes.len() > 1 && wholes.len() == vals.len() {
-            match wholes.iter().try_fold(0i128, |a, b| a.checked_add(*b)) {
-                Some(sum) if !exact(sum) => return Err(format!("{} at {} adds up to {sum}, {past}", m.series[s], m.labels[l])),
-                Some(_) => {}
-                None => return Err(format!("{} at {} adds up past what can be added exactly, so it cannot be ranked against values near it", m.series[s], m.labels[l])),
-            }
+        if !matches!(agg, Agg::Sum | Agg::Avg) || vals.is_empty() {
+            return Ok(());
         }
+        // A sample not written as a decimal leaves the shared aggregate as it is.
+        let Some(parts) = vals.iter().map(exact_of).collect::<Option<Vec<_>>>() else { return Ok(()) };
+        let total = parts
+            .into_iter()
+            .try_fold((0i128, 0u32), |t, p| aligned(t, p).and_then(|(a, b, d)| Some((a.checked_add(b)?, d))))
+            .ok_or_else(|| format!("{name} at {at} adds up past what can be added exactly, so it cannot be ranked against values near it"))?;
+        let f: f64 = decimal_text(total).parse().unwrap_or(f64::NAN);
+        if decimal(f).and_then(|g| aligned(g, total)).is_none_or(|(a, b, _)| a != b) {
+            let why = if total.1 == 0 { past } else { "more digits than a number holds exactly, so it cannot be ranked against values near it" };
+            return Err(format!("{name} at {at} adds up to {}, {why}", decimal_text(total)));
+        }
+        totals.push((l, s, total, if agg == Agg::Avg { f / vals.len() as f64 } else { f }));
         Ok(())
-    })
+    })?;
+    for (l, s, t, v) in totals {
+        m.values[l][s] = Some(v);
+        if agg == Agg::Sum {
+            exact[l][s] = Some(t);
+        }
+    }
+    Ok(exact)
 }
 
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
@@ -1925,6 +1978,14 @@ mod tests {
         let rows = json!({"r": [{"t": "W1", "k": "a", "v": big}, {"t": "W1", "k": "a", "v": big}, {"t": "W1", "k": "b", "v": 10}]});
         let e = eval(split, rows).unwrap_err();
         assert!(e.contains("a at W1") && e.contains("exactly"), "{e}");
+        // Final 2: a's exact total is 1, but it ranked and exported as 0, under b's 0.5.
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": two53}, {"t": "W1", "k": "a", "v": 1}, {"t": "W1", "k": "a", "v": -9007199254740992i64}, {"t": "W1", "k": "b", "v": 0.5}]});
+        let Data::Bump(b) = c2(split, rows) else { panic!() };
+        assert_eq!((b.ranks[0].clone(), b.m.values[0].clone()), (vec![Some(1), Some(2)], vec![Some(1.0), Some(0.5)]));
+        // Final 2: 0.3 against 0.1 + 0.2 is a tie, which the names break.
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": 0.3}, {"t": "W1", "k": "b", "v": 0.1}, {"t": "W1", "k": "b", "v": 0.2}]});
+        let Data::Bump(b) = c2(split, rows) else { panic!() };
+        assert_eq!((b.ranks[0].clone(), b.m.values[0].clone()), (vec![Some(1), Some(2)], vec![Some(0.3), Some(0.3)]));
         // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
         let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);

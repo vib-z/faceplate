@@ -103,7 +103,16 @@ impl Dash {
         let mut out = title;
         let mut seen = std::collections::HashSet::new();
         for item in items {
-            if !seen.insert(item.clone()) {
+            // A marked item says its mark and word once: "▲ blocked 29%"
+            // then "▲ blocked" keeps the first, the more specific.
+            let key = match item.chars().next() {
+                Some(m @ ('▲' | '✕')) => {
+                    let word = item.split_whitespace().find(|w| w.chars().all(char::is_alphabetic));
+                    format!("{m} {}", word.unwrap_or(&item))
+                }
+                _ => item.clone(),
+            };
+            if !seen.insert(key) {
                 continue;
             }
             if out.chars().count() + 3 + item.chars().count() <= MAX {
@@ -299,5 +308,16 @@ value = "n""#,
         d.print = false;
         d.interactive = false;
         assert_eq!(Title::default().next(&d, Instant::now()), None);
+    }
+
+    #[test]
+    fn the_gallery_says_blocked_once() {
+        let d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[]);
+        let t = d.pane_title();
+        // Was "… · ▲ blocked 29% · ▲ blocked". (The fixture's clock makes
+        // its data stale, so "stale" comes first here.)
+        assert!(t.starts_with("Gallery · every panel kind · ") && t.ends_with(" · ▲ blocked 29%"), "{t}");
+        assert_eq!(t.matches("blocked").count(), 1, "{t}");
+        assert!(t.chars().count() <= MAX, "{t}");
     }
 }

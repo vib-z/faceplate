@@ -2839,6 +2839,34 @@ mod tests {
     }
 
     #[test]
+    fn uptime_shares_are_never_rounder_than_the_buckets() {
+        let d = adhoc(
+            "[[panel]]\ntitle = \"u\"\nsource = \"s\"\nkind = \"uptime\"\n",
+            serde_json::json!({"services": [
+                {"name": "pct", "days": ["0.5%", "1%"]},
+                {"name": "words", "days": ["operational", "partial_outage"]},
+                {"name": "nines", "days": [0.999999999999]},
+                {"name": "full", "days": [1.0, "operational"]},
+            ]}),
+        );
+        let data = d.panels[0].data.as_ref().unwrap();
+        let json = data.json(&Default::default());
+        let got: Vec<(serde_json::Value, serde_json::Value)> =
+            json["services"].as_array().unwrap().iter().map(|s| (s["uptime"].clone(), s["text"].clone())).collect();
+        use serde_json::json;
+        assert_eq!(got, [
+            (json!(0.0075), json!("0.7%")),     // explicit percents are percents
+            (json!(null), json!("1/2 up")),     // a day known only by a word has no share
+            (json!(0.999999999999), json!("99.99%")),
+            (json!(1.0), json!("100%")),
+        ]);
+        let s = text(&panel(&d, 0, 60, 8));
+        for line in ["pct ", "0.7%", "words ", "1/2 up", "nines ", "99.99%", "full ", "100%"] {
+            assert!(s.contains(line), "{line}: {s}");
+        }
+    }
+
+    #[test]
     fn tiny_panels_never_panic() {
         let d = gallery(&[]);
         for i in 0..d.dash.panels.len() {

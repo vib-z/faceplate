@@ -674,23 +674,53 @@ fn via(
     })
 }
 
+/// The call's arguments and target never hold a secret. The refusal names
+/// where it is, never the value: a filled one may be the secret itself.
 fn no_secrets(what: &str, via: &Via, args: &Value) -> Result<()> {
-    let mut strings = vec![args.to_string()];
+    let mut found = match via {
+        Via::Exec => secret_in(args, String::new()).map(|at| match at.strip_prefix('[').and_then(|a| a.strip_suffix(']')?.parse::<usize>().ok()) {
+            Some(k) => format!("argument {}", k + 1),
+            None => "an argument".into(),
+        }),
+        _ => secret_in(args, String::new()).map(|at| format!("the argument {}", at.trim_start_matches('.'))),
+    };
+    if found.is_none() && views::looks_secret(&args.to_string()) {
+        found = Some("its arguments".into());
+    }
     match via {
-        Via::Connector(s) => strings.push(s.clone()),
-        Via::Mcp(Target::Stdio { command }) => strings.extend(command.iter().cloned()),
+        Via::Connector(s) if views::looks_secret(s) => found = found.or(Some("the connector".into())),
+        Via::Mcp(Target::Stdio { command }) => {
+            if let Some(k) = command.iter().position(|c| views::looks_secret(c)) {
+                found = found.or(Some(format!("word {} of the command", k + 1)));
+            }
+        }
         Via::Mcp(Target::Http { url }) => {
             if views::url_has_userinfo(url) {
                 bail!("{what}: the URL has credentials in it; spec files never hold secrets");
             }
-            strings.push(url.clone());
+            if views::looks_secret(url) {
+                found = found.or(Some("the URL".into()));
+            }
         }
-        Via::Exec => {}
+        _ => {}
     }
-    if let Some(s) = strings.iter().find(|s| views::looks_secret(s)) {
-        bail!("{what}: {s:?} looks like it holds a secret, and spec files never hold secrets");
+    if let Some(at) = found {
+        bail!("{what}: {at} looks like it holds a secret, and spec files never hold secrets");
     }
     Ok(())
+}
+
+/// Where in `v` a key or string looks like a secret, as a path from `at`.
+fn secret_in(v: &Value, at: String) -> Option<String> {
+    match v {
+        Value::String(s) => views::looks_secret(s).then_some(at),
+        Value::Array(a) => a.iter().enumerate().find_map(|(k, x)| secret_in(x, format!("{at}[{k}]"))),
+        Value::Object(o) => o.iter().find_map(|(k, x)| {
+            let here = format!("{at}.{k}");
+            if views::looks_secret(k) { Some(here) } else { secret_in(x, here) }
+        }),
+        _ => None,
+    }
 }
 
 /// `{path}` templates in a string, as (start, end, path) byte ranges.
@@ -1100,10 +1130,15 @@ pub fn writer_word(argv: &[String]) -> Option<String> {
         .chain(
             argv.iter()
                 .skip(1)
-                .filter_map(|a| match a.strip_prefix('-') {
-                    // A flag's value can say it too: --method=POST.
-                    Some(flag) => flag.split_once('=').map(|(_, v)| v.to_ascii_lowercase()),
-                    None => Some(a.to_ascii_lowercase()),
+                .filter_map(|a| {
+                    // A flag's value can say it too: --method=POST, -X=POST,
+                    // and a short option's attached value, -XPOST.
+                    let value = match (a.strip_prefix("--"), a.strip_prefix('-')) {
+                        (Some(long), _) => long.split_once('=')?.1,
+                        (None, Some(short)) => short.split_once('=').map_or_else(|| short.get(1..).unwrap_or(""), |(_, v)| v),
+                        (None, None) => a,
+                    };
+                    (!value.is_empty()).then(|| value.to_ascii_lowercase())
                 }),
         )
         .find(|w| views::write_verb(w) || WRITER_WORDS.contains(&w.as_str()))
@@ -1190,15 +1225,15 @@ pub(crate) fn check_fetch(what: &str, fetch: &Fetch) -> Result<()> {
         Fetch::File(p) => {
             let f = p.to_string_lossy();
             if views::looks_secret(&f) {
-                bail!("{what}: {f:?} looks like it holds a secret, and dashboards never read secrets");
+                bail!("{what}: the file path looks like it holds a secret, and dashboards never read secrets");
             }
         }
         Fetch::Exec(argv) => {
             if let Some(w) = writer_word(argv) {
                 bail!("{what}: {w:?} looks like it writes or changes something; exec sources only read");
             }
-            if let Some(a) = argv.iter().find(|a| views::looks_secret(a)) {
-                bail!("{what}: {a:?} looks like it holds a secret, and spec files never hold secrets");
+            if let Some(k) = argv.iter().position(|a| views::looks_secret(a)) {
+                bail!("{what}: argument {} looks like it holds a secret, and spec files never hold secrets", k + 1);
             }
         }
         Fetch::Tool { via, tool, args } => {

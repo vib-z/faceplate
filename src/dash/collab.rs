@@ -347,7 +347,8 @@ pub fn epoch_ns(v: &Value) -> Option<i128> {
             // Whole milliseconds, then what is left below one: a product
             // in nanoseconds would lose the last digits of a float.
             let ms = if n > 1e11 { n } else { n * 1000.0 };
-            (n > 1e8).then(|| ms.floor() as i128 * 1_000_000 + ((ms - ms.floor()) * 1e6).round() as i128)
+            // Past the last date a time can name (year 9999) is no time.
+            (n > 1e8 && ms < 253_402_300_800_000.0).then(|| ms.floor() as i128 * 1_000_000 + ((ms - ms.floor()) * 1e6).round() as i128)
         }
         // A refresh windows the same times again and again: each text is
         // read once.

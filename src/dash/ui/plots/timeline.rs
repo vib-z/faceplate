@@ -221,6 +221,11 @@ impl Dash {
                 }
             }
         }
+        // Entrance: the bars draw in left to right along the time axis.
+        if bars {
+            self.unveil(f, i, Rect::new(cx, body.y, cw, shown.len() as u16));
+        }
+        let buf = f.buffer_mut();
         // Now, on a clock axis that spans it.
         let now = crate::views::now() as f64;
         if bars && s.clock && now > lo && now < hi {

@@ -530,9 +530,10 @@ impl Dash {
         // New rows cascade in: those not yet arrived stay blank. The first
         // data enters top down the same way, each spark tracing left to right.
         let arriving = self.arriving(i);
-        let entering = self.entering(i);
-        let traced = entering.map_or(1.0, super::motion::drawn);
-        let landed = entering.map_or(usize::MAX, |fr| super::motion::rows_in(view.min(cells.len() - offset), fr));
+        // On the board's shared entrance clock (motion/enter.rs).
+        let entering = self.entrance(i);
+        let traced = super::motion::enter::grown(entering);
+        let landed = entering.map_or(usize::MAX, |_| super::motion::enter::arrived(view.min(cells.len() - offset), entering));
         // An update: a changed cell goes bold from its first changed character.
         let old: HashMap<&str, &Vec<String>> = match (&ps.before, self.updating(i, self.tick())) {
             (Some(PanelData::Table { cells: was, .. }), Some(_)) => {

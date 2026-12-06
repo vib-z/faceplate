@@ -9,7 +9,8 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::super::motion::{State, drawn};
+use super::super::motion::State;
+use super::super::motion::enter::grown;
 use super::super::{Dash, Hit};
 use super::{cells as width, first_fit};
 use crate::dash::cards::{Card, PARTS, SHORT, Tokens, money};
@@ -93,8 +94,8 @@ impl Dash {
         };
         let mut n = split(parts, scale, w);
         // The first data fills left to right, input first.
-        if let Some(fr) = self.entering(i) {
-            let mut room = (n.iter().sum::<usize>() as f64 * drawn(fr)).ceil() as usize;
+        if let Some(u) = self.entrance(i) {
+            let mut room = (n.iter().sum::<usize>() as f64 * grown(Some(u))).ceil() as usize;
             for c in n.iter_mut() {
                 let take = (*c).min(room);
                 room -= take;

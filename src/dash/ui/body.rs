@@ -594,6 +594,34 @@ pub(super) mod tests {
         assert!(s.contains("In Latest deploys") && s.contains("the selected row, every field"));
     }
 
+    /// A popup floats: a blank cell on each side of its border, never a
+    /// sliver of panel border. A narrow help list wraps each description
+    /// under its own column.
+    #[test]
+    fn popups_float_clear_and_help_wraps_under_its_descriptions() {
+        use crossterm::event::KeyCode;
+        for key in ['?', ':'] {
+            let mut d = board();
+            press(&mut d, KeyCode::Char(key));
+            let s = screen(&d, 72, 30);
+            let rows: Vec<Vec<char>> = s.lines().map(|l| l.chars().collect()).collect();
+            let top = rows.iter().position(|r| r.iter().filter(|c| **c == '╭').count() == 1 && r.contains(&'✕')).unwrap();
+            let left = rows[top].iter().position(|c| *c == '╭').unwrap();
+            let right = rows[top].iter().rposition(|c| *c == '╮').unwrap();
+            for r in &rows[top..] {
+                if r.get(left).is_some_and(|c| matches!(c, '│' | '╰')) {
+                    assert_eq!(r[left - 1], ' ', "{key}: a gap left of the popup\n{s}");
+                    assert_eq!(r.get(right + 1).copied().unwrap_or(' '), ' ', "{key}: and right of it\n{s}");
+                }
+            }
+            if key == '?' {
+                let z = s.lines().position(|l| l.contains("z                   zoom")).unwrap();
+                let next = s.lines().nth(z + 1).unwrap();
+                assert!(next.contains(&format!("│ {}double-click", " ".repeat(20))), "{next}\n{s}");
+            }
+        }
+    }
+
     #[test]
     fn the_footer_drops_hints_by_rank_and_the_header_keeps_its_button() {
         use crossterm::event::KeyCode;

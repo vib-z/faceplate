@@ -1563,9 +1563,13 @@ impl Dash {
         let top = if sel_row >= h { sel_row + 1 - h } else { 0 };
         let focused = i == self.focus;
         let cw = (w + 3) / cols - 3;
+        let arriving = self.arriving(i);
         for (k, &j) in vis.iter().enumerate().skip(top * cols).take(h * cols) {
             let (row, col) = (k / cols - top, k % cols);
             let rect = Rect::new(r.x + (col * (cw + 3)) as u16, r.y + row as u16, cw as u16, 1);
+            if arriving.get(j) == Some(&true) {
+                continue;
+            }
             let mut line = cell(j, cw);
             if focused && j == sel {
                 line = self.selected_line(line, cw as u16);
@@ -2600,6 +2604,8 @@ mod tests {
                 },
             );
         }
+        // At rest, past the first data's cascade.
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         d
     }
 
@@ -3097,6 +3103,7 @@ fields = { at = "start", what = "title" }
         let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
         let text = String::from_utf8(out.stdout).unwrap();
         d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": text}]}) });
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         let (_, s) = render(&d, 100, 40);
         for want in [
             "▲ blocked beta · QUESTION.md",

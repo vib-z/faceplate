@@ -15,7 +15,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::motion::{drawn, rows_in};
+use super::motion::enter::{arrived, grown};
 use super::{Dash, Effect, Hit, big_text};
 use crate::dash::cards::{self, Card, Move, Stat};
 use crate::dash::mapping::{Format, NumFmt, fmt_num};
@@ -118,8 +118,8 @@ impl Dash {
     fn stat_shown(&self, i: usize, s: &Stat) -> serde_json::Value {
         let Some(n) = s.number() else { return s.value.clone() };
         let tick = self.tick();
-        let v = if let Some(fr) = self.entering(i) {
-            n * drawn(fr)
+        let v = if let Some(u) = self.entrance(i) {
+            n * grown(Some(u))
         } else if let (Some(fr), Some(Card::Stat(b))) = (self.updating(i, tick), self.card_before(i)) {
             b.number().map_or(n, |b| m::settle(b, n, fr))
         } else {
@@ -148,7 +148,7 @@ impl Dash {
         if s.number().is_none() {
             vstyle = self.st(pal.muted).add_modifier(Modifier::BOLD);
         }
-        let entering = self.entering(i);
+        let entering = self.entrance(i);
         let delta = s.delta();
         let mv = delta.map(|d| d.1);
         let tone = self.move_color(mv.and_then(|mv| s.better(mv)));
@@ -225,8 +225,8 @@ impl Dash {
             }
         }
         // Entrance: the lines under the value arrive one after another.
-        if let Some(fr) = entering {
-            under.truncate(rows_in(under.len(), fr));
+        if entering.is_some() {
+            under.truncate(arrived(under.len(), entering));
         }
         let spacer = usize::from(value_rows + under.len() < h && !under.is_empty());
         // A changed value goes bold from its first changed character.
@@ -525,7 +525,7 @@ mod tests {
         let mid = d.compact_line(0, 60).to_string();
         let s = panel(&d, 30, 9);
         assert!(!s.contains("▲ +25.0%"), "the badge waits for the end:\n{s}");
-        at(&d, 100 + crate::dash::ui::motion::ENTER);
+        at(&d, 100 + crate::dash::ui::motion::enter::ENTER);
         let rest = panel(&d, 30, 9);
         assert!(rest.contains("$1,000.00") && rest.contains("▲ +25.0%"), "{rest}");
         assert!(mid.contains("$1,000.00"), "the one-line form is the rest frame: {mid}");
@@ -632,7 +632,7 @@ mod tests {
         // Frame one: the header and the first rows; sparks partly traced.
         let first = panel(&d, 60, 9);
         assert!(first.contains("Symbol") && first.contains("BTC") && !first.contains("NONE"), "{first}");
-        at(&d, 100 + crate::dash::ui::motion::ENTER);
+        at(&d, 100 + crate::dash::ui::motion::enter::ENTER);
         let rest = panel(&d, 60, 9);
         assert!(rest.contains("NONE") && rest.contains("▁▂▅▅█"), "{rest}");
         // Reduced motion draws the rest frame at once.

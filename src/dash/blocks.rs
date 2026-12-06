@@ -90,6 +90,8 @@ pub struct Tabs {
     pub driven: String,
     pub kind: Kind,
     pub cards: Vec<Card>,
+    /// A driven column chart's every series: the tabs set the one it shows.
+    pub all: Vec<(Expr, String)>,
     name: String,
     specs: Vec<CardSpec>,
 }
@@ -169,7 +171,7 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
             if p.source.is_some() || p.value.is_some() || p.label.is_some() || !p.ranges.is_empty() {
                 bail!("{what}: metric tabs read the chart they drive; give no source, value, label or ranges");
             }
-            Some(Tabs { drives: usize::MAX, driven: String::new(), kind: Kind::Line, cards: vec![], name: name.clone(), specs: p.cards.clone() })
+            Some(Tabs { drives: usize::MAX, driven: String::new(), kind: Kind::Line, cards: vec![], all: vec![], name: name.clone(), specs: p.cards.clone() })
         }
         (_, Some(_)) => bail!("{what}: drives is for metric_tabs"),
         (_, None) if !p.cards.is_empty() => bail!("{what}: cards are for metric_tabs"),
@@ -209,9 +211,10 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
     Ok(PanelCfg { range, tabs, group: None })
 }
 
-/// Kinds a metric tab can drive: charts with a series per legend entry.
+/// Kinds a metric tab can drive: charts with a series per legend entry,
+/// and a column chart, whose one series on show the tabs set.
 fn drivable(kind: Kind) -> bool {
-    matches!(kind, Kind::Line | Kind::Area | Kind::Bar | Kind::Stacked | Kind::Grouped)
+    matches!(kind, Kind::Line | Kind::Area | Kind::Bar | Kind::Stacked | Kind::Grouped | Kind::ColumnChart)
 }
 
 /// After every panel compiled: each metric tabs panel takes a copy of the
@@ -227,7 +230,10 @@ pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
             .ok_or_else(|| anyhow::anyhow!("{what}: drives {:?}, and no panel has that id or title", tabs.name))?;
         let driven = &panels[d];
         if d == i || !drivable(driven.kind) {
-            bail!("{what}: drives {:?}, a {:?} panel; metric tabs drive a line, area, bar, stacked or grouped chart", tabs.name, driven.kind);
+            bail!("{what}: drives {:?}, a {:?} panel; metric tabs drive a line, area, bar, stacked, grouped or column chart", tabs.name, driven.kind);
+        }
+        if driven.kind == Kind::ColumnChart && driven.chart.split_by.is_some() {
+            bail!("{what}: {:?} splits its series by a field; a column chart the tabs drive names its series", tabs.name);
         }
         if driven.chart.series.len() < 2 && driven.chart.split_by.is_none() {
             bail!("{what}: {:?} shows one series; give it series or split_by so the cards have something to choose", tabs.name);
@@ -265,7 +271,17 @@ pub fn link(specs: &[PanelSpec], panels: &mut [Panel]) -> Result<()> {
         if specs[i].format.is_some() || specs[i].prefix.is_some() || specs[i].suffix.is_some() {
             t.fmt = own.fmt;
         }
-        t.blocks.tabs = Some(Tabs { drives: d, driven: driven.title.clone(), kind: driven.kind, cards, ..tabs });
+        // A column chart shows one series at a time: the tabs read every
+        // one as a line does, and the chart starts on the first card's.
+        let (kind, all) = match driven.kind {
+            Kind::ColumnChart => (Kind::Line, driven.chart.series.clone()),
+            k => (k, vec![]),
+        };
+        if !all.is_empty() {
+            let first = cards.first().map_or(all[0].1.clone(), |c| c.series.clone());
+            panels[d].chart.series.retain(|(_, n)| *n == first);
+        }
+        t.blocks.tabs = Some(Tabs { drives: d, driven: panels[d].title.clone(), kind, cards, all, ..tabs });
         panels[i] = t;
     }
     let mut held: Vec<(usize, usize)> = vec![];

@@ -1,0 +1,876 @@
+{
+ "days": [
+  {
+   "date": "2026-09-06",
+   "pageviews": 1596,
+   "visitors": 535,
+   "signups": 16
+  },
+  {
+   "date": "2026-09-07",
+   "pageviews": 2608,
+   "visitors": 965,
+   "signups": 39
+  },
+  {
+   "date": "2026-09-08",
+   "pageviews": 3101,
+   "visitors": 1021,
+   "signups": 31
+  },
+  {
+   "date": "2026-09-09",
+   "pageviews": 2840,
+   "visitors": 988,
+   "signups": 37
+  },
+  {
+   "date": "2026-09-10",
+   "pageviews": 2592,
+   "visitors": 834,
+   "signups": 26
+  },
+  {
+   "date": "2026-09-11",
+   "pageviews": 2524,
+   "visitors": 905,
+   "signups": 32
+  },
+  {
+   "date": "2026-09-12",
+   "pageviews": 1686,
+   "visitors": 534,
+   "signups": 20
+  },
+  {
+   "date": "2026-09-13",
+   "pageviews": 1904,
+   "visitors": 662,
+   "signups": 22
+  },
+  {
+   "date": "2026-09-14",
+   "pageviews": 2949,
+   "visitors": 1082,
+   "signups": 41
+  },
+  {
+   "date": "2026-09-15",
+   "pageviews": 2535,
+   "visitors": 935,
+   "signups": 35
+  },
+  {
+   "date": "2026-09-16",
+   "pageviews": 3126,
+   "visitors": 1045,
+   "signups": 40
+  },
+  {
+   "date": "2026-09-17",
+   "pageviews": 2929,
+   "visitors": 1046,
+   "signups": 34
+  },
+  {
+   "date": "2026-09-18",
+   "pageviews": 2470,
+   "visitors": 855,
+   "signups": 25
+  },
+  {
+   "date": "2026-09-19",
+   "pageviews": 1575,
+   "visitors": 603,
+   "signups": 19
+  },
+  {
+   "date": "2026-09-20",
+   "pageviews": 1604,
+   "visitors": 591,
+   "signups": 21
+  },
+  {
+   "date": "2026-09-21",
+   "pageviews": 2799,
+   "visitors": 920,
+   "signups": 29
+  },
+  {
+   "date": "2026-09-22",
+   "pageviews": 2944,
+   "visitors": 962,
+   "signups": 32
+  },
+  {
+   "date": "2026-09-23",
+   "pageviews": 2637,
+   "visitors": 879,
+   "signups": 34
+  },
+  {
+   "date": "2026-09-24",
+   "pageviews": 2495,
+   "visitors": 929,
+   "signups": 28
+  },
+  {
+   "date": "2026-09-25",
+   "pageviews": 3308,
+   "visitors": 1112,
+   "signups": 40
+  },
+  {
+   "date": "2026-09-26",
+   "pageviews": 1749,
+   "visitors": 602,
+   "signups": 18
+  },
+  {
+   "date": "2026-09-27",
+   "pageviews": 1650,
+   "visitors": 576,
+   "signups": 18
+  },
+  {
+   "date": "2026-09-28",
+   "pageviews": 2934,
+   "visitors": 1039,
+   "signups": 41
+  },
+  {
+   "date": "2026-09-29",
+   "pageviews": 2934,
+   "visitors": 972,
+   "signups": 31
+  },
+  {
+   "date": "2026-09-30",
+   "pageviews": 3336,
+   "visitors": 1083,
+   "signups": 42
+  },
+  {
+   "date": "2026-10-01",
+   "pageviews": 3338,
+   "visitors": 1144,
+   "signups": 44
+  },
+  {
+   "date": "2026-10-02",
+   "pageviews": 2971,
+   "visitors": 1079,
+   "signups": 37
+  },
+  {
+   "date": "2026-10-03",
+   "pageviews": 1932,
+   "visitors": 701,
+   "signups": 22
+  },
+  {
+   "date": "2026-10-04",
+   "pageviews": 2152,
+   "visitors": 680,
+   "signups": 23
+  },
+  {
+   "date": "2026-10-05",
+   "pageviews": 3130,
+   "visitors": 1007,
+   "signups": 35
+  },
+  {
+   "date": "2026-10-06",
+   "pageviews": 2959,
+   "visitors": 950,
+   "signups": 33
+  },
+  {
+   "date": "2026-10-07",
+   "pageviews": 3557,
+   "visitors": 1134,
+   "signups": 37
+  },
+  {
+   "date": "2026-10-08",
+   "pageviews": 2935,
+   "visitors": 1006,
+   "signups": 39
+  },
+  {
+   "date": "2026-10-09",
+   "pageviews": 3203,
+   "visitors": 1126,
+   "signups": 33
+  },
+  {
+   "date": "2026-10-10",
+   "pageviews": 1667,
+   "visitors": 578,
+   "signups": 20
+  },
+  {
+   "date": "2026-10-11",
+   "pageviews": 2081,
+   "visitors": 655,
+   "signups": 19
+  },
+  {
+   "date": "2026-10-12",
+   "pageviews": 3468,
+   "visitors": 1155,
+   "signups": 37
+  },
+  {
+   "date": "2026-10-13",
+   "pageviews": 3226,
+   "visitors": 1129,
+   "signups": 36
+  },
+  {
+   "date": "2026-10-14",
+   "pageviews": 3294,
+   "visitors": 1234,
+   "signups": 37
+  },
+  {
+   "date": "2026-10-15",
+   "pageviews": 3529,
+   "visitors": 1117,
+   "signups": 40
+  },
+  {
+   "date": "2026-10-16",
+   "pageviews": 3318,
+   "visitors": 1078,
+   "signups": 38
+  },
+  {
+   "date": "2026-10-17",
+   "pageviews": 1980,
+   "visitors": 640,
+   "signups": 19
+  },
+  {
+   "date": "2026-10-18",
+   "pageviews": 2091,
+   "visitors": 758,
+   "signups": 28
+  },
+  {
+   "date": "2026-10-19",
+   "pageviews": 3627,
+   "visitors": 1261,
+   "signups": 36
+  },
+  {
+   "date": "2026-10-20",
+   "pageviews": 3746,
+   "visitors": 1201,
+   "signups": 35
+  },
+  {
+   "date": "2026-10-21",
+   "pageviews": 3623,
+   "visitors": 1196,
+   "signups": 45
+  },
+  {
+   "date": "2026-10-22",
+   "pageviews": 3789,
+   "visitors": 1277,
+   "signups": 37
+  },
+  {
+   "date": "2026-10-23",
+   "pageviews": 2849,
+   "visitors": 1091,
+   "signups": 41
+  },
+  {
+   "date": "2026-10-24",
+   "pageviews": 2008,
+   "visitors": 654,
+   "signups": 22
+  },
+  {
+   "date": "2026-10-25",
+   "pageviews": 1766,
+   "visitors": 616,
+   "signups": 18
+  },
+  {
+   "date": "2026-10-26",
+   "pageviews": 2857,
+   "visitors": 979,
+   "signups": 28
+  },
+  {
+   "date": "2026-10-27",
+   "pageviews": 2806,
+   "visitors": 1047,
+   "signups": 32
+  },
+  {
+   "date": "2026-10-28",
+   "pageviews": 3707,
+   "visitors": 1223,
+   "signups": 40
+  },
+  {
+   "date": "2026-10-29",
+   "pageviews": 3387,
+   "visitors": 1140,
+   "signups": 36
+  },
+  {
+   "date": "2026-10-30",
+   "pageviews": 3259,
+   "visitors": 1037,
+   "signups": 39
+  },
+  {
+   "date": "2026-10-31",
+   "pageviews": 2177,
+   "visitors": 764,
+   "signups": 29
+  },
+  {
+   "date": "2026-11-01",
+   "pageviews": 2002,
+   "visitors": 646,
+   "signups": 21
+  },
+  {
+   "date": "2026-11-02",
+   "pageviews": 3703,
+   "visitors": 1355,
+   "signups": 41
+  },
+  {
+   "date": "2026-11-03",
+   "pageviews": 3489,
+   "visitors": 1142,
+   "signups": 37
+  },
+  {
+   "date": "2026-11-04",
+   "pageviews": 3610,
+   "visitors": 1350,
+   "signups": 39
+  },
+  {
+   "date": "2026-11-05",
+   "pageviews": 3676,
+   "visitors": 1356,
+   "signups": 53
+  },
+  {
+   "date": "2026-11-06",
+   "pageviews": 3118,
+   "visitors": 1134,
+   "signups": 40
+  },
+  {
+   "date": "2026-11-07",
+   "pageviews": 2461,
+   "visitors": 777,
+   "signups": 31
+  },
+  {
+   "date": "2026-11-08",
+   "pageviews": 2031,
+   "visitors": 709,
+   "signups": 27
+  },
+  {
+   "date": "2026-11-09",
+   "pageviews": 3252,
+   "visitors": 1105,
+   "signups": 33
+  },
+  {
+   "date": "2026-11-10",
+   "pageviews": 3921,
+   "visitors": 1318,
+   "signups": 42
+  },
+  {
+   "date": "2026-11-11",
+   "pageviews": 4329,
+   "visitors": 1389,
+   "signups": 52
+  },
+  {
+   "date": "2026-11-12",
+   "pageviews": 3773,
+   "visitors": 1339,
+   "signups": 41
+  },
+  {
+   "date": "2026-11-13",
+   "pageviews": 2958,
+   "visitors": 1084,
+   "signups": 40
+  },
+  {
+   "date": "2026-11-14",
+   "pageviews": 2097,
+   "visitors": 802,
+   "signups": 23
+  },
+  {
+   "date": "2026-11-15",
+   "pageviews": 2211,
+   "visitors": 701,
+   "signups": 25
+  },
+  {
+   "date": "2026-11-16",
+   "pageviews": 3838,
+   "visitors": 1345,
+   "signups": 47
+  },
+  {
+   "date": "2026-11-17",
+   "pageviews": 4084,
+   "visitors": 1316,
+   "signups": 39
+  },
+  {
+   "date": "2026-11-18",
+   "pageviews": 3747,
+   "visitors": 1304,
+   "signups": 48
+  },
+  {
+   "date": "2026-11-19",
+   "pageviews": 3523,
+   "visitors": 1275,
+   "signups": 48
+  },
+  {
+   "date": "2026-11-20",
+   "pageviews": 4481,
+   "visitors": 1446,
+   "signups": 56
+  },
+  {
+   "date": "2026-11-21",
+   "pageviews": 2031,
+   "visitors": 748,
+   "signups": 29
+  },
+  {
+   "date": "2026-11-22",
+   "pageviews": 2650,
+   "visitors": 876,
+   "signups": 32
+  },
+  {
+   "date": "2026-11-23",
+   "pageviews": 3310,
+   "visitors": 1184,
+   "signups": 41
+  },
+  {
+   "date": "2026-11-24",
+   "pageviews": 4442,
+   "visitors": 1468,
+   "signups": 42
+  },
+  {
+   "date": "2026-11-25",
+   "pageviews": 3822,
+   "visitors": 1328,
+   "signups": 43
+  },
+  {
+   "date": "2026-11-26",
+   "pageviews": 4018,
+   "visitors": 1497,
+   "signups": 42
+  },
+  {
+   "date": "2026-11-27",
+   "pageviews": 3846,
+   "visitors": 1280,
+   "signups": 44
+  },
+  {
+   "date": "2026-11-28",
+   "pageviews": 2710,
+   "visitors": 891,
+   "signups": 26
+  },
+  {
+   "date": "2026-11-29",
+   "pageviews": 2015,
+   "visitors": 729,
+   "signups": 22
+  },
+  {
+   "date": "2026-11-30",
+   "pageviews": 3878,
+   "visitors": 1424,
+   "signups": 51
+  },
+  {
+   "date": "2026-12-01",
+   "pageviews": 4128,
+   "visitors": 1332,
+   "signups": 52
+  },
+  {
+   "date": "2026-12-02",
+   "pageviews": 3750,
+   "visitors": 1195,
+   "signups": 47
+  },
+  {
+   "date": "2026-12-03",
+   "pageviews": 3987,
+   "visitors": 1473,
+   "signups": 43
+  },
+  {
+   "date": "2026-12-04",
+   "pageviews": 4327,
+   "visitors": 1363,
+   "signups": 47
+  },
+  {
+   "date": "2026-12-05",
+   "pageviews": 2183,
+   "visitors": 774,
+   "signups": 25
+  }
+ ],
+ "funnel": [
+  {
+   "step": "Visited",
+   "n": 35606
+  },
+  {
+   "step": "Viewed pricing",
+   "n": 11365
+  },
+  {
+   "step": "Signed up",
+   "n": 1339
+  },
+  {
+   "step": "Activated",
+   "n": 779
+  },
+  {
+   "step": "Subscribed",
+   "n": 166
+  }
+ ],
+ "cohort": [
+  {
+   "week": "Oct 8",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 1",
+   "retained": 39.6
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 2",
+   "retained": 34.0
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 3",
+   "retained": 29.3
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 4",
+   "retained": 25.2
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 5",
+   "retained": 21.7
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 6",
+   "retained": 18.6
+  },
+  {
+   "week": "Oct 8",
+   "age": "week 7",
+   "retained": 16.0
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 1",
+   "retained": 42.7
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 2",
+   "retained": 36.8
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 3",
+   "retained": 31.6
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 4",
+   "retained": 27.2
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 5",
+   "retained": 23.4
+  },
+  {
+   "week": "Oct 15",
+   "age": "week 6",
+   "retained": 20.1
+  },
+  {
+   "week": "Oct 22",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Oct 22",
+   "age": "week 1",
+   "retained": 36.2
+  },
+  {
+   "week": "Oct 22",
+   "age": "week 2",
+   "retained": 31.1
+  },
+  {
+   "week": "Oct 22",
+   "age": "week 3",
+   "retained": 26.8
+  },
+  {
+   "week": "Oct 22",
+   "age": "week 4",
+   "retained": 23.0
+  },
+  {
+   "week": "Oct 22",
+   "age": "week 5",
+   "retained": 19.8
+  },
+  {
+   "week": "Oct 29",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Oct 29",
+   "age": "week 1",
+   "retained": 42.8
+  },
+  {
+   "week": "Oct 29",
+   "age": "week 2",
+   "retained": 36.8
+  },
+  {
+   "week": "Oct 29",
+   "age": "week 3",
+   "retained": 31.6
+  },
+  {
+   "week": "Oct 29",
+   "age": "week 4",
+   "retained": 27.2
+  },
+  {
+   "week": "Nov 5",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Nov 5",
+   "age": "week 1",
+   "retained": 36.9
+  },
+  {
+   "week": "Nov 5",
+   "age": "week 2",
+   "retained": 31.8
+  },
+  {
+   "week": "Nov 5",
+   "age": "week 3",
+   "retained": 27.3
+  },
+  {
+   "week": "Nov 12",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Nov 12",
+   "age": "week 1",
+   "retained": 40.0
+  },
+  {
+   "week": "Nov 12",
+   "age": "week 2",
+   "retained": 34.4
+  },
+  {
+   "week": "Nov 19",
+   "age": "week 0",
+   "retained": 100
+  },
+  {
+   "week": "Nov 19",
+   "age": "week 1",
+   "retained": 37.9
+  },
+  {
+   "week": "Nov 26",
+   "age": "week 0",
+   "retained": 100
+  }
+ ],
+ "pages": [
+  {
+   "path": "/",
+   "views": 24221
+  },
+  {
+   "path": "/pricing",
+   "views": 15138
+  },
+  {
+   "path": "/blog/launch-week",
+   "views": 11394
+  },
+  {
+   "path": "/docs/getting-started",
+   "views": 11101
+  },
+  {
+   "path": "/docs/api",
+   "views": 7064
+  },
+  {
+   "path": "/changelog",
+   "views": 6055
+  },
+  {
+   "path": "/customers",
+   "views": 5046
+  },
+  {
+   "path": "/docs/billing",
+   "views": 4037
+  },
+  {
+   "path": "/signup",
+   "views": 3532
+  },
+  {
+   "path": "/about",
+   "views": 2018
+  }
+ ],
+ "plans": [
+  {
+   "week": "2026-09-12",
+   "free": 1216,
+   "pro": 432,
+   "team": 152
+  },
+  {
+   "week": "2026-09-19",
+   "free": 1188,
+   "pro": 443,
+   "team": 170
+  },
+  {
+   "week": "2026-09-26",
+   "free": 1165,
+   "pro": 456,
+   "team": 179
+  },
+  {
+   "week": "2026-10-03",
+   "free": 1142,
+   "pro": 474,
+   "team": 185
+  },
+  {
+   "week": "2026-10-10",
+   "free": 1150,
+   "pro": 470,
+   "team": 181
+  },
+  {
+   "week": "2026-10-17",
+   "free": 1131,
+   "pro": 483,
+   "team": 187
+  },
+  {
+   "week": "2026-10-24",
+   "free": 1084,
+   "pro": 513,
+   "team": 203
+  },
+  {
+   "week": "2026-10-31",
+   "free": 1073,
+   "pro": 517,
+   "team": 210
+  },
+  {
+   "week": "2026-11-07",
+   "free": 1037,
+   "pro": 541,
+   "team": 222
+  },
+  {
+   "week": "2026-11-14",
+   "free": 1013,
+   "pro": 560,
+   "team": 227
+  },
+  {
+   "week": "2026-11-21",
+   "free": 995,
+   "pro": 575,
+   "team": 230
+  },
+  {
+   "week": "2026-11-28",
+   "free": 983,
+   "pro": 578,
+   "team": 239
+  },
+  {
+   "week": "2026-12-05",
+   "free": 985,
+   "pro": 576,
+   "team": 238
+  }
+ ]
+}

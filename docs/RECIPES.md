@@ -40,6 +40,7 @@ Whole dashboards are in `recipes/`. Open one with `mcp-view dash recipes/NAME.to
 | agent-run | after AI Elements: one agent's run, what it waits on, its tokens, its thinking, the conversation, tool calls, plan and queue, the commit and its tests | sim | sim |
 | trading-desk | one symbol's desk: tape, watchlist, candles, order book, depth, trades, day ranges and movers | sim | sim |
 | status-page | after OpenStatus: what is open now, 90 days of uptime per service, latency p50, p95 and p99, services and regions now, incident history | sim | sim |
+| product-analytics | after PostHog and Plausible: page views, visitors and signups as metric tabs over daily columns with a range toggle, the funnel from a visit to a paid plan, retention by signup week, ranked top pages, the plan mix | sim | sim |
 | system | CPU, memory, disk, network, busiest processes, every 2 s | `recipes/feeds/sysmon.py` | local (macOS, Linux) |
 | repo | commits, authors and churn over 30 days | `recipes/feeds/gitlog.py` | local |
 

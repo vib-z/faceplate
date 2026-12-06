@@ -67,11 +67,22 @@ impl Dash {
         self.blocks.tab.get(&i).copied().unwrap_or(0)
     }
 
-    /// Show only the chosen card's series on the chart it drives.
+    /// Show only the chosen card's series on the chart it drives: a
+    /// column chart evaluates that series alone, the others hide the rest.
     pub(super) fn drive(&mut self, i: usize) {
         let Some(d) = self.driven(i) else { return };
         let metrics = self.metrics_of(i);
         let Some(card) = metrics.get(self.card_of(i)) else { return };
+        let all = self.dash.panels[i].blocks.tabs.as_ref().map_or(vec![], |t| t.all.clone());
+        if !all.is_empty() {
+            let shown: Vec<_> = all.into_iter().filter(|(_, n)| *n == card.series).collect();
+            let names = |s: &[(crate::dash::mapping::Expr, String)]| s.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+            if !shown.is_empty() && names(&shown) != names(&self.dash.panels[d].chart.series) {
+                self.dash.panels[d].chart.series = shown;
+                self.reevaluate(d);
+            }
+            return;
+        }
         let hide = metrics.iter().filter(|c| c.series != card.series).map(|c| c.series.clone()).collect();
         self.charts.hidden.insert(d, hide);
     }
@@ -407,6 +418,26 @@ range = "30d"
         let d = fed(&plain, visitors(), 100);
         let titles: Vec<String> = d.metrics_of(0).into_iter().map(|c| c.title).collect();
         assert_eq!(titles, ["desktop", "mobile"]);
+    }
+
+    #[test]
+    fn tabs_on_a_column_chart_show_one_series_at_a_time() {
+        let spec = TABS.replace("kind = \"area\"", "kind = \"column_chart\"");
+        let mut d = fed(&spec, visitors(), 100);
+        d.hold_still();
+        let days = visitors()["days"].as_array().unwrap().clone();
+        let shown = |d: &Dash| d.dash.panels[1].chart.series.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+        let chart = |d: &Dash| d.panels[1].data.as_ref().map(|x| x.json(&d.dash.panels[1].fmt)).unwrap();
+        assert_eq!(shown(&d), ["desktop"], "the chart starts on the first card's series");
+        let before = chart(&d);
+        // The cards still read every series.
+        assert_eq!(d.metrics_of(0)[1].value, Some(sum(&days[61..], "mobile")));
+        d.focus = 0;
+        key(&mut d, KeyCode::Right);
+        assert_eq!(shown(&d), ["mobile"]);
+        assert_ne!(chart(&d), before, "the chart evaluates the series chosen");
+        assert!(screen(&d, 100, 24).contains("[Mobile"), "the card is bracketed");
+        assert!(problem(&spec.replace("series = [\"days[].desktop\", \"days[].mobile\"]", "value = \"days[].desktop\"\nsplit_by = \"days[].date\"")).contains("names its series"));
     }
 
     #[test]

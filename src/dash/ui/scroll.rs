@@ -175,6 +175,7 @@ impl Dash {
                 self.fresh(&mut drawn, redraw);
                 self.mouse(m);
             }
+            let open = self.popup.is_some();
             let effect = match ev {
                 _ if tick => {
                     self.wheel_tick(mouse.expect("a tick is a mouse event"), now);
@@ -210,7 +211,12 @@ impl Dash {
                 }
                 _ => None,
             };
-            if !effect.is_none_or(|e| apply(self, e)) {
+            let go = effect.is_none_or(|e| apply(self, e));
+            // A popup opening or closing ends the gesture behind or in it.
+            if self.popup.is_some() != open {
+                self.wheel.latch = None;
+            }
+            if !go {
                 return input;
             }
         }
@@ -242,8 +248,11 @@ impl Dash {
     /// One wheel tick, queued for `wheel_flush`.
     pub(super) fn wheel_tick(&mut self, m: MouseEvent, now: Instant) {
         let Some((axis, n)) = ticks(&m) else { return };
+        // A held target never bypasses the popup: a gesture on the board
+        // ends when one opens, and one in a popup when it closes.
+        let popup = self.popup.is_some();
         let w = &mut self.wheel;
-        let live = w.latch.filter(|l| now.saturating_duration_since(l.2) < LATCH);
+        let live = w.latch.filter(|l| now.saturating_duration_since(l.2) < LATCH && (l.0 == Target::Popup) == popup);
         let pick = match live {
             // A gesture keeps the axis it began on: a trackpad's drift
             // sideways never pans a table under a vertical swipe.
@@ -831,5 +840,20 @@ mod board_tests {
         assert!(!screen(&d, W, H).contains("refresh"));
         let (effects, _) = d.batch(&[Event::FocusGained, click(at)]);
         assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    #[test]
+    fn modal_stops_the_latched_table() {
+        let mut d = long();
+        let at = on(&d, 0, 0.5);
+        let t = Instant::now();
+        d.batch_at(&down(at, 1), t);
+        let before = d.panels[0].offset;
+        let help = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(Hit::Help)).unwrap();
+        d.batch_at(&[click(help)], t + Duration::from_millis(20));
+        screen(&d, W, H);
+        assert!(matches!(d.popup, Some(Popup::Help)));
+        d.batch_at(&down((W / 2, H / 2), 1), t + Duration::from_millis(40));
+        assert_eq!(d.panels[0].offset, before);
     }
 }

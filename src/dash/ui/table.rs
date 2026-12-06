@@ -96,18 +96,61 @@ pub fn facet_value(cell: &str) -> String {
     cell.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string()
 }
 
+/// A number to sort by: an integer exactly (9007199254740993 is not
+/// 9007199254740992), else a finite float.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Num {
+    Int(i128),
+    Float(f64),
+}
+
+impl Num {
+    fn of(v: &Value) -> Option<Num> {
+        match v {
+            Value::Number(n) => n.as_i64().map(|i| Num::Int(i.into())).or_else(|| n.as_u64().map(|u| Num::Int(u.into()))).or_else(|| n.as_f64().map(Num::Float)),
+            Value::String(s) => {
+                let f = to_number(v).filter(|f| f.is_finite())?;
+                let t = super::super::mapping::number_text(s)?;
+                Some(t.parse::<i128>().map_or(Num::Float(f), Num::Int))
+            }
+            _ => None,
+        }
+    }
+
+    fn cmp(self, other: Num) -> Ordering {
+        // An integer against a float: by the float's whole part, then its
+        // fraction, so neither is rounded to the other.
+        let mixed = |i: i128, f: f64| {
+            let w = f.floor();
+            if w >= 1.7e38 {
+                return Ordering::Less;
+            }
+            if w < -1.7e38 {
+                return Ordering::Greater;
+            }
+            i.cmp(&(w as i128)).then(if f > w { Ordering::Less } else { Ordering::Equal })
+        };
+        match (self, other) {
+            (Num::Int(x), Num::Int(y)) => x.cmp(&y),
+            (Num::Float(x), Num::Float(y)) => x.total_cmp(&y),
+            (Num::Int(x), Num::Float(y)) => mixed(x, y),
+            (Num::Float(x), Num::Int(y)) => mixed(y, x).reverse(),
+        }
+    }
+}
+
 /// A cell's sort key: a number, else its text without a leading glyph
 /// (`▲ blocked` sorts as blocked); an empty cell sorts last whichever way
-/// the column runs.
-fn key(p: &Panel, j: usize, skip: usize, row: &Value, cell: &str) -> Option<Result<f64, String>> {
+/// the column runs. Text that only looks numeric ("2,5", "NaN") is text.
+fn key(p: &Panel, j: usize, skip: usize, row: &Value, cell: &str) -> Option<Result<Num, String>> {
     let v = p.columns.get(j).map_or(Value::Null, |c| c.expr.at(row, skip));
     if v.is_null() || cell.is_empty() {
         return None;
     }
-    Some(to_number(&v).ok_or_else(|| cell.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase()))
+    Some(Num::of(&v).ok_or_else(|| cell.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase()))
 }
 
-fn compare(a: &Option<Result<f64, String>>, b: &Option<Result<f64, String>>, desc: bool) -> Ordering {
+fn compare(a: &Option<Result<Num, String>>, b: &Option<Result<Num, String>>, desc: bool) -> Ordering {
     let o = match (a, b) {
         (None, None) => return Ordering::Equal,
         (None, _) => return Ordering::Greater,
@@ -116,7 +159,7 @@ fn compare(a: &Option<Result<f64, String>>, b: &Option<Result<f64, String>>, des
         // the numbers whichever way the column runs.
         (Some(Ok(_)), Some(Err(_))) => return Ordering::Less,
         (Some(Err(_)), Some(Ok(_))) => return Ordering::Greater,
-        (Some(Ok(x)), Some(Ok(y))) => x.total_cmp(y),
+        (Some(Ok(x)), Some(Ok(y))) => x.cmp(*y),
         (Some(Err(x)), Some(Err(y))) => natural(x, y),
     };
     if desc { o.reverse() } else { o }
@@ -850,8 +893,27 @@ columns = [
         let skip = p.rows.as_ref().map_or(0, Vec::len);
         let Ok(PanelData::Table { rows, .. }) = &d.panels[0].data else { panic!() };
         assert_eq!(key(p, 0, skip, &rows[0], "▲ Api-1"), Some(Err("api-1".into())), "a leading glyph is not sorted on");
-        assert_eq!(key(p, 1, skip, &rows[0], "40%"), Some(Ok(40.0)));
+        assert_eq!(key(p, 1, skip, &rows[0], "40%"), Some(Ok(Num::Int(40))));
         assert_eq!(key(p, 1, skip, &rows[3], ""), None);
+    }
+
+    /// Review finding 13: a decimal comma, NaN and integers past 2^53.
+    #[test]
+    fn numbers_sort_exactly_and_malformed_ones_sort_as_text() {
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"Pay\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].amount\", title = \"Amount\" }]\n";
+        let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let data = r#"{"r": [{"name": "big3", "amount": 9007199254740993}, {"name": "big2", "amount": 9007199254740992},
+            {"name": "ten", "amount": 10}, {"name": "comma", "amount": "2,5"}, {"name": "nan", "amount": "NaN"},
+            {"name": "thousands", "amount": "1,204.5"}]}"#;
+        let result = serde_json::json!({"content": [{"type": "text", "text": data}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d.hold_still();
+        d.sort_column(0, 1);
+        assert_eq!(first_cells(&d), ["big3", "big2", "thousands", "ten", "nan", "comma"], "high to low, words after");
+        d.sort_column(0, 1);
+        assert_eq!(first_cells(&d), ["ten", "thousands", "big2", "big3", "comma", "nan"], "low to high, words after");
+        assert_eq!(crate::dash::mapping::to_number(&serde_json::json!("2,5")), None);
+        assert_eq!(crate::dash::mapping::to_number(&serde_json::json!("1,234,567.5")), Some(1234567.5));
     }
 
     #[test]

@@ -446,7 +446,7 @@ agg = "sum"
 
 ### line with several series, and area
 
-`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value, on a plain one-series line too. `area` stacks the series as filled bands, each with its own texture.
+`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value, on a plain one-series line too. It is a number, a path kept once in the result (`targets.p95_ms`, no `[]`), or a path per row that gives the same value on every row; one that changes from row to row is a panel error, since a threshold is one line. A path without `[]` is read once for a bullet or scorecard `target` or `compare` too. Its one series takes the name of the value's last field (`p95_ms`), as a `series` path does, so the legend never repeats the panel title. `area` stacks the series as filled bands, each with its own texture.
 
 ```toml
 [[panel]]
@@ -487,7 +487,7 @@ size = "full"
 
 ### scatter
 
-Points on two axes, with the correlation written out. `value` sizes each dot. From three rows the plot draws; under that, the line of counts and ranges stands alone.
+Points on two axes, with the correlation written out. `value` sizes each dot. `format`, `prefix` and `suffix` are for y, the value: x and the dot size are plain numbers, since they are usually other units (days to close beside dollars). From three rows the plot draws; under that, the line of counts and ranges stands alone.
 
 ```toml
 [[panel]]
@@ -552,7 +552,7 @@ suffix = " ms"
 
 ### waffle
 
-A 10 by 10 grid of a hundred cells. With `max` it shows one share (`■` filled, `□` empty, and the percent beside it). With `group_by` or `label` it splits the cells between categories, each with its own glyph and a legend.
+A 10 by 10 grid of a hundred cells. With `max` it shows one share (`■` filled, `□` empty, and the percent beside it). With `group_by` or `label` it splits the cells between categories, each with its own glyph and a legend; rows that share a label are one category, merged as in a treemap.
 
 ```toml
 [[panel]]
@@ -579,7 +579,7 @@ value = "steps[].n"
 
 ### treemap
 
-Parts of a whole as tiles, largest first (squarified). Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
+Parts of a whole as tiles, largest first (squarified). A label is one tile: rows that share a `label` merge as with `group_by`, by `agg` (a sum unless it says otherwise), so `label = "deals[].owner"` gives a tile per owner. Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
 
 ```toml
 [[panel]]
@@ -718,7 +718,7 @@ suffix = " ms"
 
 #### flow
 
-A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A list too long for its box shows the failed, blocked and running steps first, then the slowest, in their own order; focused, it follows the selection. A needs loop is cut, not drawn. A flow of more than 2,000 steps is a panel error. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`.
+A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A list too long for its box shows the failed, blocked and running steps first, then the slowest, in their own order; focused, it follows the selection. A needs loop is cut, not drawn. A flow of more than 2,000 steps is a panel error. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`. Where that does not fit, every state keeps its glyph and number, the worst named while it fits (`✕ 1 error  ◐ 1  ○ 2  ✓ 5`), before states give way to the count (`9 steps`).
 
 ```toml
 [[panel]]

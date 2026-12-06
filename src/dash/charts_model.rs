@@ -37,8 +37,11 @@ impl Chart {
         let mut out: Vec<&Expr> = self.series.iter().map(|(e, _)| e).collect();
         out.extend([&self.split_by, &self.x, &self.y].into_iter().flatten());
         out.extend(&self.ohlc);
+        // A target or compare without `[]` is read once from the result.
         for m in [&self.target, &self.compare].into_iter().flatten() {
-            if let Max::Expr(e) = m {
+            if let Max::Expr(e) = m
+                && e.prefix().is_some()
+            {
                 out.push(e);
             }
         }
@@ -245,6 +248,8 @@ pub struct Matrix {
     /// Rows behind each label.
     pub rows: Vec<Vec<Value>>,
     pub pick: Pick,
+    /// A line's threshold: one value across every label.
+    pub target: Option<f64>,
 }
 
 impl Matrix {
@@ -476,11 +481,15 @@ pub fn conversion_text(from: f64, to: f64) -> String {
 }
 
 /// Evaluate a chart kind against the panel's rows.
-pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
+/// `root` is the whole result, where a path without `[]` is read once.
+pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
     Ok(match panel.kind {
         Kind::Histogram => histogram(panel, rows, skip)?,
         Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line | Kind::Bar => {
-            let m = matrix(panel, rows, skip, Pick::Label);
+            let mut m = matrix(panel, rows, skip, Pick::Label);
+            if let (Kind::Line, Some(t)) = (panel.kind, &panel.chart.target) {
+                m.target = line_target(panel, t, root, rows, skip)?;
+            }
             // Stacks add their parts: a negative one would make the stack
             // and its total disagree.
             if matches!(panel.kind, Kind::Stacked | Kind::Area) {
@@ -500,9 +509,10 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
         Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),
         Kind::Calendar => PanelData::Series(calendar(parts(panel, series(panel, rows, skip))?)),
-        Kind::Funnel | Kind::Treemap => PanelData::Series(parts(panel, series(panel, rows, skip))?),
+        Kind::Funnel => PanelData::Series(parts(panel, series(panel, rows, skip))?),
+        Kind::Treemap => PanelData::Series(parts(panel, whole(panel, rows, skip))?),
         Kind::Waffle if panel.group_by.is_some() || panel.label.is_some() => {
-            let mut pts = parts(panel, series(panel, rows, skip))?;
+            let mut pts = parts(panel, whole(panel, rows, skip))?;
             if panel.sort.is_none() {
                 pts.sort_by(|a, b| b.value.total_cmp(&a.value));
             }
@@ -519,8 +529,8 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
         Kind::Scatter => PanelData::Scatter(scatter(panel, rows, skip)),
         Kind::Candles => PanelData::Candles(candles(panel, rows, skip)?),
         // A gauge with a target, bands or a dial is a one-row bullet.
-        Kind::Bullet | Kind::Gauge => PanelData::Bullets(bullets(panel, rows, skip)?),
-        Kind::Scorecard => PanelData::Scorecard(scorecard(panel, rows, skip)?),
+        Kind::Bullet | Kind::Gauge => PanelData::Bullets(bullets(panel, root, rows, skip)?),
+        Kind::Scorecard => PanelData::Scorecard(scorecard(panel, root, rows, skip)?),
         Kind::Agenda => agenda(panel, rows, skip),
         Kind::Image => {
             let src = match &panel.chart.src {
@@ -565,6 +575,60 @@ fn max_at(m: &Max, row: &Value, skip: usize) -> Option<f64> {
     match m {
         Max::Number(n) => Some(*n),
         Max::Expr(e) => to_number(&e.at(row, skip)),
+    }
+}
+
+/// The parts of a whole: a label is one part, so rows that share a label
+/// merge as `group_by` merges them, by `agg` (a sum unless it says otherwise).
+fn whole(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
+    match (&panel.group_by, &panel.label) {
+        (None, Some(l)) => {
+            let mut by_label = panel.clone();
+            by_label.group_by = Some(l.clone());
+            series(&by_label, rows, skip)
+        }
+        _ => series(panel, rows, skip),
+    }
+}
+
+/// A target or compare for one row: a number, a path kept once in the
+/// result (no `[]`), or a path per row.
+fn target_at(m: &Max, root: &Value, row: &Value, skip: usize) -> Option<f64> {
+    match m {
+        Max::Expr(e) if e.prefix().is_none() => to_number(&e.at(root, 0)),
+        m => max_at(m, row, skip),
+    }
+}
+
+/// A target or compare for the whole panel: as `max_of`, but a path without
+/// `[]` is read once from the result.
+fn target_of(panel: &Panel, m: &Max, root: &Value, rows: &[&Value], skip: usize) -> Option<f64> {
+    match m {
+        Max::Expr(e) if e.prefix().is_none() => to_number(&e.at(root, 0)),
+        m => max_of(panel, m, rows, skip),
+    }
+}
+
+/// A line's threshold is one line across the chart: a number, a path kept
+/// once in the result, or a path per row that gives the same value on every
+/// row. None while there are no rows to read.
+fn line_target(panel: &Panel, t: &Max, root: &Value, rows: &[&Value], skip: usize) -> Result<Option<f64>, String> {
+    let e = match t {
+        Max::Number(n) => return Ok(Some(*n)),
+        Max::Expr(e) => e,
+    };
+    let vals: Vec<f64> = rows.iter().filter_map(|r| target_at(t, root, r, skip)).collect();
+    let (lo, hi) = vals.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    match vals.len() {
+        0 if rows.is_empty() => Ok(None),
+        0 => Err(format!("the target {} is not a number", e.src)),
+        _ if lo != hi => Err(format!(
+            "a line's target is one value, but {} runs from {} to {}",
+            e.src,
+            fmt_num(lo, &panel.fmt),
+            fmt_num(hi, &panel.fmt)
+        )),
+        _ => Ok(Some(lo)),
     }
 }
 
@@ -785,7 +849,9 @@ fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
             .collect();
         counts = groups.iter().map(|g| vec![g.len(); names.len()]).collect();
     } else {
-        names = vec![panel.title.clone()];
+        // Named like a `series` path, never after the panel: the title is
+        // already over it.
+        names = vec![panel.value.as_ref().map_or_else(|| "count".to_string(), last_key)];
         values = groups
             .iter()
             .map(|g| vec![cell(g, panel.value.as_ref())])
@@ -835,6 +901,7 @@ fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
         counts,
         rows,
         pick,
+        target: None,
     };
     if pick == Pick::Cell { fill_gaps(m) } else { m }
 }
@@ -1047,7 +1114,7 @@ fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<Candle>, S
     Ok(out.into_iter().map(|c| c.1).collect())
 }
 
-fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>, String> {
+fn bullets(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>, String> {
     let c = &panel.chart;
     let finish = |label: String, value: f64, target: Option<f64>, max: Option<f64>, row: Value| {
         let top = [Some(value), target, c.bands.iter().copied().reduce(f64::max)]
@@ -1071,7 +1138,7 @@ fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>
                 Some(finish(
                     display(&l.at(r, skip), &NumFmt::default()),
                     v,
-                    c.target.as_ref().and_then(|t| max_at(t, r, skip)),
+                    c.target.as_ref().and_then(|t| target_at(t, root, r, skip)),
                     panel.max.as_ref().and_then(|m| max_at(m, r, skip)),
                     (*r).clone(),
                 ))
@@ -1082,7 +1149,7 @@ fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>
             Ok(vec![finish(
                 panel.title.clone(),
                 v,
-                c.target.as_ref().and_then(|t| max_of(panel, t, rows, skip)),
+                c.target.as_ref().and_then(|t| target_of(panel, t, root, rows, skip)),
                 panel.max.as_ref().and_then(|m| max_of(panel, m, rows, skip)),
                 json!({"value": v}),
             )])
@@ -1090,7 +1157,7 @@ fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>
     }
 }
 
-fn scorecard(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Scorecard, String> {
+fn scorecard(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Result<Scorecard, String> {
     let c = &panel.chart;
     let e = value(panel);
     let plain = NumFmt::default();
@@ -1115,8 +1182,8 @@ fn scorecard(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Scorecard, S
     };
     let last_row = rows.last().copied().filter(|_| panel.rows.is_some());
     let read = |m: &Max| match (m, last_row) {
-        (Max::Expr(e), Some(r)) => to_number(&e.at(r, skip)),
-        (m, _) => max_of(panel, m, rows, skip),
+        (m @ Max::Expr(_), Some(r)) => target_at(m, root, r, skip),
+        (m, _) => target_of(panel, m, root, rows, skip),
     };
     let compare = match &c.compare {
         Some(m) => read(m).map(|n| {
@@ -1221,9 +1288,12 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
             } else {
                 format!("{} · ", d.label)
             };
-            s.push_str(&format!("x {} · y {}", n(d.x), n(d.y)));
+            // The panel's format is for y, the value; x and the size are
+            // in units of their own.
+            let plain = |v: f64| fmt_num(v, &NumFmt::default());
+            s.push_str(&format!("x {} · y {}", plain(d.x), n(d.y)));
             if let Some(z) = d.size {
-                s.push_str(&format!(" · size {}", n(z)));
+                s.push_str(&format!(" · size {}", plain(z)));
             }
             s
         }),
@@ -1323,7 +1393,11 @@ pub fn json(d: &PanelData, fmt: &NumFmt) -> Value {
                 .map(|(s, name)| json!({"name": name, "values": (0..m.labels.len()).map(|l| m.values[l][s]).collect::<Vec<_>>()}))
                 .collect();
             let text: Vec<String> = (0..m.len()).filter_map(|i| caption(d, i, fmt)).collect();
-            json!({"labels": m.labels, "series": series, "text": text})
+            let mut v = json!({"labels": m.labels, "series": series, "text": text});
+            if let Some(t) = m.target {
+                v["target"] = json!(t);
+            }
+            v
         }
         PanelData::Histogram { edges, bins, pcts } => json!({
             "bins": bins.iter().enumerate().map(|(i, b)| json!({
@@ -1538,6 +1612,26 @@ mod tests {
         assert!(bad("kind = \"scatter\"\nx = \"r[].a\"\ny = \"q[].b\"").contains("same rows"));
         let p = panel("kind = \"stacked\"\ngroup_by = \"r[].day\"\nsplit_by = \"r[].plan\"\nagg = \"sum\"\nvalue = \"r[].n\"");
         assert!(p.chart.split_by.is_some());
+    }
+
+    #[test]
+    fn parts_with_the_same_label_are_one_part() {
+        let deals = json!({"deals": [
+            {"owner": "Ana", "amount": 10}, {"owner": "Bo", "amount": 5}, {"owner": "Ana", "amount": 7},
+            {"owner": "Cy", "amount": 2}, {"owner": "Bo", "amount": 1}, {"owner": "Ana", "amount": 3},
+        ]});
+        let tiles = |kind: &str, agg: &str| {
+            let body = format!("kind = \"{kind}\"\nlabel = \"deals[].owner\"\nvalue = \"deals[].amount\"\n{agg}");
+            let PanelData::Series(pts) = eval(&body, deals.clone()) else { panic!() };
+            let mut v: Vec<(String, f64)> = pts.iter().map(|p| (p.label.clone(), p.value)).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let sums = vec![("Ana".to_string(), 20.0), ("Bo".to_string(), 6.0), ("Cy".to_string(), 2.0)];
+        assert_eq!(tiles("treemap", "agg = \"sum\""), sums);
+        assert_eq!(tiles("treemap", ""), sums, "sum unless agg says otherwise");
+        assert_eq!(tiles("treemap", "agg = \"max\"")[0], ("Ana".to_string(), 10.0));
+        assert_eq!(tiles("waffle", "")[0], ("Ana".to_string(), 20.0));
     }
 
     #[test]

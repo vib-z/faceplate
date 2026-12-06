@@ -75,7 +75,7 @@ source = "metrics"
 kind = "line"
 value = "series[].p95_ms"
 label = "series[].t | time"
-target = 250                   # the sim's targets.p95_ms; a target path must walk the same rows
+target = "targets.p95_ms"      # kept once in the result
 size = "large"
 
 [[panel]]

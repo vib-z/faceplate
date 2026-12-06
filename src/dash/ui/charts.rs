@@ -1116,14 +1116,6 @@ impl Dash {
         }
     }
 
-    /// The y value of a threshold line (`target` on a line chart).
-    fn threshold(&self, i: usize) -> Option<f64> {
-        match &self.dash.panels[i].chart.target {
-            Some(crate::dash::spec::Max::Number(n)) => Some(*n),
-            _ => None,
-        }
-    }
-
     fn draw_lines(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
@@ -1142,7 +1134,7 @@ impl Dash {
                     .collect()
             })
             .collect();
-        let thr = self.threshold(i);
+        let thr = m.target;
         let (lo, hi) = nice_bounds(
             lines
                 .iter()
@@ -1667,6 +1659,8 @@ impl Dash {
     fn draw_scatter(&self, f: &mut Frame, i: usize, r: Rect, dots: &[Dot], color: Color, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
+        // The panel's format is for y, the value; x is in units of its own.
+        let plain = NumFmt::default();
         if dots.is_empty() {
             return self.nothing(f, r);
         }
@@ -1676,8 +1670,8 @@ impl Dash {
         let stats = format!(
             "{} points · x {}–{} · y {}–{}{corr}",
             dots.len(),
-            axis(dots.iter().map(|d| d.x).fold(f64::MAX, f64::min), fmt),
-            axis(dots.iter().map(|d| d.x).fold(f64::MIN, f64::max), fmt),
+            axis(dots.iter().map(|d| d.x).fold(f64::MAX, f64::min), &plain),
+            axis(dots.iter().map(|d| d.x).fold(f64::MIN, f64::max), &plain),
             axis(dots.iter().map(|d| d.y).fold(f64::MAX, f64::min), fmt),
             axis(dots.iter().map(|d| d.y).fold(f64::MIN, f64::max), fmt),
         );
@@ -1702,7 +1696,7 @@ impl Dash {
         }
         // Both ends of the x axis under the plot, or neither: the first line
         // gives the range either way.
-        let (xl, xh) = (axis(xlo, fmt), axis(xhi, fmt));
+        let (xl, xh) = (axis(xlo, &plain), axis(xhi, &plain));
         if width(&xl) + 1 + width(&xh) <= g.width {
             put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
             put(buf, g.right() - width(&xh), g.bottom(), &xh, width(&xh), self.st(pal.muted));
@@ -2951,7 +2945,7 @@ mod tests {
         let s = text(&panel(&d, 3, 60, 20));
         assert!(s.contains("✓ checkout─┼─▸✓ build") && s.contains("✓ lint──╯") && !s.contains("4m 12s"), "{s}");
         let s = text(&panel(&d, 3, 40, 12));
-        assert!(s.contains("✕ e2e 4m 12s ← build, lint") && s.contains("✕ 1 error · ◐ 1 working · 9 steps"), "{s}");
+        assert!(s.contains("✕ e2e 4m 12s ← build, lint") && s.contains("✕ 1 error  ◐ 1  ○ 2  ✓ 5"), "{s}");
         // Swimlanes: a row a lane on a clock axis, failures named, now marked.
         let s = text(&panel(&d, 0, 100, 12));
         assert!(s.contains("10:00") && s.contains("✕ rollback") && s.contains('┊'), "{s}");
@@ -3477,6 +3471,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_scatter_formats_only_its_value_axis() {
+        let deals: Vec<serde_json::Value> = [(6.0, 1200.0, 3.0), (21.0, 5400.0, 8.0), (57.0, 9800.0, 12.0)]
+            .iter()
+            .enumerate()
+            .map(|(k, (days, amount, seats))| serde_json::json!({"name": format!("d{k}"), "days": days, "amount": amount, "seats": seats}))
+            .collect();
+        let mut d = adhoc(
+            "[[panel]]\ntitle = \"deals\"\nsource = \"s\"\nkind = \"scatter\"\nx = \"deals[].days\"\ny = \"deals[].amount\"\nvalue = \"deals[].seats\"\nlabel = \"deals[].name\"\nprefix = \"$\"\n",
+            serde_json::json!({ "deals": deals }),
+        );
+        let t = text(&panel(&d, 0, 70, 12));
+        assert!(t.contains("x 6–57 · y $1,200–$9,800"), "{t}");
+        assert!(!t.lines().any(|l| l.contains("$6") || l.contains("$57") || l.contains("$60")), "days are not money:\n{t}");
+        let line = d.compact_line(0, 70).to_string();
+        assert!(!line.contains("$6") && !line.contains("$57"), "{line}");
+        d.panels[0].selected = 0;
+        let c = d.caption_text(0).unwrap();
+        assert!(c.contains("x 6 · y $1,200 · size 3"), "{c}");
+    }
+
+    #[test]
+    fn a_target_path_is_read_once_or_must_hold_on_every_row() {
+        let line = |target: &str, slo: [f64; 3]| {
+            let rows: Vec<serde_json::Value> = [120.0, 180.0, 161.0]
+                .iter()
+                .zip(slo)
+                .enumerate()
+                .map(|(k, (v, t))| serde_json::json!({"t": format!("10:0{k}"), "p95_ms": v, "slo": t}))
+                .collect();
+            adhoc(
+                &format!("[[panel]]\ntitle = \"p95\"\nsource = \"s\"\nkind = \"line\"\nvalue = \"series[].p95_ms\"\nlabel = \"series[].t\"\ntarget = \"{target}\"\n"),
+                serde_json::json!({ "series": rows, "targets": {"p95_ms": 250} }),
+            )
+        };
+        // Kept once in the result, or the same on every row: one threshold.
+        for d in [line("targets.p95_ms", [0.0; 3]), line("series[].slo", [250.0; 3])] {
+            let t = text(&panel(&d, 0, 60, 10));
+            assert!(t.lines().any(|l| l.contains("⠒⠒⠒ 250")), "{t}");
+        }
+        // A threshold that changes from row to row is not one line.
+        let d = line("series[].slo", [250.0, 250.0, 300.0]);
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("slo") && e.contains("250") && e.contains("300"), "{e}");
+    }
+
+    #[test]
+    fn a_one_series_line_never_names_itself_after_its_panel() {
+        let rows: Vec<serde_json::Value> =
+            [120.0, 180.0, 140.0, 150.0, 130.0, 161.1].iter().enumerate().map(|(k, v)| serde_json::json!({"t": format!("10:0{k}"), "p95_ms": v})).collect();
+        let d = adhoc(
+            "[[panel]]\ntitle = \"p95 ms · last minute\"\nsource = \"s\"\nkind = \"line\"\nvalue = \"series[].p95_ms\"\nlabel = \"series[].t\"\ntarget = 250\n",
+            serde_json::json!({ "series": rows }),
+        );
+        for h in [10, 4] {
+            let t = text(&panel(&d, 0, 60, h));
+            let inside: String = t.lines().skip(1).collect::<Vec<_>>().join("\n");
+            assert!(!inside.contains("last min") && inside.contains("p95_ms 161.1"), "{t}");
+        }
+        let line = d.compact_line(0, 40).to_string();
+        assert!(!line.contains("last min") && line.contains("p95_ms 161.1"), "{line}");
+        let caption = d.caption_text(0).unwrap();
+        assert!(!caption.contains("last min"), "{caption}");
+    }
+
+    #[test]
+    fn a_flow_line_names_its_states_worst_first() {
+        let status = ["success", "success", "failure", "success", "in_progress", "success", "queued", "success"];
+        let jobs: Vec<serde_json::Value> =
+            status.iter().enumerate().map(|(k, s)| serde_json::json!({"name": format!("job{k}"), "status": s})).collect();
+        let d = adhoc("[[panel]]\ntitle = \"ci\"\nsource = \"s\"\nkind = \"flow\"\n", serde_json::json!({ "jobs": jobs }));
+        let line = |w: u16| d.compact_line(0, w).to_string();
+        assert_eq!(line(60), "✕ 1 error · ◐ 1 working · ○ 1 todo · ✓ 5 done");
+        assert_eq!(line(30), "✕ 1 error  ◐ 1  ○ 1  ✓ 5");
+        assert_eq!(line(20), "✕ 1  ◐ 1  ○ 1  ✓ 5");
+        assert_eq!(line(10), "8 steps");
     }
 
     #[test]

@@ -18,8 +18,9 @@ use super::charts::{axis, cells, fit_parts, put, trunc, width};
 use super::motion::grow::{self, Motion};
 use super::{Dash, Hit};
 use crate::dash::charts_model::{self as cm, Matrix};
-use crate::dash::mapping::fmt_num;
-use crate::dash::model::PanelData;
+use crate::dash::charts2_model as c2;
+use crate::dash::mapping::{Format, NumFmt, fmt_num};
+use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
 use crate::motion::EIGHTHS_V as VB;
 
@@ -33,6 +34,11 @@ fn hang(eighths: usize) -> &'static str {
         3..=5 => "▀",
         _ => "█",
     }
+}
+
+/// Kinds whose rows the wheel scrolls.
+pub fn scrolls(k: Kind) -> bool {
+    matches!(k, Kind::DivergingBar)
 }
 
 /// A value's place in the data shown before the change, by label and series.
@@ -53,6 +59,7 @@ impl Dash {
         let n = self.len(i) as u16;
         match self.dash.panels[i].kind {
             Kind::ColumnChart => 14,
+            Kind::DivergingBar => (n + 3).clamp(5, 16),
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -68,6 +75,7 @@ impl Dash {
         match d {
             PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => self.nothing(f, r),
             PanelData::Matrix(m) if kind == Kind::ColumnChart => self.draw_columns(f, i, r, m, hovered),
+            PanelData::Series(pts) if kind == Kind::DivergingBar => self.draw_diverging(f, i, r, pts, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -142,6 +150,27 @@ impl Dash {
                     now,
                 ])
             }
+            PanelData::Series(pts) if p.kind == Kind::DivergingBar => {
+                let short = |x: &Point| {
+                    format!("{} {} {}", updown(x.value).0, x.label, c2::signed(x.value, &one_decimal(fmt)))
+                };
+                let (up, down) = (pts.iter().filter(|x| x.value > 0.0).count(), pts.iter().filter(|x| x.value < 0.0).count());
+                let best = pts.iter().max_by(|a, b| a.value.total_cmp(&b.value))?;
+                let worst = pts.iter().min_by(|a, b| a.value.total_cmp(&b.value))?;
+                let tone = |x: &Point| self.st(updown(x.value).1.pick(pal));
+                let mut first = vec![Span::styled(short(best), tone(best))];
+                let both = worst.value < 0.0 && !std::ptr::eq(best, worst);
+                if both {
+                    first.push(Span::styled(" · ", self.st(pal.line)));
+                    first.push(Span::styled(short(worst), tone(worst)));
+                }
+                let count = Span::styled(format!(" · {up} up {down} down"), muted);
+                ladder(vec![
+                    [first.clone(), vec![count]].concat(),
+                    first,
+                    vec![Span::styled(short(best), tone(best))],
+                ])
+            }
             _ => {
                 let c = self.data_caption(i, d, 0).unwrap_or_default();
                 vec![Span::styled(fit_parts(&c, w as u16), text)]
@@ -149,10 +178,24 @@ impl Dash {
         })
     }
 
+    /// An item's caption where a charts2 kind says more than its data's own.
+    pub(super) fn charts2_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
+        let p = &self.dash.panels[i];
+        match d {
+            PanelData::Series(pts) if p.kind == Kind::DivergingBar => {
+                let x = pts.get(item)?;
+                let rank = pts.iter().filter(|o| o.value > x.value).count() + 1;
+                Some(format!("{} {} {} · {} of {} by change", x.label, updown(x.value).0, c2::signed(x.value, &p.fmt), ordinal(rank), pts.len()))
+            }
+            _ => None,
+        }
+    }
+
     /// Keys a charts2 kind answers, for help.
     pub(super) fn charts2_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::ColumnChart) => vec![("← →", "walk the columns; the edge shows every series at the one picked")],
+            Some(Kind::DivergingBar) => vec![("↑ ↓", "walk the rows; the edge gives the exact signed value")],
             _ => vec![],
         }
     }
@@ -413,9 +456,98 @@ impl Dash {
         b.labels.len().checked_sub(1).map(|l| b.total_of(l, &shown))
     }
 
+    // -----------------------------------------------------------------------
+    // Diverging bar
+    // -----------------------------------------------------------------------
+
+    fn draw_diverging(&self, f: &mut Frame, i: usize, r: Rect, pts: &[Point], hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let n = pts.len();
+        let summary = diverging_summary(pts, fmt);
+        if r.height < 3 || r.width < 24 {
+            return self.draw_short(f, i, r, &PanelData::Series(pts.to_vec()), &summary);
+        }
+        let sh = u16::from(r.height >= 4);
+        let view = usize::from(r.height - sh).min(n);
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(n - view);
+        let (sel, hov) = self.picks(i, hovered);
+        let motion = self.chart_motion(i);
+        let before = match motion {
+            Motion::Settle(b, _) => Some(b),
+            _ => None,
+        };
+        let entering = motion.entering();
+        let texts: Vec<String> = pts.iter().map(|p| format!("{} {}", updown(p.value).0, c2::signed(p.value, fmt))).collect();
+        let vw = texts.iter().map(|t| width(t)).max().unwrap_or(1);
+        let lw = pts.iter().map(|p| width(&p.label)).max().unwrap_or(3).clamp(3, (r.width / 4).max(3));
+        // A column for `warn` or `bad` when any row is past a line, so values stay aligned.
+        let ww = pts.iter().filter_map(|p| self.tone(i, p.value)).map(|t| width(t.1) + 1).max().unwrap_or(0);
+        let bw = r.width.saturating_sub(lw + vw + ww + 2);
+        let lo = pts.iter().map(|p| p.value).fold(0.0, f64::min);
+        let hi = pts.iter().map(|p| p.value).fold(0.0, f64::max);
+        let span = (hi - lo).max(f64::EPSILON);
+        // The zero rule at the true zero; each side gets the cells left of or right of it.
+        let z = if lo < 0.0 { ((-lo / span) * f64::from(bw)).round().clamp(1.0, f64::from(bw.saturating_sub(2))) as u16 } else { 0 };
+        let (left, right) = (z, bw.saturating_sub(z + 1));
+        let changed = before.map_or(0, |_| pts.iter().filter(|p| prior(before, &p.label, "") != Some(p.value)).count());
+        let few = grow::few_changed(changed, n);
+        let x0 = r.x + lw + 1;
+        for (slot, k) in (offset..offset + view).enumerate() {
+            let p = &pts[k];
+            let y = r.y + slot as u16;
+            let was = prior(before, &p.label, "");
+            let v = motion.settle(was, p.value) * grow::wave(entering, slot, view);
+            let buf = f.buffer_mut();
+            put(buf, r.x, y, &format!("{:<w$}", trunc(&p.label, lw as usize), w = lw as usize), lw, self.label_style(k, sel, hov));
+            put(buf, x0 + z, y, "│", 1, self.st(pal.line));
+            let (glyph, role) = updown(v);
+            let style = self.st(role.pick(pal));
+            if v > 0.0 && hi > 0.0 {
+                put(buf, x0 + z + 1, y, &super::charts::hbar(v / hi * f64::from(right)), right, style);
+            } else if v < 0.0 && lo < 0.0 {
+                let cells_f = (v / lo * f64::from(left)).min(f64::from(left));
+                let full = cells_f.floor() as u16;
+                let rem = ((cells_f - f64::from(full)) * 8.0).round() as usize;
+                put(buf, x0 + z - full, y, &"█".repeat(full as usize), full, style);
+                if rem > 0 && full < left {
+                    put(buf, x0 + z - full - 1, y, lean(rem), 1, style);
+                }
+            }
+            // The value on its own side of the panel, its glyph from the bar as drawn.
+            let tone = self.tone(i, p.value);
+            let mut vstyle = self.st(pal.text);
+            if let Some((c, _)) = tone {
+                vstyle = self.st(c).add_modifier(self.alarm(i, Some(p.value), was, self.tick()));
+            }
+            let num = c2::signed(p.value, fmt);
+            let old = was.map(|w| c2::signed(w, fmt));
+            let mut spans = vec![Span::styled(format!("{glyph} "), self.st(role.pick(pal)))];
+            spans.extend(self.flash(i, old.as_deref().filter(|_| few), &num, vstyle));
+            let line = Line::from(spans);
+            let tw = line.width() as u16;
+            let tx = r.right().saturating_sub(ww + tw);
+            f.buffer_mut().set_line(tx, y, &line, tw);
+            if let Some((c, word)) = tone {
+                put(f.buffer_mut(), r.right() - ww + 1, y, word, ww, self.st(c).add_modifier(self.alarm(i, Some(p.value), was, self.tick())));
+            }
+            self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
+        }
+        if sh > 0 && r.height as usize > view {
+            let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
+            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+        }
+    }
+
     /// What a charts2 panel watches for crossings: (label, now, before).
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
+        let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Series(pts)) if self.dash.panels[i].kind == Kind::DivergingBar => pts
+                .iter()
+                .map(|p| (format!("{} ", p.label), Some(p.value), prior(before, &p.label, "")))
+                .collect(),
             Ok(PanelData::Matrix(m)) if self.dash.panels[i].kind == Kind::ColumnChart && !m.labels.is_empty() => {
                 let shown = self.shown(i, m);
                 let l = m.labels.len() - 1;
@@ -424,6 +556,82 @@ impl Dash {
             _ => vec![],
         }
     }
+}
+
+/// `4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%`.
+fn diverging_summary(pts: &[Point], fmt: &NumFmt) -> String {
+    let up = pts.iter().filter(|x| x.value > 0.0).count();
+    let down = pts.iter().filter(|x| x.value < 0.0).count();
+    let flat = pts.len() - up - down;
+    let mut parts = vec![format!("{up} up"), format!("{down} down")];
+    if flat > 0 {
+        parts.push(format!("{flat} flat"));
+    }
+    if let Some(b) = pts.iter().max_by(|a, b| a.value.total_cmp(&b.value)).filter(|b| b.value > 0.0) {
+        parts.push(format!("best {} {}", b.label, c2::signed(b.value, fmt)));
+    }
+    if let Some(w) = pts.iter().min_by(|a, b| a.value.total_cmp(&b.value)).filter(|w| w.value < 0.0) {
+        parts.push(format!("worst {} {}", w.label, c2::signed(w.value, fmt)));
+    }
+    parts.join(" · ")
+}
+
+/// Which way a change goes: its glyph and role.
+#[derive(Clone, Copy)]
+enum Role {
+    Good,
+    Bad,
+    Muted,
+}
+
+impl Role {
+    fn pick(self, pal: &crate::theme::Palette) -> Color {
+        match self {
+            Role::Good => pal.good,
+            Role::Bad => pal.bad,
+            Role::Muted => pal.muted,
+        }
+    }
+}
+
+fn updown(v: f64) -> (&'static str, Role) {
+    if v > 0.0 {
+        ("▲", Role::Good)
+    } else if v < 0.0 {
+        ("▼", Role::Bad)
+    } else {
+        ("=", Role::Muted)
+    }
+}
+
+/// The panel's format with one decimal at most, for the one-line forms.
+fn one_decimal(fmt: &NumFmt) -> NumFmt {
+    match fmt.format {
+        Format::Number | Format::Percent => NumFmt { format: Format::Compact, ..fmt.clone() },
+        _ => fmt.clone(),
+    }
+}
+
+/// The left part of a cell filled from the right: half resolution.
+fn lean(eighths: usize) -> &'static str {
+    match eighths {
+        0 => " ",
+        1..=2 => "▕",
+        3..=5 => "▐",
+        _ => "█",
+    }
+}
+
+/// 1st, 2nd, 3rd, 4th, 11th, 21st.
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// The places of the largest and smallest values (the first of equals).
@@ -537,6 +745,59 @@ pub(crate) mod tests {
             let s = draw(&huge, w, h);
             assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
         }
+    }
+
+    #[test]
+    fn diverging_bars_grow_both_ways_from_a_true_zero_with_signed_values() {
+        let d = gallery("diverging_bar · movers, change %");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("INITC") && s.contains("+15.34%"), "{w}x{h}:\n{s}");
+        }
+        let s = draw(&d, 60, 12);
+        assert!(s.contains("▼ −4.3% warn") && s.contains("▲ +0.95%") && s.contains("4 up · 2 down"), "{s}");
+        let rule: Vec<usize> = s.lines().filter(|l| l.contains('│') && (l.contains('▲') || l.contains('▼'))).map(|l| l.chars().skip(1).position(|c| c == '│').unwrap()).collect();
+        assert!(rule.windows(2).all(|w| w[0] == w[1]), "one zero rule: {s}");
+        // The one-line form keeps glyph, name and sign.
+        assert!(draw(&d, 60, 3).contains("▲ INITC +15.3% · ▼ HOOLI −4.3%"), "{}", draw(&d, 60, 3));
+        // Odd data: empty, zero, not a number, all negative, wide letters.
+        let spec = "kind = \"diverging_bar\"\nlabel = \"m[].k\"\nvalue = \"m[].v\"";
+        assert!(draw(&one(spec, json!({"m": []})), 40, 8).contains("nothing to show"));
+        let s = draw(&one(spec, json!({"m": [{"k": "a", "v": 0}]})), 40, 8);
+        assert!(s.contains("= 0") && s.contains("1 flat"), "{s}");
+        let s = draw(&one(spec, json!({"m": [{"k": "a", "v": "x"}, {"k": "b", "v": 1}]})), 40, 8);
+        assert!(!s.contains("NaN"), "{s}");
+        let all_down = one(spec, json!({"m": [{"k": "東京", "v": -3}, {"k": "b", "v": -1e300}]}));
+        all_down.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            let s = draw(&all_down, w, h);
+            assert!(!s.contains("inf") && !s.contains('▲'), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_bar_crossing_zero_shrinks_to_the_rule_and_flips_its_glyph_there() {
+        let spec = "kind = \"diverging_bar\"\nlabel = \"m[].k\"\nvalue = \"m[].v\"\nsort = \"label\"";
+        let rows = |a: f64| json!({"m": [{"k": "a", "v": a}, {"k": "b", "v": 6}, {"k": "c", "v": -6}, {"k": "d", "v": 3}, {"k": "e", "v": 2}]});
+        let mut d = one(spec, rows(-4.0));
+        at(&d, 1000);
+        let rest = draw(&d, 40, 8);
+        // In: bars grow out of the rule, lands on the rest frame.
+        let filled: Vec<usize> = (100..=106).map(|f| { at(&d, f); count(&draw(&d, 40, 8), "█▏▎▍▌▋▊▉▕▐") }).collect();
+        assert!(filled[0] < filled[6] && filled.windows(2).all(|w| w[0] <= w[1]), "{filled:?}");
+        at(&d, 106);
+        assert_eq!(draw(&d, 40, 8), rest);
+        // Update across zero: the glyph follows the bar, the number is the new one.
+        at(&d, 200);
+        feed(&mut d, rows(4.0));
+        let row_a = |d: &Dash| draw(d, 40, 8).lines().nth(1).unwrap().to_string();
+        assert!(row_a(&d).contains("▼ +4"), "{}", row_a(&d));
+        at(&d, 203);
+        assert!(row_a(&d).contains("▲ +4"), "{}", row_a(&d));
+        // Reduced motion: the rest frame at once.
+        let still = one(spec, rows(-4.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 40, 8)), body(&rest));
     }
 
     #[test]

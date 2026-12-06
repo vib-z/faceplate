@@ -757,6 +757,25 @@ series = ["months[].free", "months[].pro", "months[].team"]
 stack = true
 ```
 
+### diverging_bar
+
+Signed changes from one zero, a variant of `bar` (which clamps negatives to zero): movers, deltas, variance. One rule `│` stands at the true zero, so a range that runs both ways about equally centres it. Rises grow right in eighths in the good role; falls grow left in the bad role, their last cell in half blocks (`▕ ▐`). Every row ends in its value with its sign and glyph, aligned in one column: `▲ +15.34%`, `▼ −1.41%` (a true minus), `= 0`. Rows sort by value, highest first, unless `sort` says otherwise. The last line counts them and names the ends: `4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%`. Hovering or picking a row gives `HOOLI ▼ −4.3% · 6th of 6 by change`. In one row: `▲ INITC +15.3% · ▼ HOOLI −4.3% · 4 up 2 down`, then without the count, then the best alone. A row past `warn` or `bad` says the word after its value.
+
+Motion: while the first data loads, a skeleton of rows in shades with the scan. Then the bars grow out of the zero rule both ways, one row after another, within 600 ms. On a change each bar settles in eighths within 300 ms; a bar that crosses zero shrinks to the rule and grows on the other side, its `▲` or `▼` flipping at the rule, while its number already reads the new value. Changed values go bold from their first changed digit, unless over a quarter changed at once. A row crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest the bars, the signed values and the last line read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Movers, change %"
+source = "prices"
+kind = "diverging_bar"
+label = "symbols[].symbol"
+value = "symbols[].change_percent"
+format = "number"
+suffix = "%"
+warn = -4                      # falling: a lower value is worse
+bad = -8
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

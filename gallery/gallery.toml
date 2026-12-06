@@ -728,3 +728,14 @@ value = "months[].revenue"
 format = "compact"
 prefix = "$"
 size = "large"
+
+[[panel]]
+title = "diverging_bar · movers, change %"
+source = "charts2"
+kind = "diverging_bar"
+label = "movers[].symbol"
+value = "movers[].change"
+format = "number"
+suffix = "%"
+warn = -4
+bad = -8

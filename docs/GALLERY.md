@@ -5907,4 +5907,105 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### diverging_bar
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "diverging_bar · movers, change %"
+source = "charts2"
+kind = "diverging_bar"
+label = "movers[].symbol"
+value = "movers[].change"
+format = "number"
+suffix = "%"
+warn = -4
+bad = -8
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ diverging_bar · movers, cha╮
+│▲ INITC +15.3%              │
+│4 up · 2 down · …           │
+╰ INITC ▲ +15.34% · 1st… ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ diverging_bar · movers, change % ────────────── just now ╮
+│INITC         │████████████████████████████ ▲ +15.34%     │
+│GLOBX         │███████████▏                  ▲ +6.12%     │
+│UMBRL         │█████▎                        ▲ +2.87%     │
+│WAYNE         │█▊                            ▲ +0.95%     │
+│ACME       ▐██│                              ▼ −1.41%     │
+│HOOLI ████████│                               ▼ −4.3% warn│
+│4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%    │
+╰ INITC ▲ +15.34% · 1st of 6 by change ────────────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ diverging_bar · movers, change % ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│INITC                               │██████████████████████████████████████████████████████████████████████████████████████████████████████████ ▲ +15.34%     │
+│GLOBX                               │██████████████████████████████████████████▎                                                                 ▲ +6.12%     │
+│UMBRL                               │███████████████████▉                                                                                        ▲ +2.87%     │
+│WAYNE                               │██████▋                                                                                                     ▲ +0.95%     │
+│ACME                      ██████████│                                                                                                            ▼ −1.41%     │
+│HOOLI ██████████████████████████████│                                                                                                             ▼ −4.3% warn│
+│4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%                                                                                                        │
+╰ INITC ▲ +15.34% · 1st of 6 by change ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

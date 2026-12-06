@@ -85,6 +85,7 @@ impl Dash {
 /// Kinds whose items scroll with the wheel.
 pub fn scrolls(k: Kind) -> bool {
     matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples | Kind::Agenda | Kind::Timeline)
+        || super::charts2::scrolls(k)
 }
 
 /// `s` in at most `w` terminal cells: whole letters, then "…" if cut.
@@ -429,6 +430,9 @@ impl Dash {
                 cm::share_text(count, total),
                 b - a
             ));
+        }
+        if let Some(c) = self.charts2_caption(i, d, item) {
+            return Some(c);
         }
         let c = d.caption(item, fmt)?;
         let PanelData::Matrix(m) = d else { return Some(c) };

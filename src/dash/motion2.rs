@@ -16,7 +16,10 @@ use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
 pub fn is_motion2(k: Kind) -> bool {
-    matches!(k, Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes)
+    matches!(
+        k,
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades
+    )
 }
 
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
@@ -25,6 +28,12 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
         Kind::Orderbook => &[
             ("bids", "bids ?? bid ?? buy ?? buys ?? b"),
             ("asks", "asks ?? ask ?? sell ?? sells ?? a"),
+            ("price", "price ?? px ?? p ?? rate"),
+            ("size", "size ?? qty ?? quantity ?? amount ?? volume ?? sz ?? q"),
+        ],
+        Kind::Trades => &[
+            ("time", "time ?? ts ?? timestamp ?? at ?? t"),
+            ("side", "side ?? taker_side ?? direction ?? dir ?? s"),
             ("price", "price ?? px ?? p ?? rate"),
             ("size", "size ?? qty ?? quantity ?? amount ?? volume ?? sz ?? q"),
         ],
@@ -81,6 +90,9 @@ pub struct Config {
     pub group: Option<f64>,
     /// Routes: the land as a lattice of dots.
     pub dots: bool,
+    /// Trades: the sizes a print is large at, and posts a toast at.
+    pub large: Option<f64>,
+    pub alert: Option<f64>,
 }
 
 pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
@@ -113,6 +125,8 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         fields,
         group: p.group,
         dots: p.dots.unwrap_or(false),
+        large: p.large,
+        alert: p.alert,
     }))
 }
 
@@ -129,6 +143,93 @@ pub enum Data {
     Globe(Geo),
     /// Routes on a map; the items are the routes, highest rate first.
     Routes(Geo),
+    /// Prints, newest first.
+    Tape(Tape),
+}
+
+/// A time-and-sales tape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tape {
+    pub prints: Vec<Print>,
+    pub price_dp: usize,
+    pub size_dp: usize,
+    /// The sizes a print is large at (`★`), and posts a toast at.
+    pub large: Option<f64>,
+    pub alert: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Print {
+    /// Unix seconds, to the millisecond.
+    pub at: Option<f64>,
+    /// The time as the data wrote it, when it is not a time.
+    pub when: String,
+    pub buy: Option<bool>,
+    pub price: f64,
+    pub size: f64,
+    pub row: Value,
+}
+
+impl Print {
+    /// What tells one print from another across refreshes.
+    pub fn key(&self) -> String {
+        format!("{:?} {} {} {:?}", self.at, self.price, self.size, self.buy)
+    }
+
+    /// "BUY", "SELL", or "—" when the data does not say.
+    pub fn word(&self) -> &'static str {
+        match self.buy {
+            Some(true) => "BUY",
+            Some(false) => "SELL",
+            None => "—",
+        }
+    }
+}
+
+impl Tape {
+    pub fn price(&self, v: f64, fmt: &NumFmt) -> String {
+        tab(v, self.price_dp, fmt)
+    }
+
+    pub fn size(&self, v: f64) -> String {
+        tab(v, self.size_dp, &NumFmt::default())
+    }
+
+    /// The buyers' share of the size traded, 0 to 1.
+    pub fn buy_share(&self) -> Option<f64> {
+        let sided: Vec<&Print> = self.prints.iter().filter(|p| p.buy.is_some()).collect();
+        let total: f64 = sided.iter().map(|p| p.size).sum();
+        (total > 0.0).then(|| sided.iter().filter(|p| p.buy == Some(true)).map(|p| p.size).sum::<f64>() / total)
+    }
+
+    /// Prints a second over the span the tape covers.
+    pub fn per_sec(&self) -> Option<f64> {
+        let times: Vec<f64> = self.prints.iter().filter_map(|p| p.at).collect();
+        let (lo, hi) = times.iter().fold((f64::MAX, f64::MIN), |(a, b), &t| (a.min(t), b.max(t)));
+        (times.len() >= 2 && hi > lo).then(|| (times.len() - 1) as f64 / (hi - lo))
+    }
+
+    /// The volume-weighted average price.
+    pub fn vwap(&self) -> Option<f64> {
+        let size: f64 = self.prints.iter().map(|p| p.size).sum();
+        (size > 0.0).then(|| self.prints.iter().map(|p| p.price * p.size).sum::<f64>() / size)
+    }
+
+    /// "buy 61% · 20/s · vwap 62,871.2".
+    pub fn stats(&self, buy: Option<f64>, rate: Option<f64>, vwap: Option<f64>, fmt: &NumFmt) -> String {
+        let mut out = vec![];
+        if let Some(b) = buy {
+            // abs: a sum of no sizes is -0.
+            out.push(format!("buy {}%", (b * 100.0).round().abs()));
+        }
+        if let Some(r) = rate {
+            out.push(format!("{}/s", fixed(r, if r < 10.0 { 1 } else { 0 }, true)));
+        }
+        if let Some(v) = vwap {
+            out.push(format!("vwap {}", self.price(v, fmt)));
+        }
+        out.join(" · ")
+    }
 }
 
 /// Places and the routes between them.
@@ -411,8 +512,52 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Reasoning => thought(&obj, &f).map(Data::Thought),
         Kind::Globe => geo(kind, cfg, root, &f).map(Data::Globe),
         Kind::Routes => geo(kind, cfg, root, &f).map(Data::Routes),
+        Kind::Trades => tape(cfg, root, &f).map(Data::Tape),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
+}
+
+fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Tape, String> {
+    let (mut pdp, mut sdp) = (0, 0);
+    let mut prints = vec![];
+    for (k, r) in super::plots::items(cfg.items.as_ref(), root).into_iter().enumerate() {
+        // A print is a row, or an exchange's [time, price, size, side].
+        let get = |role: &str, at: usize| match &r {
+            Value::Array(a) => a.get(at).cloned().unwrap_or(Value::Null),
+            other => f(role, other),
+        };
+        let (p, s, t, side) = (get("price", 1), get("size", 2), get("time", 0), get("side", 3));
+        let what = |role: &str, v: &Value| match v {
+            Value::Null => format!("row {}: {role} is missing", k + 1),
+            _ => format!("row {}: {role} {} is not a number", k + 1, text(v)),
+        };
+        let price = to_number(&p).filter(|x| x.is_finite()).ok_or_else(|| what("price", &p))?;
+        let size = to_number(&s).filter(|x| x.is_finite()).ok_or_else(|| what("size", &s))?;
+        if size < 0.0 {
+            return Err(format!("row {}: size {} is below zero", k + 1, text(&s)));
+        }
+        pdp = pdp.max(decimals(&p, 4));
+        sdp = sdp.max(decimals(&s, 4));
+        let buy = match text(&side).to_lowercase().as_str() {
+            "buy" | "b" | "bid" | "long" | "up" | "taker_buy" => Some(true),
+            "sell" | "s" | "ask" | "short" | "down" | "taker_sell" => Some(false),
+            _ => match side {
+                Value::Bool(b) => Some(b),
+                _ => None,
+            },
+        };
+        prints.push(Print {
+            at: super::plots::instant(&t).filter(|t| t.1).map(|t| t.0),
+            when: text(&t),
+            buy,
+            price,
+            size,
+            row: r.clone(),
+        });
+    }
+    // Newest first; prints without a time keep their order at the end.
+    prints.sort_by(|a, b| b.at.unwrap_or(f64::MIN).total_cmp(&a.at.unwrap_or(f64::MIN)));
+    Ok(Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert })
 }
 
 fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Geo, String> {
@@ -671,6 +816,7 @@ impl Data {
             Data::Thought(t) => 1 + t.steps.len(),
             Data::Globe(g) => g.places.len(),
             Data::Routes(g) => g.routes.len(),
+            Data::Tape(t) => t.prints.len(),
         }
     }
 
@@ -684,6 +830,7 @@ impl Data {
             },
             Data::Globe(g) => g.places.get(i).map(|p| p.row.clone()),
             Data::Routes(g) => g.routes.get(i).map(|r| r.row.clone()),
+            Data::Tape(t) => t.prints.get(i).map(|p| p.row.clone()),
         }
     }
 
@@ -731,6 +878,19 @@ impl Data {
                 }
                 s
             }),
+            // "BUY 0.512 @ 62,874.5 · 32,191.7 notional · 19:46:39.120".
+            Data::Tape(t) => t.prints.get(i).map(|p| {
+                let when = p.at.map(|a| format!(" · {}", stamp(a, "%Y-%m-%d %H:%M:%S%.3f"))).unwrap_or_else(|| {
+                    if p.when.is_empty() { String::new() } else { format!(" · {}", p.when) }
+                });
+                format!(
+                    "{} {} @ {} · {} notional{when}",
+                    p.word(),
+                    t.size(p.size),
+                    t.price(p.price, fmt),
+                    fmt_num(p.price * p.size, &NumFmt { format: super::mapping::Format::Number, ..fmt.clone() })
+                )
+            }),
         }
     }
 
@@ -754,6 +914,24 @@ impl Data {
                 super::collab::count(t.lines(), "line", "lines"),
                 t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
+            // "40 prints · buy 61% · 20/s · vwap 62,871.2 · newest BUY 0.512 @ 62,874.5, …".
+            Data::Tape(t) => {
+                let mut out = vec![super::collab::count(t.prints.len(), "print", "prints")];
+                let stats = t.stats(t.buy_share(), t.per_sec(), t.vwap(), fmt);
+                if !stats.is_empty() {
+                    out.push(stats);
+                }
+                let newest: Vec<String> = t
+                    .prints
+                    .iter()
+                    .take(3)
+                    .map(|p| format!("{} {} @ {}", p.word(), t.size(p.size), t.price(p.price, fmt)))
+                    .collect();
+                if !newest.is_empty() {
+                    out.push(format!("newest {}", newest.join(", ")));
+                }
+                out.join(" · ")
+            }
             Data::Routes(g) => {
                 let failed = g.routes.iter().filter(|r| r.failed()).count();
                 let mut s = super::collab::count(g.routes.len(), "route", "routes");
@@ -818,8 +996,29 @@ impl Data {
                 "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),
             }),
             Data::Globe(g) | Data::Routes(g) => geo_json(g, fmt),
+            Data::Tape(t) => json!({
+                "prints": t.prints.iter().map(|p| json!({
+                    "at": p.at,
+                    "time": p.at.map(|a| stamp(a, "%H:%M:%S%.3f")).unwrap_or_else(|| p.when.clone()),
+                    "side": p.buy.map(|b| if b { "buy" } else { "sell" }),
+                    "price": p.price,
+                    "size": p.size,
+                    "text": format!("{} {} @ {}", p.word(), t.size(p.size), t.price(p.price, fmt)),
+                })).collect::<Vec<_>>(),
+                "buy_share": t.buy_share(),
+                "per_sec": t.per_sec(),
+                "vwap": t.vwap(),
+                "text": t.stats(t.buy_share(), t.per_sec(), t.vwap(), fmt),
+            }),
         }
     }
+}
+
+/// A time to the millisecond, in the local zone: "19:46:39.120".
+pub fn stamp(secs: f64, form: &str) -> String {
+    jiff::Timestamp::from_millisecond((secs * 1000.0).round() as i64)
+        .map(|t| t.to_zoned_datetime(super::collab::local()).strftime(form).to_string())
+        .unwrap_or_default()
 }
 
 fn geo_json(g: &Geo, fmt: &NumFmt) -> Value {
@@ -967,6 +1166,25 @@ mod tests {
         let fmt = NumFmt { suffix: Some("/s".into()), ..NumFmt::default() };
         assert_eq!(d.caption(1, &fmt).unwrap(), "London → New York 1.2k/s · 5,000 so far");
         assert_eq!(d.summary(&fmt), "2 routes · top New York → London 4.5k/s · 1 failed");
+    }
+
+    #[test]
+    fn trades_read_rows_or_exchange_arrays_and_sum_up() {
+        let body = json!({"trades": [
+            {"ts": 1796499999120i64, "side": "buy", "price": "62874.5", "qty": "0.512"},
+            [1796499998.5, 62870.0, 1.5, "sell"],
+            {"time": "2026-12-05T19:46:39.900Z", "side": "B", "price": 62875, "size": 0.25},
+        ]});
+        let Ok(d) = data("kind = \"trades\"", body) else { panic!() };
+        let Data::Tape(t) = &d else { panic!() };
+        assert_eq!(t.prints.iter().map(|p| p.price).collect::<Vec<_>>(), [62875.0, 62874.5, 62870.0], "newest first");
+        assert_eq!((t.price_dp, t.size_dp), (1, 3));
+        assert!((t.buy_share().unwrap() - 0.762 / 2.262).abs() < 1e-9);
+        assert!((t.per_sec().unwrap() - 2.0 / 1.4).abs() < 1e-6);
+        assert_eq!(d.caption(1, &NumFmt::default()).unwrap(), "BUY 0.512 @ 62,874.5 · 32,191.74 notional · 2026-12-05 19:46:39.120");
+        assert_eq!(t.stats(Some(0.61), Some(20.4), Some(62871.2), &NumFmt::default()), "buy 61% · 20/s · vwap 62,871.2");
+        let bad = json!([{"price": 1, "size": "lots"}]);
+        assert_eq!(data("kind = \"trades\"", bad).unwrap_err(), "row 1: size lots is not a number");
     }
 
     #[test]

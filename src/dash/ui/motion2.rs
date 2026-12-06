@@ -28,6 +28,7 @@ mod notes;
 mod odometer;
 mod routes;
 mod thought;
+mod trades;
 
 /// What a motion2 panel remembers between frames.
 #[derive(Debug, Default, Clone)]
@@ -64,6 +65,8 @@ impl Dash {
                 Data::Thought(t) => return self.thought_height(i, t).max(3),
                 Data::Globe(_) => 22,
                 Data::Routes(g) => 20 + g.routes.len().min(4) as u16,
+                // Fourteen prints and the border.
+                Data::Tape(t) => t.prints.len().min(14) as u16 + 2,
             },
             _ => 8,
         }
@@ -85,6 +88,7 @@ impl Dash {
             Data::Thought(t) => self.draw_thought(f, i, r, t, hovered),
             Data::Globe(g) => self.draw_globe(f, i, r, g, color, hovered),
             Data::Routes(g) => self.draw_routes(f, i, r, g, color, hovered),
+            Data::Tape(t) => self.draw_trades(f, i, r, t, hovered),
         }
         let _ = color;
     }
@@ -97,6 +101,7 @@ impl Dash {
             Data::Thought(t) => self.thought_line(i, t, w),
             Data::Globe(g) => self.globe_line(i, g, w),
             Data::Routes(g) => self.routes_line(i, g, w),
+            Data::Tape(t) => self.trades_line(i, t, w),
         }
     }
 
@@ -111,7 +116,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) => return false,
+            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -132,6 +137,7 @@ impl Dash {
             ],
             Some(Kind::Reasoning) => vec![("Enter", "the whole text, every field")],
             Some(Kind::Routes) => vec![("↑ ↓", "select a route"), ("Enter", "the route's row")],
+            Some(Kind::Trades) => vec![("↑ ↓", "select a print"), ("Enter", "the print's row")],
             Some(Kind::Globe) => vec![
                 ("↑ ↓", "select a place; the globe turns to it"),
                 ("Enter", "the place's row"),
@@ -148,26 +154,30 @@ impl Dash {
     pub(super) fn motion2_mark(&self, i: usize) -> Option<(String, Color)> {
         match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Notes(n))) => self.notes_mark(n),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => self.trades_mark(i, t),
             _ => None,
         }
     }
 
-    /// Toasts for what just went wrong in panel `i`: a place down.
+    /// Toasts for what just went wrong in panel `i` (a place down, a route
+    /// failed) or wants a look (a print over `alert`).
     pub(super) fn motion2_toasts(&mut self, i: usize) {
-        let news = match &self.panels[i].data {
-            Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) => self.globe_news(i, g),
-            Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) => self.routes_news(i, g),
-            _ => vec![],
+        use super::motion::State;
+        let (state, news, many) = match &self.panels[i].data {
+            Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) => (State::Error, self.globe_news(i, g), "went wrong"),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) => (State::Error, self.routes_news(i, g), "went wrong"),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => (State::Blocked, self.trades_news(i, t), "large prints"),
+            _ => return,
         };
         let title = self.dash.panels[i].title.clone();
         match news.len() {
             0 => {}
             1..=3 => {
                 for text in news {
-                    self.toast(super::motion::State::Error, format!("{title}: {text}"));
+                    self.toast(state, format!("{title}: {text}"));
                 }
             }
-            n => self.toast(super::motion::State::Error, format!("{title}: {n} went wrong")),
+            n => self.toast(state, format!("{title}: {n} {many}")),
         }
     }
 

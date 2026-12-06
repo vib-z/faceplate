@@ -549,7 +549,21 @@ def markets():
 
     asks = [level("ask", k, best_ask + k * tick * (1 + k // 6)) for k in range(14)]
     bids = [level("bid", k, best_bid - k * tick * (1 + k // 6)) for k in range(14)]
-    return {"updated": iso(NOW), "symbol": "BTC-USD (sim)", "book": {"asks": asks, "bids": bids}}
+
+    # The tape: a few prints a second at the touch, the last 30 of them,
+    # newest first; one in twenty is large.
+    trades = []
+    for sec in range(t, t - 20, -1):
+        for j in reversed(range(int(noise("n", sec) * 4))):
+            buy = noise("side", sec, j) > 0.42
+            size = 0.002 + 0.9 * noise("size", sec, j) ** 3
+            if noise("big", sec, j) > 0.95:
+                size = 4 + 8 * noise("huge", sec, j)
+            ms = sec * 1000 + int(noise("ms", sec, j) * 1000) // (j + 1)
+            at = best_ask if buy else best_bid
+            trades.append({"ts": ms, "side": "buy" if buy else "sell", "price": f"{at:.1f}", "qty": f"{size:.3f}"})
+    trades.sort(key=lambda x: -x["ts"])
+    return {"updated": iso(NOW), "symbol": "BTC-USD (sim)", "book": {"asks": asks, "bids": bids}, "trades": trades[:30]}
 
 
 NOTES = [

@@ -720,6 +720,14 @@ items = "book"
 warn = 2
 
 [[panel]]
+title = "trades · BTC-USD tape (sim)"
+source = "markets"
+kind = "trades"
+items = "trades"
+large = 4
+alert = 10
+
+[[panel]]
 title = "odometer · requests per second"
 source = "metrics"
 kind = "odometer"

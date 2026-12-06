@@ -843,6 +843,24 @@ items = "places"
 
 Motion: in: the outline traces from 12 o'clock, the land sweeps in, the markers ping in one by one (`· ∘ ○ ◌`), then the routes trace · update: the globe turns to the newest event over six frames on 24 angles and its marker pings; a new route traces from its start · attention: a place that goes down turns to the front, shows `✕`, pulses reversed twice and posts a toast · rest: a still globe facing the newest event or the selection.
 
+### trades
+
+A time-and-sales tape, as a variant of `log`: prints newest on top. A row is `12:01:03.120  ▲ BUY  0.512 @ 62,874.5` and a bar of the size against the largest print shown, in the side's colour. A print at least `large` is marked `★`, its size bold. The title says `buy 61% · 20/s · vwap 62,871.2`: the buyers' share of the size, prints a second, and the volume-weighted price. A narrow box drops the bar, then the milliseconds, then the time, then the side's word; the one-line form is `▲ 62,874.5 ×0.512 · buy 61% · 20/s`, dropping stats from the end. Hovering a print gives `BUY 0.512 @ 62,874.5 · 32,191.74 notional · 2026-12-05 19:46:39.120`; a click selects it.
+
+The rows (`items`) have `time`, `side`, `price` and `size`, by those names or `ts`, `qty`, `amount`, `px` and the like. An exchange's array `[time, price, size, side]` reads too. A side of `buy`, `b`, `bid` or `true` is a buy; `sell`, `s`, `ask` or `false` a sell; anything else is `—`. Times in seconds, milliseconds or ISO all read; one that is not a time shows as written. A price or size that is not a number is a panel error. `--print` gives the stats and the three newest prints.
+
+```toml
+[[panel]]
+title = "BTC tape"
+source = "trades"
+kind = "trades"
+items = "trades"
+large = 4    # ★ at this size
+alert = 10   # a toast at this size
+```
+
+Motion: in: the rows cascade top down on the board's entrance clock · update: new prints come in at the top one a frame and push the others down (a few a frame when more than eight came); a large print is bold for 300 ms and keeps its `★`; the title's stats settle · attention: a print at least `alert` posts a toast · rest: the tape of prints.
+
 ### routes
 
 Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.

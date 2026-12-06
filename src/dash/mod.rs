@@ -14,16 +14,17 @@ use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::theme::{Palette, Preset};
 use crate::views::{self, ConnectorCall};
-use spec::{Action, Dashboard, Via};
+use spec::{Action, Dashboard, Fetch, Via};
 use ui::{Dash, Effect, Fetched, Popup, SourceState};
 
 fn home() -> PathBuf {
@@ -58,7 +59,10 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     let (name, path) = spec_path(name)?;
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("no dashboard {name} ({})", path.display()))?;
-    let dash = Dashboard::parse(&text).with_context(|| format!("{}", path.display()))?;
+    let mut dash = Dashboard::parse(&text).with_context(|| format!("{}", path.display()))?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        dash.dir = dir.to_path_buf();
+    }
     Ok((name, dash))
 }
 
@@ -85,7 +89,7 @@ fn cache_file(name: &str) -> PathBuf {
 }
 
 fn call_key(s: &spec::Source) -> String {
-    format!("{} {}", s.via.describe(&s.tool), s.args)
+    s.fetch.describe()
 }
 
 fn read_cache(name: &str) -> CacheFile {
@@ -147,6 +151,18 @@ fn label(server: &str, tool: &str) -> String {
     format!("{server} {tool}")
 }
 
+/// "Gmail search_threads" for a connector source; None for any other.
+fn connector_label(s: &spec::Source) -> Option<String> {
+    match &s.fetch {
+        Fetch::Tool {
+            via: Via::Connector(server),
+            tool,
+            ..
+        } => Some(label(server, tool)),
+        _ => None,
+    }
+}
+
 fn confirmed() -> Vec<String> {
     std::fs::read_to_string(read_only_file())
         .ok()
@@ -169,10 +185,7 @@ fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
     let yes = confirmed();
     ids.iter()
         .copied()
-        .filter(|i| {
-            let s = &dash.sources[*i];
-            matches!(&s.via, Via::Connector(server) if !yes.contains(&label(server, &s.tool)))
-        })
+        .filter(|i| connector_label(&dash.sources[*i]).is_some_and(|l| !yes.contains(&l)))
         .collect()
 }
 
@@ -192,16 +205,67 @@ pub enum Msg {
     },
 }
 
-/// Direct sources in parallel through rmcp; every connector source in one
-/// `claude -p` run.
+const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A file or command source's data, wrapped as a tool result whose text the
+/// mapping reads (JSON, or text with pipe tables).
+async fn fetch_local(fetch: &Fetch, dir: &Path) -> Result<Value> {
+    let text = match fetch {
+        // ponytail: a blocking read on a runtime worker; dashboard files are small.
+        Fetch::File(p) => {
+            let path = dir.join(p);
+            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
+        }
+        Fetch::Exec(argv) => {
+            let program = match Path::new(&argv[0]) {
+                p if p.is_relative() && argv[0].contains('/') => dir.join(p),
+                p => p.to_path_buf(),
+            };
+            let mut cmd = tokio::process::Command::new(&program);
+            cmd.args(&argv[1..])
+                .current_dir(dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let out = tokio::time::timeout(EXEC_TIMEOUT, cmd.output())
+                .await
+                .map_err(|_| anyhow::anyhow!("{} ran past 20s and was stopped", argv[0]))?
+                .with_context(|| format!("running {}", argv[0]))?;
+            if !out.status.success() {
+                let err = crate::translate::clean(String::from_utf8_lossy(&out.stderr).trim());
+                let tail: String = {
+                    let chars: Vec<char> = err.chars().collect();
+                    chars[chars.len().saturating_sub(300)..].iter().collect()
+                };
+                bail!(
+                    "{} failed ({}): {}",
+                    argv[0],
+                    out.status,
+                    tail.replace('\n', " ")
+                );
+            }
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+        Fetch::Tool { .. } => bail!("not a file or command source"),
+    };
+    Ok(json!({"content": [{"type": "text", "text": text}]}))
+}
+
+/// Direct sources in parallel through rmcp, files and commands in parallel,
+/// every connector source in one `claude -p` run.
 fn spawn_refresh(rt: &tokio::runtime::Runtime, dash: &Dashboard, ids: &[usize], tx: &Sender<Msg>) {
     let mut calls: Vec<(usize, ConnectorCall)> = vec![];
     for &i in ids {
         let s = &dash.sources[i];
-        match &s.via {
-            Via::Mcp(target) => {
+        match &s.fetch {
+            Fetch::Tool {
+                via: Via::Mcp(target),
+                tool,
+                args,
+            } => {
                 let (target, tool, args, tx) =
-                    (target.clone(), s.tool.clone(), s.args.clone(), tx.clone());
+                    (target.clone(), tool.clone(), args.clone(), tx.clone());
                 rt.spawn(async move {
                     let msg = match crate::mcp::call_read_only(&target, &tool, &args).await {
                         Ok(result) => Msg::Fetched(
@@ -216,14 +280,34 @@ fn spawn_refresh(rt: &tokio::runtime::Runtime, dash: &Dashboard, ids: &[usize], 
                     let _ = tx.send(msg);
                 });
             }
-            Via::Connector(server) => calls.push((
+            Fetch::Tool {
+                via: Via::Connector(server),
+                tool,
+                args,
+            } => calls.push((
                 i,
                 ConnectorCall {
                     server: server.clone(),
-                    tool: s.tool.clone(),
-                    args: s.args.clone(),
+                    tool: tool.clone(),
+                    args: args.clone(),
                 },
             )),
+            Fetch::File(_) | Fetch::Exec(_) => {
+                let (fetch, dir, tx) = (s.fetch.clone(), dash.dir.clone(), tx.clone());
+                rt.spawn(async move {
+                    let msg = match fetch_local(&fetch, &dir).await {
+                        Ok(result) => Msg::Fetched(
+                            i,
+                            Fetched {
+                                at: views::now(),
+                                result,
+                            },
+                        ),
+                        Err(e) => Msg::Failed(i, format!("{e:#}")),
+                    };
+                    let _ = tx.send(msg);
+                });
+            }
         }
     }
     if calls.is_empty() {
@@ -338,7 +422,8 @@ fn apply(d: &mut Dash, msg: Msg) {
 }
 
 /// Start refreshing `ids`; connector sources not yet confirmed read-only ask
-/// first (in a terminal) or fail (in `--print`).
+/// first (in a terminal) or fail (in `--print`). A source already fetching is
+/// skipped, so fetches of one source never stack.
 fn start_refresh(
     d: &mut Dash,
     rt: &tokio::runtime::Runtime,
@@ -346,14 +431,18 @@ fn start_refresh(
     ids: Vec<usize>,
     pending: &mut Vec<usize>,
 ) {
+    let ids: Vec<usize> = ids
+        .into_iter()
+        .filter(|i| !d.sources[*i].refreshing)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
     let ask = unconfirmed(&d.dash, &ids);
     if !ask.is_empty() && d.interactive && !d.print {
         let mut tools: Vec<String> = ask
             .iter()
-            .map(|i| match &d.dash.sources[*i].via {
-                Via::Connector(server) => label(server, &d.dash.sources[*i].tool),
-                Via::Mcp(_) => unreachable!("only connector sources ask"),
-            })
+            .filter_map(|i| connector_label(&d.dash.sources[*i]))
             .collect();
         tools.sort();
         tools.dedup(); // one line per tool, however many sources call it
@@ -369,6 +458,19 @@ fn start_refresh(
     spawn_refresh(rt, &d.dash, &run, tx);
 }
 
+/// Live sources whose interval has passed: fetched in the background, never
+/// asking anything (an unconfirmed connector waits for the person's `r`).
+fn start_live(d: &mut Dash, rt: &tokio::runtime::Runtime, tx: &Sender<Msg>) {
+    let due = d.due(Instant::now());
+    if due.is_empty() {
+        return;
+    }
+    let ask = unconfirmed(&d.dash, &due);
+    let run: Vec<usize> = due.into_iter().filter(|i| !ask.contains(i)).collect();
+    d.start_live(&run);
+    spawn_refresh(rt, &d.dash, &run, tx);
+}
+
 // ---------------------------------------------------------------------------
 // Open
 // ---------------------------------------------------------------------------
@@ -377,6 +479,8 @@ pub struct Options {
     pub theme: Option<Preset>,
     pub float: bool,
     pub print: bool,
+    /// With `print`: JSON for agents instead of the drawn text.
+    pub json: bool,
     pub width: u16,
 }
 
@@ -405,7 +509,11 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             }
         }
         write_cache(&name, &d.dash, &d.sources)?;
-        println!("{}", print(&d, o.width));
+        if o.json {
+            println!("{}", serde_json::to_string_pretty(&json_view(&d))?);
+        } else {
+            println!("{}", print(&d, o.width));
+        }
         return Ok(());
     }
 
@@ -425,6 +533,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             if fetched {
                 write_cache(&name, &d.dash, &d.sources)?;
             }
+            start_live(&mut d, &rt, &tx);
             let state = if d.busy() {
                 "working"
             } else if d.sources.iter().any(|s| s.error.is_some()) {
@@ -467,13 +576,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                     if yes {
                         let tools: Vec<String> = unconfirmed(&d.dash, &ids)
                             .iter()
-                            .map(|i| {
-                                let s = &d.dash.sources[*i];
-                                match &s.via {
-                                    Via::Connector(server) => label(server, &s.tool),
-                                    Via::Mcp(_) => unreachable!(),
-                                }
-                            })
+                            .filter_map(|i| connector_label(&d.dash.sources[*i]))
                             .collect();
                         remember_read_only(&tools)?;
                     }
@@ -499,6 +602,59 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     crate::rex::report("idle", None, None);
     write_cache(&name, &d.dash, &d.sources)?;
     result
+}
+
+/// The dashboard for agents: every panel's data as values and as the text a
+/// person sees, its caption and error, and when each source was fetched.
+pub fn json_view(d: &Dash) -> Value {
+    let panels: Vec<Value> = d
+        .dash
+        .panels
+        .iter()
+        .zip(&d.panels)
+        .enumerate()
+        .map(|(i, (p, ps))| {
+            let source_error = p.source.and_then(|s| d.sources[s].error.clone());
+            let error = match (&ps.data, source_error) {
+                (Err(e), Some(s)) if e == "no data yet" => Some(s),
+                (Err(e), _) => Some(e.clone()),
+                (Ok(_), Some(s)) => Some(format!("refresh failed: {s}")),
+                (Ok(_), None) => None,
+            };
+            json!({
+                "id": p.id,
+                "title": p.title,
+                "kind": format!("{:?}", p.kind).to_lowercase(),
+                "data": ps.data.as_ref().ok().map(|data| data.json(&p.fmt)),
+                "previous": ps.prev_number,
+                "caption": d.caption_text(i),
+                "error": error,
+            })
+        })
+        .collect();
+    let sources: Vec<Value> = d
+        .dash
+        .sources
+        .iter()
+        .zip(&d.sources)
+        .map(|(s, st)| {
+            json!({
+                "id": s.id,
+                "from": s.fetch.describe(),
+                "fetched_at": st.now.as_ref().map(|f| f.at),
+                "refresh_every": s.every,
+                "error": st.error,
+            })
+        })
+        .collect();
+    json!({
+        "title": d.dash.title,
+        "updated": d.oldest(),
+        "age": d.oldest().map(|t| views::ago(views::now() - t)),
+        "live_every": d.live_every(),
+        "panels": panels,
+        "sources": sources,
+    })
 }
 
 /// Draw once as plain text, as tall as the dashboard needs.
@@ -538,6 +694,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         dash.actions.len()
     );
     let mut states = cached_states(&name, &dash);
+    let mut seeded = vec![false; dash.sources.len()];
     for seed in seeds {
         let (id, file) = seed.split_once('=').context("--seed takes ID=FILE")?;
         let i = dash
@@ -556,9 +713,40 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
         let st = &mut states[i];
         st.prev = st.now.take();
         st.now = Some(Fetched { at, result });
+        seeded[i] = true;
+    }
+    // Files and commands are local and only read: check runs them fresh.
+    let local: Vec<usize> = (0..dash.sources.len())
+        .filter(|i| !seeded[*i] && !matches!(dash.sources[*i].fetch, Fetch::Tool { .. }))
+        .collect();
+    let mut ok = true;
+    if !local.is_empty() {
+        let rt = tokio::runtime::Runtime::new()?;
+        for i in local {
+            let s = &dash.sources[i];
+            match rt.block_on(fetch_local(&s.fetch, &dash.dir)) {
+                Ok(result) => {
+                    states[i].now = Some(Fetched {
+                        at: views::now(),
+                        result,
+                    })
+                }
+                Err(e) => {
+                    ok = false;
+                    states[i].now = None;
+                    println!("  ✕   source {:?}: {e:#}", s.id);
+                }
+            }
+        }
+    }
+    for s in dash.sources.iter().filter(|s| s.every.is_some()) {
+        println!(
+            "  live  source {:?}: every {}",
+            s.id,
+            ui::fmt_every(s.every.unwrap_or(0))
+        );
     }
     // A seed is a dry run: it never reaches the cache the dashboard opens from.
-    let mut ok = true;
     for (i, p) in dash.panels.iter().enumerate() {
         let head = format!("panel {} {:?} ({:?})", i + 1, p.title, p.kind).to_lowercase();
         let Some(s) = p.source else {
@@ -668,4 +856,89 @@ fn empty_paths(p: &spec::Panel, result: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixtures() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
+    }
+
+    fn fetch(f: Fetch) -> Result<Value> {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(fetch_local(&f, &fixtures()))
+    }
+
+    #[test]
+    fn files_and_commands_read_like_tool_results() {
+        let json = fetch(Fetch::File("local/orders.json".into())).unwrap();
+        assert_eq!(
+            mapping::data_root(&json)["orders"][2]["customer"],
+            "Mei Chen"
+        );
+        let table = fetch(Fetch::File("local/latency.txt".into())).unwrap();
+        assert_eq!(
+            mapping::data_root(&table)[1]["p95"],
+            98.0,
+            "a pipe table is rows"
+        );
+        let cat = fetch(Fetch::Exec(vec!["cat".into(), "local/orders.json".into()])).unwrap();
+        assert_eq!(cat, json, "a command runs from the spec's folder");
+
+        let missing = fetch(Fetch::File("local/nope.json".into())).unwrap_err();
+        assert!(format!("{missing:#}").contains("local/nope.json"));
+        let failed = fetch(Fetch::Exec(vec!["ls".into(), "no-such-dir".into()])).unwrap_err();
+        let failed = format!("{failed:#}");
+        assert!(
+            failed.contains("ls failed") && failed.contains("no-such-dir"),
+            "{failed}"
+        );
+        let absent = fetch(Fetch::Exec(vec!["no-such-program-xyz".into()])).unwrap_err();
+        assert!(format!("{absent:#}").contains("running no-such-program-xyz"));
+    }
+
+    #[test]
+    fn json_view_carries_values_text_captions_and_errors() {
+        let (_, dash) = load(fixtures().join("dash_local.toml").to_str().unwrap()).unwrap();
+        assert_eq!(dash.dir, fixtures());
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(
+            0,
+            Fetched {
+                at: 100,
+                result: fetch(Fetch::File("local/orders.json".into())).unwrap(),
+            },
+        );
+        d.set_failed(1, "reading local/latency.txt: gone".into());
+        d.focus = 3;
+        d.set_fetched(
+            2,
+            Fetched {
+                at: 200,
+                result: fetch(Fetch::File("local/orders.json".into())).unwrap(),
+            },
+        );
+        let v = json_view(&d);
+        assert_eq!(v["title"], "Shop, live");
+        assert_eq!(v["updated"], 100);
+        assert_eq!(v["live_every"], 5);
+        let p = &v["panels"];
+        assert_eq!(p[0]["kind"], "kpi");
+        assert_eq!(p[0]["data"]["value"], 4);
+        assert_eq!(p[1]["data"]["text"], "$1,196.00");
+        assert_eq!(p[2]["data"], Value::Null);
+        assert_eq!(p[2]["error"], "reading local/latency.txt: gone");
+        assert_eq!(p[3]["data"]["points"][0]["label"], "paid");
+        assert_eq!(
+            p[3]["caption"], "paid · 2 (2 rows)",
+            "the focused panel's selection"
+        );
+        assert_eq!(p[4]["id"], "orders");
+        assert_eq!(p[4]["data"]["rows"][2][1], "Mei Chen");
+        assert_eq!(v["sources"][1]["error"], "reading local/latency.txt: gone");
+        assert_eq!(v["sources"][2]["from"], "exec cat local/orders.json");
+        assert_eq!(v["sources"][2]["refresh_every"], 30);
+    }
 }

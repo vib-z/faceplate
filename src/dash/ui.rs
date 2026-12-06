@@ -35,6 +35,10 @@ pub struct SourceState {
     pub now: Option<Fetched>,
     pub prev: Option<Fetched>,
     pub refreshing: bool,
+    /// The fetch in flight is a live one: quiet, and it blocks nothing.
+    pub live: bool,
+    /// When the last fetch ended, for the live schedule and the header's pulse.
+    pub done_at: Option<Instant>,
     pub error: Option<String>,
 }
 
@@ -197,9 +201,15 @@ impl Dash {
 
     pub fn set_fetched(&mut self, s: usize, f: Fetched) {
         let st = &mut self.sources[s];
-        st.prev = st.now.take();
+        // The same data again (a live refetch) keeps the previous result, so
+        // a KPI's change line holds until the data changes.
+        if st.now.as_ref().is_none_or(|n| n.result != f.result) {
+            st.prev = st.now.take();
+        }
         st.now = Some(f);
         st.refreshing = false;
+        st.live = false;
+        st.done_at = Some(Instant::now());
         st.error = None;
         self.recompute(Some(s));
     }
@@ -207,6 +217,8 @@ impl Dash {
     pub fn set_failed(&mut self, s: usize, error: String) {
         let st = &mut self.sources[s];
         st.refreshing = false;
+        st.live = false;
+        st.done_at = Some(Instant::now());
         st.error = Some(error);
     }
 
@@ -216,12 +228,45 @@ impl Dash {
         }
     }
 
+    /// A live (timer) fetch: no spinner, and keys and actions carry on.
+    pub fn start_live(&mut self, sources: &[usize]) {
+        for s in sources {
+            self.sources[*s].refreshing = true;
+            self.sources[*s].live = true;
+        }
+    }
+
     pub fn refreshing(&self) -> bool {
         self.sources.iter().any(|s| s.refreshing)
     }
 
+    /// A refresh someone asked for, or an action, is running.
     pub fn busy(&self) -> bool {
-        self.refreshing() || self.action_running
+        self.action_running || self.sources.iter().any(|s| s.refreshing && !s.live)
+    }
+
+    /// Live sources whose interval has passed since their last fetch ended.
+    pub fn due(&self, now: Instant) -> Vec<usize> {
+        self.dash
+            .sources
+            .iter()
+            .zip(&self.sources)
+            .enumerate()
+            .filter(|(_, (spec, st))| {
+                spec.every.is_some_and(|e| {
+                    !st.refreshing
+                        && st.done_at.is_none_or(|t| {
+                            now.saturating_duration_since(t) >= Duration::from_secs(e)
+                        })
+                })
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The shortest live interval, when any source is live.
+    pub fn live_every(&self) -> Option<u64> {
+        self.dash.sources.iter().filter_map(|s| s.every).min()
     }
 
     /// When the oldest shown data was fetched.
@@ -232,15 +277,17 @@ impl Dash {
             .min()
     }
 
-    /// Sources with no data or older than the spec's stale-after time.
+    /// Sources with no data or older than the spec's stale-after time (or
+    /// their live interval, when shorter).
     pub fn stale(&self, now: i64) -> Vec<usize> {
         (0..self.sources.len())
             .filter(|i| {
-                crate::views::is_stale(
-                    self.sources[*i].now.as_ref().map(|f| f.at),
-                    now,
-                    self.dash.stale_after_secs,
-                )
+                let after = self.dash.sources[*i]
+                    .every
+                    .map_or(self.dash.stale_after_secs, |e| {
+                        e.min(self.dash.stale_after_secs)
+                    });
+                crate::views::is_stale(self.sources[*i].now.as_ref().map(|f| f.at), now, after)
             })
             .collect()
     }
@@ -650,19 +697,34 @@ impl Dash {
             Some(t) => format!("updated {}", crate::views::ago(crate::views::now() - t)),
             None => "never updated".into(),
         };
-        let label = if self.refreshing() {
+        let label = if self.busy() && !self.action_running {
             "⟳ refreshing"
         } else {
             "⟳ refresh"
         };
         let button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
         let bw = button.width() as u16;
-        let line = Line::from(vec![
+        let mut spans = vec![];
+        if let Some(every) = self.live_every() {
+            // A quiet pulse: the dot lights for a second when live data lands.
+            let landed = self.sources.iter().filter_map(|s| s.done_at).max();
+            let lit = landed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+            spans.push(Span::styled(
+                "● ",
+                self.st(if lit { p.good } else { p.muted }),
+            ));
+            spans.push(Span::styled(
+                format!("live · {}  ", fmt_every(every)),
+                self.st(p.muted),
+            ));
+        }
+        spans.extend([
             Span::styled(age, self.st(p.muted)),
             Span::raw("  "),
             button,
             Span::raw(" "),
         ]);
+        let line = Line::from(spans);
         let w = (line.width() as u16).min(r.width);
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
         f.render_widget(Paragraph::new(line), right);
@@ -882,7 +944,7 @@ impl Dash {
                     .fg(if focused { pal.accent } else { pal.text })
                     .add_modifier(Modifier::BOLD),
             )));
-        if src.is_some_and(|s| s.refreshing) {
+        if src.is_some_and(|s| s.refreshing && !s.live) {
             block = block.title(
                 Line::from(Span::styled(
                     format!(" {} ", self.spinner()),
@@ -897,20 +959,7 @@ impl Dash {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ => None,
         };
-        let kpi_exact = match &ps.data {
-            Ok(PanelData::Kpi(v)) => self.kpi_text(i, v, r.width.saturating_sub(2)).1,
-            _ => None,
-        };
-        let caption = match (&ps.data, src.and_then(|s| s.error.as_ref())) {
-            (Ok(d), _) if hovered.is_some() => d
-                .caption(hovered.unwrap_or(0), &p.fmt)
-                .map(|c| (c, pal.text)),
-            (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
-            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
-            (Ok(d), None) if focused => d.caption(ps.selected, &p.fmt).map(|c| (c, pal.muted)),
-            _ => None,
-        };
-        if let Some((c, color)) = caption {
+        if let Some((c, color)) = self.caption(i, r.width) {
             let max = r.width.saturating_sub(4) as usize;
             let c: String = c.chars().take(max.saturating_sub(2)).collect();
             block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
@@ -963,6 +1012,40 @@ impl Dash {
         }
     }
 
+    /// The panel's bottom line in a box `width` wide: the hovered item's exact
+    /// value, a KPI's exact number when its big digits had to shorten, a failed
+    /// refresh, or the focused panel's selected item.
+    fn caption(&self, i: usize, width: u16) -> Option<(String, Color)> {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let ps = &self.panels[i];
+        let hovered = match self.hover {
+            Some(Hit::Item(h, j)) if h == i => Some(j),
+            _ => None,
+        };
+        let kpi_exact = match &ps.data {
+            Ok(PanelData::Kpi(v)) => self.kpi_text(i, v, width.saturating_sub(2)).1,
+            _ => None,
+        };
+        let error = p.source.and_then(|s| self.sources[s].error.as_ref());
+        match (&ps.data, error) {
+            (Ok(d), _) if hovered.is_some() => d
+                .caption(hovered.unwrap_or(0), &p.fmt)
+                .map(|c| (c, pal.text)),
+            (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
+            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
+            (Ok(d), None) if i == self.focus => {
+                d.caption(ps.selected, &p.fmt).map(|c| (c, pal.muted))
+            }
+            _ => None,
+        }
+    }
+
+    /// The caption as text, for `--json`.
+    pub fn caption_text(&self, i: usize) -> Option<String> {
+        self.caption(i, u16::MAX).map(|(c, _)| c)
+    }
+
     /// The KPI's text: exact when its big digits fit, else compact (the exact
     /// value then goes in the caption), else plain.
     fn kpi_text(&self, i: usize, v: &Value, width: u16) -> (Vec<String>, Option<String>) {
@@ -1010,7 +1093,7 @@ impl Dash {
         (vec![exact], None)
     }
 
-    /// "▲ +12 (+8.1%) since last fetch", shortened to fit.
+    /// "▲ +12 (+8.1%) since last change", shortened to fit.
     fn change_line(&self, i: usize, n: Option<f64>, width: u16) -> Line<'static> {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
@@ -1019,12 +1102,7 @@ impl Dash {
         };
         let d = now - prev;
         if d.abs() <= f64::EPSILON {
-            let t = if width >= 28 {
-                "= no change since last fetch"
-            } else {
-                "= no change"
-            };
-            return Line::from(Span::styled(t, self.st(pal.muted)));
+            return Line::from(Span::styled("= no change", self.st(pal.muted)));
         }
         let (arrow, c) = if d > 0.0 {
             ("▲", pal.good)
@@ -1041,7 +1119,7 @@ impl Dash {
         } else {
             String::new()
         };
-        let tail = " since last fetch";
+        let tail = " since last change";
         let w = |s: &str| s.chars().count() as u16;
         let mut spans = vec![Span::styled(delta.clone(), self.st(c))];
         if w(&delta) + w(&pct) <= width {
@@ -1834,6 +1912,15 @@ impl Dash {
     }
 }
 
+/// "5s", "2m", "1h": an interval as the spec would write it.
+pub fn fmt_every(secs: u64) -> String {
+    match secs {
+        s if s >= 3600 && s % 3600 == 0 => format!("{}h", s / 3600),
+        s if s >= 60 && s % 60 == 0 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}
+
 /// Round axis bounds around the data: whole steps of a power of ten.
 pub fn nice_bounds(values: impl Iterator<Item = f64>) -> (f64, f64) {
     let (lo, hi) = values.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
@@ -2293,6 +2380,42 @@ mod tests {
         let narrow = render(&d, 50, 30);
         find(&narrow, "cancelled; nothing was sent");
         assert_eq!(d.key(key(KeyCode::Char('q'))), Some(Effect::Quit));
+    }
+
+    #[test]
+    fn live_sources_refetch_on_their_interval_without_stacking_or_blocking() {
+        let mut dash = spec();
+        dash.sources[0].every = Some(5);
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let t0 = Instant::now();
+        assert_eq!(d.due(t0), vec![0], "never fetched: due at once");
+        d.start_live(&[0]);
+        assert!(
+            d.due(t0 + Duration::from_secs(60)).is_empty(),
+            "in flight: never stacks"
+        );
+        assert!(!d.busy(), "a live fetch blocks no key or action");
+        assert_eq!(
+            d.key(key(KeyCode::Char('r'))),
+            Some(Effect::Refresh(vec![0, 1, 2]))
+        );
+        d.set_failed(0, "timeout".into());
+        let done = d.sources[0].done_at.unwrap();
+        assert!(d.due(done + Duration::from_secs(4)).is_empty());
+        assert_eq!(
+            d.due(done + Duration::from_secs(5)),
+            vec![0],
+            "a failure retries on schedule"
+        );
+        d.start_refresh(&[1]);
+        assert!(d.busy(), "a refresh someone asked for still blocks actions");
+        assert_eq!(d.live_every(), Some(5));
+        assert_eq!(d.stale(crate::views::now()), vec![0, 1, 2]);
+        let t = render(&d, 100, 30);
+        find(&t, "live · 5s");
+        assert_eq!(fmt_every(300), "5m");
+        assert_eq!(fmt_every(90), "90s");
+        assert_eq!(fmt_every(7200), "2h");
     }
 
     #[test]

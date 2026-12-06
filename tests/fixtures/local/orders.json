@@ -1,0 +1,6 @@
+{"orders": [
+  {"id": "A-1001", "customer": "Ana Lima", "status": "paid", "total": 49.0},
+  {"id": "A-1002", "customer": "Raj Patel", "status": "open", "total": 199.0},
+  {"id": "A-1003", "customer": "Mei Chen", "status": "paid", "total": 899.0},
+  {"id": "A-1004", "customer": "Sam Okafor", "status": "refunded", "total": 49.0}
+]}

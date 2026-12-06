@@ -237,6 +237,9 @@ mod tests {
             assert_ne!(at(100, true), at(100, false), "{title}: frame one draws in");
             assert!(n(&frames[0]) <= n(&rest), "{title}\n{}", at(100, true));
             assert!(frames.windows(2).all(|p| n(&p[0]) <= n(&p[1])), "{title}: rows only arrive");
+            // Steadily, and the rows arriving are the ones in view: half of
+            // them by the fourth frame, even where a panel opens on its newest.
+            assert!(n(&frames[3]) * 2 >= n(&rest), "{title}: {} of {} rows by the fourth frame\n{}", n(&frames[3]), n(&rest), at(103, true));
             // Top down: the rows still to come are one block (a footer, like
             // an axis, may stand below it from the first frame).
             for r in &frames {

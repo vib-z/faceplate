@@ -313,7 +313,8 @@ impl Dash {
             r
         };
         let item_ids: Vec<usize> = rows.iter().filter_map(|(_, it)| *it).collect();
-        let arriving = self.arriving(i);
+        let shown: Vec<usize> = rows.iter().skip(top).take(h).filter_map(|(_, it)| *it).collect();
+        let arriving = self.arriving_in_view(i, &shown);
         for (k, (line, item)) in rows.into_iter().skip(top).take(h).enumerate() {
             let row = Rect::new(r.x, r.y + k as u16, r.width, 1);
             if item.is_some_and(|j| arriving.get(j) == Some(&true)) {

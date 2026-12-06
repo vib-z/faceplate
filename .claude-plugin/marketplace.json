@@ -1,0 +1,12 @@
+{
+  "name": "faceplate",
+  "description": "The faceplate plugin: build and read live terminal boards with your agents.",
+  "owner": { "name": "vib-z", "url": "https://github.com/vib-z" },
+  "plugins": [
+    {
+      "name": "faceplate",
+      "source": "./",
+      "description": "Build, check and read faceplate boards: live terminal dashboards that you and your agents both work from."
+    }
+  ]
+}

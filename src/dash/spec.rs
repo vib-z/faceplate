@@ -280,7 +280,7 @@ pub struct Dashboard {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhlz";
+pub const RESERVED_KEYS: &str = "qrR?jkhlz:";
 
 fn via(
     what: &str,
@@ -469,7 +469,7 @@ impl Dashboard {
                 };
                 if RESERVED_KEYS.contains(key) {
                     bail!(
-                        "{what}: key {key:?} is taken (q r R ? j k h l z are the dashboard's own)"
+                        "{what}: key {key:?} is taken (q r R ? j k h l z : are the dashboard's own)"
                     );
                 }
                 if actions.iter().any(|o| o.key == key) {

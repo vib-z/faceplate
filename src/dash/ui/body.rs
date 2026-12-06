@@ -453,4 +453,115 @@ mod tests {
         press(&mut d, KeyCode::Tab);
         assert_eq!(d.focus, 12, "11 is folded");
     }
+
+    fn typed(d: &mut Dash, text: &str) {
+        for c in text.chars() {
+            press(d, crossterm::event::KeyCode::Char(c));
+        }
+    }
+
+    #[test]
+    fn the_palette_finds_panels_actions_and_keys_by_name() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut d = board();
+        screen(&d, 80, 24);
+        press(&mut d, KeyCode::Char(':'));
+        typed(&mut d, "visits");
+        let s = screen(&d, 80, 24);
+        assert!(s.contains("commands") && s.contains("› visits"), "{s}");
+        assert!(s.contains("▸ panel  Visits per day"), "{s}");
+        press(&mut d, KeyCode::Enter);
+        assert!(d.popup.is_none() && d.focus == 7 && !d.zoom);
+
+        // A folded panel opens zoomed; letters are typed, not run.
+        screen(&d, 80, 24);
+        d.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        typed(&mut d, "brnch");
+        press(&mut d, KeyCode::Enter);
+        assert!(
+            d.zoom && d.focus == 6,
+            "z, q and the rest went into the query"
+        );
+
+        // A key runs as if pressed.
+        press(&mut d, KeyCode::Char(':'));
+        typed(&mut d, "refresh every");
+        assert_eq!(
+            d.key(KeyEvent::from(KeyCode::Enter)),
+            Some(super::super::Effect::Refresh(vec![0]))
+        );
+
+        // A click runs the match under it.
+        d.set_zoom(false);
+        screen(&d, 80, 24);
+        press(&mut d, KeyCode::Char(':'));
+        typed(&mut d, "meet");
+        let s = screen(&d, 80, 24);
+        mouse(&mut d, &s, "Meeting minutes by team");
+        assert_eq!(d.focus, 13);
+        assert!(d.popup.is_none());
+
+        press(&mut d, KeyCode::Char(':'));
+        typed(&mut d, "xqzv");
+        assert!(screen(&d, 80, 24).contains("nothing matches"));
+        press(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none(), "Esc closes the palette, not the board");
+    }
+
+    #[test]
+    fn help_lists_every_key_and_the_focused_panels_own() {
+        use crossterm::event::KeyCode;
+        let mut d = board();
+        d.focus = 12;
+        press(&mut d, KeyCode::Char('?'));
+        let s = screen(&d, 140, 40);
+        for b in super::super::keys::BINDINGS {
+            assert!(s.contains(b.keys), "{} missing:\n{s}", b.keys);
+        }
+        assert!(s.contains("In Latest deploys") && s.contains("the selected row, every field"));
+    }
+
+    #[test]
+    fn the_footer_drops_hints_by_rank_and_the_header_keeps_its_button() {
+        use crossterm::event::KeyCode;
+        let mut d = board();
+        let foot = |d: &Dash, w| screen(d, w, 24).lines().last().unwrap().to_string();
+        assert!(foot(&d, 80).ends_with("m more  : commands  ? help  q quit"));
+        assert!(
+            foot(&d, 34).ends_with("  m more  ? help  q quit"),
+            "{}",
+            foot(&d, 34)
+        );
+        assert_eq!(foot(&d, 20).trim(), "? help  q quit");
+        d.focus = 7;
+        press(&mut d, KeyCode::Char('z'));
+        assert!(foot(&d, 30).ends_with("Esc back  ? help  q quit"));
+
+        let head = |w| screen(&board(), w, 24).lines().next().unwrap().to_string();
+        assert!(
+            head(120).ends_with("● live · 1m  updated 1m ago   ⟳ refresh"),
+            "{}",
+            head(120)
+        );
+        assert!(
+            head(60).starts_with(" ◆ Acme pulse: de…"),
+            "the title shortens first"
+        );
+        assert!(
+            head(60).ends_with("updated 1m ago   ⟳ refresh"),
+            "{}",
+            head(60)
+        );
+        assert!(
+            head(50).starts_with(" ◆ Acme pulse: deploys"),
+            "then the age"
+        );
+        assert!(head(50).ends_with("● 1m ago   ⟳ refresh"), "{}", head(50));
+        assert!(
+            head(30).ends_with("⟳ refresh"),
+            "the button never goes: {}",
+            head(30)
+        );
+        assert!(head(30).starts_with(" ◆ Acme pulse"), "{}", head(30));
+    }
 }

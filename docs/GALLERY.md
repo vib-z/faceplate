@@ -69,12 +69,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ kpi · requests per second ─╮
 │            150.1           │
 │                            │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -99,7 +99,7 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -144,7 +144,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### gauge
@@ -169,12 +169,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ gauge · p95 ms against targ╮
 │      570 ms of 250 ms      │
 │  ━━━━━━━━━━━━━━━━━━━━━━━━━ │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -199,7 +199,7 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -244,7 +244,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### bar
@@ -267,12 +267,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ bar · log lines by source ─╮
 │worker    ███████████████ 23│
 │cache     ███████         11│
 ╰ worker · 23 (23 rows) ─────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -297,7 +297,7 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -342,7 +342,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### line
@@ -365,12 +365,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ line · requests per second ╮
 │▄▅▅▁▅▃▃▅▅▃▃▃▃▆▆▅▆▆▇▇▇▇▆▆▇▅▆█│
 │150.1 now · 92.5 to 150.1   │
 ╰ 19:45 · 92.5 ──────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -395,7 +395,7 @@ size = "large"
 │   └──────────────────────────────────────────────────────│
 │   19:45                                             19:46│
 ╰ 19:45 · 92.5 ────────────────────────────────────────────╯
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -440,7 +440,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### sparkline
@@ -462,12 +462,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ sparkline · errors per seco╮
 │                           █│
 │ ▅█  █   █▂▅▄   ▄▂ █ ▂     █│
 ╰ 1 · 0 ─────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -492,7 +492,7 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -537,7 +537,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### pie
@@ -559,12 +559,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ pie · log levels ──────────╮
 │⢠⠖⠲⡄ ● info          35  61%│
 │⠘⠦⠴⠃ ● debug         12  21%│
 ╰ info · 35 (35 rows) ───────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -589,7 +589,7 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -634,7 +634,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### list
@@ -657,12 +657,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ list · checklist ──────────╮
 │• Read the brief        done│
 │• Port the generators   done│
 ╰ Read the brief · done ─────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -687,7 +687,7 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -732,7 +732,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### table
@@ -759,12 +759,12 @@ columns = [
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ table · agents ────────────╮
 │Age  Sta  Last line     Cost│
 │res  ▲ b  needs a mer  $0.60│
 ╰ Agent: research · State: ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -789,7 +789,7 @@ columns = [
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -834,7 +834,7 @@ columns = [
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### text
@@ -856,12 +856,12 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ text · log tail ───────────╮
 │19:43:43 INFO  db     cache │
 │warmed: 281 keys            │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -886,7 +886,7 @@ size = "large"
 │19:44:21 INFO  cache  user 9043 signed in                 │
 │19:44:25 DEBUG api    pool size 5                         │
 ╰──────────────────────────────────────────────────────────╯
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -931,7 +931,7 @@ size = "large"
 │19:45:34 INFO  worker cache warmed: 8 keys                                                                                                                    │
 │19:45:35 INFO  worker cache warmed: 716 keys                                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 <!-- end of captures -->

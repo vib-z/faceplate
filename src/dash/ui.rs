@@ -25,7 +25,9 @@ use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
 mod body;
+mod commands;
 mod compact;
+mod keys;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
@@ -74,6 +76,11 @@ pub enum Popup {
         scroll: usize,
     },
     Help,
+    /// The command palette: what was typed and the chosen match.
+    Commands {
+        query: String,
+        selected: usize,
+    },
 }
 
 /// A popup's title, border colour, body, buttons and scroll.
@@ -99,6 +106,10 @@ pub enum Hit {
     Strip(usize),
     /// A folded panel's name on the "more" line.
     More(usize),
+    /// A footer hint: clicking it presses its key.
+    Press(KeyCode),
+    /// A match in the command palette.
+    Command(usize),
     Yes,
     No,
     Close,
@@ -468,6 +479,7 @@ impl Dash {
     fn popup_key(&mut self, code: KeyCode) -> Option<Effect> {
         let popup = self.popup.as_mut()?;
         match popup {
+            Popup::Commands { .. } => self.commands_key(code),
             Popup::Confirm { action, args } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     let effect = Effect::Run {
@@ -528,6 +540,16 @@ impl Dash {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
         }
+        if k.modifiers.contains(KeyModifiers::CONTROL)
+            && k.code == KeyCode::Char('p')
+            && matches!(self.popup, None | Some(Popup::Help))
+        {
+            self.open_commands();
+            return None;
+        }
+        if matches!(self.popup, Some(Popup::Commands { .. })) {
+            return self.commands_key(k.code);
+        }
         if self.popup.is_some() {
             return self.popup_key(k.code);
         }
@@ -537,6 +559,7 @@ impl Dash {
             KeyCode::Tab => self.cycle(1),
             KeyCode::BackTab => self.cycle(-1),
             KeyCode::Char('z') => self.set_zoom(!self.zoom),
+            KeyCode::Char(':') => self.open_commands(),
             // `m` is not reserved: a spec action on `m` wins.
             KeyCode::Char('m') if !self.dash.actions.iter().any(|a| a.key == 'm') => {
                 match self.next_hidden() {
@@ -628,6 +651,14 @@ impl Dash {
         self.last_click = hit.map(|h| (Instant::now(), h));
         if self.popup.is_some() {
             return match hit {
+                Some(Hit::Command(k)) => {
+                    let query = match &self.popup {
+                        Some(Popup::Commands { query, .. }) => query.clone(),
+                        _ => String::new(),
+                    };
+                    let item = self.commands(&query).get(k)?.item;
+                    self.run_command(item)
+                }
                 Some(Hit::Yes) => self.popup_key(KeyCode::Char('y')),
                 Some(Hit::No) => self.popup_key(KeyCode::Char('n')),
                 Some(Hit::Close | Hit::Outside)
@@ -664,6 +695,7 @@ impl Dash {
             Hit::Refresh => return self.refresh_all(),
             Hit::Action(a) => self.request_action(a),
             Hit::Help => self.popup = Some(Popup::Help),
+            Hit::Press(k) => return self.key(KeyEvent::from(k)),
             _ => {}
         }
         None
@@ -754,10 +786,9 @@ impl Dash {
         } else {
             Span::styled(" ◆ ", self.st(p.accent))
         };
-        let age = match self.oldest() {
-            Some(t) => format!("updated {}", crate::views::ago(crate::views::now() - t)),
-            None => "never updated".into(),
-        };
+        let ago = self
+            .oldest()
+            .map(|t| crate::views::ago(crate::views::now() - t));
         let label = if self.busy() && !self.action_running {
             "⟳ refreshing"
         } else {
@@ -765,33 +796,49 @@ impl Dash {
         };
         let button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
         let bw = button.width() as u16;
-        let mut spans = vec![];
-        if let Some(every) = self.live_every() {
-            // A quiet pulse: the dot lights for a second when live data lands.
+        // A quiet pulse: the live dot lights for a second when live data lands.
+        let live = self.live_every().map(|every| {
             let landed = self.sources.iter().filter_map(|s| s.done_at).max();
             let lit = landed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-            spans.push(Span::styled(
-                "● ",
-                self.st(if lit { p.good } else { p.muted }),
-            ));
-            spans.push(Span::styled(
-                format!("live · {}  ", fmt_every(every)),
-                self.st(p.muted),
-            ));
+            (every, self.st(if lit { p.good } else { p.muted }))
+        });
+        let muted = |t: String| Span::styled(t, self.st(p.muted));
+        // Richest first. The title shortens before the age does, and the
+        // refresh button always stays.
+        let mut candidates: Vec<Vec<Span>> = vec![];
+        for (long, age) in [
+            (
+                true,
+                ago.as_ref()
+                    .map_or("never updated".into(), |a| format!("updated {a}")),
+            ),
+            (false, ago.clone().unwrap_or_else(|| "never".into())),
+        ] {
+            let mut c = vec![];
+            if let Some((every, dot)) = live {
+                c.push(Span::styled("● ", dot));
+                if long {
+                    c.push(muted(format!("live · {}  ", fmt_every(every))));
+                }
+            }
+            c.extend([muted(age), Span::raw("  ")]);
+            candidates.push(c);
         }
-        spans.extend([
-            Span::styled(age, self.st(p.muted)),
-            Span::raw("  "),
-            button,
-            Span::raw(" "),
-        ]);
+        candidates.push(vec![]);
+        let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
+        let keep = full.chars().count().min(12) as u16 + glyph.width() as u16 + 1;
+        let width = |c: &[Span]| c.iter().map(|s| s.width() as u16).sum::<u16>() + bw + 1;
+        let mut spans = candidates
+            .into_iter()
+            .find(|c| keep + width(c) <= r.width)
+            .unwrap_or_default();
+        spans.extend([button, Span::raw(" ")]);
         let line = Line::from(spans);
         let w = (line.width() as u16).min(r.width);
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
-        f.render_widget(Paragraph::new(line), right);
+        f.render_widget(Paragraph::new(line).right_aligned(), right);
         // The title takes what is left, shortened with … when it runs out.
         let room = r.width.saturating_sub(w + 1 + glyph.width() as u16) as usize;
-        let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
         let shown = if full.chars().count() > room {
             let mut t: String = full.chars().take(room.saturating_sub(1)).collect();
             t.push('…');
@@ -812,14 +859,54 @@ impl Dash {
 
     fn draw_footer(&self, f: &mut Frame, r: Rect) {
         let p = &self.palette;
+        // Hints: going back from a zoom, or the folded panels, then the table's.
+        let mut hints: Vec<(&str, u8, Option<Hit>)> = vec![];
+        if self.zoom {
+            hints.push(("Esc back", 0, Some(Hit::Press(KeyCode::Esc))));
+        } else if !self.hidden().is_empty() && !self.dash.actions.iter().any(|a| a.key == 'm') {
+            hints.push(("m more", 3, Some(Hit::Press(KeyCode::Char('m')))));
+        }
+        if self.more_below.get() || self.page.get() > 0 {
+            hints.push(("↕ wheel for more", 5, None));
+        }
+        for b in keys::BINDINGS {
+            if let (Some((hint, rank)), Some(k)) = (b.hint, b.press) {
+                let hit = if k == KeyCode::Char('?') {
+                    Hit::Help
+                } else {
+                    Hit::Press(k)
+                };
+                hints.push((hint, rank, Some(hit)));
+            }
+        }
+        let len = |s: &str| s.chars().count() as u16;
+        let width = |hs: &[(&str, u8, Option<Hit>)]| -> u16 {
+            hs.iter()
+                .map(|h| len(h.0) + 2)
+                .sum::<u16>()
+                .saturating_sub(1)
+        };
+        let status = self.status.as_ref().map(|(m, _)| len(m) + 1).unwrap_or(0);
+        let actions = |short: bool| -> u16 {
+            self.dash
+                .actions
+                .iter()
+                .map(|a| if short { 4 } else { len(&a.label) + 5 })
+                .sum()
+        };
+        // Action buttons shrink to their keys before help and quit go.
+        let core: Vec<_> = hints.iter().filter(|h| h.1 <= 2).copied().collect();
+        let short = 1 + actions(false) + status + width(&core) + 1 > r.width;
+
         let mut spans = vec![Span::raw(" ")];
         let mut x = r.x + 1;
         for (i, a) in self.dash.actions.iter().enumerate() {
-            let b = self.button(
-                &format!("{} {}", a.key, a.label),
-                self.hover == Some(Hit::Action(i)),
-                p.text,
-            );
+            let label = if short {
+                a.key.to_string()
+            } else {
+                format!("{} {}", a.key, a.label)
+            };
+            let b = self.button(&label, self.hover == Some(Hit::Action(i)), p.text);
             let w = b.width() as u16;
             self.hit(
                 Rect::new(x, r.y, w.min(r.right().saturating_sub(x)), 1),
@@ -839,40 +926,49 @@ impl Dash {
         let used = left.width() as u16;
         f.render_widget(Paragraph::new(left), r);
 
-        // The status wins: the key hints shorten, then go, to make room for it.
-        let wheel = if self.more_below.get() || self.page.get() > 0 {
-            "↕ wheel for more  "
-        } else {
-            ""
-        };
-        let help_style = if self.hover == Some(Hit::Help) {
-            self.st(p.accent).add_modifier(Modifier::UNDERLINED)
-        } else {
-            self.st(p.muted)
-        };
-        let len = |s: &str| s.chars().count() as u16;
-        for (pre, help, post) in [
-            (wheel, "? help", "  q quit "),
-            ("", "? help", "  q quit "),
-            ("", "?", " q "),
-        ] {
-            let w = len(pre) + len(help) + len(post);
-            if used + w + 1 > r.width {
-                continue;
-            }
-            let right = Rect::new(r.right() - w, r.y, w, 1);
-            self.clear(f, right);
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(pre, self.st(p.muted)),
-                    Span::styled(help, help_style),
-                    Span::styled(post, self.st(p.muted)),
-                ])),
-                right,
-            );
-            self.hit(Rect::new(right.x + len(pre), r.y, len(help), 1), Hit::Help);
-            break;
+        // The status wins: the hints with the highest rank go first.
+        let room = r.width.saturating_sub(used + 1);
+        while width(&hints) > room {
+            let Some((worst, _)) = hints
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.1 > 2)
+                .max_by_key(|(_, h)| h.1)
+            else {
+                break;
+            };
+            hints.remove(worst);
         }
+        if width(&hints) > room {
+            hints = vec![
+                ("?", 1, Some(Hit::Help)),
+                ("q", 2, Some(Hit::Press(KeyCode::Char('q')))),
+            ];
+        }
+        if hints.is_empty() || width(&hints) > room {
+            return;
+        }
+        let w = width(&hints) + 1;
+        let right = Rect::new(r.right() - w, r.y, w, 1);
+        self.clear(f, right);
+        let mut x = right.x;
+        let mut spans = vec![];
+        for (k, (text, _, hit)) in hints.iter().enumerate() {
+            if k > 0 {
+                spans.push(Span::raw("  "));
+                x += 2;
+            }
+            let mut st = self.st(p.muted);
+            if hit.is_some() && self.hover == *hit {
+                st = self.st(p.accent).add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(*text, st));
+            if let Some(h) = hit {
+                self.hit(Rect::new(x, r.y, len(text), 1), *h);
+            }
+            x += len(text);
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), right);
     }
 
     fn natural_height(&self, i: usize) -> u16 {
@@ -1701,8 +1797,12 @@ impl Dash {
     }
 
     fn draw_popup(&self, f: &mut Frame, area: Rect, popup: &Popup) {
+        if let Popup::Commands { query, selected } = popup {
+            return self.draw_commands(f, area, query, *selected);
+        }
         let pal = &self.palette;
         let (title, color, lines, buttons, scroll): PopupParts = match popup {
+            Popup::Commands { .. } => unreachable!("drawn by draw_commands above"),
             Popup::Detail {
                 title,
                 lines,
@@ -1733,26 +1833,30 @@ impl Dash {
                 *scroll,
             ),
             Popup::Help => {
-                let mut l = vec![
-                    "Tab, Shift-Tab      move between panels (or click one)",
-                    "z                   zoom the panel to the whole pane (or double-click its title); z or Esc back",
-                    "m                   open a folded panel (or click its name on the more line)",
-                    "↑ ↓ ← →             select a bar, point or row (or click it)",
-                    "pointer             hover shows the exact value",
-                    "Enter               details (or double-click)",
-                    "wheel               scroll the panel under the pointer",
-                    "r  or  ⟳ refresh    refresh every source",
-                    "R                   refresh the focused panel's source",
-                    "q                   quit",
-                ]
-                .into_iter()
-                .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))
-                .collect::<Vec<_>>();
-                for a in &self.dash.actions {
-                    l.push(Line::from(vec![
-                        Span::styled(format!("{:<20}", a.key), self.st(pal.accent)),
-                        Span::styled(format!("{} (asks first)", a.label), self.st(pal.text)),
-                    ]));
+                let row = |k: &str, what: &str| {
+                    Line::from(vec![
+                        Span::styled(format!("{k:<20}"), self.st(pal.accent)),
+                        Span::styled(what.to_string(), self.st(pal.text)),
+                    ])
+                };
+                let head = |t: String| {
+                    Line::from(Span::styled(
+                        t,
+                        Style::default().fg(pal.muted).add_modifier(Modifier::BOLD),
+                    ))
+                };
+                let mut l: Vec<Line> = keys::BINDINGS.iter().map(|b| row(b.keys, b.what)).collect();
+                let local = self.panel_keys(self.focus);
+                if !local.is_empty() {
+                    let title = &self.dash.panels[self.focus].title;
+                    l.extend([Line::from(""), head(format!("In {title}"))]);
+                    l.extend(local.iter().map(|(k, what)| row(k, what)));
+                }
+                if !self.dash.actions.is_empty() {
+                    l.extend([Line::from(""), head("Actions (each asks first)".into())]);
+                    for a in &self.dash.actions {
+                        l.push(row(&a.key.to_string(), &a.label));
+                    }
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
             }

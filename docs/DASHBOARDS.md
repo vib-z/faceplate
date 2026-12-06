@@ -319,10 +319,12 @@ A panel with 1 or 2 rows draws its title and this line without a border. A boxed
 
 The "more" line names the folded panels: `▾ 2 more  Branches · Meeting kinds  m opens`. Click a name, or press `m`, to open it zoomed; `m` again opens the next one. Tab skips folded panels.
 
+The header and footer give way too. The title shortens first (to 12 characters), then the age and live text shorten, and the ⟳ refresh button always stays. In the footer, action buttons shrink to their keys, then hints go in this order: `↕ wheel for more`, `: commands`, `m more`, and last `? help` and `q quit`.
+
 Zoom: `z`, or a double-click on a panel's title, gives the focused panel the whole pane in its full form, with `zoom · Esc to go back` on its border. `z` or Esc goes back.
 
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.

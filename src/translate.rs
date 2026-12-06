@@ -579,12 +579,17 @@ fn operation(m: &Value) -> Result<&'static str, String> {
 /// Make a passed-through A2UI payload safe for our renderer: one surface on the
 /// basic catalog, raster `data:` images only, no audio or video sources. Every
 /// string is cleaned and cut, every list and object capped, nesting capped.
-/// Err says why it cannot be drawn: a message of the wrong shape, or a
-/// component tree that loops or nests too deep.
+/// The messages are played here, so what reaches the renderer is the final
+/// surface: a `createSurface` with no components, its data updates, and one
+/// `updateComponents` holding every component, inline or updated, checked as
+/// a whole. Err says why it cannot be drawn: a message of the wrong shape, or
+/// a component tree that loops or nests too deep.
 pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
     let mut first_surface: Option<String> = None;
-    let mut count = 0;
-    let mut out: Vec<Value> = vec![];
+    // The surface as played so far: its createSurface, data updates, components.
+    let mut create: Option<Value> = None;
+    let mut updates: Vec<Value> = vec![];
+    let mut comps: Vec<Value> = vec![];
     for mut m in messages.into_iter().take(MAX_ITEMS) {
         let op = operation(&m)?;
         let id = m[op].get("surfaceId").and_then(Value::as_str).unwrap_or(SURFACE).to_string();
@@ -595,32 +600,54 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
         // A surface's component list has its own, larger cap.
         let list = m[op].get_mut("components").map(Value::take);
         limit(&mut m, 0);
-        m["version"] = json!("v1.0");
-        let payload = &mut m[op];
-        payload["surfaceId"] = json!(SURFACE);
-        if op == "createSurface" {
-            payload["catalogId"] = json!(BASIC_CATALOG);
+        if op != "createSurface" && op != "deleteSurface" && create.is_none() {
+            return Err(format!("{op} before createSurface"));
         }
-        if let Some(Value::Array(mut a)) = list {
-            a.truncate(MAX_COMPONENTS.saturating_sub(count));
-            count += a.len();
-            for c in a.iter_mut() {
-                limit(c, ENVELOPE - 1);
-                sanitize_component(c);
+        if op == "createSurface" || op == "deleteSurface" {
+            (create, updates, comps) = (None, vec![], vec![]);
+        }
+        match op {
+            "createSurface" => {
+                let data = m[op].get_mut("dataModel").map(Value::take).filter(Value::is_object);
+                create = Some(json!({"version": "v1.0", "createSurface": {"surfaceId": SURFACE, "catalogId": BASIC_CATALOG, "dataModel": data.unwrap_or_else(|| json!({}))}}));
             }
-            payload["components"] = Value::Array(a);
+            "updateDataModel" => {
+                let p = &mut m[op];
+                p["surfaceId"] = json!(SURFACE);
+                updates.push(json!({"version": "v1.0", "updateDataModel": p.take()}));
+            }
+            _ => {}
         }
-        out.push(m);
+        for mut c in list.and_then(|l| match l { Value::Array(a) => Some(a), _ => None }).into_iter().flatten() {
+            limit(&mut c, ENVELOPE - 1);
+            sanitize_component(&mut c);
+            // A later component with the same id replaces the earlier one.
+            match comps.iter().position(|x| x["id"] == c["id"]) {
+                Some(k) => comps[k] = c,
+                None if comps.len() < MAX_COMPONENTS => comps.push(c),
+                None => {}
+            }
+        }
     }
-    let comps: Vec<&Value> = out
+    let Some(create) = create else { return Ok(vec![]) };
+    let mut out = vec![create];
+    out.extend(updates);
+    out.push(json!({"version": "v1.0", "updateComponents": {"surfaceId": SURFACE, "components": comps}}));
+    check_tree(&out)?;
+    Ok(out)
+}
+
+/// Every component the messages add, inline or updated, makes one tree that
+/// is safe to walk: no loops, not too deep, not too big.
+pub fn check_tree(messages: &[Value]) -> Result<(), String> {
+    let comps: Vec<&Value> = messages
         .iter()
-        .filter_map(|m| m.pointer("/updateComponents/components").and_then(Value::as_array))
+        .flat_map(|m| ["/createSurface/components", "/updateComponents/components"].map(|p| m.pointer(p)))
+        .flatten()
+        .filter_map(Value::as_array)
         .flatten()
         .collect();
-    if let Some(why) = tree_problem(&comps) {
-        return Err(why);
-    }
-    Ok(out)
+    tree_problem(&comps).map_or(Ok(()), Err)
 }
 
 /// Cap a value from a server: strings cleaned and cut, lists and objects

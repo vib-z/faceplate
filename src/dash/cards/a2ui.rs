@@ -54,6 +54,8 @@ pub fn evaluate(result: &Value, path: Option<&Expr>) -> Result<Ui, String> {
     let app = is_app(result) || is_app(&data);
     let mut messages = crate::translate::translate_untitled(&data)?;
     panel_safe(&mut messages, app);
+    // Checked again as drawn: the App note above changes the tree.
+    crate::translate::check_tree(&messages)?;
     let surface = crate::ui::Surface::new(&messages).map_err(|e| format!("{e:#}"))?;
     let (buttons, heading, components) = surface
         .with_model(|comps, data| {
@@ -78,8 +80,12 @@ fn is_app(v: &Value) -> bool {
 /// (no terminal image protocol inside a box, no file or URL read), and an
 /// App's note on top.
 fn panel_safe(messages: &mut [Value], app: bool) {
-    for m in messages.iter_mut() {
-        let Some(comps) = m.pointer_mut("/updateComponents/components").and_then(Value::as_array_mut) else { continue };
+    // Every component list: inline in createSurface, or an update.
+    let lists = messages.iter_mut().flat_map(|m| {
+        let o = m.as_object_mut().into_iter().flat_map(|o| o.iter_mut());
+        o.filter(|(k, _)| *k == "createSurface" || *k == "updateComponents").filter_map(|(_, p)| p.get_mut("components")?.as_array_mut())
+    });
+    for comps in lists {
         for c in comps.iter_mut() {
             if c.get("component").and_then(Value::as_str) == Some("Image") {
                 let what = c.get("description").and_then(Value::as_str).map(clean).filter(|s| !s.trim().is_empty());
@@ -215,5 +221,57 @@ impl Ui {
             "buttons": self.buttons.iter().map(|b| json!({"name": b.name, "label": b.label, "row": b.row})).collect::<Vec<_>>(),
             "messages": self.messages,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msgs(create: Value, update: Option<Value>) -> Value {
+        let mut m = vec![json!({"version": "v1.0", "createSurface": create})];
+        m.extend(update.map(|u| json!({"version": "v1.0", "updateComponents": u})));
+        Value::Array(m)
+    }
+
+    #[test]
+    fn inline_components_get_the_same_media_and_tree_checks() {
+        // An inline Image with a local path: words, never the file.
+        let inline = msgs(json!({"surfaceId": "s", "catalogId": "x", "components": [
+            {"id": "root", "component": "Column", "children": ["pic"]},
+            {"id": "pic", "component": "Image", "url": "/etc/hosts", "description": "a cat"},
+        ]}), None);
+        let u = evaluate(&inline, None).unwrap();
+        let all = Value::Array(u.messages.clone()).to_string();
+        assert!(!all.contains("/etc/hosts") && all.contains("[image: a cat]"), "{all}");
+        // Full screen: the url is dropped before the renderer sees it.
+        let full = Value::Array(crate::translate::translate(&inline, "t", None)).to_string();
+        assert!(!full.contains("/etc/hosts"), "{full}");
+        // An inline cycle: a panel error, no hang, no overflow.
+        let looped = msgs(json!({"surfaceId": "s", "catalogId": "x", "components": [
+            {"id": "root", "component": "Column", "children": ["a"]},
+            {"id": "a", "component": "Card", "child": "root"},
+        ]}), None);
+        assert!(evaluate(&looped, None).unwrap_err().contains("contains itself"));
+        // A cycle split across the inline list and an update.
+        let split = msgs(
+            json!({"surfaceId": "s", "catalogId": "x", "components": [{"id": "root", "component": "Column", "children": ["a"]}]}),
+            Some(json!({"surfaceId": "s", "components": [{"id": "a", "component": "Card", "child": "root"}]})),
+        );
+        assert!(evaluate(&split, None).unwrap_err().contains("contains itself"));
+    }
+
+    #[test]
+    fn the_app_wrapper_is_checked_after_it_changes_the_tree() {
+        // Fine as sent; the App note wrapper makes the new root reach
+        // `faceplate-body`, which the server's own component then loops back.
+        let mut m = msgs(json!({"surfaceId": "s", "catalogId": "x"}), Some(json!({"surfaceId": "s", "components": [
+            {"id": "root", "component": "Column", "children": ["t"]},
+            {"id": "t", "component": "Text", "text": "hi"},
+            {"id": "faceplate-body", "component": "Column", "children": ["root"]},
+        ]})));
+        assert!(evaluate(&m, None).is_ok());
+        m = json!({"_meta": {"ui": {"resourceUri": "ui://x/app.html"}}, "structuredContent": m});
+        assert!(evaluate(&m, None).unwrap_err().contains("contains itself"));
     }
 }

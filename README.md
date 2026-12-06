@@ -4,7 +4,7 @@ faceplate: live terminal dashboards that you and your agents both read. Each boa
 
 ![The motion gallery opening, then updating live](docs/media/hero.gif)
 
-`faceplate` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
+`faceplate` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 92 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
 
 It runs in any terminal. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
 

@@ -120,6 +120,7 @@ KINDS = {
  "Layout and navigation": {
   "metric_tabs": "Cards that choose what another chart shows.",
   "tab_group": "Several panels in one box, as tabs.",
+  "a2ui": "A server's own panel: the UI its tool result describes, its buttons running only the board's actions.",
  },
 }
 

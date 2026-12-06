@@ -56,7 +56,7 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
         <div class="chips" role="group" aria-label="Filter by group">
           {["All", ...groups].map((g) => (
             <button type="button" class="chip" aria-pressed={g === group} onClick={() => setGroup(g)}>
-              {g} <span>{g === "All" ? kinds?.length ?? 91 : kinds!.filter((k) => k.group === g).length}</span>
+              {g} <span>{g === "All" ? kinds?.length ?? 92 : kinds!.filter((k) => k.group === g).length}</span>
             </button>
           ))}
         </div>
@@ -72,7 +72,7 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
       {kinds && !shown.length && (
         <div class="empty">
           <p>No kind matches <q>{q}</q>{group !== "All" && <> in {group}</>}.</p>
-          <button type="button" class="btn" onClick={() => { setQ(""); setGroup("All"); }}>Show all 91</button>
+          <button type="button" class="btn" onClick={() => { setQ(""); setGroup("All"); }}>Show all 92</button>
         </div>
       )}
       {sections.map(([g, ks]) => !!ks.length && (

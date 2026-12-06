@@ -54,7 +54,7 @@ function Bar({ on }: { on: string }) {
       <div class="bar__wins">
         {NAV.map((id) => <a href={`#${id}`} aria-current={on === id ? "true" : undefined}>{id}</a>)}
       </div>
-      <span class="bar__state"><em aria-hidden="true">●</em> live · 91 kinds · 33 recipes</span>
+      <span class="bar__state"><em aria-hidden="true">●</em> live · 92 kinds · 33 recipes</span>
       <a class="bar__out" href={REPO}>GitHub ↗</a>
     </nav>
   );
@@ -99,10 +99,10 @@ export function App() {
             </div>
             <div class="hero__do">
               <Cmd lines={[INSTALL]} />
-              <a class="more" href="#kinds">Browse the 91 panel kinds <span aria-hidden="true">↓</span></a>
+              <a class="more" href="#kinds">Browse the 92 panel kinds <span aria-hidden="true">↓</span></a>
             </div>
             <dl class="facts">
-              <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
+              <div><dt class="mono">92</dt><dd>panel kinds</dd></div>
               <div><dt class="mono">33</dt><dd>ready recipes</dd></div>
               <div><dt class="mono">1</dt><dd>TOML file per board</dd></div>
               <div><dt class="mono">--json</dt><dd>for agents, once or as a stream</dd></div>
@@ -113,8 +113,8 @@ export function App() {
           </div>
         </header>
 
-        <Pane id="kinds" title="kinds" meta="91 · simulated data" lit={on === "kinds"}>
-          <h2>91 panel kinds. <span>Every capture below is real output.</span></h2>
+        <Pane id="kinds" title="kinds" meta="92 · simulated data" lit={on === "kinds"}>
+          <h2>92 panel kinds. <span>Every capture below is real output.</span></h2>
           <p class="lead2">One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
           {kindsFailed
             ? <p class="empty">The captures did not load. Run <code>docs/site/build.sh</code>, then serve this folder.</p>

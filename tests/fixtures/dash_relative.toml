@@ -1,0 +1,13 @@
+# A command named relative to this file's folder, for the test that opens
+# this spec by a relative path from its parent folder.
+title = "Relative"
+
+[[source]]
+id = "count"
+exec = ["./local/count.sh"]
+
+[[panel]]
+title = "Count"
+source = "count"
+kind = "kpi"
+value = "n"

@@ -66,9 +66,9 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("no dashboard {name} ({})", path.display()))?;
     let mut dash = Dashboard::parse(&text).with_context(|| format!("{}", path.display()))?;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        dash.dir = dir.to_path_buf();
-    }
+    // Absolute once: a command's path and its working folder both start here.
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    dash.dir = std::path::absolute(dir.unwrap_or(Path::new(".")))?;
     Ok((name, dash))
 }
 
@@ -982,6 +982,17 @@ mod tests {
         );
         let absent = fetch(Fetch::Exec(vec!["no-such-program-xyz".into()])).unwrap_err();
         assert!(format!("{absent:#}").contains("running no-such-program-xyz"));
+    }
+
+    #[test]
+    fn a_relative_spec_path_runs_its_relative_command_once_resolved() {
+        // Tests run from the crate root, the parent of tests/: a relative path.
+        let (_, dash) = load("tests/fixtures/dash_relative.toml").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt
+            .block_on(fetch_local(&dash.sources[0].fetch, &dash.dir))
+            .unwrap();
+        assert_eq!(mapping::data_root(&result)["n"], 3);
     }
 
     #[test]

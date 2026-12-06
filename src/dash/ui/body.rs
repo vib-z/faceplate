@@ -1,0 +1,446 @@
+//! The body of the screen: the layout plan drawn as the number strip, the
+//! rows of panels (scrolling only when even one-line summaries do not fit),
+//! and the "more" line naming folded panels. A zoomed panel takes it all.
+
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::Modifier,
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use serde_json::Value;
+
+use super::{Dash, Hit};
+use crate::dash::layout::{self, Mode, Need, Plan};
+use crate::dash::mapping::{NumFmt, display};
+
+impl Dash {
+    pub(super) fn needs(&self) -> Vec<Need> {
+        (0..self.dash.panels.len())
+            .map(|i| {
+                let natural = self.natural_height(i);
+                Need {
+                    size: self.dash.panels[i].size,
+                    priority: self.dash.panels[i].priority,
+                    number: self.is_number(i),
+                    natural,
+                    min: self.min_height(i),
+                    max: self.max_height(i).max(natural),
+                }
+            })
+            .collect()
+    }
+
+    fn mode(&self, w: u16, h: u16) -> Mode {
+        if self.print {
+            return Mode::of_width(w);
+        }
+        let mode = Mode::settle(self.last_mode.get(), w, h);
+        self.last_mode.set(Some(mode));
+        mode
+    }
+
+    /// Panels out of sight (folded, or cut from the strip) in the last frame.
+    pub(super) fn hidden(&self) -> Vec<usize> {
+        self.hidden.borrow().clone()
+    }
+
+    /// The folded panel after the focused one, wrapping: `m` walks them.
+    pub(super) fn next_hidden(&self) -> Option<usize> {
+        let hidden = self.hidden.borrow();
+        hidden
+            .iter()
+            .find(|&&i| i > self.focus)
+            .or(hidden.first())
+            .copied()
+    }
+
+    pub(super) fn draw_body(&self, f: &mut Frame, body: Rect) {
+        if body.height == 0 || self.dash.panels.is_empty() {
+            self.hidden.borrow_mut().clear();
+            return;
+        }
+        if self.zoom {
+            self.more_below.set(false);
+            self.draw_panel(f, self.focus, body);
+            return;
+        }
+        let plan = layout::plan(
+            &self.needs(),
+            self.focus,
+            body.height,
+            self.mode(body.width, body.height),
+        );
+        let mut top = body.y;
+        let mut bottom = body.bottom();
+        let mut hidden = vec![];
+        if !plan.strip.is_empty() {
+            hidden = self.draw_strip(f, &plan.strip, Rect::new(body.x, top, body.width, 1));
+            top += 1;
+        }
+        hidden.extend(&plan.folded);
+        hidden.sort_unstable();
+        if !plan.folded.is_empty() && bottom > top + 1 {
+            bottom -= 1;
+            self.draw_more(f, &hidden, Rect::new(body.x, bottom, body.width, 1));
+        }
+        *self.hidden.borrow_mut() = hidden;
+        let title_w = plan
+            .rows
+            .iter()
+            .filter(|r| r.height == 1)
+            .flat_map(|r| &r.panels)
+            .map(|(i, _)| self.dash.panels[*i].title.chars().count())
+            .max()
+            .unwrap_or(0);
+        self.line_title_w.set(title_w as u16);
+        self.draw_rows(
+            f,
+            &plan,
+            Rect::new(body.x, top, body.width, bottom.saturating_sub(top)),
+        );
+    }
+
+    /// `label value` pairs on one line; returns the panels that did not fit.
+    fn draw_strip(&self, f: &mut Frame, panels: &[usize], r: Rect) -> Vec<usize> {
+        let pal = &self.palette;
+        let mut x = r.x + 1;
+        let mut spans = vec![Span::raw(" ")];
+        let mut hidden = vec![];
+        for (k, &i) in panels.iter().enumerate() {
+            let (label, value) = self.strip_pair(i);
+            let vw: u16 = value.iter().map(|s| s.width() as u16).sum();
+            let w = label.chars().count() as u16 + 1 + vw;
+            let sep = if k > 0 { 3 } else { 0 };
+            let rest = (panels.len() - k) as u16;
+            let more = if rest > 1 {
+                4 + rest.to_string().len() as u16
+            } else {
+                0
+            };
+            if x + sep + w + more > r.right() && k > 0 || x + w > r.right() {
+                hidden.extend(&panels[k..]);
+                spans.push(Span::styled(format!("  +{rest}"), self.st(pal.muted)));
+                self.hit(
+                    Rect::new(x, r.y, r.right().saturating_sub(x), 1),
+                    Hit::More(panels[k]),
+                );
+                break;
+            }
+            if k > 0 {
+                spans.push(Span::styled(" │ ", self.st(pal.line)));
+                x += 3;
+            }
+            let mut ls = self.st(if i == self.focus {
+                pal.accent
+            } else {
+                pal.muted
+            });
+            if i == self.focus {
+                ls = ls.add_modifier(Modifier::REVERSED);
+            }
+            if self.hover == Some(Hit::Strip(i)) {
+                ls = ls.add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(label, ls));
+            spans.push(Span::raw(" "));
+            spans.extend(value);
+            self.hit(Rect::new(x, r.y, w, 1), Hit::Strip(i));
+            x += w;
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), r);
+        hidden
+    }
+
+    /// "▾ 3 more  Latest deploys · Meetings  m": the folded panels by name.
+    fn draw_more(&self, f: &mut Frame, panels: &[usize], r: Rect) {
+        let pal = &self.palette;
+        let head = format!(" ▾ {} more  ", panels.len());
+        let key = "  m opens";
+        let mut x = r.x + head.chars().count() as u16;
+        let mut spans = vec![Span::styled(head, self.st(pal.muted))];
+        let end = r.right().saturating_sub(key.len() as u16);
+        for (k, &i) in panels.iter().enumerate() {
+            let name = display(
+                &Value::String(self.dash.panels[i].title.clone()),
+                &NumFmt::default(),
+            );
+            let w = name.chars().count() as u16;
+            let sep = if k > 0 { 3 } else { 0 };
+            if x + sep + w > end {
+                let rest = panels.len() - k;
+                spans.push(Span::styled(format!(" · +{rest}"), self.st(pal.muted)));
+                self.hit(Rect::new(x, r.y, end.saturating_sub(x), 1), Hit::More(i));
+                x += 4 + rest.to_string().len() as u16;
+                break;
+            }
+            if k > 0 {
+                spans.push(Span::styled(" · ", self.st(pal.line)));
+                x += 3;
+            }
+            let mut st = self.st(pal.text);
+            if self.hover == Some(Hit::More(i)) {
+                st = st.add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(name, st));
+            self.hit(Rect::new(x, r.y, w, 1), Hit::More(i));
+            x += w;
+        }
+        if x + key.len() as u16 <= r.right() {
+            spans.push(Span::styled(key, self.st(pal.muted)));
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), r);
+    }
+
+    /// The plan's rows from the current page; the page follows the focus.
+    fn draw_rows(&self, f: &mut Frame, plan: &Plan, area: Rect) {
+        let heights: Vec<u16> = plan.rows.iter().map(|r| r.height).collect();
+        let focus_row = plan
+            .rows
+            .iter()
+            .position(|r| r.panels.iter().any(|(i, _)| *i == self.focus));
+        let mut page = self.page.get().min(plan.rows.len().saturating_sub(1));
+        if self.follow_focus.replace(false)
+            && let Some(fr) = focus_row
+        {
+            if fr < page {
+                page = fr;
+            }
+            while page < fr && heights[page..=fr].iter().sum::<u16>() > area.height {
+                page += 1;
+            }
+        }
+        self.page.set(page);
+        let mut y = area.y;
+        let mut shown = page;
+        for row in plan.rows.iter().skip(page) {
+            if y >= area.bottom() || (y + row.height > area.bottom() && shown > page) {
+                break;
+            }
+            let h = row.height.min(area.bottom() - y);
+            let total: u32 = row.panels.iter().map(|(_, s)| u32::from(*s)).sum();
+            let mut acc = 0;
+            for (i, span) in &row.panels {
+                let x0 = area.x + (u32::from(area.width) * acc / total) as u16;
+                acc += u32::from(*span);
+                let x1 = area.x + (u32::from(area.width) * acc / total) as u16;
+                self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
+            }
+            y += h;
+            shown += 1;
+        }
+        self.more_below.set(shown < plan.rows.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Fetched;
+    use super::*;
+    use crate::theme::{Palette, Preset};
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+    use serde_json::json;
+
+    const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
+
+    /// The made-up fourteen-panel board, fetched a minute and a half ago.
+    fn board() -> Dash {
+        let (_, dash) = crate::dash::load(&format!("{DIR}dash_board.toml")).unwrap();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let text = std::fs::read_to_string(format!("{DIR}local/board.json")).unwrap();
+        d.set_fetched(
+            0,
+            Fetched {
+                at: crate::views::now() - 90,
+                result: json!({"content": [{"type": "text", "text": text}]}),
+            },
+        );
+        d
+    }
+
+    /// Draws `d` at `w` by `h` and returns the screen as text, as an agent
+    /// reads it with `rex capture --trim`.
+    fn screen(d: &Dash, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let buf = t.backend().buffer();
+        for cell in &buf.content {
+            assert_eq!(cell.bg, Color::Reset, "{w}x{h}: {:?}", cell.symbol());
+            assert!(!matches!(cell.fg, Color::Rgb(..)), "{w}x{h}");
+        }
+        (0..h)
+            .map(|y| {
+                let line: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+                line.trim_end().to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn mouse(d: &mut Dash, s: &str, needle: &str) {
+        let (x, y) = s
+            .lines()
+            .enumerate()
+            .find_map(|(y, l)| l.find(needle).map(|b| (l[..b].chars().count(), y)))
+            .unwrap_or_else(|| panic!("{needle:?} not on screen:\n{s}"));
+        d.mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: x as u16,
+            row: y as u16,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        });
+    }
+
+    fn press(d: &mut Dash, c: crossterm::event::KeyCode) {
+        d.key(crossterm::event::KeyEvent::from(c));
+    }
+
+    /// Every panel in view is named on screen; the rest are counted on the
+    /// more line.
+    fn accounted(d: &Dash, s: &str) {
+        let hidden = d.hidden();
+        for (i, p) in d.dash.panels.iter().enumerate() {
+            let name: String = p.title.chars().take(10).collect();
+            if !hidden.contains(&i) {
+                assert!(s.contains(&name), "{name:?} is in view but not named:\n{s}");
+            }
+        }
+        match hidden.len() {
+            0 => assert!(!s.contains("▾"), "{s}"),
+            n => assert!(s.contains(&format!("▾ {n} more")), "{s}"),
+        }
+    }
+
+    #[test]
+    fn every_size_names_or_counts_every_panel() {
+        let d = board();
+        for (w, h) in [
+            (30, 6),
+            (40, 12),
+            (60, 20),
+            (80, 24),
+            (120, 40),
+            (160, 40),
+            (200, 60),
+        ] {
+            accounted(&d, &screen(&d, w, h));
+        }
+        // Three rows: the numbers strip alone, and the keys to get out.
+        let s = screen(&d, 20, 3);
+        assert!(
+            s.lines().nth(1).unwrap().starts_with(" Deploys today 12"),
+            "{s}"
+        );
+        assert!(s.ends_with("q quit"), "{s}");
+    }
+
+    #[test]
+    fn a_tiny_pane_is_a_numbers_strip_and_one_line_summaries() {
+        let d = board();
+        let s = screen(&d, 30, 6);
+        let lines: Vec<&str> = s.lines().collect();
+        assert!(lines[1].starts_with(" Deploys today 12"), "{s}");
+        assert!(
+            lines[2].contains("Visits per") && lines[2].contains("1,860"),
+            "{s}"
+        );
+        assert!(lines[4].starts_with(" ▾ 12 more"), "{s}");
+        assert!(lines[5].ends_with("q quit"), "{s}");
+    }
+
+    #[test]
+    fn a_standard_terminal_keeps_charts_boxed_and_folds_priority_3() {
+        let d = board();
+        let s = screen(&d, 80, 24);
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(
+            lines[1],
+            " Deploys today 12 │ Visitors 18,342 │ Signups 412 │ Revenue $12.9k"
+        );
+        assert!(lines[2].starts_with("╭ Deploy states") && lines[2].contains("╭ Targets"));
+        assert!(
+            s.contains("  Events                   view 48% · click 31%"),
+            "{s}"
+        );
+        assert!(
+            s.contains(" ▾ 2 more  Branches · Meeting kinds  m opens"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn a_full_screen_boxes_every_panel_and_grows_into_the_spare_rows() {
+        let d = board();
+        for (w, h) in [(120, 40), (200, 60)] {
+            let s = screen(&d, w, h);
+            assert_eq!(s.matches('╭').count(), 14, "{w}x{h}:\n{s}");
+            assert!(!s.contains("▾"));
+        }
+        let s = screen(&d, 200, 60);
+        assert!(s.contains("│sales"), "bars get room for every row");
+        assert!(s.contains("Mon 23 Nov"));
+    }
+
+    #[test]
+    fn zoom_fills_the_pane_and_esc_or_z_goes_back() {
+        use crossterm::event::KeyCode;
+        let mut d = board();
+        d.focus = 7;
+        press(&mut d, KeyCode::Char('z'));
+        let s = screen(&d, 80, 24);
+        assert!(
+            s.lines().nth(1).unwrap().starts_with("╭ Visits per day"),
+            "{s}"
+        );
+        assert!(s.contains("zoom · Esc to go back"));
+        assert!(!s.contains("Deploy states"));
+        press(&mut d, KeyCode::Esc);
+        assert!(!d.zoom, "Esc leaves zoom before it quits");
+        assert!(screen(&d, 80, 24).contains("Deploy states"));
+        // Double-click on a title zooms; z goes back.
+        let s = screen(&d, 80, 24);
+        mouse(&mut d, &s, "Targets");
+        mouse(&mut d, &s, "Targets");
+        assert!(d.zoom && d.focus == 5);
+        press(&mut d, KeyCode::Char('z'));
+        assert!(!d.zoom);
+    }
+
+    #[test]
+    fn folded_panels_open_from_the_more_line_by_key_or_click() {
+        use crossterm::event::KeyCode;
+        let mut d = board();
+        let s = screen(&d, 80, 24);
+        press(&mut d, KeyCode::Char('m'));
+        assert!(d.zoom && d.focus == 6, "m opens the first folded panel");
+        screen(&d, 80, 24);
+        press(&mut d, KeyCode::Char('m'));
+        assert_eq!(d.focus, 11, "and the next");
+        d.set_zoom(false);
+        d.focus = 0;
+        let s2 = screen(&d, 80, 24);
+        assert_eq!(s2, s);
+        mouse(&mut d, &s, "Meeting kinds");
+        assert!(d.zoom && d.focus == 11);
+        d.set_zoom(false);
+        d.focus = 0;
+        screen(&d, 80, 24);
+        mouse(&mut d, &s, "Revenue $12.9k");
+        assert_eq!(d.focus, 3, "a strip number is a panel too");
+        assert!(!d.zoom);
+    }
+
+    #[test]
+    fn tab_skips_folded_panels() {
+        use crossterm::event::KeyCode;
+        let mut d = board();
+        d.focus = 5;
+        screen(&d, 80, 24);
+        press(&mut d, KeyCode::Tab);
+        assert_eq!(d.focus, 7, "6 is folded");
+        d.focus = 10;
+        press(&mut d, KeyCode::Tab);
+        assert_eq!(d.focus, 12, "11 is folded");
+    }
+}

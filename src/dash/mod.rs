@@ -3,6 +3,7 @@
 //! `model` turn results into panel data, `ui` is the screen; this module owns
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
+pub mod layout;
 pub mod library;
 pub mod mapping;
 pub mod model;

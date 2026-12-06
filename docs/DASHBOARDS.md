@@ -31,7 +31,8 @@ id = "unread"
 title = "Unread"
 source = "inbox"
 kind = "table"                 # kpi, bar, line, sparkline, pie, table, list, text, gauge
-size = "full"                  # small (1/4 width), medium (1/3), large (1/2), full
+size = "full"                  # small (1/4 width), medium (1/3), large (1/2), full; on a wide pane (see Sizes)
+priority = 2                   # 1 always shown, 2 (the default), 3 folds first in a small pane
 columns = [
   { path = "threads[].messages[0].sender", title = "From" },
   { path = "threads[].messages[0].subject", title = "Subject" },
@@ -61,6 +62,7 @@ Panel fields:
 | `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
+| `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 
@@ -266,6 +268,58 @@ sort = "desc"
 size = "large"
 ```
 
+## Sizes, priority and zoom
+
+The board fits the pane it is in. Nothing is drawn too small to read, and nothing disappears without a word.
+
+The pane's width picks the grid:
+
+| Pane | Grid |
+|---|---|
+| under 40 columns, or under 6 rows | numbers on one line, the other panels as one-line summaries |
+| 40 to 79 columns | one column; numbers two to a row |
+| 80 to 119 columns | two columns; small numbers four to a row, full panels the whole row |
+| 120 columns and over | the spec's sizes as written |
+
+A pane 84 columns or narrower and 44 rows or taller also gets one column. A pane must be 2 columns past a threshold before it drops a tier, so dragging a split does not make the board flap.
+
+When the panels do not fit, the board gives up room in this order, cheapest first, one panel at a time from the bottom:
+
+1. Every panel shrinks to its comfortable minimum height.
+2. The numbers (`kpi` and `gauge`) move to a strip on one line: `Deploys today 12 │ Visitors 18,342 │ Revenue $12.9k`.
+3. Priority 3 panels fold into the "more" line.
+4. Priority 2 panels become one-line summaries, then fold.
+5. Priority 1 panels become one-line summaries. They never fold.
+
+A step that a later step made unneeded is undone, as long as nothing costlier stays. The focused panel never shrinks to one line; if it still does not fit, the pane scrolls. Spare rows go to panels that can use them.
+
+```toml
+[[panel]]
+title = "Visits per day"
+kind = "line"
+priority = 1          # always shown; 2 is the default; 3 folds first
+```
+
+Every kind has a one-line form, so an agent reading the pane still gets the numbers:
+
+| Kind | One line |
+|---|---|
+| kpi | the value and its change: `12  ▲ +3 since last change` |
+| gauge | `$1,692.00 of $2,000.00 ━━━━━━── 85%` |
+| line, sparkline | the trend and the last value: `▁▃▆▃▆█ 1,860` |
+| bar, pie | the top items: `view 48% · click 31% · +2` |
+| table | the row count and the selected row: `12 rows · web · ready · main` |
+| list | the item count and the selected item |
+| text | the first line |
+
+A panel with 1 or 2 rows draws its title and this line without a border. A boxed panel too short for its full form draws a trend and this line inside its border.
+
+The "more" line names the folded panels: `▾ 2 more  Branches · Meeting kinds  m opens`. Click a name, or press `m`, to open it zoomed; `m` again opens the next one. Tab skips folded panels.
+
+Zoom: `z`, or a double-click on a panel's title, gives the focused panel the whole pane in its full form, with `zoom · Esc to go back` on its border. `z` or Esc goes back.
+
+`tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
+
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.
+Tab and Shift-Tab move between panels. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection.

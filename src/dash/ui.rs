@@ -24,6 +24,9 @@ use super::model::{PanelData, detail_lines, evaluate};
 use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
+mod body;
+mod compact;
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
     pub at: i64,
@@ -90,6 +93,12 @@ pub enum Hit {
     Refresh,
     Action(usize),
     Help,
+    /// A panel's title row (or a one-line panel): double-click zooms.
+    Title(usize),
+    /// A number in the strip.
+    Strip(usize),
+    /// A folded panel's name on the "more" line.
+    More(usize),
     Yes,
     No,
     Close,
@@ -135,6 +144,8 @@ pub struct Dash {
     pub action_running: bool,
     pub interactive: bool,
     pub print: bool,
+    /// The focused panel fills the body.
+    pub zoom: bool,
     started: Instant,
     last_click: Option<(Instant, Hit)>,
     page: Cell<usize>,
@@ -142,6 +153,12 @@ pub struct Dash {
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
     visible: RefCell<Vec<usize>>,
+    /// Panels out of sight in the last frame: folded, or cut from the strip.
+    hidden: RefCell<Vec<usize>>,
+    /// The title column of stacked one-line panels, so they line up.
+    line_title_w: Cell<u16>,
+    /// The width tier of the last frame, so a dragged pane does not flap.
+    last_mode: Cell<Option<super::layout::Mode>>,
 }
 
 impl Dash {
@@ -166,6 +183,7 @@ impl Dash {
             action_running: false,
             interactive: true,
             print: false,
+            zoom: false,
             started: Instant::now(),
             last_click: None,
             page: Cell::new(0),
@@ -173,6 +191,9 @@ impl Dash {
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
+            hidden: RefCell::new(vec![]),
+            line_title_w: Cell::new(0),
+            last_mode: Cell::new(None),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -313,6 +334,23 @@ impl Dash {
         if i < self.panels.len() {
             self.focus = i;
             self.follow_focus.set(true);
+        }
+    }
+
+    pub fn set_zoom(&mut self, on: bool) {
+        self.zoom = on && !self.panels.is_empty();
+        self.follow_focus.set(true);
+    }
+
+    /// Tab and Shift-Tab: the next panel in view (zoomed, every panel).
+    fn cycle(&mut self, step: i64) {
+        let n = self.panels.len() as i64;
+        let hidden = if self.zoom { vec![] } else { self.hidden() };
+        let next = (1..=n)
+            .map(|k| (self.focus as i64 + step * k).rem_euclid(n.max(1)) as usize)
+            .find(|i| !hidden.contains(i));
+        if let Some(i) = next {
+            self.set_focus(i);
         }
     }
 
@@ -493,11 +531,22 @@ impl Dash {
         if self.popup.is_some() {
             return self.popup_key(k.code);
         }
-        let n = self.panels.len().max(1);
         match k.code {
+            KeyCode::Esc if self.zoom => self.set_zoom(false),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
-            KeyCode::Tab => self.set_focus((self.focus + 1) % n),
-            KeyCode::BackTab => self.set_focus((self.focus + n - 1) % n),
+            KeyCode::Tab => self.cycle(1),
+            KeyCode::BackTab => self.cycle(-1),
+            KeyCode::Char('z') => self.set_zoom(!self.zoom),
+            // `m` is not reserved: a spec action on `m` wins.
+            KeyCode::Char('m') if !self.dash.actions.iter().any(|a| a.key == 'm') => {
+                match self.next_hidden() {
+                    Some(i) => {
+                        self.set_focus(i);
+                        self.set_zoom(true);
+                    }
+                    None => self.status = Some(("every panel is in view".into(), false)),
+                }
+            }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Right | KeyCode::Char('l') => {
                 self.move_by(1)
             }
@@ -557,7 +606,7 @@ impl Dash {
             return;
         }
         match hit {
-            Some(Hit::Panel(i) | Hit::Item(i, _))
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i))
                 if matches!(
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text
@@ -595,6 +644,16 @@ impl Dash {
         }
         match hit? {
             Hit::Panel(i) => self.set_focus(i),
+            Hit::Title(i) | Hit::Strip(i) => {
+                self.set_focus(i);
+                if double {
+                    self.set_zoom(!self.zoom);
+                }
+            }
+            Hit::More(i) => {
+                self.set_focus(i);
+                self.set_zoom(true);
+            }
             Hit::Item(i, j) => {
                 self.set_focus(i);
                 self.select(i, j);
@@ -669,14 +728,16 @@ impl Dash {
                 area,
             );
         }
+        // Under three rows the footer goes first, then the body.
+        let bars = area.height.min(3).saturating_sub(1);
         let [head, body, foot] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
+            Constraint::Length(1.min(area.height)),
+            Constraint::Min(0),
+            Constraint::Length(u16::from(bars >= 2)),
         ])
         .areas(area);
         self.draw_header(f, head);
-        self.draw_panels(f, body);
+        self.draw_body(f, body);
         self.draw_footer(f, foot);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
@@ -833,89 +894,9 @@ impl Dash {
         }
     }
 
-    /// Header, every row of panels at its natural height, footer.
+    /// Header, every panel at its natural height, footer: `--print` draws this tall.
     pub fn screen_height(&self, width: u16) -> u16 {
-        let rows = self.rows(width);
-        2 + rows
-            .iter()
-            .map(|r| r.iter().map(|i| self.natural_height(*i)).max().unwrap_or(3))
-            .sum::<u16>()
-    }
-
-    /// Panels in rows of twelfths; on a narrow screen every panel is full width.
-    fn rows(&self, width: u16) -> Vec<Vec<usize>> {
-        let mut rows: Vec<Vec<usize>> = vec![];
-        let mut used = 12;
-        for (i, p) in self.dash.panels.iter().enumerate() {
-            // Narrow: numbers two to a row, everything else full width.
-            let span = match (width < 70, p.size) {
-                (false, size) => size.span(),
-                (true, super::spec::Size::Small) => 6,
-                (true, _) => 12,
-            };
-            if used + span > 12 {
-                rows.push(vec![]);
-                used = 0;
-            }
-            rows.last_mut().expect("pushed").push(i);
-            used += span;
-        }
-        rows
-    }
-
-    fn draw_panels(&self, f: &mut Frame, body: Rect) {
-        let rows = self.rows(body.width);
-        let heights: Vec<u16> = rows
-            .iter()
-            .map(|r| r.iter().map(|i| self.natural_height(*i)).max().unwrap_or(3))
-            .collect();
-        let focus_row = rows
-            .iter()
-            .position(|r| r.contains(&self.focus))
-            .unwrap_or(0);
-        let mut page = self.page.get().min(rows.len().saturating_sub(1));
-        if self.follow_focus.replace(false) {
-            if focus_row < page {
-                page = focus_row;
-            }
-            while page < focus_row && heights[page..=focus_row].iter().sum::<u16>() > body.height {
-                page += 1;
-            }
-        }
-        self.page.set(page);
-        let mut y = body.y;
-        let mut shown = page;
-        for (row, h) in rows.iter().zip(&heights).skip(page) {
-            if y >= body.bottom() || (y + h > body.bottom() && shown > page) {
-                break;
-            }
-            let h = (*h).min(body.bottom() - y);
-            let total: u16 = row
-                .iter()
-                .map(|i| {
-                    if body.width < 70 {
-                        12
-                    } else {
-                        self.dash.panels[*i].size.span()
-                    }
-                })
-                .sum();
-            let mut acc = 0;
-            for i in row {
-                let span = if body.width < 70 {
-                    12
-                } else {
-                    self.dash.panels[*i].size.span()
-                };
-                let x0 = body.x + (u32::from(body.width) * acc / u32::from(total)) as u16;
-                acc += u32::from(span);
-                let x1 = body.x + (u32::from(body.width) * acc / u32::from(total)) as u16;
-                self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
-            }
-            y += h;
-            shown += 1;
-        }
-        self.more_below.set(shown < rows.len());
+        2 + super::layout::natural_height(&self.needs(), super::layout::Mode::of_width(width))
     }
 
     fn panel_color(&self, i: usize) -> Color {
@@ -930,7 +911,11 @@ impl Dash {
         let ps = &self.panels[i];
         let focused = i == self.focus;
         let src = p.source.map(|s| &self.sources[s]);
+        if r.height <= 2 || r.width < 12 {
+            return self.draw_line_form(f, i, r);
+        }
         self.hit(r, Hit::Panel(i));
+        self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
 
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
@@ -954,6 +939,12 @@ impl Dash {
             );
         } else if src.is_some_and(|s| s.error.is_some()) {
             block = block.title(Line::from(Span::styled(" ✕ ", self.st(pal.bad))).right_aligned());
+        }
+        if self.zoom && focused {
+            block = block.title(
+                Line::from(Span::styled(" zoom · Esc to go back ", self.st(pal.muted)))
+                    .right_aligned(),
+            );
         }
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
@@ -991,6 +982,9 @@ impl Dash {
             }
         };
         self.visible.borrow_mut()[i] = inner.height as usize;
+        if !self.full_form_fits(i, r.height) {
+            return self.draw_compact_inner(f, i, inner);
+        }
         let color = self.panel_color(i);
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, v, color),
@@ -1741,6 +1735,8 @@ impl Dash {
             Popup::Help => {
                 let mut l = vec![
                     "Tab, Shift-Tab      move between panels (or click one)",
+                    "z                   zoom the panel to the whole pane (or double-click its title); z or Esc back",
+                    "m                   open a folded panel (or click its name on the more line)",
                     "↑ ↓ ← →             select a bar, point or row (or click it)",
                     "pointer             hover shows the exact value",
                     "Enter               details (or double-click)",
@@ -2202,6 +2198,11 @@ mod tests {
         let (x, y) = find(&t, "Revenue by plan");
         assert_eq!(
             d.hit_at(x, y),
+            Some(Hit::Title(4)),
+            "the title row is the panel's handle: double-click zooms"
+        );
+        assert_eq!(
+            d.hit_at(x - 2, y + 1),
             Some(Hit::Panel(4)),
             "a border belongs to its panel"
         );

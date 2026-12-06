@@ -140,6 +140,8 @@ pub struct PanelSpec {
     pub size: Option<Size>,
     pub height: Option<u16>,
     pub color: Option<String>,
+    /// 1 always shown, 2 the default, 3 first to fold when space runs out.
+    pub priority: Option<u8>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -248,6 +250,8 @@ pub struct Panel {
     pub size: Size,
     pub height: Option<u16>,
     pub color: Option<Color>,
+    /// 1 always shown, 2 the default, 3 first to fold.
+    pub priority: u8,
     /// The rows every path of this panel walks (up to the first `[]`).
     pub rows: Option<Vec<Step>>,
 }
@@ -276,7 +280,7 @@ pub struct Dashboard {
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhl";
+pub const RESERVED_KEYS: &str = "qrR?jkhlz";
 
 fn via(
     what: &str,
@@ -464,7 +468,9 @@ impl Dashboard {
                     _ => bail!("{what}: key must be one character"),
                 };
                 if RESERVED_KEYS.contains(key) {
-                    bail!("{what}: key {key:?} is taken (q r R ? j k h l are the dashboard's own)");
+                    bail!(
+                        "{what}: key {key:?} is taken (q r R ? j k h l z are the dashboard's own)"
+                    );
                 }
                 if actions.iter().any(|o| o.key == key) {
                     bail!("{what}: key {key:?} is used twice");
@@ -802,6 +808,10 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .map(parse_color)
         .transpose()
         .map_err(|e| e.context(what.clone()))?;
+    let priority = p.priority.unwrap_or(2);
+    if !(1..=3).contains(&priority) {
+        bail!("{what}: priority is 1 (always shown), 2 (the default) or 3 (first to fold)");
+    }
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
@@ -826,6 +836,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         size,
         height: p.height,
         color,
+        priority,
         rows,
     })
 }
@@ -951,6 +962,18 @@ label = "Needs a row"
 connector = "Gmail"
 tool = "create_draft"
 args = { to = "{sender}" }
+
+[[panel]]
+title = "Loud"
+kind = "text"
+text = "hi"
+priority = 4
+
+[[action]]
+key = "z"
+label = "Zap"
+connector = "Gmail"
+tool = "x"
 "#;
         let err = Dashboard::parse(bad).unwrap_err().to_string();
         for want in [
@@ -963,7 +986,9 @@ args = { to = "{sender}" }
             "no source \"zzz\"",
             "needs rows",
             "key 'q' is taken",
+            "key 'z' is taken",
             "name the panel",
+            "priority is 1 (always shown)",
         ] {
             assert!(err.contains(want), "missing {want:?} in:\n{err}");
         }

@@ -268,6 +268,8 @@ pub struct Dash {
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
+    /// The palette's matches as last drawn: what `Hit::Command(k)` runs.
+    drawn_commands: RefCell<Vec<commands::Item>>,
     visible: RefCell<Vec<usize>>,
     pub charts: charts::ChartsState,
     /// Panels out of sight in the last frame: folded, or cut from the strip.
@@ -329,6 +331,7 @@ impl Dash {
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
+            drawn_commands: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
             charts: Default::default(),
             hidden: RefCell::new(vec![]),
@@ -1011,12 +1014,9 @@ impl Dash {
         }
         if self.popup.is_some() {
             return match hit {
-                Some(Hit::Command(k)) => {
-                    let query = match &self.popup {
-                        Some(Popup::Commands { query, .. }) => query.clone(),
-                        _ => String::new(),
-                    };
-                    let item = self.commands(&query).get(k)?.item;
+                Some(Hit::Command(k)) if matches!(self.popup, Some(Popup::Commands { .. })) => {
+                    // The row that was on screen, whatever was typed since.
+                    let item = *self.drawn_commands.borrow().get(k)?;
                     self.run_command(item)
                 }
                 Some(Hit::Yes) => self.popup_key(KeyCode::Char('y')),

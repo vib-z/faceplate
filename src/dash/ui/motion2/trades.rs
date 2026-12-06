@@ -290,6 +290,18 @@ mod tests {
     }
 
     #[test]
+    fn vwap_holds_prices_and_sizes_near_the_largest_number() {
+        let mut d = board(TRADES);
+        d.hold_still();
+        feed(&mut d, 0, tape(vec![json!({"ts": NOW, "side": "buy", "price": 1e200, "qty": 1e200}), json!({"ts": NOW - 1, "side": "sell", "price": 2e200, "qty": 1e200})]));
+        let Ok(crate::dash::model::PanelData::Motion2(t)) = &d.panels[0].data else { panic!() };
+        let j = t.json(&NumFmt::default());
+        assert_eq!(j["vwap"], json!(1.5e200), "{j}");
+        let s = shot(&d, 0, 80, 14);
+        assert!(!s.contains('∞') && s.contains("vwap 1.5e200"), "{s}");
+    }
+
+    #[test]
     fn a_late_large_print_toasts_even_below_a_known_one() {
         let at = |t: i64, side: &str, qty: f64| json!({"ts": t, "side": side, "price": "105", "qty": qty});
         let mut d = board(TRADES);

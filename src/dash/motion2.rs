@@ -442,10 +442,14 @@ impl Tape {
         (times.len() >= 2 && hi > lo).then(|| (times.len() - 1) as f64 / (hi - lo))
     }
 
-    /// The volume-weighted average price.
+    /// The volume-weighted average price. Each size is weighed against the
+    /// largest, so neither price × size nor the sum of sizes overflows.
     pub fn vwap(&self) -> Option<f64> {
-        let size: f64 = self.prints.iter().map(|p| p.size).sum();
-        (size > 0.0).then(|| self.prints.iter().map(|p| p.price * p.size).sum::<f64>() / size)
+        let top = self.prints.iter().map(|p| p.size).fold(0.0, f64::max);
+        (top > 0.0).then(|| {
+            let (sum, weight) = self.prints.iter().fold((0.0, 0.0), |(s, w), p| (s + p.price * (p.size / top), w + p.size / top));
+            sum / weight
+        })
     }
 
     /// "buy 61% · 20/s · vwap 62,871.2".
@@ -883,7 +887,11 @@ fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result
     }
     // Newest first; prints without a time keep their order at the end.
     prints.sort_by(|a, b| b.at.unwrap_or(f64::MIN).total_cmp(&a.at.unwrap_or(f64::MIN)));
-    Ok(Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert })
+    let t = Tape { prints, price_dp: pdp, size_dp: sdp, large: cfg.large, alert: cfg.alert };
+    if t.vwap().is_some_and(|v| !v.is_finite()) {
+        return Err("the volume-weighted price is past the largest number".into());
+    }
+    Ok(t)
 }
 
 fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Geo, String> {
@@ -1107,11 +1115,16 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
                 b.price.total_cmp(&a.price)
             }
         });
+        // Off the float noise of a running sum (2.8120000000000003), at the
+        // sizes' own decimals, where that scale cannot overflow.
+        let scale = 10f64.powi(sdp as i32);
         let mut run = 0.0;
         for l in &mut out {
             run += l.size;
-            // Off the float noise of a running sum (2.8120000000000003).
-            l.total = (run * 1e9).round() / 1e9;
+            l.total = if (run * scale).abs() < 9e15 { (run * scale).round() / scale } else { run };
+        }
+        if !run.is_finite() {
+            return Err(format!("{name}: the depth adds up past the largest number"));
         }
         Ok(out)
     };
@@ -1268,13 +1281,12 @@ impl Data {
                 let when = p.at.map(|a| format!(" · {}", stamp(a, "%Y-%m-%d %H:%M:%S%.3f"))).unwrap_or_else(|| {
                     if p.when.is_empty() { String::new() } else { format!(" · {}", p.when) }
                 });
-                format!(
-                    "{} {} @ {} · {} notional{when}",
-                    p.word(),
-                    t.size(p.size),
-                    t.price(p.price, fmt),
-                    fmt_num(p.price * p.size, &NumFmt { format: super::mapping::Format::Number, ..fmt.clone() })
-                )
+                let notional = p.price * p.size;
+                let notional = match notional.is_finite() {
+                    true => fmt_num(notional, &NumFmt { format: super::mapping::Format::Number, ..fmt.clone() }),
+                    false => "past the largest number in".into(),
+                };
+                format!("{} {} @ {} · {notional} notional{when}", p.word(), t.size(p.size), t.price(p.price, fmt))
             }),
         }
     }

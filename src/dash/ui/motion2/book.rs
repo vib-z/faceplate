@@ -568,6 +568,18 @@ mod tests {
     }
 
     #[test]
+    fn running_depth_holds_sizes_near_the_largest_number() {
+        let mut d = board(BOOK);
+        d.hold_still();
+        feed(&mut d, 0, json!({"book": {"asks": [["101", "1"]], "bids": [["100", 1e300], ["99", 1e300]]}}));
+        let b = book_of(&d);
+        assert_eq!(b.bids.iter().map(|l| l.total).collect::<Vec<_>>(), vec![1e300, 2e300]);
+        let j = crate::dash::motion2::Data::Book(b).json(&Default::default());
+        assert_eq!(j["bids"][1]["total"], json!(2e300), "{j}");
+        assert!(!shot(&d, 0, 80, 14).contains('∞'));
+    }
+
+    #[test]
     fn odd_books_say_so() {
         let mut d = board(BOOK);
         d.hold_still();

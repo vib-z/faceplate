@@ -762,7 +762,8 @@ pub fn tab(v: f64, dp: usize, fmt: &NumFmt) -> String {
 fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
     let scale = 10f64.powi(decimals(written, 18).max(decimals(&json!(g), 18)) as i32);
     let (p, t) = ((price * scale).round(), (g * scale).round());
-    if p.abs() < 9e15 && t >= 1.0 {
+    // Whole ticks while they fit an integer; else the float form.
+    if p.abs() < 9e15 && (1.0..9e15).contains(&t) {
         let (p, t) = (p as i64, t as i64);
         let n = if up { -(-p).div_euclid(t) } else { p.div_euclid(t) };
         return (n * t) as f64 / scale;
@@ -790,11 +791,13 @@ fn moment(v: &Value) -> Option<f64> {
 const DP: usize = 12;
 
 /// Decimals a number is written with in the data (at most `cap`): "0.500"
-/// has three, as an exchange writes it; the number 62874.5 has one.
+/// has three, as an exchange writes it; the number 62874.5 has one, and
+/// 1.5e-7 has eight.
 fn decimals(v: &Value, cap: usize) -> usize {
     let frac = |s: &str| {
-        s.split_once('.')
-            .map_or(0, |(_, f)| f.chars().take_while(char::is_ascii_digit).count())
+        let (m, e) = s.split_once(['e', 'E']).unwrap_or((s, "0"));
+        let digits = m.split_once('.').map_or(0, |(_, f)| f.chars().take_while(char::is_ascii_digit).count());
+        (digits as i64 - e.parse::<i64>().unwrap_or(0)).max(0) as usize
     };
     match v {
         Value::String(s) => frac(s.trim()).min(cap),
@@ -1145,7 +1148,9 @@ fn notes(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<N
 }
 
 fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<Book, String> {
-    let (mut pdp, mut sdp) = (0, 0);
+    // Decimals shown (capped), and the sizes' own decimals, uncapped, for
+    // the running totals.
+    let (mut pdp, mut sdp, mut tdp) = (0, 0, 0);
     let mut side = |name: &str, ask: bool| -> Result<Vec<Level>, String> {
         let list = match f(name, obj) {
             Value::Array(a) => a,
@@ -1177,6 +1182,7 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
             }
             pdp = pdp.max(decimals(&p, DP));
             sdp = sdp.max(decimals(&s, DP));
+            tdp = tdp.max(decimals(&s, 300));
             // A size of zero is a level the exchange removed.
             if size == 0.0 {
                 continue;
@@ -1204,8 +1210,9 @@ fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<
             }
         });
         // Off the float noise of a running sum (2.8120000000000003), at the
-        // sizes' own decimals, where that scale cannot overflow.
-        let scale = 10f64.powi(sdp as i32);
+        // sizes' own decimals, never fewer; the raw sum where that scale
+        // would overflow.
+        let scale = 10f64.powi(tdp as i32);
         let mut run = 0.0;
         for l in &mut out {
             run += l.size;

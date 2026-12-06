@@ -414,6 +414,18 @@ mod tests {
     const BOOK: &str = "kind = \"orderbook\"\nitems = \"book\"\nwarn = 5";
 
     #[test]
+    fn a_huge_group_and_tiny_sizes_keep_their_values() {
+        let mut d = board("kind = \"orderbook\"\nitems = \"book\"\ngroup = 1e20");
+        feed(&mut d, 0, json!({"book": {"bids": [[0.1, 1]], "asks": [[0.2, 1]]}}));
+        let b = book_of(&d);
+        assert_eq!((b.bids[0].price, b.asks[0].price), (0.0, 1e20));
+        let mut d = board(BOOK);
+        feed(&mut d, 0, json!({"book": {"bids": [[100, 1e-13], [99, 2e-13]], "asks": [[101, 1]]}}));
+        let b = book_of(&d);
+        assert_eq!((b.bids[0].total, b.bids[1].total), (1e-13, 3e-13));
+    }
+
+    #[test]
     fn an_outer_level_that_leaves_fades_where_it_stood() {
         let mut d = board(BOOK);
         let book = |asks: Vec<[&str; 2]>| json!({"book": {"asks": asks, "bids": [["100", "1"], ["99", "1"]]}});

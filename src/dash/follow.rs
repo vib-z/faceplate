@@ -55,7 +55,7 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
             fetched = true;
         }
         if let (true, Some(name)) = (fetched, cache) {
-            write_cache(name, &d.dash, &d.sources)?;
+            write_cache(name, &d.dash, &d.sources);
         }
         // New data can name new pictures, and a picture that settles sends
         // no message: every tick loads what is new and looks again.

@@ -47,7 +47,7 @@ refresh_every = "2s"
 
 It reads regular files and skips links, pipes and devices. Files changed within `--since` count, newest ahead, at most 40. From each file it reads the opening 64 KB (for the opening prompt) and the last 256 KB (for everything else), however large the file is. A line that is not JSON, or that the window cuts, is skipped.
 
-On the Mac it was built on, with 2,791 Claude Code session files (13 GB with their subagent files) and 3,209 Codex files, one read of the 40 newest sessions took 92 to 175 ms in a release build, with a 24 hour or a 30 day window. Inside Rex, the opening read waits about 1.2 s for Rex's pane states; later reads use the latest answer while Rex is asked again in the background.
+On the Mac it was built on, with 2,791 Claude Code session files (13 GB with their subagent files) and 3,209 Codex files, one read of the 40 newest sessions took 92 to 175 ms in a release build, with a 24 hour or a 30 day window. Inside Rex, the opening read waits about 1.2 s for Rex's pane states (never more than 1.5 s); later reads use the latest answer while Rex is asked again in the background.
 
 ## States
 
@@ -66,12 +66,13 @@ The file alone cannot tell a permission prompt from a command that runs for minu
 
 ### Inside Rex
 
-When it runs in a Rex terminal, the board also asks Rex for each pane's state, as `faceplate rex-status --json` gives it (OSC 7501). A pane running Claude Code or Codex in the same folder as a session is matched to the newest such session. For a matched session Rex's word wins: `working` is working, `blocked` or `error` is needs you, `idle` or `done` is waiting for you (idle after 30 quiet minutes). The `signal` field in `--json` says which one decided: `rex` or `file`. Asking Rex runs the `rex` command, at most every 5 seconds, in the background.
+When it runs in a Rex terminal, the board also asks Rex for each pane's state, as `faceplate rex-status --json` gives it (OSC 7501). A pane running Claude Code or Codex in the same folder as a session is matched to the newest such session. For a matched session Rex's word wins: `working` is working, `blocked` or `error` is needs you, `idle` or `done` is waiting for you (idle after 30 quiet minutes). The `signal` field in `--json` says which one decided: `rex` or `file`. Asking Rex runs the `rex` command, at most every 5 seconds, in the background, and stops it after 1.5 seconds.
 
 ## Privacy
 
 - It reads local files, in the folders above and nowhere else.
 - It sends nothing anywhere and opens no network connection.
-- It writes nothing. Session titles, prompts and tool calls stay in memory: the board's cache keeps no result from this source.
-- Outside Rex it runs no program. Inside Rex it runs `rex` to read pane states.
-- `--demo` reads no session file at all.
+- It writes no file of its own. `faceplate agents` and `--demo` keep no cache: session titles, prompts and tool calls stay in memory. On a board of your own that mixes this source with others, the cache keeps only the other sources' results. Like every faceplate command it reads your theme and settings from `~/.config/faceplate`, and the first faceplate command run after the rename moves `~/.config/rex-mcp-view` there and leaves a link at the old path.
+- Outside Rex it runs no program. Inside Rex it runs `rex` to read pane states, and gives that lookup 1.5 seconds; past that, or on any error, it reads the files alone.
+- `--demo` reads no session file and does not ask Rex.
+- A board of your own that uses `builtin = "agents"` asks once before it reads the sessions ("This board reads your Claude Code and Codex sessions."), as a board's commands do. Until you say yes, `--print`, `--json` and `dash check` leave it out. `faceplate agents` itself never asks.

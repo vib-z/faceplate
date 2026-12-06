@@ -157,7 +157,16 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
     v.to_string()
 }
 
+/// A board fed only by the agent sessions keeps no cache file: it neither
+/// writes one nor reads one (nor resolves the cache folder).
+fn uncached(dash: &Dashboard) -> bool {
+    !dash.sources.is_empty() && dash.sources.iter().all(|s| matches!(s.fetch, Fetch::Agents(_)))
+}
+
 fn read_cache(name: &str, dash: &Dashboard) -> CacheFile {
+    if uncached(dash) {
+        return CacheFile::default();
+    }
     std::fs::read_to_string(cache_file(name, dash))
         .ok()
         .and_then(|t| serde_json::from_str::<CacheFile>(&t).ok())
@@ -174,6 +183,8 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
                 .sources
                 .remove(&s.id)
                 .filter(|c| c.call == source_key(s, &dash.dir))
+                // Session titles and prompts are never read back from a cache.
+                .filter(|_| !matches!(s.fetch, Fetch::Agents(_)))
                 .unwrap_or_default();
             SourceState {
                 now: c.now,
@@ -184,28 +195,33 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
         .collect()
 }
 
-fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<()> {
+/// The cache is a convenience: failing to write it never fails a read.
+fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) {
+    if uncached(dash) {
+        return;
+    }
     let file = CacheFile {
         spec: dash.spec.to_string_lossy().into_owned(),
         sources: dash
             .sources
             .iter()
             .zip(states)
+            // Session titles and prompts stay in memory, never in the cache.
+            .filter(|(s, _)| !matches!(s.fetch, Fetch::Agents(_)))
             .map(|(s, st)| {
                 (
                     s.id.clone(),
                     CachedSource {
                         call: source_key(s, &dash.dir),
-                        // Session titles and prompts stay in memory, never in the cache.
-                        now: st.now.clone().filter(|_| !matches!(s.fetch, Fetch::Agents(_))),
-                        prev: st.prev.clone().filter(|_| !matches!(s.fetch, Fetch::Agents(_))),
+                        now: st.now.clone(),
+                        prev: st.prev.clone(),
                     },
                 )
             })
             .collect(),
         filters: dash.filters.saved(),
     };
-    views::write_json(&cache_file(name, dash), &file)
+    let _ = views::write_json(&cache_file(name, dash), &file);
 }
 
 // ---------------------------------------------------------------------------
@@ -873,7 +889,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                 Err(_) => break,
             }
         }
-        write_cache(&name, &d.dash, &d.sources)?;
+        write_cache(&name, &d.dash, &d.sources);
         images::prefetch(&d, false);
         images::settle(Duration::from_secs(20));
         if o.json {
@@ -906,7 +922,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                 apply(&mut d, m);
             }
             if fetched {
-                write_cache(&name, &d.dash, &d.sources)?;
+                write_cache(&name, &d.dash, &d.sources);
                 images::prefetch(&d, false);
             }
             start_live(&mut d, &rt, &tx);
@@ -992,7 +1008,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
     crate::ui::restore_terminal();
     crate::rex::report("idle", None, None);
     title.restore();
-    write_cache(&name, &d.dash, &d.sources)?;
+    write_cache(&name, &d.dash, &d.sources);
     result
 }
 
@@ -1570,7 +1586,7 @@ mod tests {
         let mut d = Dash::new(first.clone(), Palette::preset(Preset::Terminal), vec![]);
         let result = fetch(Fetch::File(dir.join("first/data.json"))).unwrap();
         d.set_fetched(0, Fetched { at: 100, result });
-        write_cache(&name, &d.dash, &d.sources).unwrap();
+        write_cache(&name, &d.dash, &d.sources);
         assert!(
             cached_states(&name, &first)[0].now.is_some(),
             "its own results come back"
@@ -1690,6 +1706,37 @@ mod tests {
         assert_eq!(unconfirmed(&changed, &[0]), [0]);
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_agents_board_keeps_no_cache_file() {
+        use crate::dash::ui::Fetched;
+        let secret = json!({"content": [{"type": "text", "text": "{\"title\": \"a session title\"}"}]});
+        for (name, demo) in [("agents-nocache", false), ("agents-nocache-demo", true)] {
+            let board = crate::agents::board(None, demo).unwrap();
+            let path = cache_file(name, &board);
+            let _ = std::fs::remove_file(&path);
+            let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+            d.set_fetched(0, Fetched { at: views::now(), result: secret.clone() });
+            write_cache(name, &d.dash, &d.sources);
+            assert!(!path.exists(), "{name} wrote {}", path.display());
+        }
+        // On a board that mixes it with other sources, its results are neither kept nor read back.
+        let mut mixed = Dashboard::parse(
+            "title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n[[source]]\nid = \"f\"\nfile = \"f.json\"\n",
+        )
+        .unwrap();
+        mixed.spec = scratch("agents-mixed").join("mixed.toml");
+        let mut d = Dash::new(mixed.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched { at: views::now(), result: secret.clone() });
+        d.set_fetched(1, Fetched { at: views::now(), result: json!({"n": 1}) });
+        write_cache("agents-mixed", &d.dash, &d.sources);
+        let path = cache_file("agents-mixed", &mixed);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("a session title"), "{text}");
+        let states = cached_states("agents-mixed", &mixed);
+        assert!(states[0].now.is_none() && states[1].now.is_some());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

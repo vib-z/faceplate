@@ -666,6 +666,7 @@ impl Dash {
             }
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
+            super::spec::check_filled(&action.label, &action.via, &action.args, &args)?;
             let command = match action.via {
                 Via::Exec => Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?),
                 _ => None,

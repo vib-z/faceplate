@@ -2964,6 +2964,52 @@ fields = { at = "start", what = "title" }
         key(d, KeyCode::Enter);
     }
 
+    /// Verify finding 1: a row or typed value is checked as it lands in the
+    /// action, before the y/N: it never names a secret, and never makes an
+    /// exec action say a write word its spec does not. Codex's rows.
+    #[test]
+    fn a_filled_action_is_checked_before_its_confirm_opens() {
+        let board = |exec: &str, tool: &str| {
+            let spec = Dashboard::parse(&format!(
+                "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"rows.json\"\n[[panel]]\nid = \"rows\"\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [\"rows[].name\"]\n[[action]]\nkey = \"m\"\nlabel = \"Note\"\npanel = \"rows\"\ninput = \"Note\"\n{exec}\n{tool}"
+            ))
+            .unwrap();
+            let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+            d.interactive = true;
+            let rows = json!({"rows": [{"name": "delete"}, {"name": "token-fixture-only"}, {"name": "plain"}]}).to_string();
+            d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows}]}) });
+            d
+        };
+        let opened = |d: &mut Dash, row: usize, typed: &str| {
+            d.panels[0].selected = row;
+            d.status = None;
+            d.popup = None;
+            answer(d, typed);
+            (matches!(d.popup, Some(Popup::Confirm { .. })), d.status.clone().map(|(m, _)| m).unwrap_or_default())
+        };
+        // From the row.
+        let mut d = board(r#"exec = ["/bin/echo", "note", "{name}", "--", "{input}"]"#, "");
+        let (open, why) = opened(&mut d, 0, "hi");
+        assert!(!open && why.contains("\"delete\"") && why.contains("writes"), "{why}");
+        let (open, why) = opened(&mut d, 1, "hi");
+        assert!(!open && why.contains("secret"), "{why}");
+        assert!(opened(&mut d, 2, "hi").0, "a plain row opens the confirm");
+        // From the typed input, and split across the spec and the value.
+        let (open, why) = opened(&mut d, 2, "delete");
+        assert!(!open && why.contains("writes"), "{why}");
+        let mut d = board(r#"exec = ["/bin/echo", "note", "tok{input}"]"#, "");
+        let (open, why) = opened(&mut d, 2, "en");
+        assert!(!open && why.contains("secret"), "{why}");
+        // A write word the spec says itself is the action's own: it opens.
+        let mut d = board(r#"exec = ["/bin/echo", "delete", "{name}"]"#, "");
+        assert!(opened(&mut d, 2, "hi").0, "{:?}", d.status);
+        // A tool action's filled args never carry a secret.
+        let mut d = board(r#"command = ["server"]"#, "tool = \"note\"\nargs = { text = \"{name}\" }");
+        let (open, why) = opened(&mut d, 1, "hi");
+        assert!(!open && why.contains("secret"), "{why}");
+        assert!(opened(&mut d, 2, "hi").0, "{:?}", d.status);
+    }
+
     #[test]
     fn a_value_never_becomes_a_flag_and_the_child_gets_the_argv_shown() {
         let send = r#"["./stub", "send", "--submit", "-b", "{block_id}", "--", "{input}"]"#;

@@ -1166,6 +1166,25 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
 
 /// A source only reads and names no secret: checked on the spec as written,
 /// and again on every value a board filter fills in.
+/// An action as filled from its row and typed input, checked before its
+/// confirm opens. The spec's own words passed at load; what filling put in
+/// never names a secret, and never makes an exec action say a write word in
+/// an argument the spec left to a template. A write the spec spells out is
+/// the action's own, and the confirm shows it.
+pub(crate) fn check_filled(what: &str, via: &Via, spec: &Value, filled: &Value) -> Result<()> {
+    no_secrets(what, via, filled)?;
+    if *via == Via::Exec {
+        let argv = super::exec_argv(filled);
+        let raw = spec.as_array().into_iter().flatten().filter_map(Value::as_str);
+        for (r, v) in raw.zip(&argv).filter(|(r, _)| r.contains('{')) {
+            if let Some(w) = writer_word(&["value".into(), v.clone()]) {
+                bail!("{what}: {w:?} looks like it writes or changes something, and a value filled in never changes what an action does");
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check_fetch(what: &str, fetch: &Fetch) -> Result<()> {
     match fetch {
         Fetch::File(p) => {

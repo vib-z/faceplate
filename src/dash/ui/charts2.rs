@@ -1399,7 +1399,8 @@ fn imbalance(b: &c2::Book) -> Option<f64> {
 /// it, and the deepest level counted.
 fn depth_at(b: &c2::Book, p: f64, bid: bool) -> (f64, Option<usize>) {
     let side = if bid { &b.bids } else { &b.asks };
-    let k = side.iter().take_while(|l| if bid { l.price >= p } else { l.price <= p }).count();
+    // Each side is sorted from the best price out: a binary search.
+    let k = side.partition_point(|l| if bid { l.price >= p } else { l.price <= p });
     match k {
         0 => (0.0, None),
         k => (side[k - 1].cum, Some(if bid { k - 1 } else { b.bids.len() + k - 1 })),
@@ -1576,11 +1577,19 @@ impl Dots {
     }
 
     fn set(&mut self, x: i64, y: i64) {
+        self.dot(x, y);
+    }
+
+    /// Sets a dot, and gives its cell when the cell held none before.
+    fn dot(&mut self, x: i64, y: i64) -> Option<usize> {
         if x < 0 || y < 0 || x >= self.w() || y >= self.h() {
-            return;
+            return None;
         }
         let (x, y) = (x as usize, y as usize);
-        self.bits[(y / 4) * self.cols + x / 2] |= Self::BITS[y % 4][x % 2];
+        let c = (y / 4) * self.cols + x / 2;
+        let was = self.bits[c];
+        self.bits[c] |= Self::BITS[y % 4][x % 2];
+        (was == 0).then_some(c)
     }
 
     /// Dots from one point to another, every step one dot. The segment is
@@ -2350,6 +2359,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_sankey_of_600_flows_lays_out_once_at_rest_and_repaints_a_pick() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        // Review 22: 600 flows laid out and drew every band again each frame,
+        // at rest and on every hover. Counted, not timed.
+        let links: Vec<Value> = (0..20).flat_map(|a| (0..30).map(move |b| json!({"from": format!("S{a}"), "to": format!("T{b}"), "value": 1 + (a * 7 + b * 3) % 11}))).collect();
+        let mut d = one("kind = \"sankey\"", Value::Array(links));
+        d.hold_still();
+        let accent = |d: &Dash, w: u16| {
+            let mut t = Terminal::new(TestBackend::new(w, 40)).unwrap();
+            t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+            t.backend().buffer().content().iter().filter(|c| c.fg == d.palette.accent && c.symbol().chars().all(|c| ('\u{2801}'..='\u{28ff}').contains(&c))).count()
+        };
+        assert!(draw(&d, 160, 40).contains('⣿'), "bands, not the list");
+        let made = d.charts.made.get();
+        assert!(made >= 1, "the first draw at rest makes the layout");
+        let mut picked = vec![];
+        for t in 0..6 {
+            d.key(KeyEvent::from(KeyCode::Down));
+            at(&d, 200 + t);
+            picked.push(accent(&d, 160));
+        }
+        assert_eq!(d.charts.made.get(), made, "picks and ticks reuse it");
+        assert!(picked.iter().all(|n| *n > 0), "and the picked band still draws in the accent: {picked:?}");
+        draw(&d, 150, 40);
+        assert_eq!(d.charts.made.get(), made + 1, "a new size lays out again");
+    }
+
+    #[test]
     fn a_sankey_grows_its_nodes_then_traces_its_bands() {
         let spec = "kind = \"sankey\"";
         let data = |v: f64| json!([{"source": "a", "target": "b", "value": v}, {"source": "a", "target": "c", "value": 4}, {"source": "b", "target": "d", "value": 2}]);
@@ -2962,3 +2999,4 @@ pub(crate) mod tests {
         assert_eq!(draw(&still, 40, 14), after);
     }
 }
+

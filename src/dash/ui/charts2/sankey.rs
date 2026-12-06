@@ -2,6 +2,8 @@
 //! throughput, and braille bands between them as thick as each flow.
 //! A narrow or short box lists the flows instead, biggest first.
 
+use std::rc::Rc;
+
 use super::*;
 
 /// Where a node sits: its bar's column and rows.
@@ -10,6 +12,160 @@ struct Placed {
     x: u16,
     y0: u16,
     rows: u16,
+}
+
+/// Where the nodes sit, each band's ends, and the bands' dots cell by
+/// cell with the band that owns each cell before any pick: the band with
+/// most dots there, so crossings stay whole.
+struct Layout {
+    placed: Vec<Placed>,
+    ends: Vec<((f64, f64), (f64, f64))>,
+    bits: Vec<u8>,
+    owner: Vec<Option<usize>>,
+}
+
+/// Lays the nodes out stage by stage and draws every band, `trace` of the
+/// way across.
+#[allow(clippy::too_many_arguments)]
+fn layout(s: &c2::Sankey, mut order: Vec<Vec<usize>>, flow: &[f64], value: &[f64], g: Rect, lw_first: u16, per: u16, trace: f64) -> Layout {
+    let stages = order.len();
+    for st in &mut order {
+        st.sort_by(|a, b| value[*b].total_cmp(&value[*a]));
+    }
+    // Each node's links in and out, found once.
+    let (mut ins, mut outs) = (vec![vec![]; s.nodes.len()], vec![vec![]; s.nodes.len()]);
+    for (k, l) in s.links.iter().enumerate() {
+        outs[l.from].push(k);
+        ins[l.to].push(k);
+    }
+    let mut pos = vec![0.0; s.nodes.len()];
+    let place = |order: &Vec<Vec<usize>>, pos: &mut Vec<f64>| {
+        for st in order {
+            for (k, n) in st.iter().enumerate() {
+                pos[*n] = (k as f64 + 0.5) / st.len() as f64;
+            }
+        }
+    };
+    place(&order, &mut pos);
+    for _ in 0..4 {
+        for st in 1..stages {
+            let key: Vec<(usize, f64)> = order[st]
+                .iter()
+                .map(|n| {
+                    let (w, sum) = ins[*n].iter().fold((0.0, 0.0), |(w, sum), &k| (w + flow[k], sum + flow[k] * pos[s.links[k].from]));
+                    (*n, if w > 0.0 { sum / w } else { pos[*n] })
+                })
+                .collect();
+            let mut key = key;
+            key.sort_by(|a, b| a.1.total_cmp(&b.1));
+            order[st] = key.into_iter().map(|k| k.0).collect();
+            place(&order, &mut pos);
+        }
+        for st in (0..stages - 1).rev() {
+            let mut key: Vec<(usize, f64)> = order[st]
+                .iter()
+                .map(|n| {
+                    let (w, sum) = outs[*n].iter().fold((0.0, 0.0), |(w, sum), &k| (w + flow[k], sum + flow[k] * pos[s.links[k].to]));
+                    (*n, if w > 0.0 { sum / w } else { pos[*n] })
+                })
+                .collect();
+            key.sort_by(|a, b| a.1.total_cmp(&b.1));
+            order[st] = key.into_iter().map(|k| k.0).collect();
+            place(&order, &mut pos);
+        }
+    }
+    // One scale for every stage: rows per unit, with a gap between nodes when it fits.
+    let rows_total = f64::from(g.height);
+    let scale = |gap: f64| {
+        order
+            .iter()
+            .map(|st| {
+                let total: f64 = st.iter().map(|n| value[*n]).sum();
+                (rows_total - gap * (st.len() as f64 - 1.0)) / total.max(f64::EPSILON)
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    // A row between nodes wherever every stage still has a row for each.
+    let gap = u16::from(order.iter().all(|st| st.len() * 2 - 1 <= usize::from(g.height)));
+    let k = scale(f64::from(gap)).max(0.0);
+    let mut placed = vec![Placed::default(); s.nodes.len()];
+    for (st, nodes) in order.iter().enumerate() {
+        let mut rows: Vec<u16> = nodes.iter().map(|n| ((value[*n] * k).round() as u16).max(1)).collect();
+        while rows.iter().sum::<u16>() + gap * (rows.len() as u16).saturating_sub(1) > g.height {
+            let Some(big) = (0..rows.len()).filter(|j| rows[*j] > 1).max_by_key(|j| rows[*j]) else { break };
+            rows[big] -= 1;
+        }
+        let used = rows.iter().sum::<u16>() + gap * (rows.len() as u16).saturating_sub(1);
+        let mut y = g.y + g.height.saturating_sub(used) / 2;
+        let x = g.x + lw_first + 1 + st as u16 * per;
+        for (j, n) in nodes.iter().enumerate() {
+            placed[*n] = Placed { x, y0: y, rows: rows[j] };
+            y += rows[j] + gap;
+        }
+    }
+    // Each link's slice of its source's and its target's rows, in dots, top to bottom.
+    let mut ends = vec![((0.0, 0.0), (0.0, 0.0)); s.links.len()];
+    for n in 0..s.nodes.len() {
+        let p = placed[n];
+        let (top, h) = (f64::from(p.y0 - g.y) * 4.0, f64::from(p.rows) * 4.0);
+        let mut out = outs[n].clone();
+        out.sort_by_key(|k| placed[s.links[*k].to].y0);
+        let mut y = top;
+        for k in out {
+            let t = flow[k] / value[n].max(f64::EPSILON) * h;
+            ends[k].0 = (y, y + t);
+            y += t;
+        }
+        let mut into = ins[n].clone();
+        into.sort_by_key(|k| placed[s.links[*k].from].y0);
+        let mut y = top;
+        for k in into {
+            let t = flow[k] / value[n].max(f64::EPSILON) * h;
+            ends[k].1 = (y, y + t);
+            y += t;
+        }
+    }
+    // A band draws into one scratch grid that is cleared where it drew, so
+    // the work is the bands' area, not the plot's times the bands'.
+    let mut bits = vec![0u8; usize::from(g.width) * usize::from(g.height)];
+    let mut best: Vec<Option<(u32, usize)>> = vec![None; bits.len()];
+    let (mut own, mut touched) = (Dots::new(g), vec![]);
+    // The trace so far, in dot columns.
+    let limit = (trace * own.w() as f64).round() as i64;
+    // A flow of nothing draws no band.
+    for k in (0..s.links.len()).filter(|k| flow[*k] > 0.0) {
+        band(s, k, &placed, &ends, g, limit, &mut own, &mut touched);
+        for c in touched.drain(..) {
+            let b = std::mem::take(&mut own.bits[c]);
+            bits[c] |= b;
+            if best[c].is_none_or(|(w, _)| b.count_ones() >= w) {
+                best[c] = Some((b.count_ones(), k));
+            }
+        }
+    }
+    Layout { placed, ends, bits, owner: best.into_iter().map(|b| b.map(|x| x.1)).collect() }
+}
+
+/// Band `k`'s dots up to dot column `limit`, into `own`, with the cells it
+/// newly marks in `touched`.
+#[allow(clippy::too_many_arguments)]
+fn band(s: &c2::Sankey, k: usize, placed: &[Placed], ends: &[((f64, f64), (f64, f64))], g: Rect, limit: i64, own: &mut Dots, touched: &mut Vec<usize>) {
+    let l = &s.links[k];
+    let (a, b) = (placed[l.from], placed[l.to]);
+    let (xa, xb) = (i64::from(a.x - g.x + 1) * 2, i64::from(b.x - g.x) * 2 - 1);
+    let ((ya0, ya1), (yb0, yb1)) = ends[k];
+    for x in xa..=xb.min(limit) {
+        let t = (x - xa) as f64 / (xb - xa).max(1) as f64;
+        let sm = t * t * (3.0 - 2.0 * t);
+        let top = ya0 + (yb0 - ya0) * sm;
+        let bot = ya1 + (yb1 - ya1) * sm;
+        // A seam of one dot under each band thick enough to spare it.
+        let seam = i64::from(bot - top >= 3.0);
+        let (y0, y1) = (top.round() as i64, (bot.round() as i64 - seam).max(top.round() as i64 + 1));
+        for y in y0..y1 {
+            touched.extend(own.dot(x, y));
+        }
+    }
 }
 
 impl Dash {
@@ -93,143 +249,27 @@ impl Dash {
         if order.iter().any(|st| st.len() > usize::from(g.height)) {
             return false;
         }
-        for st in &mut order {
-            st.sort_by(|a, b| value[*b].total_cmp(&value[*a]));
-        }
-        let mut pos = vec![0.0; s.nodes.len()];
-        let place = |order: &Vec<Vec<usize>>, pos: &mut Vec<f64>| {
-            for st in order {
-                for (k, n) in st.iter().enumerate() {
-                    pos[*n] = (k as f64 + 0.5) / st.len() as f64;
-                }
-            }
-        };
-        place(&order, &mut pos);
-        for _ in 0..4 {
-            for st in 1..stages {
-                let key: Vec<(usize, f64)> = order[st]
-                    .iter()
-                    .map(|n| {
-                        let (w, sum) = s.links.iter().enumerate().filter(|(_, l)| l.to == *n).fold((0.0, 0.0), |(w, sum), (k, l)| (w + flow[k], sum + flow[k] * pos[l.from]));
-                        (*n, if w > 0.0 { sum / w } else { pos[*n] })
-                    })
-                    .collect();
-                let mut key = key;
-                key.sort_by(|a, b| a.1.total_cmp(&b.1));
-                order[st] = key.into_iter().map(|k| k.0).collect();
-                place(&order, &mut pos);
-            }
-            for st in (0..stages - 1).rev() {
-                let mut key: Vec<(usize, f64)> = order[st]
-                    .iter()
-                    .map(|n| {
-                        let (w, sum) = s.links.iter().enumerate().filter(|(_, l)| l.from == *n).fold((0.0, 0.0), |(w, sum), (k, l)| (w + flow[k], sum + flow[k] * pos[l.to]));
-                        (*n, if w > 0.0 { sum / w } else { pos[*n] })
-                    })
-                    .collect();
-                key.sort_by(|a, b| a.1.total_cmp(&b.1));
-                order[st] = key.into_iter().map(|k| k.0).collect();
-                place(&order, &mut pos);
-            }
-        }
-        // One scale for every stage: rows per unit, with a gap between nodes when it fits.
-        let rows_total = f64::from(g.height);
-        let scale = |gap: f64| {
-            order
-                .iter()
-                .map(|st| {
-                    let total: f64 = st.iter().map(|n| value[*n]).sum();
-                    (rows_total - gap * (st.len() as f64 - 1.0)) / total.max(f64::EPSILON)
-                })
-                .fold(f64::INFINITY, f64::min)
-        };
-        // A row between nodes wherever every stage still has a row for each.
-        let gap = u16::from(order.iter().all(|st| st.len() * 2 - 1 <= usize::from(g.height)));
-        let k = scale(f64::from(gap)).max(0.0);
-        let mut placed = vec![Placed::default(); s.nodes.len()];
-        for (st, nodes) in order.iter().enumerate() {
-            let mut rows: Vec<u16> = nodes.iter().map(|n| ((value[*n] * k).round() as u16).max(1)).collect();
-            while rows.iter().sum::<u16>() + gap * (rows.len() as u16).saturating_sub(1) > g.height {
-                let Some(big) = (0..rows.len()).filter(|j| rows[*j] > 1).max_by_key(|j| rows[*j]) else { break };
-                rows[big] -= 1;
-            }
-            let used = rows.iter().sum::<u16>() + gap * (rows.len() as u16).saturating_sub(1);
-            let mut y = g.y + g.height.saturating_sub(used) / 2;
-            let x = g.x + lw_first + 1 + st as u16 * per;
-            for (j, n) in nodes.iter().enumerate() {
-                placed[*n] = Placed { x, y0: y, rows: rows[j] };
-                y += rows[j] + gap;
-            }
-        }
-        // Each link's slice of its source's and its target's rows, in dots, top to bottom.
-        let mut ends = vec![((0.0, 0.0), (0.0, 0.0)); s.links.len()];
-        for n in 0..s.nodes.len() {
-            let p = placed[n];
-            let (top, h) = (f64::from(p.y0 - g.y) * 4.0, f64::from(p.rows) * 4.0);
-            let mut outs: Vec<usize> = (0..s.links.len()).filter(|k| s.links[*k].from == n).collect();
-            outs.sort_by_key(|k| placed[s.links[*k].to].y0);
-            let mut y = top;
-            for k in outs {
-                let t = flow[k] / value[n].max(f64::EPSILON) * h;
-                ends[k].0 = (y, y + t);
-                y += t;
-            }
-            let mut ins: Vec<usize> = (0..s.links.len()).filter(|k| s.links[*k].to == n).collect();
-            ins.sort_by_key(|k| placed[s.links[*k].from].y0);
-            let mut y = top;
-            for k in ins {
-                let t = flow[k] / value[n].max(f64::EPSILON) * h;
-                ends[k].1 = (y, y + t);
-                y += t;
-            }
-        }
         // In: the nodes grow first, then the bands trace left to right.
         let grow_nodes = grow::stage(motion.entering(), 0.0, 0.4);
         let trace = grow::stage(motion.entering(), 0.3, 1.0);
         let picked = hov.or(sel).filter(|k| *k < s.links.len());
-        let buf = f.buffer_mut();
-        // Every band in its own dots, then one cell at a time: the dots of
-        // all, in the colour of the band with most dots there (the picked
-        // one always), so crossings stay whole.
-        let bands: Vec<Dots> = (0..s.links.len())
-            .map(|k| {
-                let l = &s.links[k];
-                let (a, b) = (placed[l.from], placed[l.to]);
-                let mut dots = Dots::new(g);
-                // A flow of nothing draws no band.
-                if flow[k] <= 0.0 {
-                    return dots;
-                }
-                let (xa, xb) = (i64::from(a.x - g.x + 1) * 2, i64::from(b.x - g.x) * 2 - 1);
-                let ((ya0, ya1), (yb0, yb1)) = ends[k];
-                for x in xa..=xb {
-                    let t = (x - xa) as f64 / (xb - xa).max(1) as f64;
-                    let sm = t * t * (3.0 - 2.0 * t);
-                    let top = ya0 + (yb0 - ya0) * sm;
-                    let bot = ya1 + (yb1 - ya1) * sm;
-                    // A seam of one dot under each band thick enough to spare it.
-                    let seam = i64::from(bot - top >= 3.0);
-                    let (y0, y1) = (top.round() as i64, (bot.round() as i64 - seam).max(top.round() as i64 + 1));
-                    for y in y0..y1 {
-                        dots.set(x, y);
-                    }
-                }
-                dots.clip_x((trace * dots.w() as f64).round() as i64);
-                dots
-            })
-            .collect();
-        for cell in 0..usize::from(g.width) * usize::from(g.height) {
-            let mut bits = 0u8;
-            let mut best: Option<(u32, usize)> = None;
-            for (k, d) in bands.iter().enumerate() {
-                let b = d.bits[cell];
-                bits |= b;
-                let weight = if picked == Some(k) && b != 0 { u32::MAX } else { b.count_ones() };
-                if b != 0 && best.is_none_or(|(w, _)| weight >= w) {
-                    best = Some((weight, k));
-                }
+        // At rest the layout and every band's dots hold until the data or
+        // the size changes: hovers and ticks redraw from them.
+        let make = || layout(s, order, &flow, &value, g, lw_first, per, trace);
+        let lay = if matches!(motion, Motion::Rest) { self.memo(i, r, make) } else { Rc::new(make()) };
+        let (placed, bits) = (&lay.placed, &lay.bits);
+        // The picked band owns every cell it passes through.
+        let mut owner = lay.owner.clone();
+        if let Some(k) = picked.filter(|k| flow[*k] > 0.0) {
+            let (mut own, mut touched) = (Dots::new(g), vec![]);
+            band(s, k, placed, &lay.ends, g, i64::MAX, &mut own, &mut touched);
+            for c in touched {
+                owner[c] = Some(k);
             }
-            if let Some((_, k)) = best {
+        }
+        let buf = f.buffer_mut();
+        for (cell, &bits) in bits.iter().enumerate() {
+            if let Some(k) = owner[cell] {
                 let color = if picked == Some(k) { pal.accent } else { pal.series(s.links[k].from) };
                 let (x, y) = ((cell % usize::from(g.width)) as u16, (cell / usize::from(g.width)) as u16);
                 let c = char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');

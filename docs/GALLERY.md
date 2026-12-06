@@ -4044,6 +4044,389 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### timeline
+
+```toml
+[[source]]
+id = "trace"
+file = "data/trace.json"
+
+[[panel]]
+title = "timeline · one request's trace as a waterfall"
+source = "trace"
+kind = "timeline"
+suffix = " ms"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ timeline · one request's tr╮
+│  GET /api… 412 ms █████████│
+│    auth.c…  18 ms ▌        │
+╰ GET /api/orders · +0 ms… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ timeline · one request's trace as a waterfall ───────────╮
+│                             0 ms          200 ms         │
+│  GET /api/orders     412 ms █████████████████████████████│
+│    auth.check         18 ms █▌                           │
+│    orders.list       328 ms  ▐██████████████████████▊    │
+│✓     cache.get         5 ms   ▏                          │
+│      db.query orders 208 ms   ▐██████████████            │
+│      db.query items   57 ms                  ████▏       │
+│✕     pricing.quote    47 ms                      ▐██▋    │
+│        retry          27 ms                       ▐█▍    │
+│    render json        46 ms                          ███▎│
+│9 spans · 412 ms · ✕ 1 failed                             │
+╰ GET /api/orders · +0 ms to +412 ms · 412 ms ─────────────╯
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ timeline · one request's trace as a waterfall ───────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                             0 ms            50 ms          100 ms          150 ms          200 ms         250 ms          300 ms          350 ms             │
+│  GET /api/orders     412 ms █████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████│
+│    auth.check         18 ms  █████▋                                                                                                                          │
+│    orders.list       328 ms        ▐██████████████████████████████████████████████████████████████████████████████████████████████████████▎                  │
+│✓     cache.get         5 ms         █▊                                                                                                                       │
+│      db.query orders 208 ms           ▐████████████████████████████████████████████████████████████████▌                                                     │
+│      db.query items   57 ms                                                                             ▐█████████████████▎                                  │
+│✕     pricing.quote    47 ms                                                                                               ▐██████████████▎                   │
+│        retry          27 ms                                                                                                     ████████▋                    │
+│    render json        46 ms                                                                                                                ██████████████▌   │
+│9 spans · 412 ms · longest GET /api/orders 412 ms · ✕ 1 failed                                                                                                │
+╰ GET /api/orders · +0 ms to +412 ms · 412 ms ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### uptime
+
+```toml
+[[source]]
+id = "status"
+file = "data/status.json"
+
+[[panel]]
+title = "uptime · 90 days per service"
+source = "status"
+kind = "uptime"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ uptime · 90 days per servic╮
+│api    ███████▄███▄█ 99.96% │
+│web    ████████████▁ 99.89% │
+╰ api · Mon 7 Sep · 100%… ───╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ uptime · 90 days per service ────────────────── just now ╮
+│api    ████████████████▄████████▄████ 99.96% · 90d        │
+│web    ████████████████████████████▁█ 99.89% · 90d        │
+│worker ████████████████████▒█████████ 99.99% · 90d        │
+│search ··········█████████████████▄██ 99.98% · 90d        │
+│       90d ago                    now                     │
+╰ api · Mon 7 Sep · 100% up ───────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ uptime · 90 days per service ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│api    ████████████████████████████████████████████████▄████████████████████████████▄████████████ 99.96% · 90d                                                │
+│web    █████████████████████████████████████████████████████████████████████████████████████▄▁███ 99.89% · 90d                                                │
+│worker ██████████████████████████████████████████████████████████████▒███████████████████████████ 99.99% · 90d                                                │
+│search ······························███████████████████████████████████████████████████▄████████ 99.98% · 90d                                                │
+│       90d ago                                                                                now                                                             │
+╰ api · Mon 7 Sep · 100% up ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### map
+
+```toml
+[[source]]
+id = "regions"
+file = "data/regions.json"
+
+[[panel]]
+title = "map · p95 latency by edge region"
+source = "regions"
+kind = "map"
+fields = { value = "p95_ms" }
+suffix = " ms"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ map · p95 latency by edge r╮
+│✕ Sydney 142 ms             │
+│● Johannesburg 131 ms       │
+╰ Sydney · 142 ms… ──────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ map · p95 latency by edge region ────────────── just now ╮
+│         ⢀⣀⣄⢤⣠⣐⣶⣾⢬⡲⡐ ⠂⠊ ⠐⣡⠔    ⣤⣤⠠ ⠠⠠⠄⠠⣂   ⠠⣦⣄ ⡀   ⡀      │
+│⢄⢀⣀⡠⠂⠄⠤⠤⠄⣯⣿⣻⣷⣛⢟⣧⠷⣢⣄⡈⣲  ⡠⠴⢟⡀⠐   ⡠⠠⠤⣄⢀⡀⣒⢅⢴⣐⢴⠎⠁  ⠉⠁⠈⠒⠘⠋⠋⠂⠠⠠⠄⠠│
+│⠉⠁⠱⣁⣄⠤⠤⣤ ⠉⠒⡲⣤⡨⡚⠛⠺⠱⡻⡀⠈⠦⠎  ⠙⠈⢀⡠⠠⣖⢑⢼⠠⠈⠉⠁              ⡀⠠⢠⠢⡆⠄⠋│
+│⠐⠒⠃⠁   ⠐⠳⡄  ⠈⢧⣄London 41 ms ●⡤● Frankfurt 38 ms   ⠈⡪ ⠠⠈ ⠐⠂│
+│         ⡂●   ⠐⠛● Virginia 52 ms⢢⡬⠍⠇⢘⢥⠘ ⠈⠎     ⢀⢄⡐⢀⠬⠂     │
+│         ⠈⢂⠄ ⢀⢀⢄⠊          ⠄⠁⠈⠐ ⠭⠁⡍ ⢀  Tokyo 66 ms ●      │
+│   ⠠⡄      ⠃⢄⠡⡀⠤⠕⣀⡀       ⠌       ⠘⡀ ⠑⡆⠂● Mumbai 97 ms    │
+│             ⠈⠊⢥⣈⠨⢀⡀      ⠡        ⠲⠠⠅  ⠈⣠⠁ ⢑⣀⡁⢀⢗⡀        │
+│              ⡀ ⠌   ⢂      ⠁⠂Singapore 71 ms ●⡀⢊⠈⢁        │
+│                ⠂    ⠁⠁⠄      ⠐   ⠁⠄         ⠉⠆⠅  ⠁⢬⠠⡀    │
+│ ⠃              ⠐⢀    ⠐       ⢀⠁   ⠅⣜           ⠠⠒⠉⠄⠄  ⡀ ⠠│
+│    São Paulo 118 ms ●⠁          ● Johannesburg 131 ms    │
+│                 ⠌ ⠠⠘          ⠈⠄⠂    Sydney 142 ms ✕⠄  ⢐⡄│
+│                 ⡅⠔⠁                                ⠋  ⠠⠚ │
+│                 ⠹⠄⠈                                      │
+│10 places · highest Sydney 142 ms · ✕ 1 down              │
+╰ Sydney · 142 ms · 33.9°S 151.2°E · error ────────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ map · p95 latency by edge region ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                         ⢀⢀⢀⡀⣀⣄⣀⢠⣠⢠⣠⣤⣶⣔⣖⣲⣴⠶⠌⣁⢬⣠⢡⢡⢷⠗⠒⠐⠐ ⠒⠐⠐⠒⠐⠁⠈⠁⠈ ⠂⠐⠃⠒⢒⣤⠤⠂⠒         ⠠⢠⣤⣤⡤⣤⣄⠤       ⠠⠤⠴⠤     ⢀⢀         ⠠⠤⠲⠠⢠⣤⢀⣄⡀⢀                              │
+│⡤⡄    ⡀⣀⠤⠤⠄⠤⠄⠄⡀⣀⣀⡀⣀⣀⣀⡀⣠⢤⢶⣝⢾⢿⣿⡻⡛⣻⣛⡆⣟⣷⣻⣿⢟⣻⡮⢛⣘⡺⣓⣲⡠⠤⢨⣁⠁⠁⠁⠉⠲⣦⣠        ⣀⢀⠤⣶⡞⠓               ⡀⡀⠄⡠⠠⠄⣠⣀⢀   ⡀⡀ ⠰⣖⡷⣕⣈⢀⡁⣬⡓⢴⣰⠤⠠⠲ ⠒⠉⠁⠈⠈⠁⠁⠁ ⠈⠐⠃⠛⠐⠐⠂⠐⠐⠐⠦⠤⠠⠌⠝⠞⠒⠉⠉⠭⠠ ⠠⢠⣀⢀⢀⡀⣀⢀⢀ ⣤│
+│⠚⠒⠛⠺⠶⢆⣿⣿⡷   ⣀⡀⣀⡀⣀⡀          ⠈⠁⠈⠉ ⠉⠈⠉⠈⢉⠤⠔⠻⠿⠾⢷⣴⡿⠿⢥⢠⠻⣮⠋   ⠉⠆⣄⢀⡀⡤⠒⠒⠂⠉   ⠚⠓⠬⠍⠚⠂       ⡤⠠⠐⠂⠁⣠⡠⣶⣑⡂⣀ ⠈⠒⠎⠚⠉⠉⠉⠁ ⠈     ⠈ ⠉⠉                                ⢀ ⡀⢀⠠⣀⣤⣀⢀⢀⣀⠄⠰⠶│
+│      ⠠⠤⠟⠛⠑⠛⠋⠁   ⠈⠈⠉⠱⣦⢄⡀             ⠈⠑⠂⠒⠢⠠⡄⣬⠓  ⠈⠁⠁⠙⠲⠠⣤                   ⢠⡤⣿⣽⠣⣄⣀⡡⠽⠾⠶⠖⠯⠤⠎⠛⠉⠁                                              ⠤⠴⢤⢥⠈⠈ ⠉⠈⡞⡁⡽⠃       │
+│                      ⠈⠉⢻⠂● Oregon 64 ms       ⠠⣒⡩⣽⡭⠼⠛⠻⠿         London 41 ms ●⠉⣁⢀● Frankfurt 38 ms⣠⠤⣦⠄                                 ⢀⡀⡠⠔⣃⢯⣂    ⠈          │
+│                        ⠘⢄⣀                  ● Virginia 52 ms             ⠰⠧⣤⣤⣴⡫⠅⠤⠼⣯⠍⠽⠟⠛⠶⣿⣻⢽⡬⣉⣥⠉⠉⠁  ⠿⠮⠻                           ⠲⣾⠷⠲⣴⣪⣁⣀⡠● Tokyo 66 ms      │
+│                          ⠈⠙⢶⣶⣤⡀    ⣠⠤⠤⠴⠒⠢⢦⣺⣉⡀                          ⢀⡤⠼⠉       ⠈⠉⠙⠒⠚⠁⠓⠒⠒⠒⢶⢏⡀   ⠐⣖⣤⣀⣀⡀                          ⣨⠇  ⠘⠋⠉⠁                   │
+│         ⠲⢤⡄                 ⠈⠙⠋⠱⣀⣀ ⢧⣀⣀⡤⣲⠔⠒⠛⢺⣧⣤⣤⣄⣀⡀                    ⢰⠉                     ⠙⣏⠦⡀  ⠈⠉⠉⣉⡽⠋⠈⠁⠉⠢● Mumbai 97 ms ⣤⢢⡴⠐⠒⠉⢘⣃                         │
+│                                  ⠈⠉⠉⠉⠑⠒⠻⣭⣟⣀⣀⢀⠤⣤⠤⣄⣀⣀⡄                  ⠺⢄⡀                      ⠁⠺⣴⡲⠶⡍⠉⠁       ⠱⣄⣠⡋     ⠉⢙⣶⠦⣄⢈⠽   ⣀⡽⣿⣦⡄                       │
+│                                          ⠉⢉⣩⠇      ⠉⠙⠐⠒⢦⡀               ⠉⠒⠢⠒⠒⠒⠒⠒⠢⠴⡄             ⢀⣀⠤⠊           ⠈⠉⠚     ⠐⠼⡽⣕● Singapore 71 ms                 │
+│                                           ⣼⡂           ⠈⠈⠉⠓⠒⠐⠢⢤                  ⠈⠣⣄          ⢠⡖⠁                        ⠉⠲⠽⣦⣈⡓⡒⡾⢑⠿⢿⠁⠚⠓⠛⢾⠖⣝⠒⢂⣢⣠⣴⠶⢠⣀⣀         │
+│⡀                                           ⠑⢢⣀              ⢠⠔⠉                    ⡼⠂          ⢱ ⣀⣠⢴⡀                         ⠈⠉⠉⠉⠉⢉⣫⠭⣠⠖⠒⣶⡉⢹⠿⣄⠉⠙   ⠈⠙⠂⢀⡀    ⣀│
+│                                               ⠈⡇         ● São Paulo 118 ms        ⠑⡄     ● Johannesburg 131 ms                ⢠⠤⠒⠒⠋⠁     ⠈⠉ ⠈⠒⠦⣀    ⠐⠦⠄   ⠈⠁│
+│                                               ⢰⠁      ⢀⡠⠚                           ⠙⢦   ⢀⣀⠴⠃    ⠈⠁                            ⠘⣆Sydney 142 ms ✕⣨⠇           │
+│                                              ⢰⠉  ⢀⣠⠄⠽⠋⠉                              ⠈⠉⠉⠉⠁                                      ⠉⠉⠉⠉⠁    ⠉⠉⠢⠤⣤⣔⠚⠁        ⣈⣷⡴⠂│
+│                                             ⢠⠿⠁⢀⣲⠏⠁                                                         ⣀                                ⠈⠉       ⠐⠪⠝⠋⠁  │
+│                                              ⠓⠲⠯⠷⠔ ⠉⠉                                                                                                        │
+│10 places · highest Sydney 142 ms · ✕ 1 down                                                                                                                  │
+╰ Sydney · 142 ms · 33.9°S 151.2°E · error ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### flow
+
+```toml
+[[source]]
+id = "ci"
+file = "data/ci.json"
+
+[[panel]]
+title = "flow · a CI run: e2e failed"
+source = "ci"
+kind = "flow"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ flow · a CI run: e2e failed╮
+│✓ checkout 8 s              │
+│✓ lint 21 s ← checkout      │
+╰ checkout · done · 8 s ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ flow · a CI run: e2e failed ─────────────────── just now ╮
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                       ╭┬▸✕ e2e──╮                        │
+│            ╭─▸✓ lint──╯│        │                        │
+│            │           ├▸✓ unit─┼─▸○ package─╮           │
+│ ✓ checkout─┼─▸✓ build──┤        │            ╰┬▸○ deploy │
+│            │           ╰▸◐ api──╯╭────────────╯          │
+│            ╰─▸✓ docs──╮          │                       │
+│                       ╰──────────╯                       │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done             │
+╰ checkout · done · 8 s ───────────────────────────────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ flow · a CI run: e2e failed ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                                             ╭────────────╮                                                                   │
+│                                                                          ╭┬▸│✕ e2e 4m 12s│─╮                                                                 │
+│                                                         ╭──────────────╮ ││ ╰────────────╯ │                                                                 │
+│                                                      ╭─▸│✓ lint 21 s   │─╯│                │                                                                 │
+│                                                      │  ╰──────────────╯  │ ╭────────────╮ │  ╭─────────╮                                                    │
+│                                                      │                    ├▸│✓ unit 1m 5s│─┼─▸│○ package│─╮                                                  │
+│                                     ╭──────────────╮ │  ╭──────────────╮  │ ╰────────────╯ │  ╰─────────╯ │  ╭────────╮                                      │
+│                                     │✓ checkout 8 s│─┼─▸│✓ build 2m 20s│──┤                │              ╰┬▸│○ deploy│                                      │
+│                                     ╰──────────────╯ │  ╰──────────────╯  │ ╭────────────╮ │               │ ╰────────╯                                      │
+│                                                      │                    ╰▸│◐ api 3m    │─╯╭──────────────╯                                                 │
+│                                                      │  ╭──────────────╮    ╰────────────╯  │                                                                │
+│                                                      ╰─▸│✓ docs 15 s   │─╮                  │                                                                │
+│                                                         ╰──────────────╯ │                  │                                                                │
+│                                                                          ╰──────────────────╯                                                                │
+│                                                                                                                                                              │
+│✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s                                                      │
+╰ checkout · done · 8 s ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### image
 
 ```toml

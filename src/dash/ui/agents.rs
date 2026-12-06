@@ -70,6 +70,16 @@ fn rpad(s: &str, w: usize) -> String {
     format!("{:>w$}", fit(s, w))
 }
 
+/// A column `w` wide, then a gap: a cut value keeps its … and its space.
+fn cell(s: &str, w: usize) -> String {
+    format!("{} ", pad(s, w))
+}
+
+/// A right-aligned column after a gap.
+fn rcell(s: &str, w: usize) -> String {
+    format!(" {}", rpad(s, w))
+}
+
 fn width(s: &str) -> usize {
     s.chars().count()
 }
@@ -119,7 +129,7 @@ impl Dash {
     }
 
     /// Rex's glyph for a state, from the motion kinds' table so the two agree.
-    fn collab_glyph(&self, s: State) -> (String, Color) {
+    pub(super) fn collab_glyph(&self, s: State) -> (String, Color) {
         use super::motion::State as M;
         let p = &self.palette;
         let (m, c) = match s {
@@ -678,7 +688,7 @@ impl Dash {
                 let (g, col) = self.collab_glyph(x.state);
                 let mut spans = vec![Span::styled(format!("{g} "), self.st(col))];
                 if state_w > 2 {
-                    spans.push(Span::styled(pad(&x.word, word_w + 1), self.st(col)));
+                    spans.push(Span::styled(cell(&x.word, word_w), self.st(col)));
                 }
                 spans.push(Span::styled(
                     pad(&x.label, label_w),
@@ -815,7 +825,7 @@ impl Dash {
                     let (g, col) = self.collab_glyph(s.state);
                     (g, col, format!("{} ({}/{}) {}", s.name, t.current.unwrap_or(0) + 1, steps.len(), s.word))
                 }
-                None => ("✓".into(), pal.good, format!("all {} steps done", steps.len())),
+                None => ("✓".into(), pal.good, format!("all {} done", collab::count(steps.len(), "step", "steps"))),
             };
             let eta = t.eta.map(|e| format!(" · ETA {}", collab::dur(e))).unwrap_or_default();
             let lines = vec![
@@ -930,7 +940,7 @@ impl Dash {
         let mut note = self.filter_note(i, vis.len(), l.len());
         if note.is_empty() {
             note.push(Span::styled(
-                format!("{} lines", fmt_num(l.len() as f64, &NumFmt::default())),
+                collab::count(l.len(), "line", "lines"),
                 self.st(pal.muted),
             ));
         }
@@ -968,14 +978,14 @@ impl Dash {
             };
             let mut head = vec![];
             if time_w > 0 {
-                head.push(Span::styled(pad(&x.time, time_w + 1), self.st(pal.muted)));
+                head.push(Span::styled(cell(&x.time, time_w), self.st(pal.muted)));
             }
             if level_w > 0 {
                 let mut s = Style::default().fg(col);
                 if x.level <= Level::Error {
                     s = s.add_modifier(Modifier::BOLD);
                 }
-                head.push(Span::styled(pad(&x.word, level_w + 1), s));
+                head.push(Span::styled(cell(&x.word, level_w), s));
             }
             if wraps {
                 for (k, part) in wrap(&x.text, text_w).into_iter().enumerate() {
@@ -1013,7 +1023,7 @@ impl Dash {
         let pal = &self.palette;
         let note = self.filter_note(i, vis.len(), e.len());
         let note = if note.is_empty() {
-            vec![Span::styled(format!("{} events", e.len()), self.st(pal.muted))]
+            vec![Span::styled(collab::count(e.len(), "event", "events"), self.st(pal.muted))]
         } else {
             note
         };
@@ -1052,7 +1062,7 @@ impl Dash {
             ];
             if who_w > 0 && what_w >= 8 {
                 spans.push(Span::styled(
-                    pad(&x.who, who_w + 1),
+                    cell(&x.who, who_w),
                     Style::default().fg(self.name_color(&x.who)).add_modifier(Modifier::BOLD),
                 ));
                 spans.push(Span::styled(fit(&x.what, what_w), self.st(pal.text)));
@@ -1277,11 +1287,11 @@ impl Dash {
                 };
                 let mut spans = vec![
                     Span::styled(format!("{g} "), self.st(col)),
-                    Span::styled(pad(&word, risk_w + 1), self.st(col)),
+                    Span::styled(cell(&word, risk_w), self.st(col)),
                     Span::styled(pad(&x.what, what_w), what_style),
                 ];
                 if right > 0 {
-                    spans.push(Span::styled(rpad(&x.who, who_w + 1), self.st(pal.muted)));
+                    spans.push(Span::styled(rcell(&x.who, who_w), self.st(pal.muted)));
                     spans.push(Span::styled(rpad(&age, 7), self.st(pal.muted)));
                 }
                 (Line::from(spans), Some(j))
@@ -1531,11 +1541,11 @@ impl Dash {
             let nw = name_w.min(cw.saturating_sub(2 + word_w + 1)).max(3);
             let mut spans = vec![
                 Span::styled(format!("{g} "), self.st(col)),
-                Span::styled(pad(&c.name, nw + 1), self.st(pal.text)),
+                Span::styled(cell(&c.name, nw), self.st(pal.text)),
                 Span::styled(pad(&c.word, word_w), self.st(col)),
             ];
             if lat_w > 0 && cw >= 2 + nw + 1 + word_w + 1 + lat_w {
-                spans.push(Span::styled(rpad(&c.latency, lat_w + 1), self.st(pal.muted)));
+                spans.push(Span::styled(rcell(&c.latency, lat_w), self.st(pal.muted)));
             }
             Line::from(spans)
         };
@@ -1582,7 +1592,7 @@ impl Dash {
         let v = self.view_of(i);
         let note = if v.filter.is_empty() {
             vec![Span::styled(
-                format!("{} nodes{}", n.len(), if n.len() >= 5000 { " (cut)" } else { "" }),
+                format!("{}{}", collab::count(n.len(), "node", "nodes"), if n.len() >= 5000 { " (cut)" } else { "" }),
                 self.st(pal.muted),
             )]
         } else {
@@ -1730,7 +1740,7 @@ impl Dash {
         let v = self.view_of(i);
         let mut note = self.filter_note(i, vis.len(), m.len());
         if note.is_empty() {
-            note.push(Span::styled(format!("{} messages", m.len()), self.st(pal.muted)));
+            note.push(Span::styled(collab::count(m.len(), "message", "messages"), self.st(pal.muted)));
         }
         if v.paused.get() {
             let new = m.len().saturating_sub(v.paused_at.get());
@@ -1919,7 +1929,7 @@ impl Dash {
         let failed = x.iter().filter(|c| c.state == State::Error).count();
         let mut note = self.filter_note(i, vis.len(), x.len());
         if note.is_empty() {
-            note.push(Span::styled(format!("{} calls", x.len()), self.st(pal.muted)));
+            note.push(Span::styled(collab::count(x.len(), "call", "calls"), self.st(pal.muted)));
             if failed > 0 {
                 note.push(Span::styled(format!(" · ✕ {failed} failed"), self.st(pal.bad)));
             }
@@ -1975,7 +1985,7 @@ impl Dash {
             let mut gutter = "  └ ";
             if hidden > 0 {
                 rows.push((
-                    Line::from(Span::styled(format!("{gutter}… +{hidden} lines"), self.st(pal.muted))),
+                    Line::from(Span::styled(format!("{gutter}… +{}", collab::count(hidden, "line", "lines")), self.st(pal.muted))),
                     Some(j),
                 ));
                 gutter = "    ";
@@ -2084,13 +2094,13 @@ impl Dash {
         let sel = self.panels[i].selected;
         let at = hunks.iter().filter(|&&h| h <= sel).count();
         let totals = vec![
-            Span::styled(format!("{} files ", files.len()), self.st(pal.muted)),
+            Span::styled(format!("{} ", collab::count(files.len(), "file", "files")), self.st(pal.muted)),
             Span::styled(format!("+{ta}"), self.st(pal.good)),
             Span::styled(" ", self.st(pal.muted)),
             Span::styled(format!("−{tr}"), self.st(pal.bad)),
         ];
         let where_ = match at {
-            0 => format!("{} hunks · ", hunks.len()),
+            0 => format!("{} · ", collab::count(hunks.len(), "hunk", "hunks")),
             n => format!("hunk {n}/{} · ", hunks.len()),
         };
         let mut full = vec![Span::styled(where_, self.st(pal.text))];
@@ -2688,6 +2698,84 @@ mod tests {
         let d = dash(&all);
         let (t, _) = render(&d, 160, 60);
         assert!(t.backend().buffer().content.iter().all(|c| c.bg == Color::Reset));
+    }
+
+    /// The gallery's data cut to one of everything: every list keeps its
+    /// first item, a log or numstat its first line, a plan its first task.
+    fn one_each(d: &mut Dash) {
+        fn first(v: Value) -> Value {
+            match v {
+                Value::Array(a) => Value::Array(a.into_iter().take(1).map(first).collect()),
+                Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (k, first(v))).collect()),
+                other => other,
+            }
+        }
+        let dir = std::path::Path::new(GALLERY).parent().unwrap();
+        for k in 0..d.dash.sources.len() {
+            let crate::dash::spec::Fetch::File(p) = &d.dash.sources[k].fetch else { continue };
+            let text = std::fs::read_to_string(dir.join(p)).unwrap();
+            let one = match serde_json::from_str::<Value>(&text) {
+                Ok(v) => first(v).to_string(),
+                Err(_) if p.ends_with(".md") => {
+                    let mut tasks = 0;
+                    text.lines()
+                        .filter(|l| !l.starts_with("- [") || { tasks += 1; tasks == 1 })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+                Err(_) => text.lines().next().unwrap_or_default().to_string(),
+            };
+            let result = json!({"content": [{"type": "text", "text": one}]});
+            d.set_fetched(k, Fetched { at: crate::views::now(), result });
+        }
+    }
+
+    #[test]
+    fn one_of_anything_is_counted_in_the_singular() {
+        let all: Vec<usize> = (0..gallery().panels.len()).collect();
+        let mut d = dash(&all);
+        one_each(&mut d);
+        let (_, mut s) = render(&d, 120, 200);
+        for p in &d.panels {
+            if let Ok(PanelData::Collab(c)) = &p.data {
+                s += &format!("\n{}", c.summary(crate::views::now()));
+            }
+        }
+        for noun in [
+            "events", "lines", "errors", "messages", "calls", "files", "hunks", "steps", "nodes", "keys",
+            "items", "tasks", "agents", "checks", "cards", "waiting on yous",
+        ] {
+            let one = format!("1 {noun}");
+            for (at, _) in s.match_indices(&one) {
+                let before = s[..at].chars().last().unwrap_or(' ');
+                assert!(before.is_ascii_digit() || before == ',' || before == '/', "{one:?}:\n{s}");
+            }
+        }
+        for want in ["1 event", "1 line", "1 message", "1 call", "1 file"] {
+            assert!(s.contains(want), "{want:?} missing:\n{s}");
+        }
+    }
+
+    #[test]
+    fn a_cut_check_name_keeps_its_ellipsis_and_a_space() {
+        let mut d = dash(&[title_index("Health")]);
+        let rows = json!({
+            "Check Dependencies": "success",
+            "Check Pull Requests": "startup_failure",
+            "Continuous Integration / build and test": "timed_out",
+            "Deploy preview": "cancelled",
+            "Lint": "action_required",
+        });
+        let k = d.dash.panels[0].source.unwrap();
+        d.set_fetched(k, Fetched {
+            at: crate::views::now(),
+            result: json!({"content": [{"type": "text", "text": rows.to_string()}]}),
+        });
+        let (_, s) = render(&d, 80, 10);
+        assert!(s.contains("✕ Continuous Integrat… timed out"), "a gap after the cut:\n{s}");
+        assert!(s.contains("✕ Check Pull Requests  startup f…"), "GitHub's words, spaced:\n{s}");
+        assert!(s.contains("○ Deploy preview") && s.contains("▲ Lint"), "{s}");
+        assert!(s.contains("1/5 up · ✕ 2 down"), "startup_failure and timed_out are down:\n{s}");
     }
 
     #[test]

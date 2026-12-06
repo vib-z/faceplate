@@ -36,6 +36,7 @@ mod markdown;
 mod motion;
 mod table;
 mod pages;
+mod plots;
 
 pub use inspect::copy;
 pub use motion::Frames;
@@ -1204,7 +1205,11 @@ impl Dash {
             | Kind::Scorecard
             | Kind::Multiples
             | Kind::Image
-            | Kind::Agenda => self.chart_height(i),
+            | Kind::Agenda
+            | Kind::Timeline
+            | Kind::Uptime
+            | Kind::Map
+            | Kind::Flow => self.chart_height(i),
             Kind::Agents
             | Kind::Tasks
             | Kind::JobProgress
@@ -1368,7 +1373,8 @@ impl Dash {
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
             | PanelData::Image { .. }
-            | PanelData::Agenda { .. }) => self.draw_chart(f, i, inner, d, color, hovered),
+            | PanelData::Agenda { .. }
+            | PanelData::Plot(_)) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
         }

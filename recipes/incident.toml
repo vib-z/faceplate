@@ -59,9 +59,9 @@ size = "small"
 [[panel]]
 title = "Checks by status"
 source = "checks"
-kind = "pie"
+kind = "waffle"
 group_by = "checks[].status"
-size = "small"
+size = "medium"
 
 [[panel]]
 title = "Log levels"
@@ -84,7 +84,7 @@ source = "metrics"
 kind = "line"
 value = "series[].p95_ms"
 label = "series[].t | time"
-size = "medium"
+target = 250                   # the sim's targets.p95_ms; a target path must walk the same rows
 
 [[panel]]
 title = "Log tail"

@@ -47,17 +47,16 @@ size = "medium"
 [[panel]]
 title = "Lines by level"
 source = "logs"
-kind = "pie"
+kind = "waffle"
 group_by = "lines[].level"
-size = "medium"
 
 [[panel]]
-title = "Lines per second"
+title = "Lines per minute"
 source = "logs"
-kind = "bar"
+kind = "stacked"
 group_by = "lines[].time | time"
-size = "medium"
-limit = 12
+split_by = "lines[].level"
+size = "full"
 
 [[panel]]
 id = "lines"

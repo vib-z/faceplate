@@ -353,9 +353,10 @@ def pipeline():
     deals = []
     for k in range(18):
         stage = pick([s for s, _ in STAGES], "stage", k, int(NOW // 600))
+        days = int(60 * noise("cd", k))
         deals.append({"name": f"Deal {chr(65 + k)}", "stage": stage, "amount": int(2000 + 48000 * noise("amt", k) ** 2),
                       "owner": pick(["ana", "raj", "mei"], "own", k),
-                      "close_date": iso((int(NOW // 86400) + int(60 * noise("cd", k))) * 86400)[:10]})
+                      "close_date": iso((int(NOW // 86400) + days) * 86400)[:10], "days_to_close": days})
     by_stage = [{"stage": s, "deals": sum(d["stage"] == s for d in deals),
                  "amount": sum(d["amount"] for d in deals if d["stage"] == s)} for s, _ in STAGES]
     return {"deals": deals, "stages": by_stage, "total": sum(d["amount"] for d in deals)}

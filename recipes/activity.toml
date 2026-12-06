@@ -33,14 +33,6 @@ agg = "avg"
 format = "number"
 
 [[panel]]
-title = "Active days"
-source = "act"
-kind = "gauge"
-value = "daily[].count"
-agg = "count"
-max = 182
-
-[[panel]]
 title = "Per month"
 source = "act"
 kind = "bar"
@@ -48,23 +40,19 @@ group_by = "daily[].date | month"
 value = "daily[].count"
 
 [[panel]]
-title = "By weekday"
+title = "By weekday and hour"
 source = "act"
-kind = "bar"
-group_by = "hourly[].weekday"
+kind = "heatmap"
+group_by = "hourly[].hour"
+split_by = "hourly[].weekday"
 value = "hourly[].count"
+agg = "sum"
+size = "full"
 
 [[panel]]
 title = "Daily · 26 weeks"
 source = "act"
-kind = "sparkline"
+kind = "calendar"
+label = "daily[].date"
 value = "daily[].count"
-size = "full"
-
-[[panel]]
-title = "By hour of day"
-source = "act"
-kind = "bar"
-group_by = "hourly[].hour"
-value = "hourly[].count"
 size = "full"

@@ -28,8 +28,9 @@ refresh_every = "30s"
 [[panel]]
 title = "Requests/s"
 source = "metrics"
-kind = "kpi"
-value = "now.rps"
+kind = "scorecard"
+value = "series[].rps"
+label = "series[].t | time"
 format = "number"
 
 [[panel]]
@@ -73,6 +74,7 @@ source = "metrics"
 kind = "line"
 value = "series[].p95_ms"
 label = "series[].t | time"
+target = 250                   # the sim's targets.p95_ms; a target path must walk the same rows
 size = "large"
 
 [[panel]]
@@ -85,12 +87,11 @@ bad = 25
 size = "large"
 
 [[panel]]
-title = "CPU % per second"
+title = "CPU and memory % · last minute"
 source = "metrics"
-kind = "level"
-value = "series[].cpu"
-warn = 70
-bad = 90
+kind = "multiples"
+label = "series[].t | time"
+series = [{ path = "series[].cpu", title = "CPU" }, { path = "series[].mem", title = "Memory" }]
 size = "large"
 
 [[panel]]

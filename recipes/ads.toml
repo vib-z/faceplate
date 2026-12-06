@@ -36,14 +36,6 @@ value = "ad_entities[].amount_spent.value"
 format = "money"
 
 [[panel]]
-title = "Spend · last day"
-source = "daily"
-kind = "kpi"
-value = "ad_entities[].amount_spent.value"
-agg = "last"
-format = "money"
-
-[[panel]]
 title = "Clicks · 30d"
 source = "campaigns"
 kind = "kpi"
@@ -64,7 +56,7 @@ suffix = "x"
 [[panel]]
 title = "Spend per day"
 source = "daily"
-kind = "bar"
+kind = "scorecard"
 value = "ad_entities[].amount_spent.value"
 label = "ad_entities[].date_start | day"
 format = "money"
@@ -83,7 +75,7 @@ suffix = "%"
 [[panel]]
 title = "Spend by campaign"
 source = "campaigns"
-kind = "pie"
+kind = "treemap"
 value = "ad_entities[].amount_spent.value"
 label = "ad_entities[].name"
 format = "money"
@@ -91,21 +83,19 @@ format = "money"
 [[panel]]
 title = "ROAS by campaign"
 source = "campaigns"
-kind = "bar"
+kind = "bullet"
 value = "ad_entities[].purchase_roas"
 label = "ad_entities[].name"
-sort = "desc"
+target = 1                     # break-even: a dollar back per dollar spent
+bands = [1, 2]
 format = "number"
 suffix = "x"
-size = "medium"
 
 [[panel]]
 title = "Campaigns by status"
 source = "campaigns"
-kind = "pie"
+kind = "waffle"
 group_by = "ad_entities[].effective_status"
-
-# Row 4: every campaign
 
 [[panel]]
 id = "campaign_table"

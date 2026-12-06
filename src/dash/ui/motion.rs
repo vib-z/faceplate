@@ -28,6 +28,7 @@ use crate::motion as m;
 
 mod alarm;
 mod frames;
+mod line;
 mod pace;
 mod switches;
 pub use frames::Frames;

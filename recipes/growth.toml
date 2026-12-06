@@ -52,28 +52,26 @@ agg = "last"
 format = "int"
 
 [[panel]]
-title = "Visitors per day"
+title = "Visitors and pageviews per day"
 source = "daily"
 kind = "line"
-value = "results[].visitors"
 label = "results[].day | day"
+series = [{ path = "results[].visitors", title = "visitors" }, { path = "results[].pageviews", title = "pageviews" }]
 size = "full"
 
 [[panel]]
 title = "Signups per day"
 source = "daily"
-kind = "sparkline"
+kind = "scorecard"
 value = "results[].signups"
 label = "results[].day | day"
-size = "large"
 
 [[panel]]
 title = "Visitors by source"
 source = "sources"
-kind = "pie"
+kind = "treemap"
 value = "results[].visitors"
 label = "results[].source"
-size = "large"
 
 [[panel]]
 title = "Top pages"

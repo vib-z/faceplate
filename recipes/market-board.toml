@@ -19,6 +19,15 @@ delta = "symbols[].change"
 size = "full"
 
 [[panel]]
+title = "ACME · last close"
+source = "prices"
+kind = "scorecard"
+value = "bars.ACME[].close"
+label = "bars.ACME[].time | time"
+format = "money"
+size = "medium"
+
+[[panel]]
 id = "watch"
 title = "Watchlist"
 source = "prices"
@@ -42,19 +51,27 @@ format = "number"
 suffix = "%"
 
 [[panel]]
-title = "ACME · 1-minute closes"
+title = "ACME · 1-minute candles"
 source = "prices"
-kind = "line"
-value = "bars.ACME[].close"
+kind = "candles"
 label = "bars.ACME[].time | time"
+open = "bars.ACME[].open"
+high = "bars.ACME[].high"
+low = "bars.ACME[].low"
+close = "bars.ACME[].close"
+format = "money"
 size = "large"
 
 [[panel]]
-title = "BTC (sim) · 1-minute closes"
+title = "BTC (sim) · 1-minute candles"
 source = "prices"
-kind = "line"
-value = "bars.BTC[].close"
+kind = "candles"
 label = "bars.BTC[].time | time"
+open = "bars.BTC[].open"
+high = "bars.BTC[].high"
+low = "bars.BTC[].low"
+close = "bars.BTC[].close"
+format = "money"
 size = "large"
 
 [[panel]]

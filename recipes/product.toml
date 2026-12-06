@@ -54,12 +54,11 @@ value = "results[2].people"
 format = "int"
 
 [[panel]]
-title = "Funnel · people per step, 30d"
+title = "Funnel · 30d"
 source = "funnel"
-kind = "bar"
-value = "results[].people"
+kind = "funnel"
 label = "results[].step"
-format = "int"
+value = "results[].people"
 
 [[panel]]
 title = "Events by people · 30d"
@@ -73,18 +72,17 @@ limit = 12
 [[panel]]
 title = "Retention by cohort week"
 source = "retention"
-kind = "table"
+kind = "heatmap"
+group_by = "results[].week"
+split_by = "results[].cohort"
+value = "results[].people"
+agg = "sum"
 size = "large"
-columns = [
-  { path = "results[].cohort", title = "Cohort (week of)" },
-  { path = "results[].week", title = "Week", format = "int" },
-  { path = "results[].people", title = "People", format = "int" },
-]
 
 [[panel]]
 title = "Event mix · 30d"
 source = "events"
-kind = "pie"
+kind = "treemap"
 value = "results[].n"
 label = "results[].event"
-size = "large"
+

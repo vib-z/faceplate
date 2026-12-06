@@ -1,0 +1,425 @@
+//! Minimal chrome (`chrome = "hover"`, `--minimal`): at rest a board shows
+//! its content only. The header, footer, panel boxes and controls show while
+//! the pane has focus, for two seconds after the mouse moves, for five after
+//! a tap or key, and while a popup or prompt is open. Everything is drawn as
+//! usual and then hidden or dimmed, so no content cell moves: hidden chrome
+//! leaves its cells blank, a panel keeps a dim title where its border was,
+//! and trouble (failed, stale, blocked) stays in the corner.
+
+use std::cell::{Cell, RefCell};
+
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+    symbols::border,
+    text::{Line, Span},
+    widgets::Block,
+};
+
+use super::{Dash, Hit};
+use crate::dash::spec::Chrome;
+
+/// Frames (100 ms each) chrome stays after the mouse last moved.
+pub(super) const HOVER: u64 = 20;
+/// Frames it stays after a tap or a key.
+pub(super) const TAP: u64 = 50;
+/// Frames of dim at each end of a show: the fade.
+const FADE: u64 = 3;
+
+/// A border of spaces: the box's cells stay reserved but show nothing.
+const BLANK: border::Set = border::Set {
+    top_left: " ",
+    top_right: " ",
+    bottom_left: " ",
+    bottom_right: " ",
+    vertical_left: " ",
+    vertical_right: " ",
+    horizontal_top: " ",
+    horizontal_bottom: " ",
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    Hidden,
+    /// Fading in or out.
+    Dim,
+    Full,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// The terminal reported FocusGained, and no FocusLost since.
+    pub focused: bool,
+    /// The frame chrome the mouse or a tap showed goes at.
+    until: Option<u64>,
+    /// The frame chrome last appeared, for the fade in.
+    since: Cell<u64>,
+    /// Chrome rows of the last frame: header, footer, control rows.
+    rows: RefCell<Vec<Rect>>,
+    /// Each boxed panel's rect and its bare frame (dim title, trouble).
+    boxes: RefCell<Vec<(usize, Rect, Block<'static>)>>,
+}
+
+impl Dash {
+    /// How much chrome this frame shows.
+    pub(super) fn chrome_show(&self) -> Show {
+        match self.dash.chrome {
+            Chrome::Always => return Show::Full,
+            Chrome::None => return Show::Hidden,
+            Chrome::Hover if self.print => return Show::Hidden,
+            Chrome::Hover => {}
+        }
+        let tick = self.tick();
+        let held = self.chrome.focused
+            || self.popup.is_some()
+            || self.charts.typing.is_some()
+            || self.blocks.menu.is_some();
+        let timed = self.chrome.until.filter(|&u| tick.frame < u);
+        if !held && timed.is_none() {
+            return Show::Hidden;
+        }
+        if timed.is_some() {
+            // Draw again when it is due to go.
+            self.moving();
+        }
+        if tick.still {
+            return Show::Full;
+        }
+        let fading_in = tick.frame.saturating_sub(self.chrome.since.get()) < FADE;
+        let fading_out = !held && timed.is_some_and(|u| u - tick.frame <= FADE);
+        if fading_in || fading_out {
+            self.moving();
+            Show::Dim
+        } else {
+            Show::Full
+        }
+    }
+
+    /// Show chrome for `frames` from now (or longer, if it already shows).
+    fn reveal(&mut self, frames: u64) {
+        if self.dash.chrome != Chrome::Hover {
+            return;
+        }
+        let now = self.tick().frame;
+        if self.chrome_show() == Show::Hidden {
+            self.chrome.since.set(now);
+        }
+        self.chrome.until = Some(self.chrome.until.map_or(0, |u| u).max(now + frames));
+    }
+
+    /// FocusGained and FocusLost: focus holds chrome; losing it hides the
+    /// chrome at once, the mouse's and a tap's included.
+    pub fn pane_focus(&mut self, on: bool) {
+        if on && self.chrome_show() == Show::Hidden {
+            self.chrome.since.set(self.tick().frame);
+        }
+        self.chrome.focused = on;
+        if !on {
+            self.chrome.until = None;
+        }
+    }
+
+    /// A key shows chrome; the key still acts.
+    pub(super) fn chrome_key(&mut self) {
+        self.reveal(TAP);
+    }
+
+    /// The mouse: movement shows chrome for a moment. A press while it is
+    /// hidden only reveals it (true: swallow the press), the video player's
+    /// tap; a press on empty space while it shows hides it.
+    pub(super) fn chrome_mouse(&mut self, kind: crossterm::event::MouseEventKind, hit: Option<Hit>) -> bool {
+        use crossterm::event::MouseEventKind as K;
+        if self.dash.chrome != Chrome::Hover {
+            return false;
+        }
+        match kind {
+            K::Moved | K::Drag(_) => self.reveal(HOVER),
+            K::Down(_) if self.chrome_show() == Show::Hidden => {
+                self.reveal(TAP);
+                return true;
+            }
+            K::Down(_) if hit.is_none() && self.popup.is_none() => self.chrome.until = None,
+            K::Down(_) => self.reveal(TAP),
+            _ => {}
+        }
+        false
+    }
+
+    /// Start a frame's chrome bookkeeping.
+    pub(super) fn chrome_start(&self) {
+        self.chrome.rows.borrow_mut().clear();
+        self.chrome.boxes.borrow_mut().clear();
+    }
+
+    /// `r` is chrome: a row of controls, the header, the footer.
+    pub(super) fn chrome_row(&self, r: Rect) {
+        self.chrome.rows.borrow_mut().push(r);
+    }
+
+    /// Panel `i`'s box at `r`, titled `title`, with these corner marks: at
+    /// rest only a dim title and the trouble marks stay.
+    pub(super) fn chrome_box(&self, i: usize, r: Rect, title: &str, marks: &[(String, ratatui::style::Color)]) {
+        if self.dash.chrome == Chrome::Always {
+            return;
+        }
+        let pal = &self.palette;
+        let mut bare = Block::bordered().border_set(BLANK).title(Line::from(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(pal.text).add_modifier(Modifier::DIM),
+        )));
+        for (text, color) in marks.iter().filter(|(_, c)| *c == pal.bad || *c == pal.warn) {
+            bare = bare.title(Line::from(Span::styled(format!(" {text} "), self.st(*color))).right_aligned());
+        }
+        self.chrome.boxes.borrow_mut().push((i, r, bare));
+    }
+
+    /// The panel the mouse is over, else the focused one: its box shows in
+    /// full, the others dim.
+    fn lead_panel(&self, i: usize) -> bool {
+        let at = match self.hover {
+            Some(
+                Hit::Panel(h)
+                | Hit::Item(h, _)
+                | Hit::Series(h, _)
+                | Hit::Column(h, _)
+                | Hit::Chip(h, _)
+                | Hit::Title(h)
+                | Hit::Choice(h, _),
+            ) => h,
+            _ => self.focus,
+        };
+        at == i || self.shown_child(at) == Some(i)
+    }
+
+    /// After the header, body and footer: hide or dim the chrome.
+    pub(super) fn draw_chrome(&self, f: &mut Frame) {
+        if self.dash.chrome == Chrome::Always {
+            return;
+        }
+        let show = self.chrome_show();
+        let rows = self.chrome.rows.take();
+        let boxes = self.chrome.boxes.take();
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        let area = f.area();
+        for (i, r, bare) in boxes {
+            let r = r.intersection(area);
+            let edges = [
+                Rect::new(r.x, r.y, r.width, 1),
+                Rect::new(r.x, r.bottom().saturating_sub(1), r.width, 1),
+                Rect::new(r.x, r.y, 1, r.height),
+                Rect::new(r.right().saturating_sub(1), r.y, 1, r.height),
+            ];
+            match show {
+                Show::Hidden => {
+                    for e in edges {
+                        self.clear(f, e);
+                    }
+                    f.render_widget(bare, r);
+                }
+                Show::Full if self.lead_panel(i) => {}
+                _ => edges.into_iter().for_each(|e| f.buffer_mut().set_style(e, dim)),
+            }
+        }
+        for r in rows {
+            let r = r.intersection(area);
+            match show {
+                Show::Hidden => self.clear(f, r),
+                Show::Dim => f.buffer_mut().set_style(r, dim),
+                Show::Full => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::motion::Clock;
+    use super::super::motion::tests::NOW;
+    use super::super::tests::sample;
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    const W: u16 = 100;
+    const H: u16 = 50;
+
+    fn hover_board(frame: u64) -> Dash {
+        let mut d = sample();
+        d.dash.chrome = Chrome::Hover;
+        at(&d, frame);
+        d
+    }
+
+    fn at(d: &Dash, frame: u64) {
+        d.clock.set(Clock { pinned: Some(frame), now: Some(NOW), ..Default::default() });
+    }
+
+    fn screen(d: &Dash) -> Vec<String> {
+        let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let b = t.backend().buffer();
+        (0..H)
+            .map(|y| (0..W).map(|x| b[(x, y)].symbol().to_string()).collect::<String>())
+            .collect()
+    }
+
+    fn ev(kind: MouseEventKind, x: u16, y: u16) -> MouseEvent {
+        MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE }
+    }
+
+    /// Chrome is on screen: the footer's help hint shows.
+    fn shows(d: &Dash) -> bool {
+        screen(d).iter().any(|l| l.contains("? help"))
+    }
+
+    /// The cells where the box draws are blank or the same, and every
+    /// other cell is the same, chrome or not.
+    #[test]
+    fn hidden_at_rest_and_content_never_moves() {
+        let d = hover_board(100);
+        let rest = screen(&d);
+        assert!(!shows(&d), "{}", rest.join("\n"));
+        assert!(!rest.iter().any(|l| l.contains('╭') || l.contains('╰')), "no boxes at rest\n{}", rest.join("\n"));
+        assert!(rest[0].trim().is_empty(), "no header at rest: {}", rest[0]);
+        let mut full = sample();
+        at(&full, 100);
+        full.dash.chrome = Chrome::Always;
+        let shown = screen(&full);
+        for (y, (a, b)) in rest.iter().zip(&shown).enumerate() {
+            for (x, (ca, cb)) in a.chars().zip(b.chars()).enumerate() {
+                // A rest cell is blank, or the same as with chrome (a
+                // panel title, the content), never a moved value.
+                assert!(ca == ' ' || ca == cb, "({x},{y}) {ca:?} at rest, {cb:?} shown\n{}\n---\n{}", rest.join("\n"), shown.join("\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_panel_keeps_its_title_at_rest() {
+        let d = hover_board(100);
+        let title = d.dash.panels[0].title.clone();
+        assert!(screen(&d).iter().any(|l| l.contains(&title)));
+    }
+
+    #[test]
+    fn mouse_movement_shows_it_and_two_seconds_hide_it() {
+        let mut d = hover_board(100);
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        assert_eq!(d.chrome_show(), Show::Dim, "fades in");
+        at(&d, 100 + FADE);
+        assert!(shows(&d));
+        assert!(screen(&d).iter().any(|l| l.contains('╭')), "boxes show");
+        at(&d, 100 + HOVER - 1);
+        assert_eq!(d.chrome_show(), Show::Dim, "fades out");
+        at(&d, 100 + HOVER);
+        assert!(!shows(&d));
+    }
+
+    #[test]
+    fn focus_holds_it_and_losing_focus_hides_it_at_once() {
+        let mut d = hover_board(100);
+        d.pane_focus(true);
+        at(&d, 10_000);
+        assert!(shows(&d));
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        d.pane_focus(false);
+        assert!(!shows(&d));
+    }
+
+    #[test]
+    fn a_popup_holds_it() {
+        let mut d = hover_board(100);
+        d.key(KeyEvent::from(KeyCode::Char('?')));
+        assert_eq!(d.popup, Some(super::super::Popup::Help));
+        at(&d, 10_000);
+        assert_eq!(d.chrome_show(), Show::Full);
+    }
+
+    #[test]
+    fn a_tap_reveals_without_acting_and_the_next_tap_acts() {
+        let mut d = hover_board(100);
+        screen(&d);
+        let (x, y) = (5, 30);
+        let hit = d.hit_at(x, y);
+        let Some(Hit::Panel(p) | Hit::Item(p, _) | Hit::Title(p)) = hit else { panic!("{hit:?}") };
+        assert_ne!(d.focus, p, "pick a cell outside the focused panel");
+        let before = d.focus;
+        assert_eq!(d.mouse(ev(MouseEventKind::Down(MouseButton::Left), x, y)), None);
+        d.mouse(ev(MouseEventKind::Up(MouseButton::Left), x, y));
+        assert_eq!(d.focus, before, "the first tap only reveals");
+        at(&d, 100 + FADE);
+        assert!(shows(&d));
+        d.mouse(ev(MouseEventKind::Down(MouseButton::Left), x, y));
+        assert_eq!(d.focus, p, "the second tap acts");
+        // Tap chrome lasts five seconds from the last tap.
+        at(&d, 100 + TAP - 1);
+        assert!(shows(&d));
+        at(&d, 100 + FADE + TAP);
+        assert!(!shows(&d));
+    }
+
+    #[test]
+    fn a_tap_on_empty_space_hides_it() {
+        let mut d = hover_board(100);
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        at(&d, 105);
+        screen(&d);
+        let empty = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y).is_none());
+        let (x, y) = empty.expect("an empty cell");
+        d.mouse(ev(MouseEventKind::Down(MouseButton::Left), x, y));
+        assert_eq!(d.chrome_show(), Show::Hidden);
+    }
+
+    #[test]
+    fn a_key_shows_it_and_still_acts() {
+        let mut d = hover_board(100);
+        let before = d.focus;
+        d.key(KeyEvent::from(KeyCode::Tab));
+        assert_ne!(d.focus, before);
+        at(&d, 110);
+        assert!(shows(&d));
+    }
+
+    #[test]
+    fn none_never_shows_it_and_help_still_opens() {
+        let mut d = hover_board(100);
+        d.dash.chrome = Chrome::None;
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        d.pane_focus(true);
+        at(&d, 110);
+        assert_eq!(d.chrome_show(), Show::Hidden);
+        d.key(KeyEvent::from(KeyCode::Char('?')));
+        assert_eq!(d.popup, Some(super::super::Popup::Help));
+    }
+
+    #[test]
+    fn reduced_motion_shows_and_hides_without_a_fade() {
+        let mut d = hover_board(100);
+        d.hold_still();
+        d.mouse(ev(MouseEventKind::Moved, 10, 10));
+        assert_eq!(d.chrome_show(), Show::Full);
+        let mut c = d.clock.get();
+        c.pinned = Some(100 + HOVER - 1);
+        d.clock.set(c);
+        assert_eq!(d.chrome_show(), Show::Full);
+    }
+
+    #[test]
+    fn print_draws_the_board_at_rest() {
+        let mut d = hover_board(100);
+        d.print = true;
+        d.pane_focus(true);
+        assert_eq!(d.chrome_show(), Show::Hidden);
+    }
+
+    #[test]
+    fn trouble_stays_at_rest() {
+        let mut d = hover_board(100);
+        let s = d.dash.panels.iter().find_map(|p| p.source).expect("a source");
+        d.set_failed(s, "boom".into());
+        at(&d, 100);
+        let rest = screen(&d).join("\n");
+        assert!(rest.contains("✕ failed"), "{rest}");
+    }
+}

@@ -268,6 +268,7 @@ impl Dash {
     /// " 1 Overview │ 2 Traffic │ 3 Meetings ": the current page reversed;
     /// pages that do not fit become `← +2` and `+3 →`.
     pub(super) fn draw_tabs(&self, f: &mut Frame, tabs: &[Tab], cur: usize, r: Rect) {
+        self.chrome_row(r);
         let pal = &self.palette;
         // Terminal cells, not characters: 界 takes two.
         let cells = |s: &str| Span::raw(s).width() as u16;

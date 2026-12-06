@@ -30,6 +30,7 @@ mod agents;
 mod blocks;
 mod body;
 mod cards;
+mod chrome;
 mod commands;
 mod compact;
 mod fresh;
@@ -279,6 +280,8 @@ pub struct Dash {
     flashes: RefCell<std::collections::HashMap<usize, motion::Tally>>,
     /// Where each icicle is zoomed.
     icicle: std::collections::HashMap<usize, charts2::Zoom>,
+    /// Focus, the hover and tap timers, and the frame's chrome cells.
+    chrome: chrome::State,
 }
 
 impl Dash {
@@ -330,6 +333,7 @@ impl Dash {
             m2: RefCell::new(Default::default()),
             flashes: RefCell::new(Default::default()),
             icicle: Default::default(),
+            chrome: Default::default(),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -854,6 +858,7 @@ impl Dash {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
         }
+        self.chrome_key();
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && k.code == KeyCode::Char('p')
             && matches!(self.popup, None | Some(Popup::Help))
@@ -955,6 +960,9 @@ impl Dash {
 
     pub fn mouse(&mut self, m: MouseEvent) -> Option<Effect> {
         let hit = self.hit_at(m.column, m.row);
+        if self.chrome_mouse(m.kind, hit) {
+            return None;
+        }
         match m.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 self.hover = hit;
@@ -1155,6 +1163,7 @@ impl Dash {
 
     fn draw_frame(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
+        self.chrome_start();
         let area = f.area();
         if self.palette.background != Color::Reset {
             f.render_widget(
@@ -1174,6 +1183,9 @@ impl Dash {
         self.draw_header(f, head);
         self.draw_body(f, body);
         self.draw_footer(f, foot);
+        self.chrome_row(head);
+        self.chrome_row(foot);
+        self.draw_chrome(f);
         self.draw_toasts(f, body);
         self.draw_menu(f, area);
         self.draw_rail_tip(f, area);
@@ -1538,6 +1550,7 @@ impl Dash {
         let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
         let title = display(&Value::String(p.title.clone()), &NumFmt::default());
         let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
+        self.chrome_box(i, r, &title, &marks);
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(self.st(if focused { pal.accent } else { pal.line }))

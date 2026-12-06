@@ -69,6 +69,7 @@ impl Dash {
         }
         let mut body = r;
         if !p.facets.is_empty() {
+            self.chrome_row(Rect::new(r.x, r.y, r.width, 1));
             // Chips by column: "Status ◐ working 3  ✓ done 5 · Priority high 4".
             let hints = "/ filter  c columns";
             let room = w.saturating_sub(width(hints) + 2);

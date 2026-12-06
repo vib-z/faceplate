@@ -321,7 +321,7 @@ mode = "minimal"   # "always" | "minimal" | "none"
 reveal = "click"   # "click" | "hover" | "both"
 ```
 
-A missing file or key takes the default shown. A wrong key or value stops the board with a message naming it and what it may be (`chrome.reveal = "tap": use "click", "hover" or "both"`). There is no settings screen: edit the file.
+A `~/.config/rex-mcp-view` folder from before the rename is moved to `~/.config/faceplate` on first run and left as a link. A missing file or key takes the default shown. A wrong key or value stops the board with a message naming it and what it may be (`chrome.reveal = "tap": use "click", "hover" or "both"`). There is no settings screen: edit the file.
 
 The chrome mode comes from, first to last: `--minimal`, the board's own `chrome =`, settings.toml, then minimal. So a board that says `chrome = "always"` keeps its frames whatever your settings say. Reveal comes from `--reveal click|hover|both` for one run, then settings.toml, then click.
 

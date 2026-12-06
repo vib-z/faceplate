@@ -158,7 +158,7 @@ faceplate dash                                    # list them
 
 A saved spec reads relative `file` paths from the library folder, so give paths outside it in full.
 
-faceplate was called rex-mcp-view: a `~/.config/rex-mcp-view` or `~/.cache/rex-mcp-view` folder is still used when the new one does not exist, and the old `MCP_VIEW_*` variables still work.
+faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~/.cache/rex-mcp-view` folder is moved to the new name and left as a link, and the old `MCP_VIEW_*` variables still work.
 
 - Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
 - The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.

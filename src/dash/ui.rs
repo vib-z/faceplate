@@ -1143,6 +1143,11 @@ impl Dash {
     pub(crate) fn confirm_written(&self) {
         if let Some(Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. }) = &self.popup {
             let mut r = review.get();
+            // Only a frame that drew its preview and buttons: the too-small
+            // hint shows nothing to answer.
+            if r.page == 0 {
+                return;
+            }
             r.shown.get_or_insert_with(Instant::now);
             review.set(r);
         }
@@ -1196,15 +1201,26 @@ impl Dash {
     }
 
     /// Panel `i`'s rows as records: each row's identity (its `id`, else
-    /// the panel's `key`, else the whole row) and which of the rows with
-    /// that identity it is.
+    /// the panel's `key` when no other row shares it, else the whole row)
+    /// and which of the rows with that identity it is.
     fn read_records(&self, i: usize) -> Vec<Record> {
         let Ok(d) = &self.panels[i].data else { return vec![] };
         let key = self.dash.panels[i].key.as_ref();
+        let ids: Vec<String> = (0..d.len()).map(|k| d.identity(k, key).unwrap_or_default()).collect();
+        let mut count: std::collections::HashMap<&str, usize> = Default::default();
+        for id in &ids {
+            *count.entry(id).or_default() += 1;
+        }
         let mut seen: std::collections::HashMap<String, usize> = Default::default();
         (0..d.len())
             .map(|k| {
-                let id = d.identity(k, key).unwrap_or_default();
+                // A key two rows share tells neither apart: the row itself does.
+                let id = match &ids[k] {
+                    id if id.starts_with("key ") && count[id.as_str()] > 1 => {
+                        d.row(k).map(|r| format!("row {r}")).unwrap_or_else(|| id.clone())
+                    }
+                    id => id.clone(),
+                };
                 let n = seen.entry(id.clone()).or_default();
                 *n += 1;
                 (id, *n - 1)

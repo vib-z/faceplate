@@ -80,9 +80,38 @@ pub fn cache_dir() -> PathBuf {
 }
 
 fn renamed(home: &Path, parent: &str) -> PathBuf {
+    let (dir, warning) = resolve(home, parent);
+    if let Some(w) = warning {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| eprintln!("{w}"));
+    }
+    dir
+}
+
+/// The folder under `home/parent`, moving the one from before the rename
+/// to the new name once (a link left at the old path for an older binary);
+/// with a warning when both are real folders. Never merges them.
+fn resolve(home: &Path, parent: &str) -> (PathBuf, Option<String>) {
     let new = home.join(parent).join("faceplate");
     let old = home.join(parent).join("rex-mcp-view");
-    if !new.exists() && old.exists() { old } else { new }
+    let real_old = old.symlink_metadata().is_ok_and(|m| m.is_dir());
+    if !real_old {
+        return (new, None);
+    }
+    if new.exists() {
+        let w = format!(
+            "faceplate: {} is used; {} from before the rename is not read. Move its files into the new folder.",
+            new.display(),
+            old.display()
+        );
+        return (new, Some(w));
+    }
+    if std::fs::rename(&old, &new).is_err() {
+        return (old, None);
+    }
+    #[cfg(unix)]
+    let _ = std::os::unix::fs::symlink(&new, &old);
+    (new, None)
 }
 
 /// `FACEPLATE_<name>`, else the old `MCP_VIEW_<name>`.
@@ -456,22 +485,58 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_setup_from_before_the_rename_keeps_its_folders() {
-        let home = std::env::temp_dir().join(format!("faceplate-rename-{}", std::process::id()));
+    fn temp_home(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("faceplate-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        // Nothing yet: the new names.
-        assert_eq!(renamed(&home, ".config"), home.join(".config/faceplate"));
-        // Only the old folder: it is used as it is, with what it holds.
-        std::fs::create_dir_all(home.join(".config/rex-mcp-view/dashboards")).unwrap();
-        std::fs::write(home.join(".config/rex-mcp-view/read-only.json"), "{}").unwrap();
-        assert_eq!(renamed(&home, ".config"), home.join(".config/rex-mcp-view"));
-        assert!(renamed(&home, ".config").join("read-only.json").exists());
-        assert_eq!(renamed(&home, ".cache"), home.join(".cache/faceplate"));
-        // Both: the new one wins, and the old one is left alone.
-        std::fs::create_dir_all(home.join(".config/faceplate")).unwrap();
-        assert_eq!(renamed(&home, ".config"), home.join(".config/faceplate"));
-        assert!(home.join(".config/rex-mcp-view/read-only.json").exists());
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    #[test]
+    fn the_old_folder_moves_to_the_new_name_once_and_links_back() {
+        let home = temp_home("move");
+        let old = home.join(".config/rex-mcp-view");
+        std::fs::create_dir_all(old.join("dashboards")).unwrap();
+        std::fs::write(old.join("read-only.json"), "{}").unwrap();
+        let new = home.join(".config/faceplate");
+        assert_eq!(resolve(&home, ".config"), (new.clone(), None));
+        assert!(new.join("read-only.json").exists() && new.join("dashboards").is_dir(), "the files moved");
+        #[cfg(unix)]
+        {
+            assert!(old.symlink_metadata().unwrap().file_type().is_symlink(), "the old path is a link");
+            assert_eq!(std::fs::read_link(&old).unwrap(), new);
+            assert!(old.join("read-only.json").exists(), "an older binary still finds it");
+        }
+        // Done once: the next call finds the new folder and says nothing.
+        assert_eq!(resolve(&home, ".config"), (new, None));
+        // The cache moves the same way.
+        std::fs::create_dir_all(home.join(".cache/rex-mcp-view")).unwrap();
+        std::fs::write(home.join(".cache/rex-mcp-view/x.json"), "{}").unwrap();
+        assert_eq!(resolve(&home, ".cache").0, home.join(".cache/faceplate"));
+        assert!(home.join(".cache/faceplate/x.json").exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn with_both_folders_the_new_one_wins_and_a_warning_names_both() {
+        let home = temp_home("both");
+        let (old, new) = (home.join(".config/rex-mcp-view"), home.join(".config/faceplate"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("read-only.json"), "{}").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let (dir, warning) = resolve(&home, ".config");
+        assert_eq!(dir, new);
+        let warning = warning.expect("a warning");
+        assert!(warning.contains(&old.display().to_string()) && warning.contains(&new.display().to_string()), "{warning}");
+        assert!(old.join("read-only.json").exists() && !new.join("read-only.json").exists(), "nothing merged");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn with_neither_folder_it_is_the_new_name() {
+        let home = temp_home("none");
+        assert_eq!(resolve(&home, ".config"), (home.join(".config/faceplate"), None));
+        assert!(!home.join(".config/rex-mcp-view").exists());
         std::fs::remove_dir_all(&home).unwrap();
     }
 

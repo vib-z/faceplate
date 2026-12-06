@@ -204,7 +204,9 @@ impl Dash {
                 }
                 Some(None)
             }
-            Some(Hit::FilterOption(fi, k)) => Some(self.choose_filter(fi, k)),
+            // An option counts only while its own menu is open.
+            Some(Hit::FilterOption(fi, k)) if self.blocks.menu.is_some_and(|m| m.0 == fi) => Some(self.choose_filter(fi, k)),
+            Some(Hit::FilterOption(..)) => Some(None),
             Some(Hit::Popup) if self.blocks.menu.is_some() => Some(None),
             _ if self.blocks.menu.is_some() => {
                 self.blocks.menu = None;
@@ -654,6 +656,22 @@ panels = ["B"]
         key(&mut still, KeyCode::Down);
         assert_eq!(still.key(KeyEvent::from(KeyCode::Enter)), Some(Effect::Refresh(vec![1])));
         assert!(!bold(&still, 1, "Team"));
+    }
+
+    #[test]
+    fn esc_then_a_click_on_the_closed_menus_option_chooses_nothing() {
+        use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut d = board(BOARD);
+        d.dash.chrome = crate::dash::spec::Chrome::Always;
+        screen(&d, 160, 40);
+        key(&mut d, KeyCode::Char('f'));
+        screen(&d, 160, 40);
+        let (x, y) = (0..40).flat_map(|y| (0..160).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(Hit::FilterOption(0, 1))).unwrap();
+        let active = d.dash.filters.list[0].active;
+        let click = Event::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+        let (effects, _) = d.batch(&[Event::Key(KeyEvent::from(KeyCode::Esc)), click]);
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!((d.blocks.menu, d.dash.filters.list[0].active), (None, active));
     }
 
     #[test]

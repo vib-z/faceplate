@@ -71,6 +71,13 @@ pub struct State {
     dropped: std::collections::HashSet<usize>,
 }
 
+impl State {
+    /// The open filter menu and drawer, for the view signature.
+    pub(in crate::dash::ui) fn menus_sig(&self) -> String {
+        format!("{:?} {:?}", self.menu, self.drawer.get())
+    }
+}
+
 /// Cells a string takes.
 fn cells(s: &str) -> u16 {
     Span::raw(s).width() as u16

@@ -186,9 +186,12 @@ impl Dash {
                         self.wheel.latch = None;
                         // Only a key that changed what the hits mean makes
                         // them stale: an unbound one keeps the click after it.
+                        // A popup's own hits stand while it is the same popup,
+                        // unchanged; opening, closing or changing one ends them.
                         let before = self.view_sig();
+                        let popup = self.popup.clone();
                         let effect = self.key(*k);
-                        stale |= self.popup.is_some() || self.view_sig() != before;
+                        stale |= self.popup != popup || self.view_sig() != before;
                         effect
                     } else {
                         None
@@ -235,8 +238,8 @@ impl Dash {
     }
 
     /// What the frame's hits mean, in a number: the popup's kind, zoom,
-    /// focus, page, scroll offsets, selection, sort, filter, row order and
-    /// whether chrome shows. Equal before and after a key: its hits stand.
+    /// focus, page, scroll offsets, selection, sort, filter, row order,
+    /// table controls, open menus and whether chrome shows. Equal before and after a key: its hits stand.
     fn view_sig(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -252,6 +255,18 @@ impl Dash {
         arrange.sort();
         arrange.hash(&mut h);
         self.charts.typing.hash(&mut h);
+        // Table controls with hits: the facet, hidden columns, the column
+        // checklist and folded groups.
+        let mut tables: Vec<_> = self
+            .charts
+            .arrange
+            .iter()
+            .map(|(i, a)| (*i, a.facet.as_ref().map(|(c, v)| (*c, v.to_string())), &a.hidden, a.checklist, &a.folded))
+            .collect();
+        tables.sort();
+        tables.hash(&mut h);
+        // Menus drawn over the board: the filter options and the drawer.
+        self.blocks.menus_sig().hash(&mut h);
         h.finish()
     }
 
@@ -1198,5 +1213,88 @@ columns = [{path = "runs[].id", title = "Id"}]
         assert_eq!(d.panels[0].data.as_ref().unwrap().row(0).unwrap()["id"], 39);
         d.batch(&[click(at)]);
         assert!(d.popup.is_none(), "two different rows are not a double click");
+    }
+
+    /// A frame writer over a fixed size, for the confirm guard tests.
+    fn writer(w: u16, h: u16) -> Terminal<ratatui::backend::CrosstermBackend<Vec<u8>>> {
+        Terminal::with_options(
+            ratatui::backend::CrosstermBackend::new(Vec::<u8>::new()),
+            ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, w, h)) },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn rows_sharing_a_key_keep_the_clicked_row_across_a_reorder() {
+        let spec = "[[panel]]\ntitle = \"Tasks\"\nsource = \"s\"\nkind = \"table\"\nsize = \"full\"\nkey = \"slug\"\n\
+                    columns = [{ path = \"rows[].name\", title = \"Name\" }]\n";
+        let d = fed(spec, json!({"rows": [{"slug": "task", "name": "Alpha"}, {"slug": "task", "name": "Beta"}]}), 100);
+        let mut d = d;
+        d.hold_still();
+        screen(&d, W, H);
+        let beta = cell_of(&d, Hit::Item(0, 1));
+        assert_eq!(d.panels[0].data.as_ref().unwrap().row(1).unwrap()["name"], "Beta");
+        // A refresh reverses the unchanged rows between the draw and the click.
+        if let Ok(crate::dash::model::PanelData::Table { rows, cells, .. }) = &mut d.panels[0].data {
+            rows.reverse();
+            cells.reverse();
+        }
+        d.batch(&[click(beta)]);
+        assert_eq!(d.selected_row(0).unwrap()["name"], "Beta", "the row on screen, not the first with its key");
+    }
+
+    #[test]
+    fn the_guard_starts_on_a_readable_confirm_not_on_the_too_small_hint() {
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        let mut frames = super::super::Frames::default();
+        let mut small = writer(100, 6);
+        frames.draw(&mut small, &d).unwrap();
+        d.batch(&[key('e')]);
+        frames.touch();
+        assert!(frames.draw(&mut small, &d).unwrap(), "the hint is written");
+        std::thread::sleep(crate::dash::command::GUARD + Duration::from_millis(20));
+        // The pane grows: the preview and its buttons show for the first time.
+        let mut big = writer(100, 50);
+        frames.touch();
+        assert!(frames.draw(&mut big, &d).unwrap());
+        assert!(d.review().unwrap().why_not().is_none(), "read whole");
+        let (effects, _) = d.batch(&[key('y')]);
+        assert!(effects.is_empty(), "y came before the preview had been on screen a moment: {effects:?}");
+    }
+
+    #[test]
+    fn an_identical_confirm_redraw_still_counts_as_shown() {
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        d.dash.chrome = crate::dash::spec::Chrome::None;
+        let mut frames = super::super::Frames::default();
+        let mut term = writer(100, 50);
+        frames.draw(&mut term, &d).unwrap();
+        d.batch(&[key('e')]);
+        frames.touch();
+        assert!(frames.draw(&mut term, &d).unwrap());
+        // Closed and opened again in one batch: the same cells.
+        d.batch(&[Event::Key(KeyEvent::from(KeyCode::Esc)), key('e')]);
+        assert!(d.popup.is_some());
+        frames.touch();
+        frames.draw(&mut term, &d).unwrap();
+        std::thread::sleep(crate::dash::command::GUARD + Duration::from_millis(20));
+        frames.touch();
+        frames.draw(&mut term, &d).unwrap();
+        d.batch(&[key('n')]);
+        assert!(d.popup.is_none(), "n answers a confirm that has been on screen past the guard");
+    }
+
+    #[test]
+    fn an_unbound_key_keeps_a_click_on_the_popups_own_button() {
+        let mut d = crate::dash::ui::tests::sample();
+        d.hold_still();
+        d.key(KeyEvent::from(KeyCode::Char('e')));
+        screen(&d, 100, 50);
+        d.a_moment_later();
+        let no = cell_in(&d, Hit::No, 100, 50);
+        d.batch(&[Event::Key(KeyEvent::from(KeyCode::F(11))), click(no)]);
+        assert!(d.popup.is_none(), "the click on No, drawn and unchanged, closes it");
     }
 }

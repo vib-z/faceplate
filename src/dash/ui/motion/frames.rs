@@ -71,8 +71,10 @@ impl Frames {
         let next = term.current_buffer_mut();
         if self.shown.as_ref() == Some(next) {
             // Nothing changed: leave the screen alone, not even a cursor
-            // or style reset.
+            // or style reset. What is on screen is this frame, so a confirm
+            // in it (one closed and opened again, say) has been seen.
             next.reset();
+            d.confirm_written();
             return Ok(false);
         }
         let next = next.clone();

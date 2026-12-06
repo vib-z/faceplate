@@ -71,9 +71,15 @@ mod tests {
         let old = home.join(".config/rex-mcp-view");
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("settings.toml"), "[chrome]\nmode = \"none\"\n").unwrap();
+        // Moved to the new folder on first use, and still read.
         let s = load_in(&crate::views::config_dir_in(&home)).unwrap();
         assert_eq!(s.mode, Some(Chrome::None));
-        // Once the new folder exists, it is the one read.
+        assert!(home.join(".config/faceplate/settings.toml").exists());
+        // An old real folder beside a new one: the new one is read.
+        let _ = std::fs::remove_file(&old);
+        std::fs::remove_dir_all(home.join(".config/faceplate")).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.toml"), "[chrome]\nmode = \"none\"\n").unwrap();
         std::fs::create_dir_all(home.join(".config/faceplate")).unwrap();
         assert_eq!(load_in(&crate::views::config_dir_in(&home)).unwrap(), Settings::default());
         std::fs::remove_dir_all(&home).unwrap();

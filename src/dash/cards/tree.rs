@@ -13,8 +13,12 @@ use crate::dash::spec::Panel;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub name: String,
-    /// The names from the root, joined by `/`: the node's identity.
+    /// The names from the root, joined by `/`, for reading.
     pub path: String,
+    /// Who it is across a fetch, for folds, selection and flashes: its path
+    /// in a tree of paths, its `id` as typed (1 and "1" differ) in one of
+    /// ids, so two nodes of one name stay two.
+    pub key: String,
     pub depth: usize,
     /// Its own value plus its descendants'.
     pub value: f64,
@@ -47,6 +51,7 @@ impl Node {
 
 struct Build {
     name: String,
+    key: String,
     own: Option<f64>,
     word: Option<String>,
     row: Option<Value>,
@@ -58,8 +63,8 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize, fields: &BTreeMap<&
     let text = |e: Option<&Expr>, r: &Value| e.map(|e| e.at(r, skip)).filter(|v| !v.is_null()).map(|v| display(&v, &plain));
     let mut b: Vec<Build> = vec![];
     let mut roots: Vec<usize> = vec![];
-    let new = |b: &mut Vec<Build>, name: String| {
-        b.push(Build { name, own: None, word: None, row: None, children: vec![] });
+    let new = |b: &mut Vec<Build>, name: String, key: String| {
+        b.push(Build { name, key, own: None, word: None, row: None, children: vec![] });
         b.len() - 1
     };
     let fill = |n: &mut Build, r: &Value| {
@@ -69,17 +74,21 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize, fields: &BTreeMap<&
     };
     if let Some(parent) = fields.get("parent") {
         // id and parent: a row whose parent is missing or unknown is a root.
+        // An id is its raw value, so 1 and "1" are two nodes; a row without
+        // one is known by its name. A parent names an id the same way.
+        let raw = |e: Option<&Expr>, r: &Value| e.map(|e| e.at(r, skip)).filter(|v| !v.is_null());
         let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
         let mut parents = vec![];
         for r in rows {
             let name = text(panel.label.as_ref(), r).unwrap_or_default();
-            let id = text(fields.get("id"), r).unwrap_or_else(|| name.clone());
-            let k = *by_id.entry(id).or_insert_with(|| new(&mut b, name));
+            let id = raw(fields.get("id"), r).map_or_else(|| format!("name {name}"), |v| format!("id {v}"));
+            let k = *by_id.entry(id.clone()).or_insert_with(|| new(&mut b, name, id));
             fill(&mut b[k], r);
-            parents.push((k, text(Some(parent), r)));
+            parents.push((k, raw(Some(parent), r)));
         }
         for (k, p) in parents {
-            match p.and_then(|p| by_id.get(&p).copied()).filter(|&p| p != k) {
+            let up = p.and_then(|p| by_id.get(&format!("id {p}")).or_else(|| by_id.get(&format!("name {}", display(&p, &plain)))).copied());
+            match up.filter(|&p| p != k) {
                 Some(p) if !b[p].children.contains(&k) => b[p].children.push(k),
                 Some(_) => {}
                 None => roots.push(k),
@@ -100,7 +109,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize, fields: &BTreeMap<&
                 let k = match by_path.get(&key) {
                     Some(&k) => k,
                     None => {
-                        let k = new(&mut b, parts[d].to_string());
+                        let k = new(&mut b, parts[d].to_string(), key.clone());
                         by_path.insert(key, k);
                         match up {
                             Some(u) => b[u].children.push(k),
@@ -153,6 +162,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize, fields: &BTreeMap<&
         out.push(Node {
             name: b[k].name.clone(),
             path: path.clone(),
+            key: b[k].key.clone(),
             depth,
             value: total[k],
             word: b[k].word.clone(),

@@ -10,7 +10,9 @@ Once, as JSON:
 mcp-view --json dash NAME
 ```
 
-Stale sources refresh first. The result has the title, when the data was fetched, and every panel's `id`, `title`, `kind`, `data`, `caption` (the text a person sees), `error` (what the panel shows) and `source_error` (its source's latest failure, even when the panel has an error of its own). Each source has its `fetched_at`, `age`, `refresh_every` and `error`.
+Stale sources refresh first. The result has the title, when the data was fetched, and every panel's `id`, `title`, `kind`, `data`, `summary`, `caption`, `error` (what the panel shows) and `source_error` (its source's latest failure, even when the panel has an error of its own). Each source has its `fetched_at`, `age`, `refresh_every` and `error`.
+
+Read `summary` first. It is the panel in one line, the same line the panel draws when it folds: `$341.84 ▲ +14.7% vs last month`, `Outline 16 on show · Past performance 3 · Key personnel 2`. Every panel has one, numbers are printed, and states are a glyph plus a word, so it never leans on colour. `caption` is narrower. It is the text on the panel's bottom edge for one thing in it, such as the selected row, the chosen card or the range on show (`last 30 days · total 13,910 · ▲ +9.6% vs prior 30d`), and it is empty on most panels. Use `data` for exact values.
 
 To wait for changes, follow it:
 
@@ -18,12 +20,12 @@ To wait for changes, follow it:
 mcp-view --json --follow dash NAME
 ```
 
-The first line has every panel and `"event": "full"`. After that, each line has `"event": "change"` and only the panels whose data, error or source error changed, with every source's age and error. A source that fails with no panel to show it still makes a line, with no panels. A caption that only moves with the clock ("blocked for 56m") is not a change. Live sources refetch on their `refresh_every`. The rest refetch when their `stale_after` passes. It runs until it is killed.
+The first line has every panel and `"event": "full"`. After that, each line has `"event": "change"` and only the panels whose data, error or source error changed, each with its `summary`, with every source's age and error. A source that fails with no panel to show it still makes a line, with no panels. A caption that only moves with the clock ("blocked for 56m") is not a change. Live sources refetch on their `refresh_every`. The rest refetch when their `stale_after` passes. It runs until it is killed.
 
 Run it in the background, or under a timeout, and read the lines as they come. Do not poll in a loop of your own, and nothing needs drawing. For example, to see only what changed:
 
 ```sh
-mcp-view --json --follow dash fleet | jq -c 'select(.event == "change") | .panels[] | {title, caption}'
+mcp-view --json --follow dash fleet | jq -c 'select(.event == "change") | .panels[] | {title, summary}'
 ```
 
 To read a pane that a person is looking at, capture its screen as text:
@@ -40,6 +42,63 @@ Every panel prints numbers, and states as glyph plus word, so the text carries w
 - `mcp-view rex-status --json` lists every pane in the Rex session: `label`, `block_id`, `state`, `msg`, `since`, `window`, `title` and `program`. `--others` leaves out your own pane.
 - `rex send --submit -b BLOCK -- "text"` types into another pane (`--` keeps text that starts with `-` from reading as a flag). Send it only after the owner has said yes to that text for that pane.
 - To ask the owner something, set your pane to `blocked` with the question as its message (your harness reports it to Rex), or write `QUESTION.md` in your lane folder. The fleet board (`gallery/fleet.toml`) and the job board (`gallery/job.toml`) show it verbatim in a needs card, where the owner can answer it.
+
+## Data shapes of the newer kinds
+
+The 50 kinds and options added after shadcn/ui and its neighbours, with what `--json` gives for each. Field names only; `[…]` is a list of the shape inside. A shape marked "beside `data`" sits on the panel next to `data`, not in it. Recipes are boards in `recipes/`, made of the kinds listed. `docs/DASHBOARDS.md` has each kind's spec fields.
+
+| # | Name | How you get it | In `--json` |
+|---|---|---|---|
+| 1 | stat card | `kind = "stat_card"` | `{value, text, compare, delta, delta_pct, badge, better, period, note}` |
+| 2 | range toggle | `ranges` on a chart, number or table | `data` as the kind gives it; beside `data`: `range {active, window, total, prior, delta, prior_covered}`, `ranges [{name, window, total}]` |
+| 3 | column chart | `kind = "column_chart"` | `{labels, series [{name, values}], text}` |
+| 4 | spark table | `table` columns with `spark`, `delta`, `range` | `{columns, rows, variant, series {column: [values per row]}}` |
+| 5 | dashboard-01 | `recipes/dashboard-01.toml` | scorecard, ranged area, tab group of tables with a drawer |
+| 6 | diverging bar | `kind = "diverging_bar"` | `{points [{label, value, text, rows}]}` |
+| 7 | token meter | `kind = "token_meter"` | one window `{label, used, max, share, word, parts {input, output, reasoning, cache_read}, costs {…}, cost}`; several `{rows [same]}` |
+| 8 | combo | `kind = "combo"` | `{labels, series [{name, axis, drawn, values}], target, text}` |
+| 9 | metric tabs | `kind = "metric_tabs"`, `drives`, `cards` | the driven chart's `data` and range; beside `data`: `cards [{title, series, value, prior, delta}]`, `selected`, `drives` |
+| 10 | data table | `table` with `facets`, `select` | `{columns, rows, variant}` |
+| 11 | waterfall | `kind = "waterfall"` | `{steps [{label, total, computed, delta, from, to}], start, end, mismatch, text}` |
+| 12 | tool calls | `calls` with an `input` | `{kind, items [{verb, call, state, word, secs, output, at, input}], summary, text}` |
+| 13 | order book | `kind = "orderbook"` | `{asks [{price, size, total, text}], bids [same], spread, spread_bp, mid, text}` |
+| 14 | depth | `kind = "depth"` | `{mid, spread, spread_bp, bids_total, asks_total, window, bids_within, asks_within, bids [{price, size, cum}], asks [same], text}` |
+| 15 | odometer | `kind = "odometer"` | `{value, text}` |
+| 16 | leaderboard | `bar` with `rank = true` | `{rows [{rank, prev_rank, new, moved, label, detail, value}]}` |
+| 17 | board filters | `[[filter]]` | at the top level: `filters [{id, title, value, options}]` |
+| 18 | agent run | `recipes/agent-run.toml` | calls, checks, diffstat, needs, reasoning, tasks, thread, token meter |
+| 19 | sankey | `kind = "sankey"` | `{nodes [{id, name, stage, in, out, unbalanced}], links [{from, to, value}], left_out, text}` |
+| 20 | grouped table | `table` with `group_by` | `{columns, rows, variant, groups [{group, rows, folded, subtotals, items}]}` |
+| 21 | cohort | `heatmap` with `cohort = true` | `{cohorts [{cohort, size}], periods, cells, values, average}` |
+| 22 | trading desk | `recipes/trading-desk.toml` | bullet, candles, depth, diverging bar, order book, table, tape, trades |
+| 23 | radial | `kind = "radial"` | `{rings [{label, value, max, share, pct}], text}` |
+| 24 | tree | `kind = "tree"` | `{tree [{name, path, value, children [same]}]}` |
+| 25 | share area | `kind = "share_area"` | `{labels, series [{name, values}], text}` |
+| 26 | notifications | `kind = "notifications"` | `{unread, notes [{title, detail, at, when, unread, type, needs}]}` |
+| 27 | status page | `recipes/status-page.toml` | alert, checks, feed, line, uptime |
+| 28 | tab group | `kind = "tab_group"`, `panels` | `{tabs [{panel, title, count, shown}], shown}` |
+| 29 | month grid | `calendar` with `month = true` | `{month, days [{date, value, events}], weeks, total, up, down, best {date, value}}` |
+| 30 | product analytics | `recipes/product-analytics.toml` | bar, column chart, funnel, heatmap, metric tabs, share area |
+| 31 | reasoning | `kind = "reasoning"` | `{text, streaming, lines, secs, started, ended, steps [{label, state, sources}]}` |
+| 32 | radar | `kind = "radar"` | `{labels, series [{name, values}], text}` |
+| 33 | range bar | `kind = "range_bar"` | `{rows [{label, value, low, high, mark, at, place}], text}` |
+| 34 | globe | `kind = "globe"` | `{places [{name, lat, lon, value, text, state, at}], routes [{from, to, rate, count, state}]}` |
+| 35 | routes | `kind = "routes"` | as globe |
+| 36 | sidebar | `nav = "sidebar"` | layout only: `--json` lists every panel, whatever its page |
+| 37 | compare table | `table` with `versus = true` | `{options, recommended, features [{name, group, values, notes, best}]}` |
+| 38 | changelog | `kind = "changelog"` | `{entries [{version, date, tag, title, body, status, changes}]}` |
+| 39 | trades | `kind = "trades"` | `{prints [{at, time, side, price, size, text}], buy_share, per_sec, vwap, text}` |
+| 40 | beam | `kind = "beam"` | `{hub, edges [{name, dir, rate, count, state, error, at, text}]}` |
+| 41 | detail drawer | `history`, `related` and `related_by` on a table or list | the table's `data` plus `history` (one list per row); beside `data`: `related`, the other panel's id |
+| 42 | bump | `kind = "bump"` | `{periods, items [{name, ranks, values}], text}` |
+| 43 | boxplot | `kind = "boxplot"` | `{groups [{label, n, min, p25, p50, p75, max, whisker_low, whisker_high, mean, outliers}], text}` |
+| 44 | icicle | `kind = "icicle"` | `{nodes [{path, depth, value, share_of_all}], total, text}` |
+| 45 | stepper | `kind = "stepper"` | `{items [{label, value, max, other, at, state, text}]}` |
+| 46 | bento layout | `layout` | layout only: `--json` lists every panel, in the spec's order |
+| 47 | badges | `kind = "badges"` (on the cards branch, not yet on main) | `{badges [{label, value, text, state, waiting}]}` |
+| 48 | marquee | `kind = "marquee"` | `{items [{label, value, max, other, at, state, text}]}` |
+| 49 | carousel | `kind = "carousel"` | `{items [{label, value, shown, delta, change, quote, author, detail, text}]}` |
+| 50 | orbit | `kind = "orbit"` | `{centre, rings {working, blocked, idle}, satellites [{name, state, ring, message, at}]}` |
 
 ## State words
 

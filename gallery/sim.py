@@ -575,6 +575,22 @@ def changes(s):
     return out
 
 
+def prs(s):
+    """Made-up pull request counts for the badges. Open moves every ten
+    seconds, merged climbs, a failing pill comes and goes every half
+    minute, drafts sit at zero and blocked waits on the owner."""
+    out = [
+        {"label": "open", "count": 12 + s // 10 % 3},
+        {"label": "blocked", "count": 2, "waiting": True},
+        {"label": "merged", "count": 31 + s // 20 % 5},
+        {"label": "drafts", "count": 0},
+        {"label": "vs last week", "count": "+12%"},
+    ]
+    if s // 30 % 2:
+        out.insert(2, {"label": "failing", "count": 1, "state": "failed"})
+    return out
+
+
 def cards():
     """For the card kinds: section stats with last month's figures (they
     tick every few seconds, so a stat card's change line moves)."""
@@ -692,7 +708,7 @@ def cards():
             net.append({"date": date, "net": -round(500 + 900 * noise("refund", d, 1))})
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
             "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention,
-            "files": files, "net": net, "plans": plans(s), "changes": changes(s)}
+            "files": files, "net": net, "plans": plans(s), "changes": changes(s), "prs": prs(s)}
 
 
 def markets():

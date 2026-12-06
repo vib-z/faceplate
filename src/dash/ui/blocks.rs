@@ -34,13 +34,18 @@ use crate::dash::model::{PanelData, evaluate};
 pub struct State {
     /// A ranged panel's data in each of its ranges, then in the window
     /// before the one on show; evaluated once per refresh.
-    ranges: HashMap<usize, (Vec<Option<PanelData>>, Option<PanelData>)>,
+    /// And whether the data covers the window before.
+    ranges: HashMap<usize, (Vec<Option<PanelData>>, Option<PanelData>, bool)>,
     /// The last switch of a panel's choice: its frame and the choice left.
     switched: HashMap<usize, (u64, usize)>,
     /// When a panel's chart began to retrace after what it shows changed.
     traced: HashMap<usize, u64>,
-    /// Each metric tabs panel's chosen card.
-    tab: HashMap<usize, usize>,
+    /// Each metric tabs panel's cards over its data and over its data
+    /// before the last change, reduced once a revision of that data.
+    cards: std::cell::RefCell<HashMap<usize, (u64, Vec<crate::dash::blocks::Metric>, Vec<crate::dash::blocks::Metric>)>>,
+    /// Each metric tabs panel's chosen card: where it is, and its title,
+    /// which finds it again when a refresh reorders the cards.
+    tab: HashMap<usize, (usize, String)>,
     /// The board filter whose options are open, and the option the keys
     /// are on.
     menu: Option<(usize, usize)>,
@@ -54,6 +59,12 @@ pub struct State {
     drawer: std::cell::Cell<Option<drawer::Open>>,
     /// The board is on its bento grid this frame.
     bento: std::cell::Cell<bool>,
+    /// The filters show as the chip row this frame, not the header word.
+    chips: std::cell::Cell<bool>,
+    /// Data that landed for a filter choice still waiting on another source.
+    staged: HashMap<usize, crate::dash::ui::Fetched>,
+    /// Sources whose fetch in flight is for a choice given up.
+    dropped: std::collections::HashSet<usize>,
 }
 
 /// Cells a string takes.
@@ -261,6 +272,7 @@ impl Dash {
     /// and a drawer that closed is forgotten.
     pub(in crate::dash::ui) fn blocks_frame(&self, w: u16, h: u16) {
         self.plan_rail(w, h);
+        self.plan_chips(w, h);
         self.drawer_frame();
         self.blocks.bento.set(false);
     }

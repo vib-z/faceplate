@@ -260,13 +260,34 @@ pub fn hint(path: &Path, root: &Value) -> String {
 // Values
 // ---------------------------------------------------------------------------
 
-/// Numbers, and strings that hold one ("12", "1,204.5", "1.27%").
+/// Numbers, and strings that hold one ("12", "1,204.5", "1.27%"). A comma
+/// is a thousands separator only, in groups of three: "2,5" (a decimal
+/// comma) is no number rather than 25. "NaN" and "inf" parse, so callers
+/// can say a value is not finite.
 pub fn to_number(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().trim_end_matches('%').replace(',', "").parse().ok(),
+        Value::String(s) => number_text(s).and_then(|t| t.parse().ok()),
         _ => None,
     }
+}
+
+/// A string's number as plain digits, its separators checked and gone.
+pub fn number_text(s: &str) -> Option<String> {
+    let t = s.trim().trim_end_matches('%');
+    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
+    let digits = whole.trim_start_matches(['-', '+']);
+    if frac.contains(',') {
+        return None;
+    }
+    if digits.contains(',') {
+        let mut groups = digits.split(',');
+        let first = groups.next().unwrap_or("");
+        if !(1..=3).contains(&first.len()) || groups.any(|g| g.len() != 3) {
+            return None;
+        }
+    }
+    Some(t.replace(',', ""))
 }
 
 fn ymd(s: &str) -> Option<(i32, u32, u32)> {
@@ -536,12 +557,42 @@ pub fn display(v: &Value, f: &NumFmt) -> String {
     crate::translate::clean(&s).replace('\n', " ")
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many results `data_root` parsed, for the refresh test.
+    pub static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What a panel's paths read: `structuredContent`, else the text content
 /// parsed as JSON when it is JSON (as `render` does), else the text itself.
 pub fn data_root(result: &Value) -> Value {
+    #[cfg(test)]
+    PARSED.with(|n| n.set(n.get() + 1));
     let mut v = raw_root(result);
     text_tables(&mut v);
     v
+}
+
+/// `data_root`, parsed once a result: a refresh evaluates every panel, and
+/// every range window, over the same result. The last few results stay.
+// ponytail: four results, FIFO; a board refreshing more sources at once re-parses.
+pub fn shared_root(result: &Value) -> std::rc::Rc<Value> {
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    thread_local! {
+        static ROOTS: RefCell<VecDeque<(Value, Rc<Value>)>> = const { RefCell::new(VecDeque::new()) };
+    }
+    ROOTS.with(|roots| {
+        let mut roots = roots.borrow_mut();
+        if let Some((_, root)) = roots.iter().find(|(raw, _)| raw == result) {
+            return root.clone();
+        }
+        let root = Rc::new(data_root(result));
+        if roots.len() == 4 {
+            roots.pop_front();
+        }
+        roots.push_back((result.clone(), root.clone()));
+        root
+    })
 }
 
 /// Text tables some servers send ("day|views\n2026-12-01|40", or Markdown

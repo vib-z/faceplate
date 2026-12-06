@@ -10,6 +10,7 @@ mod cohort;
 mod month;
 mod compare;
 mod changelog;
+mod badges;
 mod groups;
 mod data_table;
 mod tool_calls;
@@ -82,6 +83,7 @@ impl Dash {
             Some(Card::Month(mo)) => 2 * mo.weeks().max(5) as u16 + 4,
             Some(Card::Compare(c)) => Self::compare_height(c),
             Some(Card::Changelog(e)) => self.changelog_height(e),
+            Some(Card::Badges(b)) => Self::badges_height(b),
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -94,6 +96,7 @@ impl Dash {
             Kind::StatCard => 4,
             Kind::TokenMeter => 3,
             Kind::Tree => 4,
+            Kind::Badges => 3,
             _ => 5,
         }
     }
@@ -124,6 +127,7 @@ impl Dash {
             Card::Month(mo) => self.draw_month(f, i, r, mo, color, hovered),
             Card::Compare(c) => self.draw_compare(f, i, r, c, color, hovered),
             Card::Changelog(e) => self.draw_changelog(f, i, r, e, color, hovered),
+            Card::Badges(b) => self.draw_badges(f, i, r, b, color, hovered),
         }
     }
 
@@ -188,7 +192,7 @@ impl Dash {
             let amount = Span::styled(format!(" {}", cards::signed(d, &p.fmt)), self.st(tone));
             let words = Span::styled(format!(" {}", s.period_words()), self.st(pal.muted));
             let mut forms = vec![];
-            if mv != Move::Flat {
+            if mv != Move::Flat && d.is_finite() {
                 forms.push(vec![b.clone(), amount, words.clone()]);
             }
             forms.extend([vec![b.clone(), words], vec![b]]);
@@ -203,7 +207,7 @@ impl Dash {
                 Move::Up(_) => ("Trending up", "Up"),
                 Move::Down(_) => ("Trending down", "Down"),
                 Move::Flat => ("Holding flat", "Flat"),
-                Move::New => ("New since the baseline", "New"),
+                Move::New(_) => ("New since the baseline", "New"),
             };
             let judge = match (s.good_down, s.better(mv)) {
                 (true, Some(true)) => " · better",
@@ -211,8 +215,9 @@ impl Dash {
                 _ => "",
             };
             let arrow = match mv {
-                Move::Up(_) | Move::New => " ↗",
-                Move::Down(_) => " ↘",
+                Move::Up(_) => " ↗",
+                Move::New(d) if d > 0.0 => " ↗",
+                Move::Down(_) | Move::New(_) => " ↘",
                 Move::Flat => "",
             };
             [format!("{word}{judge}{arrow}"), format!("{word}{judge}"), format!("{short}{judge}{arrow}")]
@@ -313,6 +318,7 @@ impl Dash {
             Card::Month(mo) => self.month_line(i, mo, w),
             Card::Compare(c) => self.compare_line(c, w),
             Card::Changelog(e) => self.changelog_line(e, w),
+            Card::Badges(b) => self.badges_line(i, b, w),
         }
     }
 
@@ -336,7 +342,10 @@ impl Dash {
         let mv = s.delta().map(|d| d.1);
         let tone = self.st(self.move_color(mv.and_then(|mv| s.better(mv))));
         let badge = cards::badge(mv);
-        let tight = badge.replace("▲ ", "▲").replace("▼ ", "▼").replace(['+', '−'], "");
+        let tight = match badge.find(" too large") {
+            Some(k) => badge[..k].to_string(),
+            None => badge.replace("▲ ", "▲").replace("▼ ", "▼").replace(['+', '−'], ""),
+        };
         let words = s.period_words();
         let v = |t: &str| Span::styled(t.to_string(), strong);
         let sp = || Span::raw(" ");
@@ -371,6 +380,7 @@ impl Dash {
             Card::Month(mo) => self.month_line(i, mo, 24),
             Card::Compare(c) => self.compare_line(c, 24),
             Card::Changelog(e) => self.changelog_line(e, 24),
+            Card::Badges(b) => self.badges_line(i, b, 24),
         }
     }
 
@@ -408,6 +418,7 @@ impl Dash {
             Some(Kind::StatCard) => vec![("Enter", "the value, its baseline and the change, as text")],
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
             Some(Kind::Changelog) => vec![("↑↓", "an entry"), ("Enter", "the whole entry, its notes as written")],
+            Some(Kind::Badges) => vec![("←→", "a badge"), ("Enter", "the panel's action on it, behind y/N; without one, the badge as text")],
             Some(Kind::Tree) => vec![
                 ("↑↓", "a node"),
                 ("←", "fold the node, or go to its parent"),
@@ -461,13 +472,14 @@ impl Dash {
         match c {
             Card::Tree(t) => self.tree_mark(i, t),
             Card::Month(mo) => self.month_mark(i, mo),
+            Card::Badges(b) => self.badges_mark(b),
             _ => None,
         }
     }
 
     /// Enter on a card that opens its own view. False hands it on.
     pub(super) fn card_enter(&mut self, i: usize) -> bool {
-        self.changelog_enter(i)
+        self.changelog_enter(i) || self.badges_enter(i)
     }
 
     /// Hover text a card words itself, with the pinned clock.
@@ -551,6 +563,29 @@ mod tests {
     }
 
     const STAT: &str = "[[panel]]\ntitle = \"Revenue\"\nsource = \"s\"\nkind = \"stat_card\"\nvalue = \"now\"\ncompare = \"before\"\nperiod = \"last month\"\nformat = \"money\"\nnote = \"Visitors for the last 6 months\"\n";
+
+    /// Review finding 11: from 0 to −5 where lower is better, a doubling at
+    /// 1e-16, and a change too large for a number.
+    #[test]
+    fn a_stat_card_keeps_its_direction_and_scale() {
+        let spec = "[[panel]]\ntitle = \"Errors\"\nsource = \"s\"\nkind = \"stat_card\"\nvalue = \"now\"\ncompare = \"before\"\nperiod = \"yesterday\"\ngood = \"down\"\n";
+        let json_of = |d: &Dash| d.panels[0].data.as_ref().unwrap().json(&d.dash.panels[0].fmt);
+        let d = fed(spec, json!({"now": -5, "before": 0}), 100);
+        d.hold_still();
+        let p = panel(&d, 40, 8);
+        assert!(p.contains("▼ new −5 vs yesterday") && p.contains("better"), "{p}");
+        assert_eq!((json_of(&d)["badge"].clone(), json_of(&d)["better"].clone()), (json!("▼ new"), json!(true)));
+        let d = fed(spec, json!({"now": 2e-16, "before": 1e-16}), 100);
+        let j = json_of(&d);
+        assert_eq!((j["delta"].clone(), j["delta_pct"].clone(), j["badge"].clone()), (json!(1e-16), json!(100.0), json!("▲ +100.0%")));
+        let d = fed(spec, json!({"now": 1e308, "before": -1e308}), 100);
+        d.hold_still();
+        let j = json_of(&d);
+        assert_eq!((j["delta"].clone(), j["delta_overflow"].clone(), j["delta_pct"].clone()), (json!(null), json!(true), json!(200.0)));
+        assert_eq!(j["badge"], "▲ +200.0%");
+        let p = panel(&d, 40, 8);
+        assert!(p.contains("▲ +200.0% vs yesterday") && !p.contains("+—"), "{p}");
+    }
 
     #[test]
     fn a_stat_card_reads_value_badge_period_trend_and_note() {
@@ -653,6 +688,7 @@ mod tests {
             "table · spark table: watchlist with trends",
             "compare_table · plans",
             "changelog · releases and incidents",
+            "badges · pull requests",
         ];
         for title in titles {
             let mut d = crate::dash::ui::motion::tests::load("gallery/gallery.toml", 100, &[title]);
@@ -700,9 +736,9 @@ mod tests {
         assert!(btc.contains("▲ +6.6%"), "{s}");
         assert!(s.lines().any(|l| l.contains("ACME") && l.contains("▼ −1.4%")), "{s}");
         assert!(s.lines().any(|l| l.contains("FLAT") && l.contains("■ 0%") && l.contains("▅▅▅")), "a flat series sits mid-height:\n{s}");
-        // Odd data: a gap in a series is skipped, an empty one draws nothing,
-        // a word stays a word.
-        assert!(s.lines().any(|l| l.contains("ODD") && l.contains("n/a") && l.contains("▁█")), "{s}");
+        // Odd data: a gap in a series keeps its place, blank; an empty one
+        // draws nothing; a word stays a word.
+        assert!(s.lines().any(|l| l.contains("ODD") && l.contains("n/a") && l.contains("▁  █")), "{s}");
         // Tone: up good, down bad (the selected row reads reversed instead).
         let t = styled(&d, 60, 9);
         assert_eq!(style_at(&t, "▲ +1.0e300%").unwrap().fg, Some(d.palette.good));
@@ -720,6 +756,27 @@ mod tests {
         // Hover: the trend's first, low, high and last.
         let cap = d.data_caption(0, d.panels[0].data.as_ref().unwrap(), 0).unwrap();
         assert!(cap.ends_with("Last trend first 58,000 · low 58,000 · high 62,874.87 · last 62,874.87"), "{cap}");
+    }
+
+    /// Review finding 17: a change of 0.0001%, and a series with gaps.
+    #[test]
+    fn a_tiny_change_is_not_zero_and_a_gap_keeps_its_place() {
+        // A percent too small for its places reads in full (fmt_num, since
+        // 83c2ca3); an integer format rounds, so a delta says "<1".
+        let fmt = NumFmt { format: crate::dash::mapping::Format::Percent, ..Default::default() };
+        assert_eq!(crate::dash::cards::delta_text(&json!(0.0001), &fmt), "▲ +1.0e-4%");
+        let int = NumFmt { format: crate::dash::mapping::Format::Int, ..Default::default() };
+        assert_eq!(crate::dash::cards::delta_text(&json!(0.4), &int), "▲ <1");
+        assert_eq!(crate::dash::cards::delta_text(&json!(-0.4), &int), "▼ <1");
+        assert_eq!(crate::dash::cards::delta_text(&json!(-2.4), &int), "▼ −2");
+        let d = fed(SPARKS, json!({"r": [{"sym": "GAP", "last": 2, "chg": 0.0001, "h": [1, null, 3, "4", null, 2]}]}), 100);
+        d.hold_still();
+        let s = panel(&d, 60, 6);
+        assert!(s.lines().any(|l| l.contains("GAP") && l.contains("▁ ▆█ ▃") && l.contains("▲ +1.0e-4%")), "{s}");
+        let j = crate::dash::cards::table_json(&d.dash.panels[0], d.panels[0].data.as_ref().unwrap());
+        assert_eq!(j["series"]["Last"][0], json!([1.0, null, 3.0, 4.0, null, 2.0]));
+        let cap = d.data_caption(0, d.panels[0].data.as_ref().unwrap(), 0).unwrap();
+        assert!(cap.ends_with("first 1 · low 1 · high 4 · last 2 · 2 gaps"), "{cap}");
     }
 
     #[test]

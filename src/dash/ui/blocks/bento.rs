@@ -110,6 +110,20 @@ value = "d"
         s.lines().enumerate().find_map(|(y, l)| l.find(&needle).map(|b| (l[..b].chars().count(), y)))
     }
 
+    /// Review finding 11: a group holds its panels' place, so the layout
+    /// gives cells to the group and none to the panels it holds.
+    #[test]
+    fn a_layout_places_a_group_and_never_the_panels_it_holds() {
+        let panels = "[[panel]]\ntitle = \"Group\"\nkind = \"tab_group\"\npanels = [\"First\", \"Second\"]\n[[panel]]\ntitle = \"First\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"a\"\n[[panel]]\ntitle = \"Second\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"b\"\n";
+        let spec = format!("title = \"t\"\nlayout = [\"abc\"]\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{panels}");
+        let e = format!("{:#}", crate::dash::spec::Dashboard::parse(&spec).unwrap_err());
+        assert!(e.contains("layout: 'b' (\"First\") is a tab of the group \"Group\", which holds its place; give its cells to the group"), "{e}");
+        let d = fed_board("layout = [\"aa\"]\n", panels, json!({"a": 1, "b": 2}), 100);
+        let shown = screen(&d, 120, 20);
+        assert_eq!(shown.matches("╭").count(), 1, "one box, the group's: {shown}");
+        assert_eq!(d.board_order(), [0]);
+    }
+
     #[test]
     fn a_layout_puts_each_panel_on_its_cells() {
         let d = grid(r#"["abb", "acd"]"#, 100);

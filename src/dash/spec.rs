@@ -202,6 +202,8 @@ pub enum Kind {
     /// Releases and incidents newest first along a rail: a header, notes in
     /// Markdown, an incident's stage.
     Changelog,
+    /// Pills of a glyph, a word and a count, on lines that wrap.
+    Badges,
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
@@ -400,8 +402,11 @@ pub struct PanelSpec {
     pub panels: Vec<String>,
     /// Detail drawer: each row's history, a list of numbers (`rows[].trend`).
     pub history: Option<String>,
-    /// Detail drawer: a panel whose rows share a value with the row open.
+    /// Detail drawer: a panel whose rows share a key with the row open.
     pub related: Option<String>,
+    /// Detail drawer: the key, as this panel's path then the related
+    /// panel's (`["services[].name", "audits[].service"]`).
+    pub related_by: Option<Vec<String>>,
     /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
     pub period: Option<String>,
     /// Stat card: a muted line under the trend ("Visitors for the last 6 months").
@@ -527,6 +532,9 @@ pub struct Source {
     /// An exec source's command, resolved once when the spec loads, or why
     /// it could not be. `None` until then, and a command never runs without it.
     pub run: Option<Result<super::command::Command, String>>,
+    /// Its fetch is filled from a board filter, so a file it reads must be
+    /// inside the board's folder.
+    pub filled: bool,
 }
 
 /// A connector refresh is a `claude -p` run that costs money: a typo like
@@ -806,6 +814,7 @@ impl Dashboard {
                 sources.push(Source {
                     id: s.id.clone(),
                     run: None,
+                    filled: false,
                     fetch,
                     every: every.map(|e| {
                         if connector {
@@ -878,7 +887,10 @@ impl Dashboard {
             note(r);
         }
         let titles: Vec<String> = spec.panels.iter().map(|p| p.title.clone()).collect();
-        let bento = super::blocks::bento(&spec.layout, &titles, !spec.pages.is_empty()).unwrap_or_else(|e| {
+        let held: Vec<Option<String>> = (0..panels.len())
+            .map(|i| panels.iter().find(|g| g.blocks.group.as_ref().is_some_and(|g| g.children.contains(&i))).map(|g| g.title.clone()))
+            .collect();
+        let bento = super::blocks::bento(&spec.layout, &titles, &held, !spec.pages.is_empty()).unwrap_or_else(|e| {
             note(Err(e));
             None
         });
@@ -1413,7 +1425,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         // Checked by blocks::compile and blocks::link.
         Kind::MetricTabs | Kind::TabGroup => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
-        Kind::TokenMeter | Kind::Changelog => {}
+        Kind::TokenMeter | Kind::Changelog | Kind::Badges => {}
         Kind::Tree => need(label.is_some(), "a tree needs label: a path such as files[].path, or a name with fields.parent")?,
         // Checked by motion2::compile.
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => {}
@@ -1515,7 +1527,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         }
         _ => Size::Large,
     });
-    Ok(Panel {
+    let panel = Panel {
         id: p.id.clone(),
         title: p.title.clone(),
         source,
@@ -1552,7 +1564,14 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         facets,
         select: p.select.unwrap_or(false),
         key: p.key.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?,
-    })
+    };
+    if panel.blocks.range.is_some() && !super::model::takes_ranges(&panel) {
+        bail!(
+            "{what}: a {} panel cannot window its rows; ranges work on charts, tables and numbers whose rows sum to a total",
+            p.kind.name()
+        );
+    }
+    Ok(panel)
 }
 
 #[cfg(test)]

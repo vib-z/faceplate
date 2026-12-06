@@ -20,9 +20,20 @@ use crate::dash::ui::{Dash, Effect, Hit};
 /// A cell: its shade and a percent up to 3 digits.
 const CELL: usize = 4;
 
-/// The shade follows the number shown, so `25` always reads `▒`.
+/// The shade follows the number shown, so `25` always reads `▒`. A share
+/// shows 0 or 100 only when it is (`<1`, `>99`), and one below zero or
+/// over 100 is no retention: `!` in place of the shade.
 fn cell_text(v: f64) -> (char, String) {
-    (shade(v.round()), format!("{:>3}", (v.round() as i64).clamp(0, 999)))
+    let r = v.round();
+    let num = match v {
+        v if v < 0.0 => "<0".to_string(),
+        v if r == 0.0 && v > 0.0 => "<1".into(),
+        v if r == 100.0 && v != 100.0 => ">99".into(),
+        _ if r >= 1000.0 => "1k+".into(),
+        _ => (r as i64).to_string(),
+    };
+    let g = if !(0.0..=100.0).contains(&v) { '!' } else { shade(if r == 0.0 { v } else { r }) };
+    (g, format!("{num:>3}"))
 }
 
 impl Dash {
@@ -97,7 +108,11 @@ impl Dash {
             if steps <= 2 * step {
                 return;
             }
-            let glyph_st = if st.add_modifier.contains(Modifier::REVERSED) { st } else { self.st(color) };
+            let glyph_st = match g {
+                _ if st.add_modifier.contains(Modifier::REVERSED) => st,
+                '!' => self.st(pal.warn),
+                _ => self.st(color),
+            };
             buf.set_stringn(x, y, g.to_string(), 1, glyph_st);
             if steps <= 2 * step + 1 {
                 return;
@@ -243,6 +258,31 @@ cohort = true
         d.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
+    /// Review finding 10: 9,999 and 1 of 10,000, a negative count, 202 of 200.
+    #[test]
+    fn a_share_reads_0_or_100_only_when_it_is_and_out_of_range_says_so() {
+        let mut d = fed(SPEC, json!({"rows": [
+            {"cohort": "A", "week": "W0", "active": 10000}, {"cohort": "A", "week": "W1", "active": 9999}, {"cohort": "A", "week": "W2", "active": 1},
+            {"cohort": "B", "week": "W0", "active": 200}, {"cohort": "B", "week": "W1", "active": 202}, {"cohort": "B", "week": "W2", "active": -4},
+        ]}), 100);
+        d.hold_still();
+        let data = d.panels[0].data.as_ref().unwrap().clone();
+        let j = data.json(&Default::default());
+        assert_eq!(j["cells"], json!([[100.0, 99.99, 0.01], [100.0, 101.0, -2.0]]));
+        let p = panel(&d, 40, 8);
+        let row = |name: &str| p.lines().find(|l| l.contains(&format!("{name} ·"))).unwrap_or_default().to_string();
+        assert!(row("A").contains("█>99") && row("A").contains("░ <1"), "{p}");
+        assert!(row("B").contains("!101") && row("B").contains("! <0"), "{p}");
+        let fmt = &d.dash.panels[0].fmt;
+        assert_eq!(data.caption(1, fmt).unwrap(), "A · W1 · >99% · 9,999 of 10,000");
+        assert_eq!(data.caption(2, fmt).unwrap(), "A · W2 · <1% · 1 of 10,000");
+        assert_eq!(data.caption(4, fmt).unwrap(), "B · W1 · 101% · 202 of 200 · more than the cohort started with");
+        assert_eq!(data.caption(5, fmt).unwrap(), "B · W2 · -2% · -4 of 200 · below zero");
+        let s = styled(&d, 40, 8);
+        let bang = style_at(&s, "!").and_then(|st| st.fg);
+        assert_eq!(bang, d.st(d.palette.warn).fg, "the out-of-range mark takes warn");
+    }
+
     /// Review finding 3: long-form rows that name a later period first.
     #[test]
     fn periods_run_in_their_own_order_so_the_first_is_the_baseline() {
@@ -257,7 +297,8 @@ cohort = true
         assert_eq!(c.periods, ["W0", "W1"]);
         assert_eq!((c.share(0, 1), c.share(1, 1)), (Some(25.0), Some(50.0)));
         let j = d.panels[0].data.as_ref().unwrap().json(&Default::default());
-        assert_eq!(j["average"], json!([100.0, 29.2]));
+        assert_eq!(j["average"][0], json!(100.0));
+        assert!((j["average"][1].as_f64().unwrap() - 35.0 / 120.0 * 100.0).abs() < 1e-9, "{}", j["average"]);
         // Without its baseline a cohort has no share, and says so.
         assert_eq!((c.size(2), c.share(2, 1)), (None, None));
         assert_eq!(c.caption(5, &Default::default()).unwrap(), "Gamma · W1 · 5 · no W0 count to compare with");
@@ -295,7 +336,7 @@ cohort = true
         let j = data.json(&p.fmt);
         assert_eq!(j["cells"][1], json!([100.0, 50.0, null]));
         assert_eq!(j["cohorts"][2], json!({"cohort": "W3", "size": 200.0}));
-        assert_eq!(j["average"][1], json!(56.7));
+        assert!((j["average"][1].as_f64().unwrap() - 850.0 / 15.0).abs() < 1e-9, "{}", j["average"]);
         // Percentages in, percentages out; a cohort with no first period
         // has no share.
         let d = fed(SPEC, json!({"rows": [{"cohort": "A", "week": "0", "active": 100}, {"cohort": "A", "week": "1", "active": 41}, {"cohort": "B", "week": "1", "active": 9}]}), 100);

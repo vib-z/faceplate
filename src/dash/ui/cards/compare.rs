@@ -173,7 +173,7 @@ impl Dash {
                 }
                 let tone = match cell {
                     Cell::Yes => pal.good,
-                    Cell::No => pal.muted,
+                    Cell::No | Cell::Missing => pal.muted,
                     _ => pal.text,
                 };
                 let was = old.and_then(|of| {
@@ -287,6 +287,25 @@ columns = [
             .filter(|l| l.starts_with('│'))
             .map(|l| l.chars().skip(1).collect::<String>().strip_suffix('│').unwrap_or_default().trim_end().to_string())
             .collect()
+    }
+
+    /// Review finding 15: two options named Pro, a price written "0", and
+    /// a feature given as false beside one not given at all.
+    #[test]
+    fn a_recommendation_names_one_option_and_missing_is_not_false() {
+        let d = fed(SPEC, json!({"p": [{"name": "Pro", "price": 15}, {"name": "Pro", "price": 9}, {"name": "Basic", "price": "0"}]}), 100);
+        match &d.panels[0].data {
+            Err(e) => assert!(e.contains("recommend = \"Pro\" names 2 options"), "{e}"),
+            other => panic!("{other:?}"),
+        }
+        let d = fed(SPEC, json!({"p": [
+            {"name": "Pro", "price": 15, "sso": false}, {"name": "Lite", "price": 9}, {"name": "Basic", "price": "0", "sso": true},
+        ]}), 100);
+        let c = compare(&d);
+        assert_eq!((c.features[0].cells[2].text(), c.features[0].best.clone()), ("$0", vec![2]), "\"0\" is the lowest price");
+        let j = d.panels[0].data.as_ref().unwrap().json(&Default::default());
+        assert_eq!(j["features"][3]["values"], json!([false, null, true]));
+        assert_eq!(c.caption(10).unwrap(), "Lite · SSO · no value given");
     }
 
     #[test]

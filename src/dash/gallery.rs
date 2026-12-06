@@ -123,6 +123,32 @@ mod tests {
 
     /// Every gallery panel's summary says something, carries no meaning in
     /// colour alone, and is the line the panel draws when it folds to one.
+    /// Review finding 6: a panel that takes ranges reads the rows its window
+    /// keeps, and its data has a total; any other refuses ranges.
+    #[test]
+    fn every_panel_that_takes_ranges_windows_its_rows_and_has_a_total() {
+        use crate::dash::{blocks, mapping::Expr, model};
+        let dash = Dashboard::parse(SPEC).expect("gallery spec");
+        let mut takers = 0;
+        for (i, p) in dash.panels.iter().enumerate() {
+            if !model::takes_ranges(p) {
+                continue;
+            }
+            takers += 1;
+            let name = format!("{} {:?}", p.kind.name(), p.title);
+            let d = alone(&dash, i);
+            let data = d.panels[0].data.clone().unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(blocks::total(&data, &|_| false).is_some(), "{name}: no total");
+            // A window over a time no row has keeps no row.
+            let mut ranged = d.dash.panels[0].clone();
+            let spans = vec![blocks::parse_span("1s").unwrap()];
+            ranged.blocks.range = Some(blocks::Range { spans, by: Expr::parse("no_time_here").unwrap(), active: 0 });
+            let result = ranged.source.and_then(|s| d.sources[s].now.as_ref()).map(|f| &f.result);
+            assert_ne!(model::evaluate(&ranged, result), Ok(data), "{name}: the window changes nothing");
+        }
+        assert!(takers > 40, "{takers}");
+    }
+
     #[test]
     fn every_summary_is_the_line_a_folded_panel_draws_and_needs_no_colour() {
         use crate::dash::spec::Kind;

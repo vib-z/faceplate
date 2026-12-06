@@ -476,26 +476,63 @@ pub fn caret(t: f64) -> bool {
 pub const SETTLE: u64 = 3;
 
 /// A number settling on a new value in eased eighths, there within `SETTLE`.
-/// It never shows more decimals than its ends hold: between two whole
-/// counts it stays whole, between two prices it keeps the cents.
+/// It starts on `from` and ends on `to` exactly, and every frame between
+/// two finite ends is finite. It never shows more decimals than its ends
+/// hold: between two whole counts it stays whole, between two prices it
+/// keeps the cents.
 pub fn settle(from: f64, to: f64, frames: u64) -> f64 {
-    let v = step_to(from, to, frames as f64 / SETTLE as f64, 8);
+    if frames >= SETTLE || !from.is_finite() || !to.is_finite() {
+        return to;
+    }
+    if frames == 0 {
+        return from;
+    }
+    // Each end weighted: `to - from` can overflow, and adding it back can
+    // lose `to`.
+    let k = step_to(0.0, 1.0, frames as f64 / SETTLE as f64, 8);
+    let v = from * (1.0 - k) + to * k;
     let scale = 10f64.powi(places(from).max(places(to)));
-    (v * scale).round() / scale
+    let rounded = (v * scale).round() / scale;
+    if rounded.is_finite() { rounded } else { v }
 }
 
-/// The decimal places `v` is written with, up to six.
+/// The decimal places `v` is written with, up to fifteen. A digit counts
+/// against the value's own size, so 0.0000005 has seven.
 fn places(v: f64) -> i32 {
-    (0..6).find(|&d| {
-        let x = v * 10f64.powi(d);
-        (x.round() - x).abs() < 1e-6
-    })
-    .unwrap_or(6)
+    (0..15)
+        .find(|&d| {
+            let x = v * 10f64.powi(d);
+            (x.round() - x).abs() <= x.abs() * 1e-9
+        })
+        .unwrap_or(15)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review finding 10: the review's own inputs at frames 0 to 4. Each
+    /// frame is finite, starts on `from` and ends exactly on `to`.
+    #[test]
+    fn settle_keeps_its_ends_and_stays_finite() {
+        let frames = |from: f64, to: f64| (0..=4).map(|f| settle(from, to, f)).collect::<Vec<f64>>();
+        let tiny = frames(0.0, 0.0000005);
+        assert_eq!((tiny[0], tiny[3], tiny[4]), (0.0, 0.0000005, 0.0000005), "{tiny:?}");
+        assert!(tiny[1] > 0.0 && tiny[1] < tiny[2] && tiny[2] < 0.0000005, "between, rising: {tiny:?}");
+        let down = frames(1e16, 1.0);
+        assert_eq!((down[0], down[3], down[4]), (1e16, 1.0, 1.0), "{down:?}");
+        let wide = frames(-1e308, 1e308);
+        assert!(wide.iter().all(|v| v.is_finite()), "{wide:?}");
+        assert_eq!((wide[0], wide[3], wide[4]), (-1e308, 1e308, 1e308));
+        assert!(wide.windows(2).all(|w| w[0] <= w[1]), "{wide:?}");
+        // The review's controls still land, on the decimals their ends hold.
+        let mixed = frames(-12.35, 2.10);
+        assert_eq!((mixed[0], mixed[3]), (-12.35, 2.10));
+        assert!(mixed[1..3].iter().all(|v| ((v * 100.0).round() - v * 100.0).abs() < 1e-9), "{mixed:?}");
+        let whole = frames(-40.0, -7.0);
+        assert_eq!((whole[0], whole[3]), (-40.0, -7.0));
+        assert!(whole.iter().all(|v| v.fract() == 0.0), "{whole:?}");
+    }
 
     /// Frames at (i / n) * seconds, as cell-motion's `tui.bake` samples them.
     fn bake(f: impl Fn(f64) -> String, n: usize, seconds: f64) -> Vec<String> {

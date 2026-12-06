@@ -332,49 +332,66 @@ pub fn level(word: &str) -> Level {
     }
 }
 
-/// Unix seconds from epoch seconds or milliseconds, RFC 3339, or a civil
-/// date-time without an offset (read in the local time zone).
-/// `epoch` to the millisecond, for ordering: two events in one second
-/// keep the order their times give.
+/// Unix milliseconds from epoch seconds or milliseconds, RFC 3339, or a
+/// civil date-time without an offset (read in the local time zone), each
+/// to the precision it was written in, down to the millisecond.
 pub fn epoch_ms(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => {
             let n = n.as_f64()?;
             (n > 1e8).then(|| if n > 1e11 { n } else { n * 1000.0 } as i64)
         }
-        Value::String(s) => match s.trim().parse::<Timestamp>() {
-            Ok(t) => Some(t.as_millisecond()),
-            Err(_) => epoch(v).map(|t| t * 1000),
-        },
+        // A refresh windows the same times again and again: each text is
+        // read once.
+        // ponytail: 4096 texts, then the memo starts over.
+        Value::String(s) => {
+            thread_local! {
+                static READ: std::cell::RefCell<std::collections::HashMap<String, Option<i64>>> = Default::default();
+            }
+            if let Some(ms) = READ.with(|r| r.borrow().get(s.as_str()).copied()) {
+                return ms;
+            }
+            let ms = text_ms(v, s);
+            READ.with(|r| {
+                let mut r = r.borrow_mut();
+                if r.len() >= 4096 {
+                    r.clear();
+                }
+                r.insert(s.clone(), ms);
+            });
+            ms
+        }
         _ => None,
     }
 }
 
-pub fn epoch(v: &Value) -> Option<i64> {
-    match v {
-        Value::Number(n) => {
-            let n = n.as_f64()?;
-            (n > 1e8).then(|| if n > 1e11 { n / 1000.0 } else { n } as i64)
-        }
-        Value::String(s) => {
-            let s = s.trim();
-            if let Ok(t) = s.parse::<Timestamp>() {
-                return Some(t.as_second());
-            }
-            let civil = s.replace(' ', "T");
-            if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
-                return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_second());
-            }
-            if let Ok(d) = s.parse::<jiff::civil::Date>() {
-                return d
-                    .to_zoned_datetime(local())
-                    .ok()
-                    .map(|z| z.timestamp().as_second());
-            }
-            to_number(v).and_then(|n| epoch(&Value::from(n)))
-        }
-        _ => None,
+#[cfg(test)]
+thread_local! {
+    /// How many texts `epoch_ms` read afresh, for the refresh test.
+    pub static READ_TIMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `epoch_ms` of a text, read afresh.
+fn text_ms(v: &Value, s: &str) -> Option<i64> {
+    #[cfg(test)]
+    READ_TIMES.with(|n| n.set(n.get() + 1));
+    let s = s.trim();
+    if let Ok(t) = s.parse::<Timestamp>() {
+        return Some(t.as_millisecond());
     }
+    let civil = s.replace(' ', "T");
+    if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
+        return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+    }
+    if let Ok(d) = s.parse::<jiff::civil::Date>() {
+        return d.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_millisecond());
+    }
+    to_number(v).and_then(|n| epoch_ms(&Value::from(n)))
+}
+
+/// `epoch_ms` in whole seconds.
+pub fn epoch(v: &Value) -> Option<i64> {
+    epoch_ms(v).map(|t| t.div_euclid(1000))
 }
 
 /// Seconds from a number, or "1m 12s", "90s", "1.5h", "120ms".

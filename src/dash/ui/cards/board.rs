@@ -220,6 +220,26 @@ fields = { detail = "rows[].site" }
         }
     }
 
+    /// Review finding 6: two entries named Same, the selected one falls.
+    #[test]
+    fn a_leaderboard_knows_its_rows_by_more_than_their_names() {
+        let same = |a: f64, b: f64| json!({"rows": [
+            {"name": "Same", "site": "a.example", "v": a},
+            {"name": "Same", "site": "b.example", "v": b},
+            {"name": "Other", "site": "o.example", "v": 50},
+        ]});
+        let mut d = fed(SPEC, same(100.0, 60.0), 100);
+        assert_eq!(d.panels[0].selected, 0);
+        feed(&mut d, same(10.0, 60.0));
+        let b = match &d.panels[0].data {
+            Ok(PanelData::Card(Card::Board(b))) => b.clone(),
+            other => panic!("{other:?}"),
+        };
+        let sel = &b[d.panels[0].selected];
+        assert_eq!((sel.detail.as_deref(), sel.rank), (Some("a.example"), 3), "the selection stays on a.example");
+        assert_eq!((b[0].detail.as_deref(), b[0].moved()), (Some("b.example"), "▲1".to_string()), "the new leader came from #2");
+    }
+
     #[test]
     fn a_leaderboard_ranks_high_to_low_and_keeps_its_moves_until_the_next_reorder() {
         let mut d = fed(SPEC, rows(800.0), 100);

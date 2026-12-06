@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::mapping::{
-    Agg, Expr, NumFmt, aggregate, data_root, display, error_text, to_number, walk,
+    Agg, Expr, NumFmt, aggregate, display, error_text, to_number, walk,
 };
 use super::spec::{Kind, Max, Panel, Sort};
 
@@ -392,6 +392,44 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     evaluate_at(panel, result, super::blocks::At::default())
 }
 
+/// Whether a range toggle can window panel `p`: `evaluate_at` hands its
+/// evaluator the rows the window keeps, and the data it gives has a total
+/// (`blocks::total`) for the caption.
+pub fn takes_ranges(p: &Panel) -> bool {
+    let reads_rows = p.collab.is_none() && p.chart.plot.is_none() && p.motion2.is_none() && p.blocks.group.is_none() && p.blocks.tabs.is_none();
+    let card = p.kind.is_card() || super::cards::is_board(p) || super::cards::is_cohort(p) || super::cards::is_month(p) || super::cards::is_versus(p);
+    reads_rows
+        && !card
+        && matches!(
+            p.kind,
+            Kind::Kpi
+                | Kind::Odometer
+                | Kind::Gauge
+                | Kind::Scorecard
+                | Kind::Line
+                | Kind::Area
+                | Kind::Bar
+                | Kind::ColumnChart
+                | Kind::Stacked
+                | Kind::Grouped
+                | Kind::Multiples
+                | Kind::ShareArea
+                | Kind::Sparkline
+                | Kind::Pie
+                | Kind::Funnel
+                | Kind::Treemap
+                | Kind::Waffle
+                | Kind::DivergingBar
+                | Kind::Radar
+                | Kind::Heatmap
+                | Kind::Calendar
+                | Kind::Combo
+                | Kind::Histogram
+                | Kind::Table
+                | Kind::List
+        )
+}
+
 /// Evaluate a panel with a range toggle in another window than the one on
 /// show (blocks.rs): another range, or the window before.
 pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At) -> Result<PanelData, String> {
@@ -414,7 +452,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
     if let Some(e) = error_text(result) {
         return Err(e);
     }
-    let root = data_root(result);
+    let root = super::mapping::shared_root(result);
     if let Some(cfg) = &panel.collab {
         return super::collab::evaluate(panel.kind, cfg, &root).map(PanelData::Collab);
     }
@@ -433,7 +471,9 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         }
         None => vec![&root],
     };
-    let rows = super::blocks::window(&panel.blocks, rows, skip, at);
+    let Some(rows) = super::blocks::window(&panel.blocks, rows, skip, at) else {
+        return Err(super::blocks::NOT_COVERED.into());
+    };
     if panel.kind.is_card() || super::cards::is_board(panel) || super::cards::is_cohort(panel) || super::cards::is_month(panel) || super::cards::is_versus(panel) {
         return super::cards::evaluate(panel, &root, &rows, skip).map(PanelData::Card);
     }
@@ -608,7 +648,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Quota
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
-        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog => unreachable!("cards are evaluated above"),
+        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges => unreachable!("cards are evaluated above"),
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar

@@ -12,7 +12,6 @@ use ratatui::{
 };
 
 use super::super::motion::{State, classify};
-use super::super::table::row_id;
 use super::super::{Dash, Effect, Hit};
 use super::cells as width;
 use crate::dash::model::PanelData;
@@ -121,8 +120,9 @@ impl Dash {
         if p.select && body.height >= 3 {
             let y = body.bottom() - 1;
             body.height -= 1;
-            // As shadcn counts: ticked rows of the rows the filters keep.
-            let total = cells.len();
+            // As shadcn counts: ticked rows of the rows the filters keep,
+            // folded ones included and group headers not.
+            let total = self.charts.arrange.get(&i).map_or(0, |a| a.records.len());
             let ticked = self.ticked_shown(i);
             let mut parts = vec![format!("{ticked} of {total} selected")];
             for act in self.dash.actions.iter().filter(|x| x.panel == Some(i)) {
@@ -139,11 +139,17 @@ impl Dash {
             let offset = ps.offset.min(cells.len().saturating_sub(view));
             // The range and page, the range alone, or nothing when even
             // that is wider than the panel.
+            // A page number only where the view is on one: at a page's top,
+            // or at the end, the last page. Between pages, the range alone.
             let right = (cells.len() > view).then(|| {
                 let range = format!("{}–{} of {}", offset + 1, (offset + view).min(cells.len()), cells.len());
-                [format!("{range} · page {}/{}", offset / view + 1, cells.len().div_ceil(view)), range]
-                    .into_iter()
-                    .find(|t| width(t) <= w)
+                let pages = cells.len().div_ceil(view);
+                let page = match offset {
+                    o if o + view >= cells.len() => Some(pages),
+                    o if o % view == 0 => Some(o / view + 1),
+                    _ => None,
+                };
+                page.map(|pg| format!("{range} · page {pg}/{pages}")).into_iter().chain([range]).find(|t| width(t) <= w)
             }).flatten();
             let rw = right.as_deref().map_or(0, width);
             // Whole hints only: the count first, then actions, then keys.
@@ -164,12 +170,14 @@ impl Dash {
     }
 
     /// The tick box before a row in a table that selects.
-    pub(in crate::dash::ui) fn tick_box(&self, i: usize, cells: &[String]) -> Option<&'static str> {
+    pub(in crate::dash::ui) fn tick_box(&self, i: usize, k: usize) -> Option<&'static str> {
         if !self.dash.panels[i].select {
             return None;
         }
-        let on = self.charts.arrange.get(&i).is_some_and(|a| a.ticked.contains(&row_id(cells)));
-        Some(if on { "☑ " } else { "☐ " })
+        // A group's header is no record: no box.
+        let a = self.charts.arrange.get(&i)?;
+        let id = a.ids.get(k)?.as_ref()?;
+        Some(if a.ticked.contains(id) { "☑ " } else { "☐ " })
     }
 
     pub(in crate::dash::ui) fn chip_click(&mut self, i: usize, k: usize) {
@@ -207,15 +215,26 @@ impl Dash {
             }
             return Some(None);
         }
-        let row = match &self.panels[i].data {
-            Ok(PanelData::Table { cells, .. }) => cells.get(self.panels[i].selected).map(|c| row_id(c)),
-            _ => None,
-        };
-        let shown: Vec<String> = match &self.panels[i].data {
-            Ok(PanelData::Table { cells, .. }) => cells.iter().map(|c| row_id(c)).collect(),
-            _ => vec![],
-        };
+        // PgUp and PgDn go by whole pages, so every page, the last
+        // included, is one the footer can name.
+        if matches!(k.code, KeyCode::PageDown | KeyCode::PageUp) {
+            let (view, len) = (self.view(i), self.len(i));
+            let o = self.panels[i].offset;
+            let top = match k.code {
+                KeyCode::PageDown => (o / view + 1) * view,
+                _ if o % view == 0 => o.saturating_sub(view),
+                _ => o / view * view,
+            };
+            let top = top.min(len.saturating_sub(1) / view * view);
+            let ps = &mut self.panels[i];
+            ps.offset = top.min(len.saturating_sub(view));
+            ps.selected = top;
+            return Some(None);
+        }
+        let selected = self.panels[i].selected;
         let a = self.charts.arrange.entry(i).or_default();
+        let row = a.ids.get(selected).cloned().flatten();
+        let shown: Vec<String> = a.records.iter().map(|r| r.0.clone()).collect();
         match k.code {
             KeyCode::Char(' ') if select && ours(' ') => {
                 if let Some(id) = row
@@ -259,20 +278,18 @@ impl Dash {
         Some(None)
     }
 
-    /// Ticked rows among the rows shown.
+    /// Ticked rows among the rows the filters keep.
     fn ticked_shown(&self, i: usize) -> usize {
-        let (Some(a), Ok(PanelData::Table { cells, .. })) = (self.charts.arrange.get(&i), &self.panels[i].data) else {
-            return 0;
-        };
-        cells.iter().filter(|c| a.ticked.contains(&row_id(c))).count()
+        let Some(a) = self.charts.arrange.get(&i) else { return 0 };
+        a.records.iter().filter(|r| a.ticked.contains(&r.0)).count()
     }
 
     /// The ticked rows as tab-separated text, with a header row.
     fn ticked_text(&self, i: usize) -> String {
-        let Ok(PanelData::Table { headers, cells, .. }) = &self.panels[i].data else { return String::new() };
-        let ticked = self.charts.arrange.get(&i).map(|a| a.ticked.clone()).unwrap_or_default();
+        let Ok(PanelData::Table { headers, .. }) = &self.panels[i].data else { return String::new() };
+        let Some(a) = self.charts.arrange.get(&i) else { return String::new() };
         std::iter::once(headers.join("\t"))
-            .chain(cells.iter().filter(|c| ticked.contains(&row_id(c))).map(|c| c.join("\t")))
+            .chain(a.records.iter().filter(|r| a.ticked.contains(&r.0)).map(|r| r.1.join("\t")))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -332,6 +349,32 @@ select = true
         d.key(KeyEvent::from(c))
     }
 
+    /// Review finding 5: two records that draw the same, and an edit.
+    #[test]
+    fn a_tick_belongs_to_its_record_not_to_what_it_draws() {
+        let spec = "[[panel]]\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].state\", title = \"State\" }]\nselect = true\n";
+        let mut d = fed(spec, json!({"r": [{"id": "a", "name": "Same", "state": "open"}, {"id": "b", "name": "Same", "state": "open"}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Char(' '));
+        assert!(panel(&d, 60, 8).contains("1 of 2 selected"), "{}", panel(&d, 60, 8));
+        // An edit keeps the tick with the id.
+        let mut d = fed(spec, json!({"r": [{"id": "a", "name": "Alpha", "state": "open"}, {"id": "b", "name": "Beta", "state": "open"}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Char(' '));
+        feed(&mut d, json!({"r": [{"id": "a", "name": "Alpha", "state": "open"}, {"id": "b", "name": "Beta", "state": "closed"}]}));
+        let p = panel(&d, 60, 8);
+        assert!(p.contains("☑ Beta") && p.contains("1 of 2 selected"), "{p}");
+        // Without ids, equal rows are still two, and 1 and "1" differ.
+        let mut d = fed(spec, json!({"r": [{"name": "Same", "state": "open"}, {"name": "Same", "state": "open"}, {"id": 1, "name": "One"}, {"id": "1", "name": "One"}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Char(' '));
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Down);
+        press(&mut d, KeyCode::Char(' '));
+        assert!(panel(&d, 60, 8).contains("2 of 4 selected"), "{}", panel(&d, 60, 8));
+    }
+
     #[test]
     fn the_focused_row_stays_on_its_task_when_one_is_inserted_above() {
         let mut d = fed(SPEC, tasks(0), 100);
@@ -358,6 +401,73 @@ select = true
         feed(&mut d, rows(&[("new", 5), ("alpha", 11), ("beta", 25)]));
         let row = d.panels[0].data.as_ref().ok().and_then(|x| x.row(d.panels[0].selected)).unwrap();
         assert_eq!(row["name"], "beta", "{row}");
+    }
+
+    /// Review finding 8: three records in two groups, in a table that selects.
+    #[test]
+    fn group_headers_are_not_records_to_select() {
+        let spec = "[[panel]]\ntitle = \"Rows\"\nsource = \"s\"\nkind = \"table\"\ngroup_by = \"r[].team\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].n\", title = \"N\" }]\nselect = true\n";
+        let mut d = fed(spec, json!({"r": [
+            {"team": "A", "name": "one", "n": 1}, {"team": "A", "name": "two", "n": 2}, {"team": "B", "name": "three", "n": 3},
+        ]}), 100);
+        d.hold_still();
+        let p = panel(&d, 60, 12);
+        assert!(p.contains("0 of 3 selected"), "{p}");
+        assert!(!p.lines().any(|l| l.contains("☐ ▾")), "a header has no box:\n{p}");
+        press(&mut d, KeyCode::Char('a'));
+        assert!(panel(&d, 60, 12).contains("3 of 3 selected"), "{}", panel(&d, 60, 12));
+        // Folded, the records are still there and still ticked.
+        press(&mut d, KeyCode::Char('F'));
+        let p = panel(&d, 60, 12);
+        assert!(p.contains("▸ A") && p.contains("3 of 3 selected"), "{p}");
+        match press(&mut d, KeyCode::Char('Y')) {
+            Some(Effect::Copy(t)) => assert_eq!(t, "Name\tN\none\t1\ntwo\t2\nthree\t3"),
+            other => panic!("{other:?}"),
+        }
+        press(&mut d, KeyCode::Esc);
+        assert!(panel(&d, 60, 12).contains("0 of 3 selected"), "{}", panel(&d, 60, 12));
+    }
+
+    /// Review finding 14: amounts −5, 5 and 10 with a facet on them, and
+    /// 1 beside "1".
+    #[test]
+    fn facet_chips_keep_signs_and_types_apart() {
+        let spec = "[[panel]]\ntitle = \"Pay\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].amount\", title = \"Amount\" }]\nfacets = [\"Amount\"]\n";
+        let mut d = fed(spec, json!({"r": [{"name": "neg", "amount": -5}, {"name": "pos", "amount": 5}, {"name": "ten", "amount": 10}]}), 100);
+        d.hold_still();
+        let counts = d.charts.arrange[&0].counts[0].1.clone();
+        assert_eq!(counts, [("-5".to_string(), 1), ("5".into(), 1), ("10".into(), 1)]);
+        press(&mut d, KeyCode::Char('f'));
+        let p = panel(&d, 60, 10);
+        assert!(p.contains("neg") && !p.contains("pos"), "the -5 chip keeps -5 alone:\n{p}");
+        let d = fed(spec, json!({"r": [{"name": "num", "amount": 1}, {"name": "text", "amount": "1"}]}), 100);
+        let counts = d.charts.arrange[&0].counts[0].1.clone();
+        assert_eq!(counts, [("\"1\"".to_string(), 1), ("1".into(), 1)]);
+    }
+
+    /// Review finding 16: 17 rows, six to a page (85x11 here, with the
+    /// toolbar; the review's 85x12 had none).
+    #[test]
+    fn page_keys_reach_every_page_and_the_footer_names_it() {
+        let rows: Vec<Value> = (0..17).map(|k| json!({"id": format!("T-{}", 100 + k), "status": "todo", "priority": "low"})).collect();
+        let mut d = fed(SPEC, json!({"tasks": rows}), 100);
+        d.hold_still();
+        let foot = |d: &crate::dash::ui::Dash| {
+            let p = panel(d, 85, 11);
+            p.lines().rev().find(|l| l.contains(" of 17")).map(|l| l.trim_matches(|c: char| c == '│' || c == ' ').to_string()).unwrap_or(p)
+        };
+        assert!(foot(&d).ends_with("1–6 of 17 · page 1/3"), "{}", foot(&d));
+        press(&mut d, KeyCode::PageDown);
+        assert!(foot(&d).ends_with("7–12 of 17 · page 2/3"), "{}", foot(&d));
+        press(&mut d, KeyCode::PageDown);
+        assert!(foot(&d).ends_with("12–17 of 17 · page 3/3"), "{}", foot(&d));
+        press(&mut d, KeyCode::PageUp);
+        assert!(foot(&d).ends_with("7–12 of 17 · page 2/3"), "{}", foot(&d));
+        // Between pages, the range alone.
+        for _ in 0..6 {
+            press(&mut d, KeyCode::Down);
+        }
+        assert!(foot(&d).ends_with("8–13 of 17"), "{}", foot(&d));
     }
 
     #[test]

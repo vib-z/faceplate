@@ -858,12 +858,12 @@ After shadcn's calendar and the month views of trading journals. A `calendar` wi
 Dec +$814 · 2 up · 2 down · best 1 Dec +$621
 ```
 
-`label` is the date (`2026-12-09`, a time after it is fine) and `value` the day's figure; rows on the same day add up, and a day no row fell on shows its number alone. When any day is below zero the month reads as gains and losses: values carry `+` and `−`, gains in the good role and losses in the bad. Otherwise each day carries a shade of the best day. Today's number is reversed. A day past `bad` is bold in the bad role (set `warn` above `bad` when low is bad: `warn = -50`, `bad = -100`). Days take two lines when the month fits, one line with the value beside the number when it does not, then the number and `▲ ▼ ·` or a shade, then the glyph alone. A day never grows wider than its value and a few cells.
+`label` is the date (`2026-12-09`, a time after it is fine) and `value` the day's figure. A date must be a real one: `2025-02-31` is left out and the foot says so in the warn colour, `2025-02-31 is no date, left out`. A time with an offset or `Z` is an instant and counts on the day it falls on in the board's time zone, so `2025-01-31T23:30:00-02:00` is 1 Feb on a board in UTC; a time without one is taken as the board's own. Calendar heatmaps and cohort periods read dates the same way. Rows on the same day add up, and a day no row fell on shows its number alone. When any day is below zero the month reads as gains and losses: values carry `+` and `−`, gains in the good role and losses in the bad. Otherwise each day carries a shade of the best day. Today's number is reversed. A day past `bad` is bold in the bad role (set `warn` above `bad` when low is bad: `warn = -50`, `bad = -100`). Days take two lines when the month fits, one line with the value beside the number when it does not, then the number and `▲ ▼ ·` or a shade, then the glyph alone. A day never grows wider than its value and a few cells.
 
 - Keys: `←→` move a day, `↑↓` a week, `Home` and `End` the month's ends. Enter shows the day's value and rows.
 - One line: `Dec +$814 · 2 up · 2 down · best 1 Dec +$621`, whole parts only.
 - Hover a day: `Wed 2 Dec · −$177.00 · 1 event`.
-- `--json`: `month`, the `days` with a value (`date`, `value`, `events`), `weeks`, `total`, `up`, `down` and `best`.
+- `--json`: `month`, the `days` with a value (`date`, `value`, `events`), `weeks`, `total`, `up`, `down`, `best` and `invalid_dates`.
 - **Motion**: in, the weeks arrive top down, a row a frame, their values and totals growing. Update: a changed day settles on its new figure in steps and its changed digits flash bold, its week's total with it; at midnight the today mark moves once. Attention: when the latest day is past `bad`, the title breathes `▓ Sat 5 Dec past bad`, the panel's one loop. Rest: the month.
 
 ```toml

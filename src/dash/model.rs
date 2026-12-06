@@ -349,6 +349,9 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
     if let Some(chart) = super::blocks::as_driven(panel) {
         return evaluate_at(&chart, result, at);
     }
+    if panel.blocks.group.is_some() {
+        return Ok(PanelData::Text(String::new()));
+    }
     if let (Some(cfg), None) = (&panel.collab, panel.source) {
         return super::collab::evaluate(panel.kind, cfg, &Value::Null).map(PanelData::Collab);
     }
@@ -496,6 +499,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         }
         // Evaluated as the chart it drives (blocks::as_driven).
         Kind::MetricTabs => return Err("metric tabs drive no chart".into()),
+        Kind::TabGroup => return Err("a tab group shows its panels".into()),
         Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {
             (Some(e), _) => match e.at(rows[0], skip) {
                 Value::String(s) => s,

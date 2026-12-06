@@ -321,6 +321,7 @@ impl Dash {
             d.hold_still();
         }
         d.recompute(None);
+        d.focus = d.focus_for(0);
         d
     }
 
@@ -482,7 +483,7 @@ impl Dash {
 
     fn set_focus(&mut self, i: usize) {
         if i < self.panels.len() {
-            self.focus = i;
+            self.focus = self.focus_for(i);
             self.follow_focus.set(true);
         }
     }
@@ -499,9 +500,10 @@ impl Dash {
         }
         let n = self.panels.len() as i64;
         let hidden = if self.zoom { vec![] } else { self.hidden() };
+        let from = self.slot(self.focus) as i64;
         let next = (1..=n)
-            .map(|k| (self.focus as i64 + step * k).rem_euclid(n.max(1)) as usize)
-            .find(|i| !hidden.contains(i));
+            .map(|k| (from + step * k).rem_euclid(n.max(1)) as usize)
+            .find(|&i| !hidden.contains(&i) && self.slot(i) == i);
         if let Some(i) = next {
             self.set_focus(i);
         }
@@ -1430,6 +1432,7 @@ impl Dash {
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
+            Kind::TabGroup => 1,
             Kind::StatCard | Kind::TokenMeter => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => self.motion2_height(i),
         }
@@ -1454,6 +1457,10 @@ impl Dash {
         let src = p.source.map(|s| &self.sources[s]);
         if r.height <= 2 || r.width < 12 {
             return self.draw_line_form(f, i, r);
+        }
+        if let Some(c) = self.shown_child(i) {
+            self.draw_panel(f, c, r);
+            return self.after_panel(f, c, r);
         }
         self.hit(r, Hit::Panel(i));
         self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
@@ -1604,9 +1611,9 @@ impl Dash {
             return self.legend_caption(i, s);
         }
         if let Some(Hit::Choice(h, k)) = self.hover
-            && h == i
+            && (h == i || self.tab_group_of(i) == Some(h))
         {
-            return self.choice_caption(i, k, width);
+            return self.choice_caption(h, k, width);
         }
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),

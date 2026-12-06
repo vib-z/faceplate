@@ -1,9 +1,11 @@
 //! Dashboard blocks, drawn (the model is `dash/blocks.rs`): a range toggle
-//! in a chart's top border (`range.rs`) and metric tabs that choose a
-//! chart's series (`tabs.rs`). The hooks the rest of the screen calls are
+//! in a chart's top border (`range.rs`), metric tabs that choose a chart's
+//! series (`tabs.rs`), board filters (`chips.rs`) and tab groups
+//! (`group.rs`). The hooks the rest of the screen calls are
 //! here; each asks every block in turn.
 
 mod chips;
+mod group;
 mod range;
 mod tabs;
 
@@ -39,6 +41,8 @@ pub struct State {
     menu: Option<(usize, usize)>,
     /// When each board filter last changed.
     chip_at: HashMap<usize, u64>,
+    /// Each tab group's tab on show.
+    active: HashMap<usize, usize>,
 }
 
 /// Cells a string takes.
@@ -149,6 +153,9 @@ impl Dash {
 
     /// Switch panel `i` to choice `k`: a range, or a metric tab.
     pub(super) fn choose(&mut self, i: usize, k: usize) {
+        if self.tab_panels(i).is_some() {
+            return self.switch_tab_group(i, k);
+        }
         self.set_focus(i);
         if self.dash.panels[i].blocks.tabs.is_some() {
             self.choose_tab(i, k);
@@ -168,12 +175,12 @@ impl Dash {
         {
             return None;
         }
-        self.tabs_key(k).or_else(|| self.range_key(k))
+        self.tab_group_key(k).or_else(|| self.tabs_key(k)).or_else(|| self.range_key(k))
     }
 
     pub(super) fn block_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         let p = &self.dash.panels[i];
-        let mut keys = vec![];
+        let mut keys: Vec<_> = self.tab_group_keys(i).into_iter().collect();
         if p.blocks.tabs.is_some() {
             keys.push(("← →", "the card before or after, and the series its chart shows (or click one)"));
         } else if p.blocks.range.is_some() {
@@ -202,7 +209,9 @@ impl Dash {
 
     /// The caption while the pointer is on choice `k` of panel `i`.
     pub(super) fn choice_caption(&self, i: usize, k: usize, width: u16) -> Option<(String, Color)> {
-        let text = if self.dash.panels[i].blocks.tabs.is_some() {
+        let text = if self.tab_panels(i).is_some() {
+            self.tab_group_caption(i, k, width)
+        } else if self.dash.panels[i].blocks.tabs.is_some() {
             self.card_caption(i, k, width)
         } else {
             self.range_choice_caption(i, k, width)
@@ -212,6 +221,9 @@ impl Dash {
 
     /// The one-line form of a block.
     pub(super) fn block_line(&self, i: usize, d: &PanelData, w: usize) -> Option<Vec<Span<'static>>> {
+        if self.tab_panels(i).is_some() {
+            return self.tab_group_line(i, w);
+        }
         if self.dash.panels[i].blocks.tabs.is_some() {
             return self.tabs_line(i, w);
         }
@@ -230,6 +242,7 @@ impl Dash {
     pub fn blocks_json(&self, i: usize, o: &mut Value) {
         self.range_json(i, o);
         self.tabs_json(i, o);
+        self.tab_group_json(i, o);
     }
 
     /// What a block draws over a panel already drawn in `r`: the range
@@ -239,6 +252,7 @@ impl Dash {
             return;
         }
         self.range_tabs(f, i, r);
+        self.tab_group_tabs(f, i, r);
         if let Some(s) = self.blocks.traced.get(&i).and_then(|&at| self.running(at, wipe::RETRACE)) {
             let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
             let shown = wipe::trace(inner.width as usize, wipe::RETRACE, 0, Some(s));

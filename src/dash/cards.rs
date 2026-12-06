@@ -556,8 +556,32 @@ pub fn stat_text(s: &Stat, fmt: &NumFmt) -> String {
 pub fn variant(p: &Panel) -> Option<&'static str> {
     match p.kind {
         Kind::Table if !p.facets.is_empty() || p.select => Some("data_table"),
+        Kind::Calls if p.collab.as_ref().is_some_and(|c| c.tool_calls) => Some("tool_calls"),
         Kind::Table if p.columns.iter().any(|c| c.spark.is_some() || c.delta || c.range) => Some("spark_table"),
         _ => None,
+    }
+}
+
+/// The word a tool call's state reads as: working, awaiting approval,
+/// done, error, denied.
+pub fn tool_word(c: &super::collab::Call) -> String {
+    use super::collab::State;
+    match c.state {
+        State::Working => "working".into(),
+        State::Blocked => "awaiting approval".into(),
+        State::Done => "done".into(),
+        State::Error => "error".into(),
+        State::Idle if c.word.contains("denied") => "denied".into(),
+        _ => c.word.clone(),
+    }
+}
+
+/// A tool call's input on one line: `query: "shadcn charts" · limit: 5`.
+pub fn fold(v: &Value) -> String {
+    match v {
+        Value::Object(m) => m.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(" · "),
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
     }
 }
 

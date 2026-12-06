@@ -756,6 +756,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
 ### stat_card
@@ -787,6 +788,45 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### tool_calls
+
+After AI Elements' Tool and the AI SDK's tool parts. A `calls` panel whose calls carry an input (`input`, `args`, `arguments` or `parameters`, or `fields.input`) draws each call as a small card instead of a command log:
+
+```text
+✓ done               search_web                         1.4s
+  query: "shadcn charts" · limit: 5
+  └ 5 results · ui.shadcn.com/charts first
+✕ error              run_sql                            0.3s
+  query: "select plan, count(*) from usage group by 1"
+  └ relation "usage" does not exist
+▲ awaiting approval  send_email                    y approve
+  to: "team@example.com" · subject: "Weekly digest"
+```
+
+The state reads the AI SDK's words: `input-streaming` and `input-available` are `◐ working`, `approval-requested` is `▲ awaiting approval`, `output-available` is `✓ done`, `output-error` is `✕ error` with its `errorText`, `output-denied` is `○ denied`. Common words (`running`, `ok`, `failed`) work too. The name comes from `toolName` or the other call roles, the time from `duration`, or live from `at` while the call works. A call awaiting approval shows the panel's action keys at its right, so `y approve` runs the action on that call after the usual y/N. Naming `fields.input` marks the panel as this variant in the gallery and in `--json`.
+
+- One line: `✓ 12 · ◐ 1 search_web · ▲ 1 awaiting · ✕ 1 error`; narrow, the done and denied counts go first.
+- Hover a call: its name, state, time and whole input. Enter opens the whole call, input and output.
+- `--print` draws every call as at rest; `--json` adds each call's `input`.
+- **Motion**: in, the cards arrive top down. Update: a working call's dots roll (`●•·`) beside its word and its time counts up; a call that finishes draws its check a stroke a frame (`⠄ ⢄ ⢤ ⢼ ✓`) while the first line of its output types in; an error shows `✕` and toasts. Attention: a call awaiting approval puts `▓ 1 awaiting` in the title, breathing, and toasts once (`Tools: send_email awaiting approval`). Rest: the glyph and word per call.
+
+```toml
+[[panel]]
+title = "Tool calls"
+id = "tools"
+source = "chat"
+kind = "calls"
+items = "messages[-1].parts"
+fields = { input = "input", at = "started" }
+
+[[action]]
+key = "y"
+label = "approve"
+panel = "tools"
+tool = "approve_tool_call"
+args = { id = "{toolCallId}" }
 ```
 
 ### token_meter

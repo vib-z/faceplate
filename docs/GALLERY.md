@@ -6214,4 +6214,101 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### tool_calls
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "tool_calls · an assistant's tools"
+source = "cards"
+kind = "calls"
+items = "tool_calls"
+fields = { input = "input", at = "started" }
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ tool_calls · an assistant's╮
+│▲ awaiting approval  send_e…│
+│  to: "team@example.com" · …│
+╰ send_email · awaiting… ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ tool_calls · an assistant's tools ───────────── just now ╮
+│✓ done               search_web                       1.4s│
+│  query: "shadcn charts" · limit: 5                       │
+│  └ 5 results · ui.shadcn.com/charts first                │
+│✓ done               fetch_page                       2.4s│
+│  url: "https://example.com/pricing"                      │
+│  └ 200 OK · 14 kB of HTML                                │
+│✕ error              run_sql                          0.3s│
+│  query: "select plan, count(*) from usage group by 1"    │
+│  └ relation "usage" does not exist                       │
+│◐ working            summarize                          4s│
+│  pages: 3 · style: "bullets"                             │
+│▲ awaiting approval  send_email                           │
+│  to: "team@example.com" · subject: "Weekly digest"       │
+│                                                          │
+│                                                          │
+╰ send_email · awaiting approval · to:… ───────────────────╯
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ tool_calls · an assistant's tools ─────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · ▓ 1 awaiting ─ just now ╮
+│✓ done               search_web                                                                                                                           1.4s│
+│  query: "shadcn charts" · limit: 5                                                                                                                           │
+│  └ 5 results · ui.shadcn.com/charts first                                                                                                                    │
+│✓ done               fetch_page                                                                                                                           2.4s│
+│  url: "https://example.com/pricing"                                                                                                                          │
+│  └ 200 OK · 14 kB of HTML                                                                                                                                    │
+│✕ error              run_sql                                                                                                                              0.3s│
+│  query: "select plan, count(*) from usage group by 1"                                                                                                        │
+│  └ relation "usage" does not exist                                                                                                                           │
+│◐ working            summarize                                                                                                                              4s│
+│  pages: 3 · style: "bullets"                                                                                                                                 │
+│▲ awaiting approval  send_email                                                                                                                               │
+│  to: "team@example.com" · subject: "Weekly digest"                                                                                                           │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰ send_email · awaiting approval · to: "team@example.com" · subject: "Weekly digest" ──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

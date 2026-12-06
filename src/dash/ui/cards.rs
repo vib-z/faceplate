@@ -5,6 +5,7 @@
 //! attention, rest) built on `ui/motion`.
 
 mod data_table;
+mod tool_calls;
 mod tokens;
 
 use crossterm::event::KeyEvent;

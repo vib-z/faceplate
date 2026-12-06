@@ -773,3 +773,10 @@ columns = [
 facets = ["Status", "Priority"]
 select = true
 size = "large"
+
+[[panel]]
+title = "tool_calls · an assistant's tools"
+source = "cards"
+kind = "calls"
+items = "tool_calls"
+fields = { input = "input", at = "started" }

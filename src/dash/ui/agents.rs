@@ -171,7 +171,7 @@ impl Dash {
     }
 
     /// The first of `forms`, richest first, that fits beside the title.
-    fn note_first(&self, f: &mut Frame, i: usize, inner: Rect, forms: Vec<Vec<Span<'static>>>) {
+    pub(super) fn note_first(&self, f: &mut Frame, i: usize, inner: Rect, forms: Vec<Vec<Span<'static>>>) {
         let outer_w = inner.width + 2;
         let title_w = width(&self.dash.panels[i].title) as u16 + 4;
         // Left of the corner marks, so neither covers the other; a plain age
@@ -232,7 +232,7 @@ impl Dash {
         );
     }
 
-    fn filter_note(&self, i: usize, shown: usize, total: usize) -> Vec<Span<'static>> {
+    pub(super) fn filter_note(&self, i: usize, shown: usize, total: usize) -> Vec<Span<'static>> {
         let v = self.view_of(i);
         if v.filter.is_empty() {
             return vec![];
@@ -269,7 +269,7 @@ impl Dash {
 
     /// Rows with their items: scroll (following, or revealing the
     /// selection), highlight, record hits, and a scrollbar on the right edge.
-    fn collab_rows(
+    pub(super) fn collab_rows(
         &self,
         f: &mut Frame,
         i: usize,
@@ -403,7 +403,7 @@ impl Dash {
         Line::from(spans)
     }
 
-    fn quiet(&self, f: &mut Frame, r: Rect, msg: &str) {
+    pub(super) fn quiet(&self, f: &mut Frame, r: Rect, msg: &str) {
         f.render_widget(
             Paragraph::new(Span::styled(fit(msg, r.width as usize), self.st(self.palette.muted))),
             r,
@@ -568,6 +568,11 @@ impl Dash {
     /// The panel in one line: the most urgent glyph, then its summary. Core's
     /// line and compact forms draw this (`compact_line`).
     pub(super) fn collab_line(&self, c: &Collab, w: usize, now: i64) -> Vec<Span<'static>> {
+        if let Collab::Calls(x) = c
+            && x.iter().any(|c| c.input.is_some())
+        {
+            return self.tool_calls_line(x, w);
+        }
         let worst = match c {
             Collab::Agents(a) => a.iter().map(|x| x.state).min(),
             Collab::Tasks(t) => t.iter().map(|x| x.state).min(),
@@ -1931,6 +1936,9 @@ impl Dash {
         vis: &[usize],
         hovered: Option<usize>,
     ) {
+        if x.iter().any(|c| c.input.is_some()) {
+            return self.draw_tool_calls(f, i, r, x, vis, hovered);
+        }
         let pal = &self.palette;
         let v = self.view_of(i);
         let failed = x.iter().filter(|c| c.state == State::Error).count();

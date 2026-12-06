@@ -539,6 +539,9 @@ impl Dash {
         if kind.is_card() {
             return self.card_toasts(i);
         }
+        if kind == Kind::Calls {
+            return self.tool_call_toasts(i);
+        }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
             return;
         }

@@ -571,8 +571,30 @@ def cards():
         tasks.append({"id": f"TASK-{8700 + k * 13}", "title": f"{pick(verbs, 'v', k)} {pick(things, 't', k)}",
                       "status": st, "priority": pick(["low", "medium", "high", "medium"], "p", k),
                       "label": pick(["bug", "feature", "docs"], "l", k), "points": 1 + int(noise("pts", k) * 8)})
+    # An assistant's tool calls in the AI SDK's shape. Every twenty seconds
+    # the last call moves on a step: awaiting approval, done, then a new
+    # one working, then denied.
+    phase = (s // 20) % 4
+    last = [("approval-requested", None), ("output-available", "Sent to 3 people"),
+            ("input-available", None), ("output-denied", None)][phase]
+    tool_calls = [
+        {"toolCallId": "call_1", "toolName": "search_web", "state": "output-available",
+         "input": {"query": "shadcn charts", "limit": 5}, "output": "5 results · ui.shadcn.com/charts first",
+         "duration": 1.4},
+        {"toolCallId": "call_2", "toolName": "fetch_page", "state": "output-available",
+         "input": {"url": "https://example.com/pricing"}, "output": "200 OK · 14 kB of HTML", "duration": 2.4},
+        {"toolCallId": "call_3", "toolName": "run_sql", "state": "output-error",
+         "input": {"query": "select plan, count(*) from usage group by 1"},
+         "errorText": "relation \"usage\" does not exist", "duration": 0.3},
+        {"toolCallId": "call_4", "toolName": "summarize", "state": "input-available",
+         "input": {"pages": 3, "style": "bullets"}, "started": iso(NOW - 4 - s % 20)},
+        {"toolCallId": "call_5", "toolName": "send_email", "state": last[0],
+         "input": {"to": "team@example.com", "subject": "Weekly digest"},
+         **({"output": last[1], "duration": 0.8} if last[1] else {}),
+         **({"started": iso(NOW - s % 20)} if last[0] == "input-available" else {})},
+    ]
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks}
+            "tasks": tasks, "tool_calls": tool_calls}
 
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,

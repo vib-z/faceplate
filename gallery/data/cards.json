@@ -628,5 +628,57 @@
    "label": "docs",
    "points": 3
   }
+ ],
+ "tool_calls": [
+  {
+   "toolCallId": "call_1",
+   "toolName": "search_web",
+   "state": "output-available",
+   "input": {
+    "query": "shadcn charts",
+    "limit": 5
+   },
+   "output": "5 results \u00b7 ui.shadcn.com/charts first",
+   "duration": 1.4
+  },
+  {
+   "toolCallId": "call_2",
+   "toolName": "fetch_page",
+   "state": "output-available",
+   "input": {
+    "url": "https://example.com/pricing"
+   },
+   "output": "200 OK \u00b7 14 kB of HTML",
+   "duration": 2.4
+  },
+  {
+   "toolCallId": "call_3",
+   "toolName": "run_sql",
+   "state": "output-error",
+   "input": {
+    "query": "select plan, count(*) from usage group by 1"
+   },
+   "errorText": "relation \"usage\" does not exist",
+   "duration": 0.3
+  },
+  {
+   "toolCallId": "call_4",
+   "toolName": "summarize",
+   "state": "input-available",
+   "input": {
+    "pages": 3,
+    "style": "bullets"
+   },
+   "started": "2026-12-05T19:46:36Z"
+  },
+  {
+   "toolCallId": "call_5",
+   "toolName": "send_email",
+   "state": "approval-requested",
+   "input": {
+    "to": "team@example.com",
+    "subject": "Weekly digest"
+   }
+  }
  ]
 }

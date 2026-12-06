@@ -686,7 +686,7 @@ impl Dash {
             buf.set_stringn(r.x, top, msg, width, self.st(pal.muted));
             return;
         }
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let color = self.panel_color(i);
         // New rows cascade in: those not yet arrived stay blank. The first
         // data enters top down the same way, each spark tracing left to right.

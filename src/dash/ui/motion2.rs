@@ -277,11 +277,15 @@ pub(crate) mod kit {
             "title = \"T\"\n[[source]]\nid = \"s\"\nfile = \"x.json\"\n\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\n{body}"
         );
         crate::views::FROZEN_NOW.with(|c| c.set(Some(NOW)));
-        let d = Dash::new(
+        let mut d = Dash::new(
             Dashboard::parse(&spec).expect("spec"),
             Palette::preset(Preset::Terminal),
             vec![],
         );
+        // One kind in its box, as on a board of several.
+        d.keep_box = true;
+        // These read the selection and its caption.
+        d.touch();
         at(&d, 0);
         d
     }

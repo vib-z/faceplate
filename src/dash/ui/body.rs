@@ -196,12 +196,12 @@ impl Dash {
                 spans.push(Span::styled(" │ ", self.st(pal.line)));
                 x += 3;
             }
-            let mut ls = self.st(if i == self.focus {
+            let mut ls = self.st(if self.picked(i) {
                 pal.accent
             } else {
                 pal.muted
             });
-            if i == self.focus {
+            if self.picked(i) {
                 ls = ls.add_modifier(Modifier::REVERSED);
             }
             if self.hover == Some(Hit::Strip(i)) {
@@ -716,7 +716,8 @@ pub(super) mod tests {
     fn every_panel_says_how_fresh_it_is_and_stale_values_dim() {
         let s = screen(&board_aged(90), 120, 40);
         assert!(
-            s.contains("╭ Deploy states ─") && s.contains(" 1m ago ╮"),
+            // The header dates the board's one source: the panel says it once.
+            s.contains("╭ Deploy states ─") && s.contains("updated 1m ago") && !s.contains(" 1m ago ╮"),
             "{s}"
         );
         assert!(!dimmed(&board_aged(90), 120, 40, "Deploy states"));

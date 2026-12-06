@@ -59,7 +59,7 @@ impl Dash {
             return self.quiet(f, r, "nothing to compare");
         }
         let n = c.options.len();
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let (sel_f, sel_o) = c.at(ps.selected.min(c.len() - 1));
         let grouped = c.features.iter().any(|f| f.group.is_some());
         let indent = if grouped { 2 } else { 0 };
@@ -350,6 +350,7 @@ columns = [
     #[test]
     fn a_compare_table_stars_its_pick_moves_by_cell_and_shows_one_option_when_narrow() {
         let mut d = fed(SPEC, plans(40000), 100);
+        d.touch();
         d.hold_still();
         let r = rows(&d, 60, 12);
         assert_eq!(r[0], "          Free           ★ Pro           Team");

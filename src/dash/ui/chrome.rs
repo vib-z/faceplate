@@ -59,6 +59,8 @@ pub struct State {
     rows: RefCell<Vec<Rect>>,
     /// Each boxed panel's rect and its bare frame (dim title, trouble).
     boxes: RefCell<Vec<(usize, Rect, Block<'static>)>>,
+    /// The only panel's rect: its box lines are erased once it is drawn.
+    lone: Cell<Option<Rect>>,
 }
 
 impl Dash {
@@ -147,7 +149,34 @@ impl Dash {
     }
 
     /// Start a frame's chrome bookkeeping.
+    /// The board's only panel sits at `r`.
+    pub(super) fn chrome_lone(&self, r: Rect) {
+        self.chrome.lone.set(Some(r));
+    }
+
+    /// Erase the only panel's box: the line glyphs on its edge go, and
+    /// whatever was drawn over them (its title, marks, a range toggle, the
+    /// caption) stays.
+    fn erase_lone_box(&self, f: &mut Frame) {
+        let Some(r) = self.chrome.lone.take() else { return };
+        let r = r.intersection(f.area());
+        if r.is_empty() {
+            return;
+        }
+        let buf = f.buffer_mut();
+        let ring = (r.x..r.right())
+            .flat_map(|x| [(x, r.y), (x, r.bottom() - 1)])
+            .chain((r.y..r.bottom()).flat_map(|y| [(r.x, y), (r.right() - 1, y)]));
+        for (x, y) in ring {
+            let cell = &mut buf[(x, y)];
+            if matches!(cell.symbol(), "╭" | "╮" | "╰" | "╯" | "─" | "│") {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+
     pub(super) fn chrome_start(&self) {
+        self.chrome.lone.set(None);
         self.chrome.rows.borrow_mut().clear();
         self.chrome.boxes.borrow_mut().clear();
     }
@@ -159,19 +188,38 @@ impl Dash {
 
     /// Panel `i`'s box at `r`, titled `title`, with these corner marks: at
     /// rest only a dim title and the trouble marks stay.
-    pub(super) fn chrome_box(&self, i: usize, r: Rect, title: &str, marks: &[(String, ratatui::style::Color)]) {
+    pub(super) fn chrome_box(
+        &self,
+        i: usize,
+        r: Rect,
+        title: &str,
+        marks: &[(String, ratatui::style::Color)],
+    ) {
         if self.dash.chrome == Chrome::Always {
             return;
         }
         let pal = &self.palette;
-        let mut bare = Block::bordered().border_set(BLANK).title(Line::from(Span::styled(
-            format!(" {title} "),
-            Style::default().fg(pal.text).add_modifier(Modifier::DIM),
-        )));
+        let mut bare = Block::bordered().border_set(BLANK);
+        if !title.is_empty() {
+            bare = bare.title(Line::from(Span::styled(
+                format!(" {title} "),
+                Style::default().fg(pal.text).add_modifier(Modifier::DIM),
+            )));
+        }
         for (text, color) in marks.iter().filter(|(_, c)| *c == pal.bad || *c == pal.warn) {
             bare = bare.title(Line::from(Span::styled(format!(" {text} "), self.st(*color))).right_aligned());
         }
         self.chrome.boxes.borrow_mut().push((i, r, bare));
+    }
+
+    /// A board of one panel: its box would only frame the whole board, so
+    /// its border is never drawn, in any chrome mode.
+    pub(super) fn lone(&self) -> bool {
+        #[cfg(test)]
+        if self.keep_box {
+            return false;
+        }
+        self.dash.panels.len() == 1
     }
 
     /// The panel the mouse is over, else the focused one: its box shows in
@@ -194,6 +242,7 @@ impl Dash {
 
     /// After the header, body and footer: hide or dim the chrome.
     pub(super) fn draw_chrome(&self, f: &mut Frame) {
+        self.erase_lone_box(f);
         if self.dash.chrome == Chrome::Always {
             return;
         }

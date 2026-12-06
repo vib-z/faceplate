@@ -221,7 +221,7 @@ impl Dash {
             if y >= r.bottom() {
                 break;
             }
-            let selected = i == self.focus && ps.selected == k && labelled;
+            let selected = self.picked(i) && ps.selected == k && labelled;
             let mut spans: Vec<Span<'static>> = vec![];
             if labelled {
                 // Padded by cells, so a wide letter keeps the columns straight.
@@ -393,7 +393,8 @@ mod tests {
         assert_eq!((j["share"].clone(), j["over"].clone()), (json!(1.2), json!(true)));
         let p = panel(&d, 60, 8);
         assert!(p.contains("120% used over limit") && !p.contains("100%"), "{p}");
-        let d = fed(ONE, json!({"ctx": {"input_tokens": 5, "context_window": 0}}), 100);
+        let mut d = fed(ONE, json!({"ctx": {"input_tokens": 5, "context_window": 0}}), 100);
+        d.touch();
         d.hold_still();
         let p = panel(&d, 60, 8);
         assert!(p.contains("█  over a 0 limit  5/0") && p.contains("(over a 0 limit)"), "the bar is full:\n{p}");

@@ -1796,6 +1796,7 @@ kind = "text"
         );
         d.set_failed(1, "reading local/latency.txt: gone".into());
         d.focus = 3;
+        d.touch();
         d.set_fetched(
             2,
             Fetched {

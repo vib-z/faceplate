@@ -146,7 +146,7 @@ impl Dash {
                 let k = row * np + p;
                 let Some(v) = c.share(row, p) else { continue };
                 let mut st = self.st(pal.text);
-                if i == self.focus && ps.selected == k {
+                if self.picked(i) && ps.selected == k {
                     st = st.add_modifier(Modifier::REVERSED);
                 } else if hovered == Some(k) {
                     st = st.add_modifier(Modifier::BOLD);

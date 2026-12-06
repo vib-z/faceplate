@@ -39,7 +39,7 @@ impl Dash {
         }
         let ns = u.services.len();
         let (sel, hov) = self.picks(i, hovered);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let axis = r.height as usize > ns;
         let view = r.height as usize - usize::from(axis);
         let pct: Vec<String> = u.services.iter().map(|s| s.share_text()).collect();

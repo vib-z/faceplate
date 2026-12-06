@@ -98,7 +98,7 @@ impl Dash {
             return self.nothing(f, r);
         }
         let (sel, hov) = self.picks(i, hovered);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let lanes = !s.lanes.is_empty();
         // A row per lane, or per span.
         let rows: Vec<Vec<usize>> = if lanes {

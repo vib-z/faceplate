@@ -35,7 +35,7 @@ impl Dash {
     pub(super) fn draw_map(&self, f: &mut Frame, i: usize, r: Rect, ps: &[Place], color: Color, hovered: Option<usize>) {
         let pal = &self.palette;
         let (sel, hov) = self.picks(i, hovered);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         if r.width < 30 || r.height < 8 {
             return self.draw_place_list(f, i, r, ps, color, hovered);
         }
@@ -124,7 +124,7 @@ impl Dash {
             return self.nothing(f, r);
         }
         let (sel, hov) = self.picks(i, hovered);
-        let focused = i == self.focus;
+        let focused = self.picked(i);
         let order: Vec<usize> = (0..ps.len()).collect();
         let view = r.height as usize;
         self.visible.borrow_mut()[i] = view.max(1);

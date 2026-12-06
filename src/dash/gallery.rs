@@ -105,6 +105,8 @@ mod tests {
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
         // Captures are snapshots: every animation rests on its still frame.
         d.hold_still();
+        // Each kind as it sits on a board of several: in its box.
+        d.keep_box = true;
         for (i, s) in dash.sources.iter().enumerate() {
             let text = DATA.iter().find(|(n, _)| *n == s.id).expect("data").1;
             let result = json!({"content": [{"type": "text", "text": text}]});

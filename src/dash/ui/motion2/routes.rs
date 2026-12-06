@@ -126,7 +126,14 @@ impl Dash {
         });
         let cell = |(x, y): (f64, f64)| (mr.x + (x / 2.0) as u16, mr.y + (y / 4.0) as u16);
 
-        // Endpoints: a marker each, pinging as its arc lands.
+        // The routes whose count rose: each carries a pulse.
+        let rose: Vec<bool> = g
+            .routes
+            .iter()
+            .map(|rt| !rt.failed() && self.route_was(i, g, rt).is_some_and(|w| rt.count.is_some() && w.count < rt.count))
+            .collect();
+        // Endpoints: a marker each, pinging as its arc lands, and again as
+        // a pulse arrives.
         let mut taken: Vec<Rect> = vec![];
         let mut ends = vec![];
         for (k, p) in g.places.iter().enumerate() {
@@ -141,6 +148,8 @@ impl Dash {
                 },
                 _ => "●",
             };
+            let arrived = since.filter(|&s| s + 1 >= PULSE && g.routes.iter().zip(&rose).any(|(r, &up)| up && r.to == k));
+            let glyph = arrived.and_then(|s| m::ping_glyph(s + 1 - PULSE + 4)).unwrap_or(glyph);
             let (x, y) = cell(to_dot(p.lon, p.lat));
             put(buf, x, y, glyph, 1, self.st(color).add_modifier(Modifier::BOLD));
             taken.push(Rect::new(x, y, 1, 1));
@@ -152,18 +161,21 @@ impl Dash {
         for (k, rt) in g.routes.iter().enumerate() {
             let (pts, shown) = &paths[k];
             let was = self.route_was(i, g, rt);
-            let rose = was.is_some_and(|w| rt.count.is_some() && w.count < rt.count);
-            if rose
-                && !rt.failed()
-                && let Some(h) = moves::travel(13, PULSE, since)
-            {
-                let at = |j: usize| cell(pts[j * (pts.len() - 1) / 12]);
-                for t in moves::trail(h).into_iter().flatten() {
-                    let (x, y) = at(t);
-                    pulses.push((x, y, "·"));
+            if rose[k] {
+                // The arc's own cells, so the trail sits right behind the head.
+                let mut path: Vec<(u16, u16)> = vec![];
+                for &p in pts {
+                    let c = cell(p);
+                    if path.last() != Some(&c) {
+                        path.push(c);
+                    }
                 }
-                let (x, y) = at(h);
-                pulses.push((x, y, "•"));
+                if let Some(h) = moves::travel(path.len(), PULSE, since) {
+                    for t in moves::trail(h).into_iter().flatten() {
+                        pulses.push((path[t].0, path[t].1, "·"));
+                    }
+                    pulses.push((path[h].0, path[h].1, "•"));
+                }
             }
             if *shown < pts.len() {
                 continue;
@@ -220,8 +232,8 @@ impl Dash {
             }
         }
 
-        // The pulses go on top of everything on the map.
-        for (x, y, g) in pulses {
+        // The pulses go over the land and arcs, under markers, rates and names.
+        for (x, y, g) in pulses.into_iter().filter(|p| !taken.iter().any(|t| t.contains(ratatui::layout::Position { x: p.0, y: p.1 }))) {
             let st = if g == "•" { self.st(color).add_modifier(Modifier::BOLD) } else { self.st(color) };
             put(buf, x, y, g, 1, st);
         }
@@ -353,11 +365,32 @@ mod tests {
         feed(&mut d, 0, net(5000, false));
         let rest = shot(&d, 60, 100, 30);
         feed(&mut d, 100, net(5001, false));
-        let frames: Vec<String> = (100..108).map(|f| shot(&d, f, 100, 30)).collect();
-        assert!(frames[..PULSE as usize].iter().all(|s| s.contains('•')), "a pulse on each step:\n{}", frames[0]);
-        assert!(!frames[5].contains('•') && frames[6] == frames[7], "then the map rests");
+        let frames: Vec<String> = (100..112).map(|f| shot(&d, f, 100, 30)).collect();
+        assert!(frames[..PULSE as usize].iter().filter(|s| s.contains('•')).count() >= 2, "a pulse on the steps:\n{}", frames[0]);
+        assert!(!frames[5].contains('•') && frames[10] == frames[11], "then the map rests");
         let body = |s: &str| s.lines().skip(2).take(18).collect::<Vec<_>>().join("\n");
-        assert_eq!(body(&frames[7]), body(&rest), "as it was before");
+        assert_eq!(body(&frames[11]), body(&rest), "as it was before");
+    }
+
+    #[test]
+    fn the_pulse_keeps_off_names_rates_and_markers_and_the_end_pings() {
+        let mut d = board(ROUTES);
+        feed(&mut d, 0, net(5000, false));
+        let rest = shot(&d, 60, 100, 30);
+        feed(&mut d, 100, net(5001, false));
+        for f in 100..105 {
+            let s = shot(&d, f, 100, 30);
+            for word in ["London", "New York", "Tokyo", "1.2k/s", "300/s"] {
+                assert_eq!(s.matches(word).count(), rest.matches(word).count(), "{word} reads whole at frame {f}:\n{s}");
+            }
+            assert!(s.matches('●').count() + s.matches(['∘', '○', '◌']).count() >= rest.matches('●').count(), "markers stay:\n{s}");
+            if let Some(l) = s.lines().find(|l| l.contains('•') && l.contains('·')) {
+                let (a, b) = (l.find('•').unwrap(), l.find('·').unwrap());
+                assert!(l[a.min(b)..a.max(b)].chars().count() <= 3, "a close trail:\n{l}");
+            }
+        }
+        let landed = shot(&d, 104, 100, 30);
+        assert!(landed.contains('○') || landed.contains('∘'), "New York pings as the pulse lands:\n{landed}");
     }
 
     #[test]

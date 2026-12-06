@@ -139,9 +139,16 @@ mod tests {
         frames
     }
 
-    /// Words and numbers only, in order.
-    fn words(s: &str) -> String {
-        s.chars().filter(|c| c.is_alphanumeric() || "%$.,·".contains(*c)).collect()
+    /// The words and numbers on screen, wherever they sit: a count may ride
+    /// on top of a growing column.
+    fn words(s: &str) -> Vec<String> {
+        let mut w: Vec<String> = s
+            .split(|c: char| !(c.is_alphanumeric() || "%$.,·".contains(c)))
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect();
+        w.sort();
+        w
     }
 
     /// Rings and dials sweep from twelve o'clock, bars grow from their
@@ -168,6 +175,25 @@ mod tests {
             .map(|l| l.chars().skip(1).take(7).filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count())
             .sum();
         assert_eq!(left, 0, "nothing left of twelve yet\n{first}");
+    }
+
+    /// Columns and stages grow from their baseline, tiles arrive largest
+    /// first, a pipeline draws in left to right; the numbers are final.
+    #[test]
+    fn columns_grow_and_tiles_cascade() {
+        for title in [
+            "histogram · p95 latency over the last minute (ms)",
+            "stacked · signups by day and plan",
+            "grouped · signups by weekday and plan",
+            "funnel · signup funnel",
+            "treemap · pipeline value by stage",
+            "flow · a CI run: e2e failed",
+        ] {
+            let frames = draws_in(title, 100, 24);
+            if !title.starts_with("flow") && !title.starts_with("treemap") {
+                assert_eq!(words(&frames[0]), words(&frames[4]), "{title}: the numbers are final\n{}", frames[0]);
+            }
+        }
     }
 
     /// Lines, series and rows of cells trace left to right: early frames

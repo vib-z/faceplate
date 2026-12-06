@@ -959,9 +959,11 @@ impl Dash {
         put(buf, r.x, bottom, &format!("{:>w$}", "0", w = (left - 1) as usize), left, self.st(pal.muted));
         // Bars leave their top row for the count when it fits.
         let room = if bars_h >= 3 { bars_h - 1 } else { bars_h };
+        // Entrance: the columns grow from the baseline; the counts are final.
+        let grow = super::motion::enter::grown(self.entrance(i));
         for k in 0..n {
             let x = x0 + k as u16 * bw;
-            let e = (counts[k] / max * f64::from(room) * 8.0).round() as usize;
+            let e = (counts[k] / max * f64::from(room) * 8.0 * grow).round() as usize;
             let style = self.st(if picked == Some(k) { pal.accent } else { color });
             for dx in 0..barw {
                 vcol(buf, x + dx, bottom, room, e, style);
@@ -1036,6 +1038,8 @@ impl Dash {
             .clamp(3, (r.width / 3).clamp(4, 24));
         let chart_w = body.width.saturating_sub(label_w + vw + 2);
         let (sel, hov) = self.picks(i, hovered);
+        // Entrance: the bars grow from the baseline; the totals are final.
+        let grow = super::motion::enter::grown(self.entrance(i));
         for (row, l) in (offset..n).take(view).enumerate() {
             let y = body.y + row as u16;
             let buf = f.buffer_mut();
@@ -1045,7 +1049,7 @@ impl Dash {
             let mut cell = 0u16;
             for s in &shown {
                 acc += m.get(l, *s).max(0.0);
-                let end = ((acc / max) * f64::from(chart_w)).round() as u16;
+                let end = ((acc / max) * f64::from(chart_w) * grow).round() as u16;
                 if end > cell {
                     let style = self.st(self.series_color(i, m, *s));
                     let fill = FILLS[*s % FILLS.len()].repeat((end - cell) as usize);
@@ -1122,7 +1126,7 @@ impl Dash {
                 if j == 0 {
                     put(buf, body.x, y, &format!("{:<w$}", trunc(&m.labels[l], label_w as usize), w = label_w as usize), label_w, self.label_style(l, sel, hov));
                 }
-                let bar = hbar(v.max(0.0) / max * f64::from(chart_w));
+                let bar = hbar(v.max(0.0) / max * f64::from(chart_w) * super::motion::enter::grown(self.entrance(i)));
                 let c = self.st(self.series_color(i, m, *s));
                 if gut > 0 {
                     put(buf, body.x + label_w + 1, y, self.series_mark(i, *s), 1, c);
@@ -2521,9 +2525,11 @@ impl Dash {
         let tail_w = vw + 6;
         let bw = r.width.saturating_sub(label_w + 1 + tail_w + 1);
         self.visible.borrow_mut()[i] = n;
+        let grow = super::motion::enter::grown(self.entrance(i));
         for (k, p) in pts.iter().enumerate() {
             let y = r.y + if gaps { 2 * k as u16 } else { k as u16 };
-            let cells = if first > 0.0 { (p.value.max(0.0) / first * f64::from(bw)).round() as u16 } else { 0 };
+            // Entrance: the stages widen from their centre; the numbers are final.
+            let cells = if first > 0.0 { (p.value.max(0.0) / first * f64::from(bw) * grow).round() as u16 } else { 0 };
             let cells = cells.max(u16::from(p.value > 0.0)).min(bw);
             let x0 = r.x + label_w + 1 + (bw - cells) / 2;
             let picked = hov == Some(k) || sel == Some(k);
@@ -2604,11 +2610,14 @@ impl Dash {
         let labelled = |t: &Rect| t.width >= 5 && t.height >= 2;
         // Parts too small to name, said in words under the map.
         let mut missing: Vec<usize> = vec![];
+        // Entrance: the tiles arrive one a step, largest first.
+        let lit = super::motion::enter::arrived(order.len(), self.entrance(i));
         for (rank, (k, t)) in order.iter().zip(tiles).enumerate() {
             if t.width == 0 || t.height == 0 {
                 missing.push(*k);
                 continue;
             }
+            let drawn = rank < lit;
             let picked = hov == Some(*k) || sel == Some(*k);
             let c = if picked { pal.accent } else { pal.series(rank) };
             let pct = cm::share_text(pts[*k].value, total);
@@ -2627,10 +2636,12 @@ impl Dash {
                 } else {
                     missing.push(*k);
                 }
-                f.render_widget(block, *t);
+                if drawn {
+                    f.render_widget(block, *t);
+                }
             } else {
                 let buf = f.buffer_mut();
-                for y in t.y..t.bottom() {
+                for y in (t.y..t.bottom()).filter(|_| drawn) {
                     put(buf, t.x, y, &"▒".repeat(t.width as usize), t.width, self.st(c));
                 }
                 missing.push(*k);

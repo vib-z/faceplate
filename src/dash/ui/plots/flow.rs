@@ -256,6 +256,8 @@ impl Dash {
                 self.hit(Rect::new(x, y, w, plan.box_h()), Hit::Item(i, k));
             }
         }
+        // Entrance: the pipeline draws in left to right, a layer at a time.
+        self.unveil(f, i, area);
         if let Some(spans) = line_spans {
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, r.bottom() - 1, r.width, 1));
         }

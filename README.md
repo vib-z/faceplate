@@ -47,14 +47,14 @@ Recipes on simulated data need Python 3 (standard library only).
 
 ## Use it from Claude Code
 
-The repo is a Claude Code plugin with one skill that teaches an agent to install faceplate, build and check a board, and read boards as JSON. In Claude Code:
+The repo is a Claude Code plugin with one skill that teaches an agent to install faceplate, build and check a board, and read boards as JSON. Inside Claude Code, type these two commands, in this order:
 
 ```text
 /plugin marketplace add vib-z/faceplate
 /plugin install faceplate@faceplate
 ```
 
-The skill is in [skills/faceplate/](skills/faceplate/SKILL.md) if you want to read it first.
+The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, about 20 KB, and that folder is all an install copies. Read the skill there first if you like.
 
 ## What it is
 

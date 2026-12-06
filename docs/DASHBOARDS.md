@@ -177,7 +177,7 @@ agg = "sum"
 
 ### line with several series, and area
 
-`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value. `area` stacks the series as filled bands, each with its own texture.
+`line` with `series` or `split_by` draws one braille line per series, with the last values in the legend and each series' mark at its end. `target` adds a threshold line with its value, on a plain one-series line too. `area` stacks the series as filled bands, each with its own texture.
 
 ```toml
 [[panel]]

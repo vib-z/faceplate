@@ -199,7 +199,7 @@ pub fn needs_rows(k: Kind, c: &Chart) -> bool {
 
 /// A line, area, stacked, grouped or multiples chart with several series.
 pub fn is_multi(p: &Panel) -> bool {
-    !p.chart.series.is_empty() || p.chart.split_by.is_some()
+    !p.chart.series.is_empty() || p.chart.split_by.is_some() || p.chart.target.is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -1291,6 +1291,11 @@ mod tests {
         assert_eq!(m.series, ["a", "Bravo"]);
         assert_eq!(m.column(1), [2.0, 1.0, 9.0]);
         assert_eq!(m.last(0), Some((2, 0.0)));
+
+        let PanelData::Matrix(m) = eval("kind = \"line\"\nlabel = \"r[].day\"\nvalue = \"r[].n\"\ntarget = 4", rows.clone()) else {
+            panic!("a line with a threshold draws as a chart")
+        };
+        assert_eq!((m.series.len(), m.column(0)), (1, vec![3.0, 5.0, 2.0]));
 
         let PanelData::Matrix(m) = eval("kind = \"grouped\"\ngroup_by = \"r[].day\"\nseries = [\"r[].a\", \"r[].b\"]\nsort = \"desc\"", rows.clone()) else {
             panic!()

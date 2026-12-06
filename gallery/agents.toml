@@ -1,5 +1,5 @@
 # Every collaboration panel on made-up data (files in gallery/agents/).
-# mcp-view dash gallery/agents.toml
+# faceplate dash gallery/agents.toml
 title = "Agents gallery"
 refresh_every = "5s"
 

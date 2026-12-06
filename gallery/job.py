@@ -3,8 +3,8 @@
 
     python3 job.py [JOB_FOLDER] [--panes REX_STATUS.json]
 
-The folder comes from the argument, else MCP_VIEW_JOB. Each subfolder with a
-BRIEF.md is a lane. For each lane: its Rex pane's state (from `mcp-view
+The folder comes from the argument, else FACEPLATE_JOB. Each subfolder with a
+BRIEF.md is a lane. For each lane: its Rex pane's state (from `faceplate
 rex-status --json`, matched by label: the lane's name, or a label ending in
 -<lane> such as night-charts), whether it has a REPORT.md, an open question
 (a QUESTION*.md whose name does not say "answered") verbatim, the newest
@@ -38,7 +38,7 @@ def panes(path):
             with open(path) as f:
                 doc = json.load(f)
         else:
-            out = subprocess.run(["mcp-view", "rex-status", "--json"], capture_output=True, text=True, timeout=10)
+            out = subprocess.run(["faceplate", "rex-status", "--json"], capture_output=True, text=True, timeout=10)
             doc = json.loads(out.stdout)
         return doc.get("blocks", []), None
     except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -114,9 +114,9 @@ def main(argv):
         i = argv.index("--panes")
         pane_file = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
-    job = argv[0] if argv else os.environ.get("MCP_VIEW_JOB")
+    job = argv[0] if argv else os.environ.get("FACEPLATE_JOB") or os.environ.get("MCP_VIEW_JOB")
     if not job:
-        sys.exit("job.py: give the job folder: MCP_VIEW_JOB=~/jobs/<job>, or add it after job.py in the spec")
+        sys.exit("job.py: give the job folder: FACEPLATE_JOB=~/jobs/<job>, or add it after job.py in the spec")
     job = os.path.expanduser(job)
     if not os.path.isdir(job):
         sys.exit(f"job.py: no folder {job}")

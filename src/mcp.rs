@@ -35,7 +35,7 @@ pub fn client_config() -> ClientConfig {
     serde_json::from_value(json!({
         "protocolVersion": "2025-11-25",
         "capabilities": {"extensions": {UI_EXTENSION: {"mimeTypes": [APP_MIME]}}},
-        "clientInfo": {"name": "rex-mcp-view", "version": env!("CARGO_PKG_VERSION")}
+        "clientInfo": {"name": "faceplate", "version": env!("CARGO_PKG_VERSION")}
     }))
     .expect("static client config")
 }
@@ -119,7 +119,7 @@ pub async fn call(peer: &Peer<RoleClient>, name: &str, args: &Value) -> Result<V
     let params: CallToolRequestParams = serde_json::from_value(json!({
         "name": name,
         "arguments": if args.is_object() { args.clone() } else { json!({}) },
-        "_meta": {"progressToken": format!("mcp-view-{name}")}
+        "_meta": {"progressToken": format!("faceplate-{name}")}
     }))?;
     let result = peer
         .call_tool(params)

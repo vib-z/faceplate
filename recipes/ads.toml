@@ -12,19 +12,19 @@ stale_after = "1h"
 id = "campaigns"
 connector = "Meta Ads"
 tool = "ads_get_ad_entities"
-args = { ad_account_id = "<ad-account-id>", level = "campaign", date_preset = "last_30d", fields = ["id", "name", "effective_status", "amount_spent", "impressions", "clicks", "ctr", "purchase_roas"], sort = "amount_spent_descending", limit = 25, include_additional_context = false, client_conversation_id = "mcpviewdashboard0001", advertiser_job = "report_measure_or_look_up" }
+args = { ad_account_id = "<ad-account-id>", level = "campaign", date_preset = "last_30d", fields = ["id", "name", "effective_status", "amount_spent", "impressions", "clicks", "ctr", "purchase_roas"], sort = "amount_spent_descending", limit = 25, include_additional_context = false, client_conversation_id = "faceplatedashboard0001", advertiser_job = "report_measure_or_look_up" }
 
 [[source]]
 id = "daily"
 connector = "Meta Ads"
 tool = "ads_get_ad_entities"
-args = { ad_account_id = "<ad-account-id>", level = "ad_account", date_preset = "last_14d", time_increment = "1", fields = ["amount_spent", "impressions", "clicks", "ctr", "purchase_roas"], include_additional_context = false, client_conversation_id = "mcpviewdashboard0001", advertiser_job = "report_measure_or_look_up" }
+args = { ad_account_id = "<ad-account-id>", level = "ad_account", date_preset = "last_14d", time_increment = "1", fields = ["amount_spent", "impressions", "clicks", "ctr", "purchase_roas"], include_additional_context = false, client_conversation_id = "faceplatedashboard0001", advertiser_job = "report_measure_or_look_up" }
 
 [[source]]
 id = "anomalies"
 connector = "Meta Ads"
 tool = "ads_insights_anomaly_signal"
-args = { ad_account_id = "<ad-account-id>", client_conversation_id = "mcpviewdashboard0001", advertiser_job = "report_measure_or_look_up" }
+args = { ad_account_id = "<ad-account-id>", client_conversation_id = "faceplatedashboard0001", advertiser_job = "report_measure_or_look_up" }
 
 # Row 1: the numbers
 

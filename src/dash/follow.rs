@@ -250,7 +250,7 @@ value = "n"
 
     #[test]
     fn following_prints_a_line_when_a_file_changes() {
-        let dir = std::env::temp_dir().join(format!("mcp-view-follow-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("faceplate-follow-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.json"), r#"{"n": 1}"#).unwrap();
         std::fs::write(dir.join("b.json"), r#"{"n": 2}"#).unwrap();
@@ -284,7 +284,7 @@ value = "n"
     /// fresh folder; the picture is written there only when `with_png`.
     fn picture(name: &str, with_png: bool) -> (Dash, std::path::PathBuf) {
         use base64::Engine;
-        let dir = std::env::temp_dir().join(format!("mcp-view-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("faceplate-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("data.json"), r#"{"src": "pic.png"}"#).unwrap();

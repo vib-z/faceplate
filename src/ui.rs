@@ -279,7 +279,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let (glyph, glyph_color) = status_glyph(app);
     let left = Line::from(vec![
         Span::styled(format!(" {glyph} "), Style::default().fg(glyph_color)),
-        Span::styled("mcp-view", Style::default().fg(p.muted)),
+        Span::styled("faceplate", Style::default().fg(p.muted)),
         Span::styled(" · ", Style::default().fg(p.line)),
         Span::styled(
             app.title.clone(),

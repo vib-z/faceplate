@@ -1,4 +1,5 @@
-//! mcp-view: MCP tool results and MCP App tools as A2UI terminal UI in Rex.
+//! faceplate: live terminal dashboards that you and your agents both read.
+//! MCP tool results, MCP App tools and TOML dashboards as A2UI terminal UI.
 
 mod dash;
 mod fleet;
@@ -25,9 +26,9 @@ use views::{Cache, Source, View};
 
 #[derive(Parser)]
 #[command(
-    name = "mcp-view",
+    name = "faceplate",
     version,
-    about = "MCP tool results and MCP App tools as terminal UI in Rex"
+    about = "faceplate: live terminal dashboards that you and your agents both read"
 )]
 struct Cli {
     /// Run in this pane instead of opening a Rex split pane beside it.
@@ -41,7 +42,7 @@ struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = rex::Focus::Auto, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     focus: rex::Focus,
     /// Colours: terminal (default: the terminal's own theme), tokens or tokens-light.
-    /// Overrides ~/.config/rex-mcp-view/theme.toml and a dashboard's [theme].
+    /// Overrides ~/.config/faceplate/theme.toml and a dashboard's [theme].
     #[arg(long, global = true, value_enum)]
     theme: Option<theme::Preset>,
     /// Draw once as plain text and exit (non-interactive). Also used when stdout is not a terminal.
@@ -114,7 +115,7 @@ enum Cmd {
     Open { name: String },
     /// Open a dashboard (`dash NAME`), check a spec (`dash check NAME`), save one to the
     /// library (`dash save NAME FILE|-`), or browse the library (`dash`).
-    /// Specs live in ~/.config/rex-mcp-view/dashboards/NAME.toml; see docs/DASHBOARDS.md.
+    /// Specs live in ~/.config/faceplate/dashboards/NAME.toml; see docs/DASHBOARDS.md.
     Dash {
         name: Option<String>,
         /// The dashboard to check or save, after `check` or `save`.
@@ -129,7 +130,7 @@ enum Cmd {
         seed: Vec<String>,
     },
     /// Every pane of this Rex session: state (OSC 7501), message, title and program.
-    /// The agent board reads it: `exec = ["mcp-view", "rex-status", "--json"]`.
+    /// The agent board reads it: `exec = ["faceplate", "rex-status", "--json"]`.
     RexStatus {
         /// Print JSON instead of a table.
         #[arg(long)]
@@ -144,12 +145,12 @@ fn main() {
     quiet_broken_pipe();
     let cli = Cli::parse();
     if let Err(e) = run(cli) {
-        eprintln!("mcp-view: {}", views::terminal_safe(&format!("{e:#}")));
+        eprintln!("faceplate: {}", views::terminal_safe(&format!("{e:#}")));
         std::process::exit(1);
     }
 }
 
-/// `mcp-view ... | head` closes stdout early: stop quietly, as `cat` does,
+/// `faceplate ... | head` closes stdout early: stop quietly, as `cat` does,
 /// instead of the panic `println!` raises on a closed pipe.
 fn quiet_broken_pipe() {
     let previous = std::panic::take_hook();
@@ -362,7 +363,7 @@ fn stdin_to_temp() -> Result<String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("mcp-view-{}-{nanos}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("faceplate-{}-{nanos}.json", std::process::id()));
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

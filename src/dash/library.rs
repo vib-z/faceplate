@@ -136,7 +136,7 @@ pub fn save(name: &str, file: &str, replace: bool) -> Result<()> {
     }
     std::fs::create_dir_all(dashboards_dir())?;
     std::fs::write(&path, text)?;
-    println!("saved {name} ({}); open it with: mcp-view dash {name}", path.display());
+    println!("saved {name} ({}); open it with: faceplate dash {name}", path.display());
     Ok(())
 }
 
@@ -191,7 +191,7 @@ pub fn pick(o: &Options) -> Result<()> {
                     f.render_widget(Paragraph::new(head), Rect::new(a.x, a.y, a.width, 1));
                     if all.is_empty() {
                         f.render_widget(
-                            Paragraph::new(" nothing saved yet: ask Claude for a dashboard, or mcp-view dash save NAME FILE")
+                            Paragraph::new(" nothing saved yet: ask Claude for a dashboard, or faceplate dash save NAME FILE")
                                 .style(st(pal.muted)),
                             Rect::new(a.x, a.y + 2, a.width, 1),
                         );
@@ -267,7 +267,7 @@ pub fn pick(o: &Options) -> Result<()> {
             None => return Ok(()),
             Some(name) => {
                 if let Err(e) = super::open(&name, o) {
-                    eprintln!("mcp-view: {}", views::terminal_safe(&format!("{e:#}")));
+                    eprintln!("faceplate: {}", views::terminal_safe(&format!("{e:#}")));
                     std::thread::sleep(Duration::from_secs(2));
                 }
             }
@@ -282,11 +282,11 @@ mod tests {
     #[test]
     fn the_header_counts_and_shortens_the_folder_from_the_left() {
         let home = std::env::var("HOME").unwrap();
-        let dir = format!("{home}/.config/rex-mcp-view/dashboards");
-        assert_eq!(head(&dir, 4, 120), ("  4 dashboards".into(), "   ~/.config/rex-mcp-view/dashboards".into()));
+        let dir = format!("{home}/.config/faceplate/dashboards");
+        assert_eq!(head(&dir, 4, 120), ("  4 dashboards".into(), "   ~/.config/faceplate/dashboards".into()));
         assert_eq!(head(&dir, 1, 120).0, "  1 dashboard");
         let (count, short) = head(&dir, 4, 56);
-        assert_eq!(short, "   …/rex-mcp-view/dashboards");
+        assert_eq!(short, "   …/faceplate/dashboards");
         assert!(" Dashboards".len() + count.len() + short.chars().count() <= 56);
         assert_eq!(head(&dir, 4, 30).1, "", "no room: the folder gives way, the count stays");
     }

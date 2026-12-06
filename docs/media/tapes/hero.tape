@@ -19,7 +19,7 @@ Enter
 Sleep 1500ms
 Show
 
-Type "mcp-view dash gallery/motion.toml"
+Type "faceplate dash gallery/motion.toml"
 Sleep 400ms
 Enter
 Sleep 9s

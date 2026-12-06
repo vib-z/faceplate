@@ -1,4 +1,4 @@
-//! `mcp-view dash gallery`: every panel kind on made-up data. The spec and
+//! `faceplate dash gallery`: every panel kind on made-up data. The spec and
 //! its data ship in the binary and are written to the cache folder, so the
 //! gallery opens from any folder. The test below keeps the captures in
 //! docs/GALLERY.md in step with how each kind draws.

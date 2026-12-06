@@ -18,7 +18,7 @@ pub enum Focus {
 
 /// OSC 7501 program status report for the root record.
 pub fn osc7501(state: &str, progress: Option<u8>, msg: Option<&str>) -> String {
-    let mut pairs = vec![format!("state={state}"), "app=mcp-view".to_string()];
+    let mut pairs = vec![format!("state={state}"), "app=faceplate".to_string()];
     if let Some(p) = progress.filter(|_| matches!(state, "working" | "blocked")) {
         pairs.push(format!("progress={}", p.min(100)));
     }
@@ -84,9 +84,10 @@ fn resolve_focus(focus: Focus, block: &str, block_id: &str) -> Result<bool> {
 
 /// The variables a pane we open must share with the command that opened it:
 /// PATH to find tools, HOME for the config and library it reads, and every
-/// MCP_VIEW_ setting (reduced motion among them), in env order.
+/// FACEPLATE_ setting (reduced motion among them; the old MCP_VIEW_ names
+/// too), in env order.
 fn forwarded(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
-    vars.filter(|(k, _)| k == "PATH" || k == "HOME" || k.starts_with("MCP_VIEW_"))
+    vars.filter(|(k, _)| k == "PATH" || k == "HOME" || k.starts_with("FACEPLATE_") || k.starts_with("MCP_VIEW_"))
         .collect()
 }
 
@@ -110,7 +111,7 @@ pub fn split(command: Vec<String>, focus: Focus) -> Result<Value> {
         "--split=right".into(),
         format!("--focus={focus}"),
         "--label".into(),
-        "mcp-view".into(),
+        "faceplate".into(),
         "--json".into(),
     ];
     for (name, _) in forwarded(std::env::vars()) {
@@ -153,7 +154,7 @@ pub fn float(command: Vec<String>, focus: Focus) -> Result<Value> {
     let args = json!({
         "window_id": window_id,
         "bounds": [0.06, 0.06, 0.88, 0.88],
-        "layout": {"block": {"flavor": "com.superlogical.terminal.shell", "label": "mcp-view", "options": options}},
+        "layout": {"block": {"flavor": "com.superlogical.terminal.shell", "label": "faceplate", "options": options}},
         "focus": focus,
     });
     let mut out = rex_json(&[
@@ -176,15 +177,15 @@ mod tests {
     fn osc_format() {
         assert_eq!(
             osc7501("idle", None, None),
-            "\x1b]7501;state=idle:app=mcp-view\x1b\\"
+            "\x1b]7501;state=idle:app=faceplate\x1b\\"
         );
         assert_eq!(
             osc7501("working", Some(150), None),
-            "\x1b]7501;state=working:app=mcp-view:progress=100\x1b\\"
+            "\x1b]7501;state=working:app=faceplate:progress=100\x1b\\"
         );
         assert_eq!(
             osc7501("error", Some(5), Some("a\nb")),
-            "\x1b]7501;state=error:app=mcp-view:msg=YWI=\x1b\\"
+            "\x1b]7501;state=error:app=faceplate:msg=YWI=\x1b\\"
         );
     }
 
@@ -193,13 +194,14 @@ mod tests {
         let env = [
             ("PATH", "/bin"),
             ("HOME", "/tmp/throwaway"),
+            ("FACEPLATE_REDUCED_MOTION", "1"),
             ("MCP_VIEW_REDUCED_MOTION", "1"),
             ("SECRET_TOKEN", "x"),
             ("TERM", "xterm"),
         ]
         .map(|(k, v)| (k.to_string(), v.to_string()));
         let names: Vec<String> = forwarded(env.into_iter()).into_iter().map(|(k, _)| k).collect();
-        assert_eq!(names, ["PATH", "HOME", "MCP_VIEW_REDUCED_MOTION"]);
+        assert_eq!(names, ["PATH", "HOME", "FACEPLATE_REDUCED_MOTION", "MCP_VIEW_REDUCED_MOTION"]);
     }
 
     #[test]

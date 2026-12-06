@@ -1,13 +1,13 @@
 # The Rex session as an agent board: who is waiting on you, then every pane
 # with its state and what it last said. Run it inside Rex:
-#   mcp-view dash gallery/fleet.toml
+#   faceplate dash gallery/fleet.toml
 # rex-status reads the session live; this file names no pane.
 title = "Fleet"
 refresh_every = "5s"
 
 [[source]]
 id = "fleet"
-exec = ["mcp-view", "rex-status", "--json", "--others"]
+exec = ["faceplate", "rex-status", "--json", "--others"]
 
 [[panel]]
 id = "needs"

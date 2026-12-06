@@ -3,12 +3,12 @@
 Every panel kind, drawn on made-up data. Open it from any folder:
 
 ```sh
-mcp-view dash gallery                 # in a terminal, or a Rex pane
-mcp-view --print dash gallery         # once, as text
-mcp-view --json dash gallery          # once, as JSON for agents
+faceplate dash gallery                 # in a terminal, or a Rex pane
+faceplate --print dash gallery         # once, as text
+faceplate --json dash gallery          # once, as JSON for agents
 ```
 
-The gallery shows each kind twice, at a third and at half of the screen. Under 70 columns every panel is full width. Its spec is `gallery/gallery.toml` and its data is `gallery/data/*.json`; both ship inside the binary, and `dash gallery` writes them to `~/.cache/rex-mcp-view/gallery/` before it opens.
+The gallery shows each kind twice, at a third and at half of the screen. Under 70 columns every panel is full width. Its spec is `gallery/gallery.toml` and its data is `gallery/data/*.json`; both ship inside the binary, and `dash gallery` writes them to `~/.cache/faceplate/gallery/` before it opens.
 
 ## Live data
 
@@ -18,7 +18,7 @@ The gallery shows each kind twice, at a third and at half of the screen. Under 7
 python3 gallery/sim.py                  # list the feeds
 python3 gallery/sim.py prices           # one feed as JSON
 python3 gallery/sim.py --check          # the test
-python3 gallery/sim.py --watch ~/.cache/rex-mcp-view/gallery/data   # the gallery moves
+python3 gallery/sim.py --watch ~/.cache/faceplate/gallery/data   # the gallery moves
 SIM_NOW=1796500000 python3 gallery/sim.py --write gallery/data       # refresh the frozen copy
 ```
 

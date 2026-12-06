@@ -1,4 +1,4 @@
- ○ mcp-view · list_events
+ ○ faceplate · list_events
 
  list_events
 

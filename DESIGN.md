@@ -1,4 +1,4 @@
-# rex-mcp-view: design
+# faceplate: design
 
 Show MCP tool results, MCP App tools included, as terminal UI in a Rex pane beside you, and put several sources on one dashboard.
 
@@ -16,14 +16,14 @@ saved view (~/.config) ── refresh: rmcp call | claude -p                 a2u
                                                     + OSC 7501 status (working / error / idle)
 ```
 
-One binary, `mcp-view`:
+One binary, `faceplate`:
 - `render [FILE|-]`: a `CallToolResult` (or just its `content`) from a file or stdin.
 - `connect -- CMD ARGS...` / `connect --url URL`: an rmcp client. Lists tools, resources, prompts; marks App tools; calls a tool on Enter.
 - `save NAME ...` / `open NAME`: saved views that refresh (below).
 - `dash NAME`, `dash check NAME`, `dash`: dashboards (below and [docs/DASHBOARDS.md](docs/DASHBOARDS.md)).
-- Without `--inline`, and when `$REX_BLOCK` is set, the process runs the same command with `--inline` in a new pane split right of `$REX_BLOCK` (`rex split -b $REX_BLOCK --split=right --label mcp-view --env PATH`), prints the pane ids, and exits. A pane is the default because only there does the terminal's own background, transparency included, show through: a floating layer has to be opaque. `--float` keeps the floating layer (`rex whoami --json`, then `rex api call session.new_layer` in that window), painted ANSI black, colour 0 of the user's theme, rather than the kit's RGB paper. stdin input is copied to a private temp file first, because the new pane has no stdin. `--focus` defaults to `auto`, the rule from rex-tui-kit's agent-board: the pane takes keyboard focus only when `$REX_BLOCK` is the focused block of the session's active window (`session.view`), i.e. the owner launched it from where they type; otherwise it opens without focus. `--focus=true|false` forces it; agents pass `--focus=false`. `rex::auto_focus` is unit-tested.
+- Without `--inline`, and when `$REX_BLOCK` is set, the process runs the same command with `--inline` in a new pane split right of `$REX_BLOCK` (`rex split -b $REX_BLOCK --split=right --label faceplate --env PATH`), prints the pane ids, and exits. A pane is the default because only there does the terminal's own background, transparency included, show through: a floating layer has to be opaque. `--float` keeps the floating layer (`rex whoami --json`, then `rex api call session.new_layer` in that window), painted ANSI black, colour 0 of the user's theme, rather than the kit's RGB paper. stdin input is copied to a private temp file first, because the new pane has no stdin. `--focus` defaults to `auto`, the rule from rex-tui-kit's agent-board: the pane takes keyboard focus only when `$REX_BLOCK` is the focused block of the session's active window (`session.view`), i.e. the owner launched it from where they type; otherwise it opens without focus. `--focus=true|false` forces it; agents pass `--focus=false`. `rex::auto_focus` is unit-tested.
 - `--print` (or stdout not a TTY): draw once to a plain-text buffer and print it. This is the non-interactive mode.
-- A reader that closes stdout early (`mcp-view dash check NAME | head`) ends the run quietly with status 0: a panic hook in `main` catches std's "failed printing to stdout: Broken pipe". Other broken pipes, such as an MCP server that died, still report as errors.
+- A reader that closes stdout early (`faceplate dash check NAME | head`) ends the run quietly with status 0: a panic hook in `main` catches std's "failed printing to stdout: Broken pipe". Other broken pipes, such as an MCP server that died, still report as errors.
 
 ## Renderer: `a2ui-tui` 0.3.1 + `a2ui-base` 0.3.1 (Liangdi/a2ui, MIT), pinned `=0.3.1`
 
@@ -65,8 +65,8 @@ Depth and size are capped (depth 6, 200 items per array, 4000 chars per string) 
 - No OAuth; never reads secret, token or `.env` files; saved views refuse arguments, URLs or commands that look like secrets.
 
 ## Saved views (v1)
-- `save NAME --tool T [--args JSON] [--stale 30m] [--result FILE] (-- CMD... | --url URL | --connector SERVER)` writes `~/.config/rex-mcp-view/views/NAME.json` (source, tool, args, `stale_after_secs`, `read_only_confirmed`). `--result` seeds the cache.
-- Cache: `~/.cache/rex-mcp-view/NAME.json` = `{fetched_at, result}`.
+- `save NAME --tool T [--args JSON] [--stale 30m] [--result FILE] (-- CMD... | --url URL | --connector SERVER)` writes `~/.config/faceplate/views/NAME.json` (source, tool, args, `stale_after_secs`, `read_only_confirmed`). `--result` seeds the cache.
+- Cache: `~/.cache/faceplate/NAME.json` = `{fetched_at, result}`.
 - `open NAME` shows the cache at once ("updated 2h ago"), refreshes if stale; `r` refreshes. The header shows freshness and "refreshing…"; OSC 7501 `working` while it runs.
 - Refresh: connect sources re-list tools, re-check `readOnlyHint`, call. claude.ai connectors run `claude -p --model haiku --tools ToolSearch --allowedTools ToolSearch,mcp__claude_ai_<Server>__<tool> --output-format stream-json --verbose --no-session-persistence` (ToolSearch must stay: with ~1000 connector tools Claude Code defers their definitions; `--tools ""` overflowed the prompt in the live check) and take the raw `tool_result` block for that `tool_use` id, never the model's prose. The UI says the refresh costs a Claude call.
 - Saving: connect tools must be `readOnlyHint: true` (checked live); connector tools need the owner's interactive "only reads? y/N" (refused without a TTY) and are refused outright when the name starts with a write verb (send, create, delete, update, save, trash, ...). NAME is `[A-Za-z0-9_-]{1,64}`.
@@ -75,7 +75,7 @@ Depth and size are capped (depth 6, 200 items per array, 4000 chars per string) 
 
 The default preset, `terminal`, is the user's own terminal theme: default foreground and background (`Color::Reset`), and named ANSI colours by role. Muted text and lines are DarkGray, good (done, up) Green, warn (confirms, blocked) Yellow, bad (errors, down) Red, accent (focus, selection) Cyan, idle DarkGray, and panels take series colours in turn (Cyan, Magenta, Blue, Green, Yellow, Red). No RGB anywhere by default, and no painted background; a test draws every dashboard panel kind plus the confirm popup and asserts every cell's background is `Reset` and no foreground is RGB. `--theme tokens|tokens-light` is the explicit opt-in to the rex-tui-kit truecolor palette from `tokens/tokens.json`.
 
-Whatever the user specifies wins, RGB and backgrounds included. `Palette::resolve` layers `~/.config/rex-mcp-view/theme.toml`, then a dashboard's `[theme]`, each choosing a preset and overriding any role or the series list; a `--theme` flag picks its preset outright. `--float` turns a `Reset` background into `Black`, since a layer must cover what is under it.
+Whatever the user specifies wins, RGB and backgrounds included. `Palette::resolve` layers `~/.config/faceplate/theme.toml`, then a dashboard's `[theme]`, each choosing a preset and overriding any role or the series list; a `--theme` flag picks its preset outright. `--float` turns a `Reset` background into `Black`, since a layer must cover what is under it.
 
 Judgement calls, where the starting rules bent or needed reading:
 - Selection and buttons use reverse video, not a palette background. The rules allow either. Reverse video swaps the terminal's own foreground and background, so it reads in every theme, light or dark, and needs no colour that might clash.
@@ -86,14 +86,14 @@ Judgement calls, where the starting rules bent or needed reading:
 
 ## Dashboards
 
-`mcp-view dash NAME` reads `~/.config/rex-mcp-view/dashboards/NAME.toml` and draws native Ratatui panels; A2UI is not involved, because these are charts and tables of mapped values, not arbitrary component trees.
+`faceplate dash NAME` reads `~/.config/faceplate/dashboards/NAME.toml` and draws native Ratatui panels; A2UI is not involved, because these are charts and tables of mapped values, not arbitrary component trees.
 
 **Why TOML.** The owner writes these by hand. TOML has comments, `[[panel]]` arrays of tables read top to bottom like the screen, multi-line strings for text panels, and no indentation to get wrong. JSON has no comments and YAML's indentation and implicit typing (`no`, `1.0`, `on`) make small edits risky. The `toml` crate (MIT/Apache-2.0, default features off) is the one new dependency. Spec types use `deny_unknown_fields`, and `Dashboard::parse` collects every problem in one message instead of stopping at the first.
 
 Modules: `spec` parses and compiles (paths parsed once, colours resolved, sources and panels cross-checked); `mapping` is the path language (paths with `[]`, `??` fallbacks ending optionally in a literal, `| day` transforms, `agg`, number formats); `model` turns a result into `PanelData`; `ui` draws and handles input and owns no I/O; `mod.rs` owns the cache, refresh and action runs, `dash check`, and the event loop.
 
 Refresh:
-- The cache (`~/.cache/rex-mcp-view/dash-NAME.json`, mode 0600) keeps each source's latest and previous result, keyed by the call; changing a source's tool or arguments drops its cached result. It shows at once with "updated 2h ago". Sources older than `stale_after` refresh on open, on `FocusGained`, and on any key or click when the owner comes back.
+- The cache (`~/.cache/faceplate/dash-NAME.json`, mode 0600) keeps each source's latest and previous result, keyed by the call; changing a source's tool or arguments drops its cached result. It shows at once with "updated 2h ago". Sources older than `stale_after` refresh on open, on `FocusGained`, and on any key or click when the owner comes back.
 - Direct sources (`command`, `url`) refresh in parallel through rmcp, each re-checking `readOnlyHint` before the call.
 - All connector sources refresh in one `claude -p --model haiku --tools ToolSearch --allowedTools ToolSearch,<each tool> --output-format stream-json`. Each `tool_result` is matched to its `tool_use` id, the call's input must equal the arguments asked for (else "called with different arguments"), and a missing call is an error for that panel only. The footer reports the run's cost.
 - `file` and `exec` sources (`spec::Fetch::File`, `Fetch::Exec`) read locally on a runtime task: the file again on each refresh, the command without a shell from the spec's folder with null stdin and a 20 s timeout (`kill_on_drop`). Their text is wrapped as a text-content tool result, so `data_root` reads it exactly like a tool's text: JSON, else pipe tables. `exec` refuses writer programs and writer words when the spec loads.

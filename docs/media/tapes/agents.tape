@@ -15,7 +15,7 @@ Type "source docs/media/tapes/setup.sh && clear"
 Enter
 Sleep 500ms
 Show
-Type "mcp-view dash recipes/agent-fleet.toml"
+Type "faceplate dash recipes/agent-fleet.toml"
 Enter
 Sleep 2s
 Type "y"

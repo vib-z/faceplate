@@ -855,6 +855,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "faceplate"
+version = "0.1.0"
+dependencies = [
+ "a2ui-base",
+ "a2ui-tui",
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "crossterm",
+ "image",
+ "jiff",
+ "libc",
+ "ratatui",
+ "ratatui-image",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "fancy-regex"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2848,29 +2871,6 @@ dependencies = [
  "tiny-skia",
  "usvg",
  "zune-jpeg",
-]
-
-[[package]]
-name = "rex-mcp-view"
-version = "0.1.0"
-dependencies = [
- "a2ui-base",
- "a2ui-tui",
- "anyhow",
- "base64 0.22.1",
- "clap",
- "crossterm",
- "image",
- "jiff",
- "libc",
- "ratatui",
- "ratatui-image",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "toml",
 ]
 
 [[package]]

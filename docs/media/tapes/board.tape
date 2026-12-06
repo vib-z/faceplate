@@ -15,7 +15,7 @@ Type "source docs/media/tapes/setup.sh && clear"
 Enter
 Sleep 500ms
 Show
-Type "mcp-view dash recipes/ops.toml"
+Type "faceplate dash recipes/ops.toml"
 Enter
 Sleep 2s
 Screenshot docs/media/confirm.png

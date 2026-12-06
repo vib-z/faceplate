@@ -8,7 +8,7 @@
    "exit": 0,
    "duration": 4.2,
    "at": "2026-12-05T19:40:02Z",
-   "output": "   Compiling rex-mcp-view v0.4.0\n    Finished `dev` profile [unoptimized] target(s) in 4.21s"
+   "output": "   Compiling faceplate v0.4.0\n    Finished `dev` profile [unoptimized] target(s) in 4.21s"
   },
   {
    "command": "rg -n \"Via::\" src",

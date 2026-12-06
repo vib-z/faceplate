@@ -2940,7 +2940,7 @@ fields = { at = "start", what = "title" }
         use std::os::unix::fs::PermissionsExt;
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("mcp-view-stub-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("faceplate-stub-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let stub = dir.join("stub");
         std::fs::write(&stub, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n").unwrap();

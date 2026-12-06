@@ -1,11 +1,11 @@
 [package]
-name = "rex-mcp-view"
+name = "faceplate"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.90"
-description = "Live terminal dashboards in TOML for MCP tools, commands and files, with JSON output agents can read"
-repository = "https://github.com/vib-z/rex-mcp-view"
+description = "faceplate: live terminal dashboards that you and your agents both read. TOML boards over MCP tools, commands and files, with JSON output"
+repository = "https://github.com/vib-z/faceplate"
 readme = "README.md"
 keywords = ["mcp", "tui", "dashboard", "ratatui", "agents"]
 categories = ["command-line-utilities", "visualization"]
@@ -13,7 +13,7 @@ categories = ["command-line-utilities", "visualization"]
 exclude = ["docs/media/"]
 
 [[bin]]
-name = "mcp-view"
+name = "faceplate"
 path = "src/main.rs"
 
 [dependencies]

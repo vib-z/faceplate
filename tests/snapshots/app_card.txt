@@ -1,4 +1,4 @@
- ○ mcp-view · weather
+ ○ faceplate · weather
 
  weather
 

@@ -1,7 +1,7 @@
 # A made-up board with fourteen panels, shaped like a busy real one: four
 # numbers, six pies, a line, two bars and a table. Used by the layout tests
 # and to try every pane size by hand:
-#   mcp-view dash tests/fixtures/dash_board.toml
+#   faceplate dash tests/fixtures/dash_board.toml
 title = "Acme pulse: deploys, traffic and meetings this week"
 refresh_every = "1m"
 

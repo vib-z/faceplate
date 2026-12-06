@@ -9,7 +9,7 @@ Every image here is recorded with [VHS](https://github.com/charmbracelet/vhs) (M
 | agents.png, agents.gif, action.png | agents.tape | `recipes/agent-fleet.toml`, and the y/N an action opens |
 | market.png, market.gif | market.tape | `recipes/trading-desk.toml` |
 | table.png, table.gif | table.tape | a table with filter chips (`tapes/tasks.toml`) and the inspector |
-| json.png, json.gif | json.tape | a board beside `mcp-view --json --follow` (needs tmux and jq) |
+| json.png, json.gif | json.tape | a board beside `faceplate --json --follow` (needs tmux and jq) |
 | social.png | social.tape, social-board.tape | the repository's social preview |
 
 ## Re-record
@@ -23,8 +23,8 @@ for t in hero board agents market table json; do vhs docs/media/tapes/$t.tape; d
 
 # the social preview: a title strip over a board
 vhs docs/media/tapes/social.tape && vhs docs/media/tapes/social-board.tape
-ffmpeg -i /tmp/mcp-view-social-title.png -i /tmp/mcp-view-social-board.png \
+ffmpeg -i /tmp/faceplate-social-title.png -i /tmp/faceplate-social-board.png \
   -filter_complex "[0][1]vstack,pad=1280:640:0:(oh-ih)/2:color=0x1e1e2e" -y docs/media/social.png
 ```
 
-Each tape sources `tapes/setup.sh` first, out of frame. It sets `HOME` to a fresh `/tmp/mcp-view-demo` and copies `gallery/` and `recipes/` there, so a recording never reads your own dashboards, caches or confirms, and never writes into the repo. The json tape runs tmux on its own socket (`-L mcp-view-demo`) and kills only that server.
+Each tape sources `tapes/setup.sh` first, out of frame. It sets `HOME` to a fresh `/tmp/faceplate-demo` and copies `gallery/` and `recipes/` there, so a recording never reads your own dashboards, caches or confirms, and never writes into the repo. The json tape runs tmux on its own socket (`-L faceplate-demo`) and kills only that server.

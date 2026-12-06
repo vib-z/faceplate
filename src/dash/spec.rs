@@ -1,4 +1,4 @@
-//! A dashboard spec (`~/.config/rex-mcp-view/dashboards/NAME.toml`): parse,
+//! A dashboard spec (`~/.config/faceplate/dashboards/NAME.toml`): parse,
 //! validate, and compile paths and colours once, so drawing never re-parses.
 
 use anyhow::{Result, bail};

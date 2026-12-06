@@ -38,12 +38,8 @@ use crate::views::{self, ConnectorCall};
 use spec::{Action, Dashboard, Fetch, Via};
 use ui::{Dash, Effect, Fetched, Popup, SourceState};
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-}
-
 pub fn dashboards_dir() -> PathBuf {
-    home().join(".config/rex-mcp-view/dashboards")
+    views::config_dir().join("dashboards")
 }
 
 /// `NAME` (in the dashboards folder) or a path to a `.toml` file.
@@ -225,7 +221,7 @@ fn read_only_file() -> PathBuf {
     if let Some(p) = ANSWERS.with(|a| a.borrow().clone()) {
         return p;
     }
-    home().join(".config/rex-mcp-view/read-only.json")
+    views::config_dir().join("read-only.json")
 }
 
 fn label(server: &str, tool: &str) -> String {
@@ -1296,7 +1292,7 @@ mod tests {
 
     /// An empty folder of its own for one test.
     fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mcp-view-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("faceplate-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

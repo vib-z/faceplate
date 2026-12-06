@@ -97,7 +97,7 @@ impl ServerHandler for TestServer {
         from(json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
-            "serverInfo": {"name": "mcp-view-test-server", "version": "0.1.0"}
+            "serverInfo": {"name": "faceplate-test-server", "version": "0.1.0"}
         }))
     }
 
@@ -172,7 +172,7 @@ impl ServerHandler for TestServer {
         Ok(ReadResourceResponse::Complete(from(json!({"contents": [{
             "uri": APP_URI,
             "mimeType": "text/html;profile=mcp-app",
-            "text": "<!doctype html><html><body><h1>Weather</h1><script>/* never run by mcp-view */</script></body></html>",
+            "text": "<!doctype html><html><body><h1>Weather</h1><script>/* never run by faceplate */</script></body></html>",
             "_meta": {"ui": {
                 "csp": {"connectDomains": [], "resourceDomains": ["https://cdn.example.com"]},
                 "permissions": {"clipboardWrite": {}}

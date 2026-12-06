@@ -1,7 +1,7 @@
 # The gallery: every panel kind on made-up data, each at a third and at half
 # of the screen. Under 70 columns every panel is full width, the third size.
-#   mcp-view dash gallery        (any folder: the data ships in the binary)
-#   mcp-view dash gallery/gallery.toml   (from the repo)
+#   faceplate dash gallery        (any folder: the data ships in the binary)
+#   faceplate dash gallery/gallery.toml   (from the repo)
 # Make it move: python3 gallery/sim.py --watch gallery/data
 # Captures of each kind at 30x6, 60x20 and 160x40 are in docs/GALLERY.md.
 title = "Gallery · every panel kind"

@@ -8,7 +8,7 @@ stale_after = "1h"
 id = "ads"
 connector = "Meta Ads"
 tool = "ads_get_ad_entities"
-args = { ad_account_id = "<ad-account-id>", level = "ad", date_preset = "last_7d", fields = ["id", "name", "campaign_name", "effective_status", "amount_spent", "ctr", "cpc", "cpm", "frequency", "purchase_roas"], sort = "amount_spent_descending", limit = 25, include_additional_context = false, client_conversation_id = "mcpviewdashboard0001", advertiser_job = "creative_insights_and_ideas" }
+args = { ad_account_id = "<ad-account-id>", level = "ad", date_preset = "last_7d", fields = ["id", "name", "campaign_name", "effective_status", "amount_spent", "ctr", "cpc", "cpm", "frequency", "purchase_roas"], sort = "amount_spent_descending", limit = 25, include_additional_context = false, client_conversation_id = "faceplatedashboard0001", advertiser_job = "creative_insights_and_ideas" }
 
 [[panel]]
 title = "Spend · 7d"

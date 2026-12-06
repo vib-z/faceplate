@@ -1,12 +1,12 @@
 # Recipes
 
-Sources whose result shapes have been checked against live servers, with a panel that reads each one. Copy a source and its panels into a spec, run `mcp-view dash check FILE`, then `mcp-view dash save NAME FILE` to put it in the library. Placeholders are in `<angle brackets>`.
+Sources whose result shapes have been checked against live servers, with a panel that reads each one. Copy a source and its panels into a spec, run `faceplate dash check FILE`, then `faceplate dash save NAME FILE` to put it in the library. Placeholders are in `<angle brackets>`.
 
 The full spec is in [DASHBOARDS.md](DASHBOARDS.md). Panel kinds: kpi, bar, line, sparkline, pie, table, list, text, gauge.
 
 ## Ready dashboards
 
-Whole dashboards are in `recipes/`. Open one with `mcp-view dash recipes/NAME.toml`, or fill in its placeholders and `mcp-view dash save NAME recipes/NAME.toml`. "Live" means the source was called against a real account and the recipe passed `dash check` on that result. "Sim" means it runs on made-up data from `gallery/sim.py` and works as it is. "Local" means it reads this machine.
+Whole dashboards are in `recipes/`. Open one with `faceplate dash recipes/NAME.toml`, or fill in its placeholders and `faceplate dash save NAME recipes/NAME.toml`. "Live" means the source was called against a real account and the recipe passed `dash check` on that result. "Sim" means it runs on made-up data from `gallery/sim.py` and works as it is. "Local" means it reads this machine.
 
 | File | Shows | From | Checked |
 |---|---|---|---|
@@ -164,8 +164,8 @@ args = { query = "is:unread in:inbox newer_than:7d", pageSize = 20 }
 1. Copy the closest recipe: `cp recipes/ops.toml my.toml`.
 2. Get one real result. For a connector, call the tool once in a Claude session and save what it returns as `result.json`. For a command or a file, skip this: `dash check` runs it fresh.
 3. Write the source with the exact args you used, then a panel per number or chart. Paths: `a.b`, `a[0]`, `a[]` for the rows, `x ?? y ?? 0` for fallbacks, and `| date`, `| day`, `| time`, `| month`, `| len` to transform. The full list is in [DASHBOARDS.md](DASHBOARDS.md).
-4. Check it: `mcp-view dash check my.toml --seed ID=result.json`. Every panel says what it would show, and a path that matches nothing lists the keys that are there.
-5. Look at it: `mcp-view --print --width 100 dash my.toml`, then `mcp-view dash my.toml` to open it live.
-6. Keep it: `mcp-view dash save my my.toml`. It is then `mcp-view dash my` from any folder.
+4. Check it: `faceplate dash check my.toml --seed ID=result.json`. Every panel says what it would show, and a path that matches nothing lists the keys that are there.
+5. Look at it: `faceplate --print --width 100 dash my.toml`, then `faceplate dash my.toml` to open it live.
+6. Keep it: `faceplate dash save my my.toml`. It is then `faceplate dash my` from any folder.
 
 When a recipe works against a real account, add its source here and its file to `recipes/` with placeholders in place of names and IDs.

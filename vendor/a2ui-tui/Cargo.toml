@@ -56,7 +56,7 @@ version = "0.30.1"
 
 [dependencies.ratatui-image]
 version = "11"
-# rex-mcp-view patch: no default features, so no system libchafa (chafa-dyn).
+# faceplate patch: no default features, so no system libchafa (chafa-dyn).
 default-features = false
 features = ["crossterm", "image-defaults"]
 

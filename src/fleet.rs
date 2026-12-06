@@ -1,4 +1,4 @@
-//! `mcp-view rex-status`: every pane of this Rex session with what its program
+//! `faceplate rex-status`: every pane of this Rex session with what its program
 //! reports (OSC 7501 state and message), its title and its foreground
 //! program. The agent board reads it as a source; agents read it directly.
 

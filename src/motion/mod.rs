@@ -38,9 +38,10 @@ pub fn secs(frame: u64) -> f64 {
     frame as f64 * FRAME_MS as f64 / 1000.0
 }
 
-/// `MCP_VIEW_REDUCED_MOTION=1` (or true, yes, on) freezes every animation.
+/// `FACEPLATE_REDUCED_MOTION=1` (or true, yes, on; the old
+/// `MCP_VIEW_REDUCED_MOTION` still works) freezes every animation.
 pub fn reduced_by_env() -> bool {
-    reduced(std::env::var("MCP_VIEW_REDUCED_MOTION").ok().as_deref())
+    reduced(crate::views::env("REDUCED_MOTION").as_deref())
         || reduced(std::env::var("REDUCE_MOTION").ok().as_deref())
 }
 

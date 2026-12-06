@@ -1559,7 +1559,7 @@
    "date": "2026-11-02T15:00:00Z",
    "tag": "Breaking",
    "title": "A new config format",
-   "body": "- Panels are `[[panel]]` tables\n- Old configs convert with `mcp-view migrate`"
+   "body": "- Panels are `[[panel]]` tables\n- Old configs convert with `faceplate migrate`"
   },
   {
    "title": "Search results slow",

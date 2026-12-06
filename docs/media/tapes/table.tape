@@ -15,7 +15,7 @@ Type "source docs/media/tapes/setup.sh && clear"
 Enter
 Sleep 500ms
 Show
-Type "mcp-view dash gallery/tasks.toml"
+Type "faceplate dash gallery/tasks.toml"
 Enter
 Sleep 2s
 Type "f"

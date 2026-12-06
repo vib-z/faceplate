@@ -1,10 +1,10 @@
-# mcp-view
+# faceplate
 
-Live dashboards in your terminal, written in TOML, fed by MCP tools, commands and files. Agents read the same boards as JSON.
+faceplate: live terminal dashboards that you and your agents both read. Each board is written in TOML and fed by MCP tools, commands and files, and agents read the same board as JSON.
 
 ![The motion gallery opening, then updating live](docs/media/hero.gif)
 
-`mcp-view` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
+`faceplate` draws MCP tool results and dashboards as terminal UI. A dashboard is one TOML file: the sources to read, the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
 
 It runs in any terminal. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
 
@@ -13,14 +13,14 @@ It runs in any terminal. In [Rex](https://www.superlogical.com/rex) it opens in 
 Rust 1.90 or newer:
 
 ```sh
-cargo install --git https://github.com/vib-z/rex-mcp-view --locked
+cargo install --git https://github.com/vib-z/faceplate --locked
 ```
 
-That installs one binary, `mcp-view`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
+That installs one binary, `faceplate`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
 
 ```sh
-git clone https://github.com/vib-z/rex-mcp-view
-cd rex-mcp-view
+git clone https://github.com/vib-z/faceplate
+cd faceplate
 cargo install --path . --locked
 ```
 
@@ -31,13 +31,13 @@ Recipes on simulated data need Python 3 (standard library only).
 1. The gallery, every kind on made-up data:
 
    ```sh
-   mcp-view dash gallery
+   faceplate dash gallery
    ```
 
 2. A recipe, from the clone. It runs a small simulator, so it first asks you to confirm the exact command is read-only; press `y`:
 
    ```sh
-   mcp-view dash recipes/trading-desk.toml
+   faceplate dash recipes/trading-desk.toml
    ```
 
 3. Your own board. Save this as `board.toml` with a `stats.json` beside it:
@@ -83,8 +83,8 @@ Recipes on simulated data need Python 3 (standard library only).
    ```
 
    ```sh
-   mcp-view dash check board.toml   # validate, and dry-run every panel
-   mcp-view dash board.toml
+   faceplate dash check board.toml   # validate, and dry-run every panel
+   faceplate dash board.toml
    ```
 
    A source can also be an MCP server (`command = [...]` or `url = "..."` with a `tool`), or a claude.ai connector. [docs/DASHBOARDS.md](docs/DASHBOARDS.md) has the whole spec.
@@ -112,9 +112,9 @@ Every kind, with its spec and what it draws at three sizes, is in [docs/GALLERY.
 ## For agents
 
 ```sh
-mcp-view --json dash NAME             # every panel's data, summary and errors, once
-mcp-view --json --follow dash NAME    # then one line per change, until killed
-mcp-view --print --width 100 dash NAME   # the board drawn once as plain text
+faceplate --json dash NAME             # every panel's data, summary and errors, once
+faceplate --json --follow dash NAME    # then one line per change, until killed
+faceplate --print --width 100 dash NAME   # the board drawn once as plain text
 ```
 
 Each panel carries a `summary`: the panel in one line, with numbers printed and states written as a glyph plus a word (`▲ blocked`, `✓ done`), so it never depends on colour. On the right below, an agent follows the board on the left:
@@ -137,30 +137,32 @@ Each panel carries a `summary`: the panel in one line, with numbers printed and 
 
 ```sh
 # A tool result (a CallToolResult, or just its content) from a file or stdin
-mcp-view render result.json
-some-agent-output | mcp-view render -
+faceplate render result.json
+some-agent-output | faceplate render -
 
 # An MCP server over stdio or streamable HTTP (no auth yet)
-mcp-view connect -- npx -y some-mcp-server
-mcp-view connect --url http://127.0.0.1:8080/mcp
-mcp-view connect --no-call -- ./server          # browse only
-mcp-view connect --call get_stats --args '{"days":7}' -- ./server
+faceplate connect -- npx -y some-mcp-server
+faceplate connect --url http://127.0.0.1:8080/mcp
+faceplate connect --no-call -- ./server          # browse only
+faceplate connect --call get_stats --args '{"days":7}' -- ./server
 
 # Saved views that refresh
-mcp-view save stats --tool project_stats -- ./server
-mcp-view open stats                              # cached at once, refreshed when stale; r refreshes
+faceplate save stats --tool project_stats -- ./server
+faceplate open stats                              # cached at once, refreshed when stale; r refreshes
 
-# The dashboard library: ~/.config/rex-mcp-view/dashboards/NAME.toml
-mcp-view dash save my-week spec.toml             # check a spec, then copy it there
-mcp-view dash my-week
-mcp-view dash                                    # list them
+# The dashboard library: ~/.config/faceplate/dashboards/NAME.toml
+faceplate dash save my-week spec.toml             # check a spec, then copy it there
+faceplate dash my-week
+faceplate dash                                    # list them
 ```
 
 A saved spec reads relative `file` paths from the library folder, so give paths outside it in full.
 
+faceplate was called rex-mcp-view: a `~/.config/rex-mcp-view` or `~/.cache/rex-mcp-view` folder is still used when the new one does not exist, and the old `MCP_VIEW_*` variables still work.
+
 - Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
 - The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.
-- Inside Rex (`$REX_BLOCK` set), `mcp-view` opens in a new pane to the right of yours; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
+- Inside Rex (`$REX_BLOCK` set), `faceplate` opens in a new pane to the right of yours; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
 
 ## Docs
 

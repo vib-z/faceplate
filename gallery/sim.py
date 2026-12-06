@@ -565,7 +565,7 @@ def changes(s):
         {"version": "v4.1", "date": d(17), "tag": "Improved", "title": "Calendars and month grids",
          "body": "1. A month grid shows each day's value\n2. Weeks total on the right\n3. Today is marked"},
         {"version": "v4.0", "date": d(33), "tag": "Breaking", "title": "A new config format",
-         "body": "- Panels are `[[panel]]` tables\n- Old configs convert with `mcp-view migrate`"},
+         "body": "- Panels are `[[panel]]` tables\n- Old configs convert with `faceplate migrate`"},
     ]
     phase = s % 60
     if phase >= 20:

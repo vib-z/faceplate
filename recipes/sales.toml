@@ -13,19 +13,19 @@ stale_after = "1h"
 id = "deals"
 connector = "Apollo.io"
 tool = "apollo_deals_search"
-args = { per_page = 100, sort_by_field = "amount", _model = "unknown", _effort = "unknown", _conversation_ref = "mcpviewdash", _rationale = "read-only terminal dashboard refresh" }
+args = { per_page = 100, sort_by_field = "amount", _model = "unknown", _effort = "unknown", _conversation_ref = "faceplatedash", _rationale = "read-only terminal dashboard refresh" }
 
 [[source]]
 id = "sequences"
 connector = "Apollo.io"
 tool = "apollo_emailer_campaigns_search"
-args = { per_page = "25", _model = "unknown", _effort = "unknown", _conversation_ref = "mcpviewdash", _rationale = "read-only terminal dashboard refresh" }
+args = { per_page = "25", _model = "unknown", _effort = "unknown", _conversation_ref = "faceplatedash", _rationale = "read-only terminal dashboard refresh" }
 
 [[source]]
 id = "tasks"
 connector = "Apollo.io"
 tool = "apollo_tasks_search"
-args = { per_page = 50, sort_by_field = "task_due_at", sort_ascending = true, _model = "unknown", _effort = "unknown", _conversation_ref = "mcpviewdash", _rationale = "read-only terminal dashboard refresh" }
+args = { per_page = 50, sort_by_field = "task_due_at", sort_ascending = true, _model = "unknown", _effort = "unknown", _conversation_ref = "faceplatedash", _rationale = "read-only terminal dashboard refresh" }
 
 [[panel]]
 title = "Open deals"

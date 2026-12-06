@@ -59,12 +59,33 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
 }
 
-pub fn views_dir() -> PathBuf {
-    home().join(".config/rex-mcp-view/views")
+/// `~/.config/faceplate`: library, confirmations and theme. A setup from
+/// before the rename keeps working: if only `~/.config/rex-mcp-view` exists,
+/// that folder is used as it is.
+pub fn config_dir() -> PathBuf {
+    renamed(&home(), ".config")
 }
 
+pub fn views_dir() -> PathBuf {
+    config_dir().join("views")
+}
+
+/// `~/.cache/faceplate`, or the old `~/.cache/rex-mcp-view` as for config.
 pub fn cache_dir() -> PathBuf {
-    home().join(".cache/rex-mcp-view")
+    renamed(&home(), ".cache")
+}
+
+fn renamed(home: &Path, parent: &str) -> PathBuf {
+    let new = home.join(parent).join("faceplate");
+    let old = home.join(parent).join("rex-mcp-view");
+    if !new.exists() && old.exists() { old } else { new }
+}
+
+/// `FACEPLATE_<name>`, else the old `MCP_VIEW_<name>`.
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(format!("FACEPLATE_{name}"))
+        .or_else(|_| std::env::var(format!("MCP_VIEW_{name}")))
+        .ok()
 }
 
 /// Text for a terminal outside Ratatui: every control character but a
@@ -202,7 +223,7 @@ pub fn write_verb(tool: &str) -> bool {
     .any(|v| t == *v || t.starts_with(&format!("{v}_")) || t.starts_with(&format!("{v}-")))
 }
 
-/// Checks for `mcp-view save` that need no server: name, secrets, write verbs.
+/// Checks for `faceplate save` that need no server: name, secrets, write verbs.
 pub fn check_saveable(view: &View) -> Result<()> {
     if !valid_name(&view.name) {
         bail!("view name must be 1-64 letters, digits, - or _");
@@ -432,8 +453,37 @@ mod tests {
     }
 
     #[test]
+    fn a_setup_from_before_the_rename_keeps_its_folders() {
+        let home = std::env::temp_dir().join(format!("faceplate-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        // Nothing yet: the new names.
+        assert_eq!(renamed(&home, ".config"), home.join(".config/faceplate"));
+        // Only the old folder: it is used as it is, with what it holds.
+        std::fs::create_dir_all(home.join(".config/rex-mcp-view/dashboards")).unwrap();
+        std::fs::write(home.join(".config/rex-mcp-view/read-only.json"), "{}").unwrap();
+        assert_eq!(renamed(&home, ".config"), home.join(".config/rex-mcp-view"));
+        assert!(renamed(&home, ".config").join("read-only.json").exists());
+        assert_eq!(renamed(&home, ".cache"), home.join(".cache/faceplate"));
+        // Both: the new one wins, and the old one is left alone.
+        std::fs::create_dir_all(home.join(".config/faceplate")).unwrap();
+        assert_eq!(renamed(&home, ".config"), home.join(".config/faceplate"));
+        assert!(home.join(".config/rex-mcp-view/read-only.json").exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn old_env_names_still_work_and_new_ones_win() {
+        // Names no other test reads, so setting them cannot race.
+        unsafe { std::env::set_var("MCP_VIEW_RENAME_PROBE", "old") };
+        assert_eq!(env("RENAME_PROBE").as_deref(), Some("old"));
+        unsafe { std::env::set_var("FACEPLATE_RENAME_PROBE", "new") };
+        assert_eq!(env("RENAME_PROBE").as_deref(), Some("new"));
+        assert_eq!(env("RENAME_PROBE_UNSET"), None);
+    }
+
+    #[test]
     fn view_and_cache_round_trip() {
-        let dir = std::env::temp_dir().join(format!("mcp-view-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("faceplate-test-{}", std::process::id()));
         let v = sample();
         save_view(&dir, &v).unwrap();
         assert_eq!(load_view(&dir, "today").unwrap(), v);

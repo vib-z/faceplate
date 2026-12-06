@@ -1,6 +1,6 @@
 # Every motion kind on the simulated feeds in gallery/data (written by
 # gallery/sim.py, frozen at 2026-12-05 19:46:40 UTC). Open it with
-#   mcp-view dash gallery/motion.toml
+#   faceplate dash gallery/motion.toml
 # Make it move: python3 gallery/sim.py --watch gallery/data
 title = "Motion gallery"
 refresh_every = "1s"

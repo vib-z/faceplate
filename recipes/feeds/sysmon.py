@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-STATE = os.path.join(tempfile.gettempdir(), f"mcp-view-sysmon-{os.getuid()}.json")
+STATE = os.path.join(tempfile.gettempdir(), f"faceplate-sysmon-{os.getuid()}.json")
 KEEP = 60
 
 

@@ -1,5 +1,5 @@
 //! The test MCP server over stdio: `cargo run --example test_server`, or
-//! `mcp-view connect -- target/debug/examples/test_server`.
+//! `faceplate connect -- target/debug/examples/test_server`.
 
 #[path = "../tests/support/test_server.rs"]
 mod test_server;

@@ -922,10 +922,15 @@ def proposal():
         start_at = done_at - 30 - int(60 * noise("start", k))
         at = hour % 240 + 24
         status = "Done" if at >= done_at else "In progress" if at >= start_at else "Not started"
-        written = pages if status == "Done" else 0 if status == "Not started" else max(1, int(pages * (at - start_at) / (done_at - start_at)))
-        outline.append({"header": header, "type": kind, "status": status, "target": pages, "pages": written,
+
+        def written_at(t):
+            return pages if t >= done_at else 0 if t < start_at else max(1, int(pages * (t - start_at) / (done_at - start_at)))
+
+        outline.append({"header": header, "type": kind, "status": status, "target": pages, "pages": written_at(at),
                         "limit": pages + 1 + int(3 * noise("lim", k)),
-                        "reviewer": pick(REVIEWERS, "rev", k) if noise("assign", k) > 0.2 else "unassigned"})
+                        "reviewer": pick(REVIEWERS, "rev", k) if noise("assign", k) > 0.2 else "unassigned",
+                        # Pages written, six hours apart, the last now.
+                        "history": [written_at(at - 6 * j) for j in range(15, -1, -1)]})
     past = [
         {"project": "Records portal rebuild", "client": "Northwind (sim)", "year": "2025 Q3", "value": 420000, "rating": "Exceeded"},
         {"project": "Field app for inspectors", "client": "Contoso (sim)", "year": "2024 Q4", "value": 185000, "rating": "Met"},

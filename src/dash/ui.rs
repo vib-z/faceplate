@@ -264,6 +264,8 @@ pub struct Dash {
     pub blocks: blocks::State,
     /// What the motion2 kinds remember between frames, by panel.
     m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
+    /// The values each panel flashed or held still since its data changed.
+    flashes: RefCell<std::collections::HashMap<usize, motion::Tally>>,
     /// Where each icicle is zoomed.
     icicle: std::collections::HashMap<usize, charts2::Zoom>,
 }
@@ -313,6 +315,7 @@ impl Dash {
             last_mode: Cell::new(None),
             blocks: Default::default(),
             m2: RefCell::new(Default::default()),
+            flashes: RefCell::new(Default::default()),
             icicle: Default::default(),
         };
         d.sources
@@ -598,6 +601,8 @@ impl Dash {
                 (p.title.clone(), lines)
             }
         };
+        let mut lines = lines;
+        lines.extend(self.related_lines(panel));
         self.popup = Some(Popup::Detail {
             title,
             lines,
@@ -1099,6 +1104,16 @@ impl Dash {
     }
 
     pub fn draw(&self, f: &mut Frame) {
+        self.draw_frame(f);
+        // A panel whose values mostly changed at once flashed some of them
+        // before its count was in, so the frame is drawn again without them.
+        if self.counted_flashes() {
+            f.buffer_mut().reset();
+            self.draw_frame(f);
+        }
+    }
+
+    fn draw_frame(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
         let area = f.area();
         if self.palette.background != Color::Reset {
@@ -1115,7 +1130,7 @@ impl Dash {
             Constraint::Length(u16::from(bars >= 2)),
         ])
         .areas(area);
-        self.plan_rail(body.width, body.height);
+        self.blocks_frame(body.width, body.height);
         self.draw_header(f, head);
         self.draw_body(f, body);
         self.draw_footer(f, foot);
@@ -1475,21 +1490,24 @@ impl Dash {
         self.hit(r, Hit::Panel(i));
         self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
 
+        let fresh = self.freshness(i);
+        let title_w = p.title.chars().count() as u16;
+        let marks = self.corner_marks(i, fresh.as_ref(), r.width, title_w);
+        // Ratatui draws the marks over the title, a cell apart, so the title
+        // is cut to the room they leave: corners, marks, gaps and its spaces.
+        let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
+        let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+        let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(self.st(if focused { pal.accent } else { pal.line }))
             .title(Line::from(Span::styled(
-                format!(
-                    " {} ",
-                    display(&Value::String(p.title.clone()), &NumFmt::default())
-                ),
+                format!(" {title} "),
                 Style::default()
                     .fg(if focused { pal.accent } else { pal.text })
                     .add_modifier(Modifier::BOLD),
             )));
-        let fresh = self.freshness(i);
-        let title_w = p.title.chars().count() as u16;
-        for (text, color) in self.corner_marks(i, fresh.as_ref(), r.width, title_w) {
+        for (text, color) in marks {
             block = block.title(
                 Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
             );

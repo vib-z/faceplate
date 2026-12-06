@@ -251,16 +251,15 @@ impl Dash {
     fn spot_glyph(&self, i: usize, g: &Geo, k: usize) -> Option<&'static str> {
         let p = &g.places[k];
         let rest = if p.down() { "✕" } else { "●" };
-        // On the way in, markers come after the outline and the land; their
-        // pings run on after it, as for new data.
+        // On the way in, markers come after the outline and the land and
+        // ping on its last two frames (`∘`, `○`), at rest when it ends.
         if let Some(e) = self.entry(i) {
-            return (e >= 2).then(|| m::ping_glyph(e).unwrap_or(rest));
+            return (e >= 2).then(|| m::PING.get(e as usize - 1).copied().unwrap_or(rest));
         }
+        // The first data has had its entrance: no ping after it.
+        let Some(Data::Globe(b)) = self.before2(i) else { return Some(rest) };
         let s = self.since(i, self.tick());
-        let was = match self.before2(i) {
-            Some(Data::Globe(b)) => b.find(&p.label).map(|j| &b.places[j]),
-            _ => None,
-        };
+        let was = b.find(&p.label).map(|j| &b.places[j]);
         let fresh = was.is_none_or(|w| p.at.is_some() && w.at < p.at);
         match s.and_then(m::ping_glyph) {
             Some(g) if fresh && !p.down() => Some(g),
@@ -290,14 +289,15 @@ impl Dash {
         let face = self.globe_face(i, target);
         let entrance = self.entry(i);
 
-        // The outline from 12 o'clock, the land, then the routes.
+        // The outline from 12 o'clock and the land together, then the routes
+        // and the markers: at rest by the fifth frame.
         let c = 2.0 * f64::from(d);
         let rad = c - 1.0;
         let to_dot = |(x, y): (f64, f64)| (c + x * rad, c - y * rad);
         // The land: thousands of coast points projected, so kept until the
         // size, the facing or the entrance's sweep changes.
-        let mut dots = if entrance.is_none_or(|e| e >= 1) {
-            let sweep = moves::along(entrance.map(|e| e - 1), 3);
+        let mut dots = {
+            let sweep = moves::along(entrance, 2);
             let key = (gw, d, face, sweep);
             self.memory(i, |mem| match &mem.land {
                 Some((k, land)) if *k == key => land.clone(),
@@ -313,8 +313,6 @@ impl Dash {
                     land
                 }
             })
-        } else {
-            Dots::new(gw as usize, d as usize)
         };
         let limb = 4 * d as usize * 3;
         let traced = moves::trace(limb, 2, 0, entrance);
@@ -600,12 +598,25 @@ mod tests {
     }
 
     #[test]
+    fn the_entrance_draws_outline_and_land_together_and_rests_within_600_ms() {
+        let mut d = board(GLOBE);
+        feed(&mut d, 0, world("Tokyo", None));
+        let rest = shot(&d, 40, 100, 30);
+        let f0 = shot(&d, 0, 100, 30);
+        // Land dots (not on the outline) already on the first frame.
+        let inside = |s: &str| s.lines().skip(3).take(20).map(|l| l.chars().skip(8).take(30).filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count()).sum::<usize>();
+        assert!(inside(&f0) > 0, "the land comes with the outline:\n{f0}");
+        let settled = (0..12).find(|&f| shot(&d, f, 100, 30) == rest).unwrap();
+        assert!(settled <= 6, "at rest by frame {settled}, over 600 ms");
+    }
+
+    #[test]
     fn the_entrance_traces_the_outline_then_pings_the_markers() {
         let mut d = board(GLOBE);
         feed(&mut d, 0, world("Tokyo", None));
         let dots = |s: &str| s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count();
         let counts: Vec<usize> = (0..8).map(|f| dots(&shot(&d, f, 100, 30))).collect();
-        assert!(counts.windows(2).take(3).all(|w| w[0] < w[1]), "{counts:?}");
+        assert!(counts[0] < counts[1], "the outline and land fill over two frames: {counts:?}");
         let (early, rest) = (shot(&d, 1, 100, 30), shot(&d, 40, 100, 30));
         assert!(early.matches('●').count() < rest.matches('●').count(), "markers come after the outline:\n{early}");
         let mut still = board(GLOBE);

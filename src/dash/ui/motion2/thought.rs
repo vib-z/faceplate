@@ -28,7 +28,7 @@ const WORD: &str = "Thinking…";
 
 impl Dash {
     fn thought_secs(&self, t: &Thought) -> String {
-        t.elapsed(self.wall()).map(|s| format!("{}s", s.round() as i64)).unwrap_or_default()
+        t.elapsed(self.wall()).map(|s| crate::dash::collab::dur_precise(s.round() as i64)).unwrap_or_default()
     }
 
     /// Frames since it finished, while the fold plays; None otherwise.
@@ -241,6 +241,23 @@ mod tests {
         still.hold_still();
         feed(&mut still, 0, streaming("a"));
         assert!(!bold(&draw(&still, 30, 60, 12), 2).contains('T'), "reduced motion: no shimmer");
+    }
+
+    #[test]
+    fn elapsed_time_reads_in_minutes_and_hours_past_a_minute() {
+        let mut d = board(R);
+        let mut long = streaming("first line");
+        long["started"] = json!(NOW - 50_679);
+        feed(&mut d, 0, long);
+        let s = shot(&d, 40, 80, 14);
+        assert!(s.contains("Thinking… 14h 04m") || s.contains("Thinking 14h 04m"), "{s}");
+        assert!(s.contains("thinking for 14h 04m"), "{s}");
+        assert!(!s.contains("50679s"), "{s}");
+        let mut done = streaming("first line");
+        done["status"] = json!("complete");
+        done["secs"] = json!(75);
+        feed(&mut d, 100, done);
+        assert!(shot(&d, 140, 80, 14).contains("Thought for 1m 15s"));
     }
 
     #[test]

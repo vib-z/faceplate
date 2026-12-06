@@ -15,6 +15,7 @@ use super::super::motion::{State, classify};
 use super::super::{Dash, Effect, Hit};
 use super::cells as width;
 use crate::dash::model::PanelData;
+use serde_json::Value;
 
 impl Dash {
     pub(in crate::dash::ui) fn is_data_table(&self, i: usize) -> bool {
@@ -35,10 +36,10 @@ impl Dash {
         }
     }
 
-    /// Every chip in toolbar order: (column, value, count).
-    fn chips(&self, i: usize) -> Vec<(usize, String, usize)> {
+    /// Every chip in toolbar order: (column, value as typed, text, count).
+    fn chips(&self, i: usize) -> Vec<(usize, Value, String, usize)> {
         self.charts.arrange.get(&i).map_or(vec![], |a| {
-            a.counts.iter().flat_map(|(j, vs)| vs.iter().map(move |(v, n)| (*j, v.clone(), *n))).collect()
+            a.counts.iter().flat_map(|(j, vs)| vs.iter().map(move |(v, t, n)| (*j, v.clone(), t.clone(), *n))).collect()
         })
     }
 
@@ -77,21 +78,21 @@ impl Dash {
             let chips = self.chips(i);
             let mut shown = 0;
             // On an update, a chip whose count moved is bold for 300 ms.
-            let moved = |j: usize, v: &str, n: usize| {
+            let moved = |j: usize, v: &Value, n: usize| {
                 self.updating(i, self.tick()).is_some()
                     && a.is_some_and(|a| {
-                        let old = a.was.iter().find(|w| w.0 == j).and_then(|w| w.1.iter().find(|x| x.0 == v));
-                        old.map(|x| x.1) != Some(n)
+                        let old = a.was.iter().find(|w| w.0 == j).and_then(|w| w.1.iter().find(|x| x.0 == *v));
+                        old.map(|x| x.2) != Some(n)
                     })
             };
-            for (k, (j, v, n)) in chips.iter().enumerate() {
+            for (k, (j, v, t, n)) in chips.iter().enumerate() {
                 let head = if last_col != Some(*j) {
                     let sep = if last_col.is_some() { " · " } else { "" };
                     format!("{sep}{} ", p.columns[*j].title)
                 } else {
                     "  ".into()
                 };
-                let text = Self::chip_text(v, *n);
+                let text = Self::chip_text(t, *n);
                 if (x - r.x) as usize + width(&head) + width(&text) > room {
                     break;
                 }
@@ -182,7 +183,7 @@ impl Dash {
 
     pub(in crate::dash::ui) fn chip_click(&mut self, i: usize, k: usize) {
         self.set_focus(i);
-        let Some((j, v, _)) = self.chips(i).into_iter().nth(k) else { return };
+        let Some((j, v, _, _)) = self.chips(i).into_iter().nth(k) else { return };
         let a = self.charts.arrange.entry(i).or_default();
         a.facet = if a.facet.as_ref() == Some(&(j, v.clone())) { None } else { Some((j, v)) };
         self.rearrange(i);
@@ -306,7 +307,10 @@ impl Dash {
         }
         if let Some((j, v)) = &a.facet {
             let title = self.dash.panels[i].columns.get(*j).map_or("", |c| c.title.as_str());
-            out.push(Span::styled(format!(" · {title}: {v}"), self.st(pal.text)));
+            // The chip's text as it reads now; a value no row holds any
+            // more reads as written.
+            let t = a.counts.iter().filter(|c| c.0 == *j).flat_map(|c| &c.1).find(|x| x.0 == *v).map_or_else(|| v.to_string(), |x| x.1.clone());
+            out.push(Span::styled(format!(" · {title}: {t}"), self.st(pal.text)));
         }
         out
     }
@@ -460,14 +464,33 @@ select = true
         let spec = "[[panel]]\ntitle = \"Pay\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].amount\", title = \"Amount\" }]\nfacets = [\"Amount\"]\n";
         let mut d = fed(spec, json!({"r": [{"name": "neg", "amount": -5}, {"name": "pos", "amount": 5}, {"name": "ten", "amount": 10}]}), 100);
         d.hold_still();
-        let counts = d.charts.arrange[&0].counts[0].1.clone();
+        let counts: Vec<(String, usize)> = d.charts.arrange[&0].counts[0].1.iter().map(|x| (x.1.clone(), x.2)).collect();
         assert_eq!(counts, [("-5".to_string(), 1), ("5".into(), 1), ("10".into(), 1)]);
         press(&mut d, KeyCode::Char('f'));
         let p = panel(&d, 60, 10);
         assert!(p.contains("neg") && !p.contains("pos"), "the -5 chip keeps -5 alone:\n{p}");
         let d = fed(spec, json!({"r": [{"name": "num", "amount": 1}, {"name": "text", "amount": "1"}]}), 100);
-        let counts = d.charts.arrange[&0].counts[0].1.clone();
+        let counts: Vec<(String, usize)> = d.charts.arrange[&0].counts[0].1.iter().map(|x| (x.1.clone(), x.2)).collect();
         assert_eq!(counts, [("\"1\"".to_string(), 1), ("1".into(), 1)]);
+    }
+
+    /// Verify round, new finding 2: string "1" and number 2, the "1" chip
+    /// on, then a refresh adds number 1.
+    #[test]
+    fn an_active_facet_stays_on_its_typed_value_across_a_refresh() {
+        let spec = "[[panel]]\ntitle = \"Pay\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].amount\", title = \"Amount\" }]\nfacets = [\"Amount\"]\n";
+        let mut d = fed(spec, json!({"r": [{"name": "text", "amount": "1"}, {"name": "two", "amount": 2}]}), 100);
+        d.hold_still();
+        press(&mut d, KeyCode::Char('f'));
+        assert_eq!(d.charts.arrange[&0].facet, Some((1, json!("1"))));
+        feed(&mut d, json!({"r": [{"name": "text", "amount": "1"}, {"name": "two", "amount": 2}, {"name": "num", "amount": 1}]}));
+        d.hold_still();
+        let p = panel(&d, 70, 10);
+        assert!(p.contains("text") && !p.contains("num") && !p.contains("two"), "still the string \"1\":\n{p}");
+        assert_eq!(d.charts.arrange[&0].facet, Some((1, json!("1"))));
+        // Its chip now reads quoted, and it is the one lit.
+        let t = styled(&d, 70, 10);
+        assert!(style_at(&t, "\"1\" 1").unwrap().add_modifier.contains(Modifier::REVERSED), "{p}");
     }
 
     /// Review finding 16: 17 rows, six to a page (85x11 here, with the

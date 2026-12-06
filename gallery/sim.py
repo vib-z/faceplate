@@ -1125,9 +1125,13 @@ def status_page():
         latency.append({"time": iso(m * 60), "p50": round(base), "p95": round(base * (1.9 + 0.4 * noise("p95", m))),
                         "p99": round(base * (3.1 + 1.2 * noise("p99", m) ** 2))})
     day = int(NOW // 86400)
+    # Changelog entries (status, title, body), with the feed's who and what kept.
     incidents = [{"at": iso((day - 3 - 11 * k) * 86400 + int(86400 * noise("inc", k))), "who": svc,
-                  "what": f"Resolved · {what} · {mins} min"} for k, (svc, what, mins) in enumerate(INCIDENTS)]
-    incidents = [{"at": x["checked"], "who": x["name"], "what": f"Investigating · {x['name']} is {x['status']}"} for x in open_now] + incidents
+                  "what": f"Resolved · {what} · {mins} min", "status": "resolved", "title": what,
+                  "body": f"{svc}: resolved after {mins} min."} for k, (svc, what, mins) in enumerate(INCIDENTS)]
+    incidents = [{"at": x["checked"], "who": x["name"], "what": f"Investigating · {x['name']} is {x['status']}",
+                  "status": "investigating", "title": f"{x['name']} is {x['status']}",
+                  "body": f"{x['name']}: checks report {x['status']}; we are looking into it."} for x in open_now] + incidents
     return {"summary": summary, "operational": not open_now, "alerts": c["alerts"],
             "services": [{"name": x["name"], "days": x["history"]} for x in c["checks"]],
             "checks": c["checks"], "up": c["up"], "total": c["total"], "latency": latency,

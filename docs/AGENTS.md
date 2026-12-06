@@ -75,7 +75,7 @@ The 50 kinds and options added after shadcn/ui and its neighbours, with what `--
 | 24 | tree | `kind = "tree"` | `{tree [{name, path, value, children [same]}]}` |
 | 25 | share area | `kind = "share_area"` | `{labels, series [{name, values}], text}` |
 | 26 | notifications | `kind = "notifications"` | `{unread, notes [{title, detail, at, when, unread, type, needs}]}` |
-| 27 | status page | `recipes/status-page.toml` | alert, checks, feed, line, uptime |
+| 27 | status page | `recipes/status-page.toml` | alert, checks, changelog, line, uptime |
 | 28 | tab group | `kind = "tab_group"`, `panels` | `{tabs [{panel, title, count, shown}], shown}` |
 | 29 | month grid | `calendar` with `month = true` | `{month, days [{date, value, events}], weeks, total, up, down, best {date, value}}` |
 | 30 | product analytics | `recipes/product-analytics.toml` | bar, column chart, funnel, heatmap, metric tabs, share area |

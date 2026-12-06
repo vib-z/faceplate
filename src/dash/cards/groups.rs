@@ -34,8 +34,19 @@ pub fn key(row: Option<&Value>) -> String {
 }
 
 /// A row's unit: its `currency` or `unit` field, if any.
+/// The row's currency or unit; null or "" is none.
 fn unit(row: &Value) -> Option<String> {
-    ["currency", "unit"].iter().find_map(|f| row.get(*f).filter(|v| !v.is_null())).map(|v| display(v, &NumFmt::default()))
+    ["currency", "unit"].iter().find_map(|f| row.get(*f).filter(|v| !v.is_null() && *v != "")).map(|v| display(v, &NumFmt::default()))
+}
+
+/// A per-unit subtotal's unit as said: "" (no unit) reads "(no unit)", and
+/// a unit that is literally that text reads quoted, so the two differ.
+fn unit_label(u: &str) -> String {
+    match u {
+        "" => "(no unit)".into(),
+        "(no unit)" => format!("{u:?}"),
+        _ => u.into(),
+    }
 }
 
 /// The group a header row names.
@@ -128,7 +139,8 @@ pub fn group(
             .into_iter()
             .filter_map(|u| {
                 let these: Vec<Value> = vals.iter().filter(|(x, _)| *x == u).map(|(_, v)| v.clone()).collect();
-                Some((u.unwrap_or_else(|| "no unit".into()), aggregate(agg, &these)?))
+                // No unit is the key "": no unit can be empty text.
+                Some((u.unwrap_or_default(), aggregate(agg, &these)?))
             })
             .collect();
         Some(Value::Object(by))
@@ -168,7 +180,7 @@ pub fn group(
             let c = &p.columns[j];
             head[j] = match &v {
                 // Mixed units: each said with its own, in plain numbers.
-                Value::Object(by) => by.iter().map(|(u, x)| format!("{} {u}", display(x, &NumFmt::default()))).collect::<Vec<_>>().join(" · "),
+                Value::Object(by) => by.iter().map(|(u, x)| format!("{} {}", display(x, &NumFmt::default()), unit_label(u))).collect::<Vec<_>>().join(" · "),
                 _ if c.delta => super::delta_text(&v, &c.fmt),
                 _ => display(&v, &c.fmt),
             };

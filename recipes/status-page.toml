@@ -54,6 +54,7 @@ size = "medium"
 [[panel]]
 title = "Incident history"
 source = "status"
-kind = "feed"
+kind = "changelog"
 items = "incidents"
+fields = { tag = "who" }
 size = "large"

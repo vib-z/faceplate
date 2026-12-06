@@ -164,6 +164,12 @@ export function App() {
             <h2>Install it. <span>One command, then open the gallery.</span></h2>
             <Cmd lines={[INSTALL]} />
             <Cmd lines={["faceplate dash gallery"]} />
+            <dl class="next">
+              <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>
+              <div><dt class="mono">faceplate dash check NAME</dt><dd>Check a board's TOML and list every problem at once.</dd></div>
+              <div><dt class="mono">faceplate --print dash NAME</dt><dd>Draw a board once, as plain text.</dd></div>
+              <div><dt class="mono">faceplate --json dash NAME</dt><dd>Read a board as JSON, for an agent or a script.</dd></div>
+            </dl>
           </Pane>
           <Pane title="docs" meta="github.com/vib-z/faceplate">
             <h2>Read more.</h2>

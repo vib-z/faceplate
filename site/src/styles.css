@@ -227,6 +227,13 @@ h3 span, .sub span { color: var(--faint); font-size: 13px; font-weight: 400; mar
 
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); scroll-margin-top: 60px; }
 .pair .pane { display: flex; flex-direction: column; gap: 14px; }
+.next { margin-top: auto; }
+.next div { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr); gap: 2px 20px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); }
+.next div:last-child { padding-bottom: 0; }
+.next dt { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next dd { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.next dd .mono { font-size: 12.5px; overflow-wrap: anywhere; }
+@media (max-width: 1180px) { .next div { grid-template-columns: minmax(0, 1fr); } }
 .docs a { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); text-decoration: none; }
 .docs a span:last-child { color: var(--faint); }
 .docs a:hover, .docs a:hover span { color: var(--acc); }

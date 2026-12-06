@@ -32,6 +32,10 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
             Err(_) => break,
         }
     }
+    // The first snapshot is saved too, so a blocked cache is told now.
+    if let Some(name) = cache {
+        save_cache(name, d, false);
+    }
     images::prefetch(d, false);
     let mut seen = None;
     let mut changes = 0;
@@ -275,6 +279,29 @@ value = "n"
         assert_eq!(titles(&lines[1]), ["A"], "b is not live and did not change");
         assert_eq!(lines[1]["panels"][0]["data"]["value"], 7.0);
         assert_eq!(lines[1]["panels"][0]["summary"], "7 ▲ +6 (+600.0%) since last change", "a change line says what the panel says");
+    }
+
+    #[test]
+    fn a_blocked_cache_is_told_with_the_first_line() {
+        let dir = std::env::temp_dir().join(format!("faceplate-follow-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.json"), r#"{"n": 1}"#).unwrap();
+        std::fs::write(dir.join("b.json"), r#"{"n": 2}"#).unwrap();
+        std::fs::write(dir.join("t.toml"), SPEC).unwrap();
+        let (_, spec) = crate::dash::load(dir.join("t.toml").to_str().unwrap()).unwrap();
+        // A folder where the cache file goes: the save fails.
+        let blocked = super::super::cache_file("follow-blocked", &spec);
+        let _ = std::fs::remove_file(&blocked);
+        std::fs::create_dir_all(&blocked).unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        let mut out = vec![];
+        // No second fetch: only the first line goes out.
+        run(&mut d, Some("follow-blocked"), &mut out, |_| false).unwrap();
+        std::fs::remove_dir_all(&blocked).ok();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(String::from_utf8(out).unwrap().lines().count(), 1);
+        assert!(d.cache_told, "the warning went out with the first snapshot");
     }
 
     /// A 2x2 PNG.

@@ -1,0 +1,452 @@
+//! One panel evaluated against its source's result: the data it draws and the
+//! items a person can select. Pure.
+
+use serde_json::{Value, json};
+
+use super::mapping::{
+    Agg, Expr, NumFmt, aggregate, data_root, display, error_text, to_number, walk,
+};
+use super::spec::{Kind, Max, Panel, Sort};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub label: String,
+    pub value: f64,
+    /// The rows behind this bar or point (one, or a group's).
+    pub rows: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelData {
+    /// A number, or a text value for a status-like KPI; Null when nothing matched.
+    Kpi(Value),
+    Gauge {
+        value: f64,
+        max: f64,
+    },
+    Series(Vec<Point>),
+    Table {
+        headers: Vec<String>,
+        right: Vec<bool>,
+        cells: Vec<Vec<String>>,
+        rows: Vec<Value>,
+    },
+    List(Vec<(String, String, Value)>),
+    Text(String),
+}
+
+impl PanelData {
+    /// How many items can be selected (bars, points, rows).
+    pub fn len(&self) -> usize {
+        match self {
+            PanelData::Series(p) => p.len(),
+            PanelData::Table { rows, .. } => rows.len(),
+            PanelData::List(items) => items.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn kpi_number(&self) -> Option<f64> {
+        match self {
+            PanelData::Kpi(v) => to_number(v),
+            PanelData::Gauge { value, .. } => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The row an action's `{fields}` read: the item's own row, or for a
+    /// group `{key, value, count}`.
+    pub fn row(&self, i: usize) -> Option<Value> {
+        match self {
+            PanelData::Series(p) => p.get(i).map(|p| match p.rows.as_slice() {
+                [one] => one.clone(),
+                many => json!({"key": p.label, "value": p.value, "count": many.len()}),
+            }),
+            PanelData::Table { rows, .. } => rows.get(i).cloned(),
+            PanelData::List(items) => items.get(i).map(|x| x.2.clone()),
+            _ => None,
+        }
+    }
+
+    /// One line for the panel's caption: the item and its exact value.
+    pub fn caption(&self, i: usize, fmt: &NumFmt) -> Option<String> {
+        match self {
+            PanelData::Series(p) => p.get(i).map(|p| {
+                let n = if p.rows.len() > 1 {
+                    format!(" ({} rows)", p.rows.len())
+                } else {
+                    String::new()
+                };
+                format!("{} · {}{n}", p.label, super::mapping::fmt_num(p.value, fmt))
+            }),
+            PanelData::Table { headers, cells, .. } => cells.get(i).map(|c| {
+                headers
+                    .iter()
+                    .zip(c)
+                    .map(|(h, v)| format!("{h}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }),
+            PanelData::List(items) => items.get(i).map(|(l, d, _)| {
+                if d.is_empty() {
+                    l.clone()
+                } else {
+                    format!("{l} · {d}")
+                }
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Lines for the detail popup: the item, then its row as `key: value`.
+pub fn detail_lines(row: &Value) -> Vec<String> {
+    fn flat(prefix: &str, v: &Value, out: &mut Vec<String>, depth: usize) {
+        match v {
+            Value::Object(o) if depth < 3 => {
+                for (k, x) in o {
+                    let key = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
+                    flat(&key, x, out, depth + 1);
+                }
+            }
+            other => {
+                let s = match other {
+                    Value::String(s) => s.clone(),
+                    x => x.to_string(),
+                };
+                let s = crate::translate::clean(&s).replace('\n', " ⏎ ");
+                out.push(if prefix.is_empty() {
+                    s
+                } else {
+                    format!("{prefix}: {s}")
+                });
+            }
+        }
+    }
+    let mut out = vec![];
+    flat("", row, &mut out, 0);
+    out.truncate(400);
+    out
+}
+
+fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
+    let values: Vec<Value> = rows
+        .iter()
+        .map(|r| e.at(r, skip))
+        .filter(|v| !v.is_null())
+        .collect();
+    let agg = panel.agg.unwrap_or(match &panel.rows {
+        Some(_) if e.is_rows(skip) => Agg::Count,
+        Some(_) => Agg::Sum,
+        None => Agg::First,
+    });
+    aggregate(agg, &values).unwrap_or(Value::Null)
+}
+
+fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
+    let plain = NumFmt::default();
+    let mut pts: Vec<Point> = match &panel.group_by {
+        Some(g) => {
+            // ponytail: linear group lookup; dashboards group a few dozen keys.
+            let mut groups: Vec<(String, Vec<&Value>)> = vec![];
+            for r in rows {
+                let k = display(&g.at(r, skip), &plain);
+                match groups.iter_mut().find(|(gk, _)| *gk == k) {
+                    Some((_, rs)) => rs.push(r),
+                    None => groups.push((k, vec![r])),
+                }
+            }
+            groups
+                .into_iter()
+                .map(|(label, rs)| {
+                    let value = match &panel.value {
+                        Some(e) => {
+                            let vals: Vec<Value> = rs
+                                .iter()
+                                .map(|r| e.at(r, skip))
+                                .filter(|v| !v.is_null())
+                                .collect();
+                            aggregate(panel.agg.unwrap_or(Agg::Sum), &vals)
+                                .and_then(|v| to_number(&v))
+                                .unwrap_or(0.0)
+                        }
+                        None => rs.len() as f64,
+                    };
+                    Point {
+                        label,
+                        value,
+                        rows: rs.into_iter().cloned().collect(),
+                    }
+                })
+                .collect()
+        }
+        None => rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let value = to_number(&panel.value.as_ref()?.at(r, skip))?;
+                let label = panel
+                    .label
+                    .as_ref()
+                    .map_or_else(|| (i + 1).to_string(), |l| display(&l.at(r, skip), &plain));
+                Some(Point {
+                    label,
+                    value,
+                    rows: vec![(*r).clone()],
+                })
+            })
+            .collect(),
+    };
+    match panel.sort {
+        Some(Sort::Desc) => pts.sort_by(|a, b| b.value.total_cmp(&a.value)),
+        Some(Sort::Asc) => pts.sort_by(|a, b| a.value.total_cmp(&b.value)),
+        Some(Sort::Label) => pts.sort_by(|a, b| a.label.cmp(&b.label)),
+        None => {}
+    }
+    pts
+}
+
+/// Evaluate a panel against its source's latest result (None: not fetched).
+pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, String> {
+    let Some(result) = result else {
+        return match (&panel.text, panel.source) {
+            (Some(t), None) => Ok(PanelData::Text(t.clone())),
+            _ => Err("no data yet".into()),
+        };
+    };
+    if let Some(e) = error_text(result) {
+        return Err(e);
+    }
+    let root = data_root(result);
+    let skip = panel.rows.as_ref().map_or(0, Vec::len);
+    let rows: Vec<&Value> = match &panel.rows {
+        Some(prefix) => {
+            let mut out = vec![];
+            walk(prefix, &root, &mut out);
+            out
+        }
+        None => vec![&root],
+    };
+    let limited = |n: usize| panel.limit.map_or(n, |l| l.min(n));
+    let mut data = match panel.kind {
+        Kind::Kpi => PanelData::Kpi(reduce(
+            panel,
+            panel.value.as_ref().expect("validated"),
+            &rows,
+            skip,
+        )),
+        Kind::Gauge => {
+            let value = to_number(&reduce(
+                panel,
+                panel.value.as_ref().expect("validated"),
+                &rows,
+                skip,
+            ));
+            let max = match &panel.max {
+                Some(Max::Number(n)) => Some(*n),
+                Some(Max::Expr(e)) => to_number(&reduce(panel, e, &rows, skip)),
+                None => None,
+            };
+            match (value, max) {
+                (Some(value), Some(max)) => PanelData::Gauge { value, max },
+                _ => return Err("the value or max is not a number".into()),
+            }
+        }
+        Kind::Bar | Kind::Line | Kind::Sparkline => PanelData::Series(series(panel, &rows, skip)),
+        Kind::Table => {
+            let rows = &rows[..limited(rows.len())];
+            let values: Vec<Vec<Value>> = rows
+                .iter()
+                .map(|r| panel.columns.iter().map(|c| c.expr.at(r, skip)).collect())
+                .collect();
+            let right = (0..panel.columns.len())
+                .map(|j| {
+                    let filled = values.iter().filter(|v| !v[j].is_null()).count();
+                    let nums = values.iter().filter(|v| v[j].is_number()).count();
+                    filled > 0 && nums * 2 >= filled
+                })
+                .collect();
+            PanelData::Table {
+                headers: panel.columns.iter().map(|c| c.title.clone()).collect(),
+                right,
+                cells: values
+                    .iter()
+                    .map(|v| {
+                        v.iter()
+                            .zip(&panel.columns)
+                            .map(|(x, c)| display(x, &c.fmt))
+                            .collect()
+                    })
+                    .collect(),
+                rows: rows.iter().map(|r| (*r).clone()).collect(),
+            }
+        }
+        Kind::List => PanelData::List(
+            rows[..limited(rows.len())]
+                .iter()
+                .map(|r| {
+                    let label = display(
+                        &panel.label.as_ref().expect("validated").at(r, skip),
+                        &NumFmt::default(),
+                    );
+                    let detail = panel
+                        .value
+                        .as_ref()
+                        .map(|v| display(&v.at(r, skip), &panel.fmt))
+                        .unwrap_or_default();
+                    (label, detail, (*r).clone())
+                })
+                .collect(),
+        ),
+        Kind::Text => PanelData::Text(match (&panel.value, &panel.text) {
+            (Some(e), _) => match e.at(rows[0], skip) {
+                Value::String(s) => s,
+                Value::Null => return Err(format!("{} matched nothing", e.src)),
+                other => serde_json::to_string_pretty(&other).unwrap_or_default(),
+            },
+            (None, Some(t)) => t.clone(),
+            (None, None) => String::new(),
+        }),
+    };
+    if let (PanelData::Series(p), Some(l)) = (&mut data, panel.limit) {
+        p.truncate(l);
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dash::spec::Dashboard;
+
+    fn panel(body: &str) -> Panel {
+        let text = format!(
+            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"x\"]\ntool = \"list\"\n[[panel]]\ntitle = \"p\"\nsource = \"s\"\n{body}"
+        );
+        Dashboard::parse(&text).unwrap().panels.remove(0)
+    }
+
+    fn result() -> Value {
+        let data = json!({"data": [
+            {"amount": 1200, "status": "paid", "customer": {"name": "Ana"}},
+            {"amount": 300, "status": "open", "customer": {"name": "Raj"}},
+            {"amount": 99, "status": "paid", "customer": {"name": "Sam"}}
+        ], "has_more": false, "series": [3, 5, 4]});
+        json!({"content": [{"type": "text", "text": data.to_string()}]})
+    }
+
+    #[test]
+    fn kpis_aggregate_with_sensible_defaults() {
+        let r = result();
+        let sum = panel("kind = \"kpi\"\nvalue = \"data[].amount\"");
+        assert_eq!(
+            evaluate(&sum, Some(&r)).unwrap(),
+            PanelData::Kpi(json!(1599.0))
+        );
+        let count = panel("kind = \"kpi\"\nvalue = \"data[]\"");
+        assert_eq!(
+            evaluate(&count, Some(&r)).unwrap(),
+            PanelData::Kpi(json!(3))
+        );
+        let max = panel("kind = \"kpi\"\nvalue = \"data[].amount\"\nagg = \"max\"");
+        assert_eq!(evaluate(&max, Some(&r)).unwrap().kpi_number(), Some(1200.0));
+        let flag = panel("kind = \"kpi\"\nvalue = \"has_more\"");
+        assert_eq!(
+            evaluate(&flag, Some(&r)).unwrap(),
+            PanelData::Kpi(json!(false))
+        );
+        let gauge = panel("kind = \"gauge\"\nvalue = \"data[]\"\nagg = \"count\"\nmax = 10");
+        assert_eq!(
+            evaluate(&gauge, Some(&r)).unwrap(),
+            PanelData::Gauge {
+                value: 3.0,
+                max: 10.0
+            }
+        );
+    }
+
+    #[test]
+    fn bars_group_and_sort() {
+        let r = result();
+        let by_status = panel(
+            "kind = \"bar\"\ngroup_by = \"data[].status\"\nvalue = \"data[].amount\"\nsort = \"desc\"",
+        );
+        let PanelData::Series(p) = evaluate(&by_status, Some(&r)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            p.iter()
+                .map(|p| (p.label.as_str(), p.value))
+                .collect::<Vec<_>>(),
+            [("paid", 1299.0), ("open", 300.0)]
+        );
+        assert_eq!(p[0].rows.len(), 2);
+        let data = evaluate(&by_status, Some(&r)).unwrap();
+        assert_eq!(data.row(0).unwrap()["count"], 2);
+        assert_eq!(
+            data.caption(0, &NumFmt::default()).unwrap(),
+            "paid · 1,299 (2 rows)"
+        );
+        let counted = panel("kind = \"bar\"\ngroup_by = \"data[].status\"");
+        let PanelData::Series(p) = evaluate(&counted, Some(&r)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(p[0].value, 2.0, "no value: count rows");
+        let per_row = panel("kind = \"line\"\nvalue = \"series[]\"");
+        let PanelData::Series(p) = evaluate(&per_row, Some(&r)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            p.iter().map(|p| p.value).collect::<Vec<_>>(),
+            [3.0, 5.0, 4.0]
+        );
+        assert_eq!(p[2].label, "3");
+    }
+
+    #[test]
+    fn tables_and_lists_keep_their_rows() {
+        let r = result();
+        let t = panel(
+            "kind = \"table\"\ncolumns = [\"data[].customer.name\", { path = \"data[].amount\", format = \"money\" }]\nlimit = 2",
+        );
+        let data = evaluate(&t, Some(&r)).unwrap();
+        let PanelData::Table {
+            headers,
+            right,
+            cells,
+            rows,
+        } = &data
+        else {
+            panic!()
+        };
+        assert_eq!(headers, &["name", "amount"]);
+        assert_eq!(right, &[false, true]);
+        assert_eq!(cells[0], ["Ana", "$1,200.00"]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(data.row(1).unwrap()["customer"]["name"], "Raj");
+        let l =
+            panel("kind = \"list\"\nlabel = \"data[].customer.name\"\nvalue = \"data[].status\"");
+        let data = evaluate(&l, Some(&r)).unwrap();
+        assert_eq!(data.caption(2, &NumFmt::default()).unwrap(), "Sam · paid");
+    }
+
+    #[test]
+    fn errors_and_missing_data_stay_in_the_panel() {
+        let p = panel("kind = \"kpi\"\nvalue = \"x\"");
+        assert_eq!(evaluate(&p, None).unwrap_err(), "no data yet");
+        let err = json!({"isError": true, "content": [{"type": "text", "text": "401"}]});
+        assert!(evaluate(&p, Some(&err)).unwrap_err().contains("401"));
+        assert_eq!(
+            evaluate(&p, Some(&result())).unwrap(),
+            PanelData::Kpi(Value::Null)
+        );
+        assert_eq!(
+            detail_lines(&json!({"a": {"b": 1}, "c": "x\ny"})),
+            ["a.b: 1", "c: x ⏎ y"]
+        );
+    }
+}

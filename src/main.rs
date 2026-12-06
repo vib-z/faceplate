@@ -1,5 +1,6 @@
 //! mcp-view: MCP tool results and MCP App tools as A2UI terminal UI in Rex.
 
+mod dash;
 mod mcp;
 mod rex;
 mod theme;
@@ -101,6 +102,16 @@ enum Cmd {
     },
     /// Open a saved view: cached result at once, refreshed when stale; r refreshes.
     Open { name: String },
+    /// Open a dashboard (`dash NAME`), check a spec (`dash check NAME`), or list them (`dash`).
+    /// Specs live in ~/.config/rex-mcp-view/dashboards/NAME.toml; see docs/DASHBOARDS.md.
+    Dash {
+        name: Option<String>,
+        /// The dashboard to check, after `check`.
+        target: Option<String>,
+        /// With `check`: seed a source's cache with a result you already have, as ID=FILE.
+        #[arg(long)]
+        seed: Vec<String>,
+    },
 }
 
 fn main() {
@@ -132,11 +143,12 @@ fn mode(cli: &Cli) -> Mode {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let mode = if matches!(cli.cmd, Cmd::Save { .. }) {
-        Mode::Print
-    } else {
-        mode(&cli)
+    let print_only = match &cli.cmd {
+        Cmd::Save { .. } => true,
+        Cmd::Dash { name, .. } => name.as_deref().is_none_or(|n| n == "check"),
+        _ => false,
     };
+    let mode = if print_only { Mode::Print } else { mode(&cli) };
     if mode == Mode::Place {
         return place(&cli);
     }
@@ -181,6 +193,26 @@ fn run(cli: Cli) -> Result<()> {
             command,
         ),
         Cmd::Open { name } => open(&cli, mode, palette, name),
+        Cmd::Dash { name, target, seed } => match (name.as_deref(), target) {
+            (None, _) => dash::list(),
+            (Some("check"), Some(t)) => {
+                if !dash::check(t, seed)? {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            (Some("check"), None) => bail!("dash check NAME"),
+            (Some(n), None) => dash::open(
+                n,
+                &dash::Options {
+                    theme: cli.theme,
+                    float: cli.float,
+                    print: mode == Mode::Print,
+                    width: cli.width,
+                },
+            ),
+            (Some(_), Some(_)) => bail!("dash NAME, or dash check NAME"),
+        },
     }
 }
 
@@ -651,31 +683,10 @@ fn save(
 /// Fetch a view's result now. Connect tools are re-checked for readOnlyHint.
 async fn refresh(view: &View) -> Result<(Value, String)> {
     match &view.source {
-        Source::Mcp { target } => {
-            let client = mcp::connect(target, mcp::Handler { progress: None }).await?;
-            let peer = client.peer().clone();
-            let out = async {
-                let inv = mcp::inventory(&peer).await?;
-                let tool = inv
-                    .tools
-                    .iter()
-                    .find(|t| t["name"] == view.tool.as_str())
-                    .with_context(|| format!("the server no longer has {}", view.tool))?;
-                if !mcp::read_only(tool) {
-                    bail!(
-                        "{} is no longer marked read-only: not refreshing",
-                        view.tool
-                    );
-                }
-                Ok((
-                    mcp::call(&peer, &view.tool, &view.args).await?,
-                    "refreshed from the server".to_string(),
-                ))
-            }
-            .await;
-            client.cancel().await.ok();
-            out
-        }
+        Source::Mcp { target } => Ok((
+            mcp::call_read_only(target, &view.tool, &view.args).await?,
+            "refreshed from the server".to_string(),
+        )),
         Source::Connector { server } => {
             if !view.read_only_confirmed || views::write_verb(&view.tool) {
                 bail!(
@@ -683,11 +694,14 @@ async fn refresh(view: &View) -> Result<(Value, String)> {
                     view.tool
                 );
             }
-            let (server, tool, args) = (server.clone(), view.tool.clone(), view.args.clone());
-            let (result, cost) = tokio::task::spawn_blocking(move || {
-                views::refresh_connector(&server, &tool, &args)
-            })
-            .await??;
+            let call = views::ConnectorCall {
+                server: server.clone(),
+                tool: view.tool.clone(),
+                args: view.args.clone(),
+            };
+            let (mut results, cost) =
+                tokio::task::spawn_blocking(move || views::run_connectors(&[call])).await??;
+            let result = results.remove(0)?;
             Ok((
                 result,
                 cost.map_or("refreshed via claude -p".into(), |c| {

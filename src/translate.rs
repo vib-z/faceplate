@@ -429,7 +429,7 @@ pub fn clean(s: &str) -> String {
 }
 
 /// A text value that is a JSON object or array.
-fn parse_json(text: &str) -> Option<Value> {
+pub(crate) fn parse_json(text: &str) -> Option<Value> {
     let t = text.trim();
     if !(t.starts_with('{') || t.starts_with('[')) {
         return None;

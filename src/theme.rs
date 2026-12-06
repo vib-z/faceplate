@@ -86,7 +86,8 @@ pub fn parse_color(s: &str) -> Result<Color> {
     if t.eq_ignore_ascii_case("default") {
         return Ok(Color::Reset);
     }
-    Color::from_str(t).map_err(|_| anyhow::anyhow!("unknown colour {s:?}: use a name, 0-255 or #rrggbb"))
+    Color::from_str(t)
+        .map_err(|_| anyhow::anyhow!("unknown colour {s:?}: use a name, 0-255 or #rrggbb"))
 }
 
 impl Palette {
@@ -120,7 +121,14 @@ impl Palette {
                     warn: s("blocked"),
                     bad: s("error"),
                     idle: s("idle"),
-                    series: [s("done"), s("blocked"), s("working"), s("error"), c("muted"), s("idle")],
+                    series: [
+                        s("done"),
+                        s("blocked"),
+                        s("working"),
+                        s("error"),
+                        c("muted"),
+                        s("idle"),
+                    ],
                 }
             }
         }
@@ -136,7 +144,11 @@ impl Palette {
         let mut p = match flag {
             Some(preset) => Palette::preset(preset),
             None => {
-                let preset = layers.iter().rev().find_map(|l| l.preset).unwrap_or_default();
+                let preset = layers
+                    .iter()
+                    .rev()
+                    .find_map(|l| l.preset)
+                    .unwrap_or_default();
                 let mut p = Palette::preset(preset);
                 for l in layers {
                     p.overlay(l)?;
@@ -274,10 +286,20 @@ mod tests {
         let p = Palette::resolve(None, &[], false).unwrap();
         assert_eq!(p, Palette::preset(Preset::Terminal));
         assert_eq!(p.background, Color::Reset);
-        let all = [p.text, p.muted, p.line, p.accent, p.good, p.warn, p.bad, p.idle];
-        assert!(all.iter().chain(&p.series).all(|c| !matches!(c, Color::Rgb(..))));
+        let all = [
+            p.text, p.muted, p.line, p.accent, p.good, p.warn, p.bad, p.idle,
+        ];
+        assert!(
+            all.iter()
+                .chain(&p.series)
+                .all(|c| !matches!(c, Color::Rgb(..)))
+        );
         let float = Palette::resolve(None, &[], true).unwrap();
-        assert_eq!(float.background, Color::Black, "a floating layer paints ANSI black");
+        assert_eq!(
+            float.background,
+            Color::Black,
+            "a floating layer paints ANSI black"
+        );
     }
 
     #[test]
@@ -301,7 +323,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            Palette::resolve(None, &[&tokens], false).unwrap().background,
+            Palette::resolve(None, &[&tokens], false)
+                .unwrap()
+                .background,
             Color::Rgb(0x0a, 0x0a, 0x0a)
         );
         assert_eq!(

@@ -1,0 +1,2161 @@
+//! The dashboard screen. Input (keys and mouse) changes state and returns an
+//! `Effect` for the runtime to carry out; drawing records where every panel,
+//! item and button sits, so the mouse can hit-test what it points at.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint, Layout, Rect},
+    style::{Color, Modifier, Style},
+    symbols,
+    text::{Line, Span},
+    widgets::{
+        Axis, Bar, BarChart, BarGroup, Block, BorderType, Chart, Clear, Dataset, GraphType,
+        LineGauge, Paragraph, Row, Sparkline, SparklineBar, Table, TableState, Wrap,
+    },
+};
+use serde_json::Value;
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
+
+use super::mapping::{NumFmt, data_root, display, fmt_num, to_number};
+use super::model::{PanelData, detail_lines, evaluate};
+use super::spec::{Dashboard, Kind, Via};
+use crate::theme::Palette;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Fetched {
+    pub at: i64,
+    pub result: Value,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SourceState {
+    pub now: Option<Fetched>,
+    pub prev: Option<Fetched>,
+    pub refreshing: bool,
+    pub error: Option<String>,
+}
+
+pub struct PanelState {
+    pub data: Result<PanelData, String>,
+    /// The KPI's number in the previous fetch, for the change line.
+    pub prev_number: Option<f64>,
+    pub selected: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Popup {
+    Detail {
+        title: String,
+        lines: Vec<String>,
+        scroll: usize,
+    },
+    Confirm {
+        action: usize,
+        args: Value,
+    },
+    ReadOnly {
+        tools: Vec<String>,
+    },
+    Result {
+        title: String,
+        lines: Vec<String>,
+        error: bool,
+        scroll: usize,
+    },
+    Help,
+}
+
+/// A popup's title, border colour, body, buttons and scroll.
+type PopupParts<'a> = (
+    String,
+    Color,
+    Vec<Line<'a>>,
+    Vec<(String, Hit, Color)>,
+    usize,
+);
+
+/// What sits under a cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Panel(usize),
+    Item(usize, usize),
+    Refresh,
+    Action(usize),
+    Help,
+    Yes,
+    No,
+    Close,
+    /// Inside a popup but on no button.
+    Popup,
+    /// Behind an open popup.
+    Outside,
+}
+
+/// What the runtime should do after an input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Refresh(Vec<usize>),
+    Run { action: usize, args: Value },
+    ReadOnly(bool),
+    Quit,
+}
+
+/// May an action run now? Only from a person at a terminal, never in
+/// `--print`, never while a refresh or another action runs.
+pub fn action_gate(interactive: bool, print: bool, busy: bool) -> Result<(), &'static str> {
+    if print {
+        Err("actions never run in --print")
+    } else if !interactive {
+        Err("actions need a person at a terminal to confirm them")
+    } else if busy {
+        Err("wait for the refresh to finish, then press the key again")
+    } else {
+        Ok(())
+    }
+}
+
+pub struct Dash {
+    pub dash: Dashboard,
+    pub palette: Palette,
+    pub sources: Vec<SourceState>,
+    pub panels: Vec<PanelState>,
+    pub focus: usize,
+    pub hover: Option<Hit>,
+    pub popup: Option<Popup>,
+    /// Footer message, and whether it is an error.
+    pub status: Option<(String, bool)>,
+    pub action_running: bool,
+    pub interactive: bool,
+    pub print: bool,
+    started: Instant,
+    last_click: Option<(Instant, Hit)>,
+    page: Cell<usize>,
+    follow_focus: Cell<bool>,
+    more_below: Cell<bool>,
+    hits: RefCell<Vec<(Rect, Hit)>>,
+    visible: RefCell<Vec<usize>>,
+}
+
+impl Dash {
+    pub fn new(dash: Dashboard, palette: Palette, cached: Vec<SourceState>) -> Dash {
+        let n = dash.panels.len();
+        let mut d = Dash {
+            sources: cached,
+            panels: (0..n)
+                .map(|_| PanelState {
+                    data: Err("no data yet".into()),
+                    prev_number: None,
+                    selected: 0,
+                    offset: 0,
+                })
+                .collect(),
+            dash,
+            palette,
+            focus: 0,
+            hover: None,
+            popup: None,
+            status: None,
+            action_running: false,
+            interactive: true,
+            print: false,
+            started: Instant::now(),
+            last_click: None,
+            page: Cell::new(0),
+            follow_focus: Cell::new(false),
+            more_below: Cell::new(false),
+            hits: RefCell::new(vec![]),
+            visible: RefCell::new(vec![8; n]),
+        };
+        d.sources
+            .resize(d.dash.sources.len(), SourceState::default());
+        d.recompute(None);
+        d
+    }
+
+    fn recompute(&mut self, source: Option<usize>) {
+        for (i, p) in self.dash.panels.iter().enumerate() {
+            if source.is_some() && p.source != source {
+                continue;
+            }
+            let st = p.source.map(|s| &self.sources[s]);
+            let now = st.and_then(|s| s.now.as_ref()).map(|f| &f.result);
+            let prev = st.and_then(|s| s.prev.as_ref()).map(|f| &f.result);
+            let ps = &mut self.panels[i];
+            ps.data = evaluate(p, now);
+            ps.prev_number = prev
+                .and_then(|r| evaluate(p, Some(r)).ok())
+                .and_then(|d| d.kpi_number());
+            let len = ps.data.as_ref().map_or(0, PanelData::len);
+            ps.selected = ps.selected.min(len.saturating_sub(1));
+            ps.offset = ps.offset.min(len.saturating_sub(1));
+        }
+    }
+
+    pub fn set_fetched(&mut self, s: usize, f: Fetched) {
+        let st = &mut self.sources[s];
+        st.prev = st.now.take();
+        st.now = Some(f);
+        st.refreshing = false;
+        st.error = None;
+        self.recompute(Some(s));
+    }
+
+    pub fn set_failed(&mut self, s: usize, error: String) {
+        let st = &mut self.sources[s];
+        st.refreshing = false;
+        st.error = Some(error);
+    }
+
+    pub fn start_refresh(&mut self, sources: &[usize]) {
+        for s in sources {
+            self.sources[*s].refreshing = true;
+        }
+    }
+
+    pub fn refreshing(&self) -> bool {
+        self.sources.iter().any(|s| s.refreshing)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.refreshing() || self.action_running
+    }
+
+    /// When the oldest shown data was fetched.
+    pub fn oldest(&self) -> Option<i64> {
+        self.sources
+            .iter()
+            .filter_map(|s| s.now.as_ref().map(|f| f.at))
+            .min()
+    }
+
+    /// Sources with no data or older than the spec's stale-after time.
+    pub fn stale(&self, now: i64) -> Vec<usize> {
+        (0..self.sources.len())
+            .filter(|i| {
+                crate::views::is_stale(
+                    self.sources[*i].now.as_ref().map(|f| f.at),
+                    now,
+                    self.dash.stale_after_secs,
+                )
+            })
+            .collect()
+    }
+
+    fn all_sources(&self) -> Vec<usize> {
+        (0..self.sources.len()).collect()
+    }
+
+    fn len(&self, panel: usize) -> usize {
+        self.panels[panel].data.as_ref().map_or(0, PanelData::len)
+    }
+
+    fn view(&self, panel: usize) -> usize {
+        self.visible
+            .borrow()
+            .get(panel)
+            .copied()
+            .unwrap_or(8)
+            .max(1)
+    }
+
+    fn set_focus(&mut self, i: usize) {
+        if i < self.panels.len() {
+            self.focus = i;
+            self.follow_focus.set(true);
+        }
+    }
+
+    /// Select an item and scroll it into view (keys and clicks; never the wheel).
+    fn select(&mut self, panel: usize, item: usize) {
+        let len = self.len(panel);
+        if len == 0 {
+            return;
+        }
+        let view = self.view(panel);
+        let ps = &mut self.panels[panel];
+        ps.selected = item.min(len - 1);
+        if ps.selected < ps.offset {
+            ps.offset = ps.selected;
+        } else if ps.selected >= ps.offset + view {
+            ps.offset = ps.selected + 1 - view;
+        }
+    }
+
+    fn move_by(&mut self, d: i64) {
+        let p = self.focus;
+        if self
+            .dash
+            .panels
+            .get(p)
+            .is_some_and(|x| x.kind == Kind::Text)
+        {
+            return self.scroll(p, d);
+        }
+        let cur = self.panels[p].selected as i64;
+        self.select(p, (cur + d).max(0) as usize);
+    }
+
+    /// The wheel: move what is shown, not what is selected.
+    fn scroll(&mut self, panel: usize, d: i64) {
+        let max = match self.dash.panels[panel].kind {
+            Kind::Text => 10_000,
+            Kind::Bar | Kind::Table | Kind::List => {
+                self.len(panel).saturating_sub(self.view(panel))
+            }
+            _ => 0,
+        };
+        let ps = &mut self.panels[panel];
+        ps.offset = (ps.offset as i64 + d).clamp(0, max as i64) as usize;
+    }
+
+    fn selected_row(&self, panel: usize) -> Option<Value> {
+        let ps = &self.panels[panel];
+        ps.data.as_ref().ok()?.row(ps.selected)
+    }
+
+    pub fn open_detail(&mut self, panel: usize) {
+        let p = &self.dash.panels[panel];
+        let ps = &self.panels[panel];
+        let (title, lines) = match &ps.data {
+            Ok(d) if d.len() > 0 => (
+                d.caption(ps.selected, &p.fmt)
+                    .unwrap_or_else(|| p.title.clone()),
+                d.row(ps.selected)
+                    .map(|r| detail_lines(&r))
+                    .unwrap_or_default(),
+            ),
+            _ => {
+                let data = p
+                    .source
+                    .and_then(|s| self.sources[s].now.as_ref())
+                    .map(|f| data_root(&f.result));
+                let mut lines = match &ps.data {
+                    Err(e) => vec![format!("✕ {e}"), String::new()],
+                    Ok(_) => vec![],
+                };
+                if let Some(s) = p.source.and_then(|s| self.sources[s].error.clone()) {
+                    lines.extend([format!("✕ last refresh failed: {s}"), String::new()]);
+                }
+                lines.extend(
+                    data.map(|d| match d {
+                        Value::String(s) => s.lines().map(str::to_string).collect(),
+                        other => detail_lines(&other),
+                    })
+                    .unwrap_or_default(),
+                );
+                (p.title.clone(), lines)
+            }
+        };
+        self.popup = Some(Popup::Detail {
+            title,
+            lines,
+            scroll: 0,
+        });
+    }
+
+    /// An action key or button: the gate, then the y/N confirm with the exact
+    /// tool and final arguments.
+    pub fn request_action(&mut self, a: usize) {
+        if let Err(why) = action_gate(self.interactive, self.print, self.busy()) {
+            self.status = Some((why.into(), true));
+            return;
+        }
+        let action = &self.dash.actions[a];
+        let row = action.panel.and_then(|p| self.selected_row(p));
+        match super::spec::fill(&action.args, row.as_ref()) {
+            Ok(args) => self.popup = Some(Popup::Confirm { action: a, args }),
+            Err(e) => self.status = Some((format!("{}: {e:#}", action.label), true)),
+        }
+    }
+
+    fn refresh_all(&mut self) -> Option<Effect> {
+        if self.busy() {
+            self.status = Some(("already busy; wait for it to finish".into(), false));
+            return None;
+        }
+        Some(Effect::Refresh(self.all_sources()))
+    }
+
+    fn popup_key(&mut self, code: KeyCode) -> Option<Effect> {
+        let popup = self.popup.as_mut()?;
+        match popup {
+            Popup::Confirm { action, args } => match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    let effect = Effect::Run {
+                        action: *action,
+                        args: args.clone(),
+                    };
+                    self.popup = None;
+                    // The gate again: a refresh may have started since the confirm opened.
+                    if let Err(why) = action_gate(self.interactive, self.print, self.busy()) {
+                        self.status = Some((why.into(), true));
+                        return None;
+                    }
+                    Some(effect)
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                    self.popup = None;
+                    self.status = Some(("cancelled; nothing was sent".into(), false));
+                    None
+                }
+                _ => None,
+            },
+            Popup::ReadOnly { .. } => match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.popup = None;
+                    Some(Effect::ReadOnly(true))
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                    self.popup = None;
+                    Some(Effect::ReadOnly(false))
+                }
+                _ => None,
+            },
+            Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } => {
+                let max = lines.len().saturating_sub(1);
+                match code {
+                    KeyCode::Down | KeyCode::Char('j') => *scroll = (*scroll + 1).min(max),
+                    KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
+                    KeyCode::PageDown | KeyCode::Char(' ') => *scroll = (*scroll + 10).min(max),
+                    KeyCode::PageUp => *scroll = scroll.saturating_sub(10),
+                    KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => self.popup = None,
+                    _ => {}
+                }
+                None
+            }
+            Popup::Help => {
+                if matches!(
+                    code,
+                    KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter | KeyCode::Char('?')
+                ) {
+                    self.popup = None;
+                }
+                None
+            }
+        }
+    }
+
+    pub fn key(&mut self, k: KeyEvent) -> Option<Effect> {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
+            return Some(Effect::Quit);
+        }
+        if self.popup.is_some() {
+            return self.popup_key(k.code);
+        }
+        let n = self.panels.len().max(1);
+        match k.code {
+            KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
+            KeyCode::Tab => self.set_focus((self.focus + 1) % n),
+            KeyCode::BackTab => self.set_focus((self.focus + n - 1) % n),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Right | KeyCode::Char('l') => {
+                self.move_by(1)
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::Left | KeyCode::Char('h') => {
+                self.move_by(-1)
+            }
+            KeyCode::PageDown => self.move_by(self.view(self.focus) as i64),
+            KeyCode::PageUp => self.move_by(-(self.view(self.focus) as i64)),
+            KeyCode::Home | KeyCode::Char('g') => self.select(self.focus, 0),
+            KeyCode::End | KeyCode::Char('G') => self.select(self.focus, usize::MAX),
+            KeyCode::Enter => self.open_detail(self.focus),
+            KeyCode::Char('?') => self.popup = Some(Popup::Help),
+            KeyCode::Char('r') => return self.refresh_all(),
+            KeyCode::Char('R') => {
+                if self.busy() {
+                    self.status = Some(("already busy; wait for it to finish".into(), false));
+                } else if let Some(s) = self.dash.panels.get(self.focus).and_then(|p| p.source) {
+                    return Some(Effect::Refresh(vec![s]));
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(a) = self.dash.actions.iter().position(|a| a.key == c) {
+                    self.request_action(a);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub fn mouse(&mut self, m: MouseEvent) -> Option<Effect> {
+        let hit = self.hit_at(m.column, m.row);
+        match m.kind {
+            MouseEventKind::Moved | MouseEventKind::Drag(_) => {
+                self.hover = hit;
+                None
+            }
+            MouseEventKind::Down(MouseButton::Left) => self.click(hit),
+            MouseEventKind::ScrollDown => {
+                self.wheel(hit, 3);
+                None
+            }
+            MouseEventKind::ScrollUp => {
+                self.wheel(hit, -3);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn wheel(&mut self, hit: Option<Hit>, d: i64) {
+        if let Some(p) = &mut self.popup {
+            if let Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } = p {
+                *scroll =
+                    (*scroll as i64 + d).clamp(0, lines.len().saturating_sub(1) as i64) as usize;
+            }
+            return;
+        }
+        match hit {
+            Some(Hit::Panel(i) | Hit::Item(i, _))
+                if matches!(
+                    self.dash.panels[i].kind,
+                    Kind::Bar | Kind::Table | Kind::List | Kind::Text
+                ) =>
+            {
+                self.scroll(i, d.signum() * 3)
+            }
+            _ => {
+                let page = self.page.get() as i64 + d.signum();
+                if d < 0 || self.more_below.get() {
+                    self.page.set(page.max(0) as usize);
+                }
+            }
+        }
+    }
+
+    fn click(&mut self, hit: Option<Hit>) -> Option<Effect> {
+        let double = matches!((self.last_click, hit), (Some((t, h)), Some(now)) if h == now && t.elapsed() < Duration::from_millis(400));
+        self.last_click = hit.map(|h| (Instant::now(), h));
+        if self.popup.is_some() {
+            return match hit {
+                Some(Hit::Yes) => self.popup_key(KeyCode::Char('y')),
+                Some(Hit::No) => self.popup_key(KeyCode::Char('n')),
+                Some(Hit::Close | Hit::Outside)
+                    if !matches!(
+                        self.popup,
+                        Some(Popup::Confirm { .. } | Popup::ReadOnly { .. })
+                    ) =>
+                {
+                    self.popup = None;
+                    None
+                }
+                _ => None,
+            };
+        }
+        match hit? {
+            Hit::Panel(i) => self.set_focus(i),
+            Hit::Item(i, j) => {
+                self.set_focus(i);
+                self.select(i, j);
+                if double {
+                    self.open_detail(i);
+                }
+            }
+            Hit::Refresh => return self.refresh_all(),
+            Hit::Action(a) => self.request_action(a),
+            Hit::Help => self.popup = Some(Popup::Help),
+            _ => {}
+        }
+        None
+    }
+
+    /// The topmost thing drawn at a cell in the last frame.
+    pub fn hit_at(&self, x: u16, y: u16) -> Option<Hit> {
+        let pos = ratatui::layout::Position { x, y };
+        self.hits
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, h)| *h)
+    }
+
+    fn hit(&self, r: Rect, h: Hit) {
+        self.hits.borrow_mut().push((r, h));
+    }
+
+    // -----------------------------------------------------------------------
+    // Drawing
+    // -----------------------------------------------------------------------
+
+    fn spinner(&self) -> String {
+        let frames = crate::theme::needle_frames();
+        let i = (self.started.elapsed().as_millis() / 100) as usize % frames.len().max(1);
+        frames.get(i).cloned().unwrap_or_else(|| "…".into())
+    }
+
+    /// Blank an area to the palette's background (the terminal's own by default).
+    fn clear(&self, f: &mut Frame, r: Rect) {
+        f.render_widget(Clear, r);
+        if self.palette.background != Color::Reset {
+            f.render_widget(
+                Block::default().style(Style::default().bg(self.palette.background)),
+                r,
+            );
+        }
+    }
+
+    fn st(&self, fg: Color) -> Style {
+        Style::default().fg(fg)
+    }
+
+    fn button(&self, label: &str, hovered: bool, color: Color) -> Span<'static> {
+        let fg = if hovered { self.palette.accent } else { color };
+        Span::styled(
+            format!(" {label} "),
+            Style::default()
+                .fg(fg)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD),
+        )
+    }
+
+    pub fn draw(&self, f: &mut Frame) {
+        self.hits.borrow_mut().clear();
+        let area = f.area();
+        if self.palette.background != Color::Reset {
+            f.render_widget(
+                Block::default().style(Style::default().bg(self.palette.background)),
+                area,
+            );
+        }
+        let [head, body, foot] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        self.draw_header(f, head);
+        self.draw_panels(f, body);
+        self.draw_footer(f, foot);
+        if let Some(p) = &self.popup {
+            self.hit(area, Hit::Outside);
+            self.draw_popup(f, area, p);
+        }
+    }
+
+    fn draw_header(&self, f: &mut Frame, r: Rect) {
+        let p = &self.palette;
+        let glyph = if self.busy() {
+            Span::styled(format!(" {} ", self.spinner()), self.st(p.accent))
+        } else if self.sources.iter().any(|s| s.error.is_some()) {
+            Span::styled(" ✕ ", self.st(p.bad))
+        } else {
+            Span::styled(" ◆ ", self.st(p.accent))
+        };
+        let title = Span::styled(
+            display(&Value::String(self.dash.title.clone()), &NumFmt::default()),
+            Style::default().fg(p.text).add_modifier(Modifier::BOLD),
+        );
+        f.render_widget(Paragraph::new(Line::from(vec![glyph, title])), r);
+
+        let age = match self.oldest() {
+            Some(t) => format!("updated {}", crate::views::ago(crate::views::now() - t)),
+            None => "never updated".into(),
+        };
+        let age = if self.refreshing() {
+            format!("refreshing… · {age}")
+        } else {
+            age
+        };
+        let label = if self.refreshing() {
+            "⟳ refreshing"
+        } else {
+            "⟳ refresh"
+        };
+        let button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
+        let bw = button.width() as u16;
+        let line = Line::from(vec![
+            Span::styled(age, self.st(p.muted)),
+            Span::raw("  "),
+            button,
+            Span::raw(" "),
+        ]);
+        let w = (line.width() as u16).min(r.width);
+        let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
+        f.render_widget(Paragraph::new(line), right);
+        self.hit(
+            Rect::new(right.right().saturating_sub(bw + 1), r.y, bw, 1),
+            Hit::Refresh,
+        );
+    }
+
+    fn draw_footer(&self, f: &mut Frame, r: Rect) {
+        let p = &self.palette;
+        let mut spans = vec![Span::raw(" ")];
+        let mut x = r.x + 1;
+        for (i, a) in self.dash.actions.iter().enumerate() {
+            let b = self.button(
+                &format!("{} {}", a.key, a.label),
+                self.hover == Some(Hit::Action(i)),
+                p.text,
+            );
+            let w = b.width() as u16;
+            self.hit(
+                Rect::new(x, r.y, w.min(r.right().saturating_sub(x)), 1),
+                Hit::Action(i),
+            );
+            x += w + 1;
+            spans.push(b);
+            spans.push(Span::raw(" "));
+        }
+        if let Some((msg, err)) = &self.status {
+            spans.push(Span::styled(
+                format!(" {msg}"),
+                self.st(if *err { p.bad } else { p.muted }),
+            ));
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), r);
+
+        let mut keys = vec![];
+        if self.more_below.get() || self.page.get() > 0 {
+            keys.push(Span::styled("↕ wheel for more  ", self.st(p.muted)));
+        }
+        let help_hover = self.hover == Some(Hit::Help);
+        keys.push(Span::styled(
+            "? help",
+            if help_hover {
+                self.st(p.accent).add_modifier(Modifier::UNDERLINED)
+            } else {
+                self.st(p.muted)
+            },
+        ));
+        keys.push(Span::styled("  q quit ", self.st(p.muted)));
+        let line = Line::from(keys);
+        let w = (line.width() as u16).min(r.width);
+        let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
+        self.clear(f, right);
+        f.render_widget(Paragraph::new(line), right);
+        self.hit(
+            Rect::new(right.right().saturating_sub(15), r.y, 6, 1),
+            Hit::Help,
+        );
+    }
+
+    fn natural_height(&self, i: usize) -> u16 {
+        let p = &self.dash.panels[i];
+        if let Some(h) = p.height {
+            return h.max(3);
+        }
+        let n = self.len(i) as u16;
+        match p.kind {
+            Kind::Kpi => 6,
+            Kind::Gauge => 6,
+            Kind::Sparkline => 6,
+            Kind::Line => 12,
+            Kind::Bar => (n + 2).clamp(5, 14),
+            Kind::Table => (n + 3).clamp(6, 16),
+            Kind::List => (n + 2).clamp(5, 16),
+            Kind::Text => 8,
+        }
+    }
+
+    /// Header, every row of panels at its natural height, footer.
+    pub fn screen_height(&self, width: u16) -> u16 {
+        let rows = self.rows(width);
+        2 + rows
+            .iter()
+            .map(|r| r.iter().map(|i| self.natural_height(*i)).max().unwrap_or(3))
+            .sum::<u16>()
+    }
+
+    /// Panels in rows of twelfths; on a narrow screen every panel is full width.
+    fn rows(&self, width: u16) -> Vec<Vec<usize>> {
+        let mut rows: Vec<Vec<usize>> = vec![];
+        let mut used = 12;
+        for (i, p) in self.dash.panels.iter().enumerate() {
+            let span = if width < 70 { 12 } else { p.size.span() };
+            if used + span > 12 {
+                rows.push(vec![]);
+                used = 0;
+            }
+            rows.last_mut().expect("pushed").push(i);
+            used += span;
+        }
+        rows
+    }
+
+    fn draw_panels(&self, f: &mut Frame, body: Rect) {
+        let rows = self.rows(body.width);
+        let heights: Vec<u16> = rows
+            .iter()
+            .map(|r| r.iter().map(|i| self.natural_height(*i)).max().unwrap_or(3))
+            .collect();
+        let focus_row = rows
+            .iter()
+            .position(|r| r.contains(&self.focus))
+            .unwrap_or(0);
+        let mut page = self.page.get().min(rows.len().saturating_sub(1));
+        if self.follow_focus.replace(false) {
+            if focus_row < page {
+                page = focus_row;
+            }
+            while page < focus_row && heights[page..=focus_row].iter().sum::<u16>() > body.height {
+                page += 1;
+            }
+        }
+        self.page.set(page);
+        let mut y = body.y;
+        let mut shown = page;
+        for (row, h) in rows.iter().zip(&heights).skip(page) {
+            if y >= body.bottom() || (y + h > body.bottom() && shown > page) {
+                break;
+            }
+            let h = (*h).min(body.bottom() - y);
+            let total: u16 = row
+                .iter()
+                .map(|i| {
+                    if body.width < 70 {
+                        12
+                    } else {
+                        self.dash.panels[*i].size.span()
+                    }
+                })
+                .sum();
+            let mut acc = 0;
+            for i in row {
+                let span = if body.width < 70 {
+                    12
+                } else {
+                    self.dash.panels[*i].size.span()
+                };
+                let x0 = body.x + (u32::from(body.width) * acc / u32::from(total)) as u16;
+                acc += u32::from(span);
+                let x1 = body.x + (u32::from(body.width) * acc / u32::from(total)) as u16;
+                self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
+            }
+            y += h;
+            shown += 1;
+        }
+        self.more_below.set(shown < rows.len());
+    }
+
+    fn panel_color(&self, i: usize) -> Color {
+        self.dash.panels[i]
+            .color
+            .unwrap_or_else(|| self.palette.series(i))
+    }
+
+    fn draw_panel(&self, f: &mut Frame, i: usize, r: Rect) {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let ps = &self.panels[i];
+        let focused = i == self.focus;
+        let src = p.source.map(|s| &self.sources[s]);
+        self.hit(r, Hit::Panel(i));
+
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.st(if focused { pal.accent } else { pal.line }))
+            .title(Line::from(Span::styled(
+                format!(
+                    " {} ",
+                    display(&Value::String(p.title.clone()), &NumFmt::default())
+                ),
+                Style::default()
+                    .fg(if focused { pal.accent } else { pal.text })
+                    .add_modifier(Modifier::BOLD),
+            )));
+        if src.is_some_and(|s| s.refreshing) {
+            block = block.title(
+                Line::from(Span::styled(
+                    format!(" {} ", self.spinner()),
+                    self.st(pal.accent),
+                ))
+                .right_aligned(),
+            );
+        } else if src.is_some_and(|s| s.error.is_some()) {
+            block = block.title(Line::from(Span::styled(" ✕ ", self.st(pal.bad))).right_aligned());
+        }
+        let hovered = match self.hover {
+            Some(Hit::Item(h, j)) if h == i => Some(j),
+            _ => None,
+        };
+        let kpi_exact = match &ps.data {
+            Ok(PanelData::Kpi(v)) => self.kpi_text(i, v, r.width.saturating_sub(2)).1,
+            _ => None,
+        };
+        let caption = match (&ps.data, src.and_then(|s| s.error.as_ref())) {
+            (Ok(d), _) if hovered.is_some() => d
+                .caption(hovered.unwrap_or(0), &p.fmt)
+                .map(|c| (c, pal.text)),
+            (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
+            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
+            (Ok(d), None) if focused => d.caption(ps.selected, &p.fmt).map(|c| (c, pal.muted)),
+            _ => None,
+        };
+        if let Some((c, color)) = caption {
+            let max = r.width.saturating_sub(4) as usize;
+            let c: String = c.chars().take(max.saturating_sub(2)).collect();
+            block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
+        }
+        let inner = block.inner(r);
+        f.render_widget(block, r);
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+        let data = match &ps.data {
+            Ok(d) => d,
+            Err(e) => {
+                let (msg, color) = if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
+                    ("loading…".to_string(), pal.muted)
+                } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
+                    (format!("✕ {err}"), pal.bad)
+                } else {
+                    (
+                        format!("✕ {e}"),
+                        if e == "no data yet" {
+                            pal.muted
+                        } else {
+                            pal.bad
+                        },
+                    )
+                };
+                f.render_widget(
+                    Paragraph::new(msg)
+                        .style(self.st(color))
+                        .wrap(Wrap { trim: true }),
+                    inner,
+                );
+                return;
+            }
+        };
+        self.visible.borrow_mut()[i] = inner.height as usize;
+        let color = self.panel_color(i);
+        match data {
+            PanelData::Kpi(v) => self.draw_kpi(f, i, inner, v, color),
+            PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
+            PanelData::Series(pts) => match p.kind {
+                Kind::Bar => self.draw_bars(f, i, inner, pts, color, hovered),
+                Kind::Line => self.draw_line(f, i, inner, pts, color),
+                _ => self.draw_sparkline(f, i, inner, pts, color),
+            },
+            PanelData::Table {
+                headers,
+                right,
+                cells,
+                ..
+            } => self.draw_table(f, i, inner, headers, right, cells, hovered),
+            PanelData::List(items) => self.draw_list(f, i, inner, items, color, hovered),
+            PanelData::Text(t) => self.draw_text(f, i, inner, t),
+        }
+    }
+
+    /// The KPI's text: exact when its big digits fit, else compact (the exact
+    /// value then goes in the caption), else plain.
+    fn kpi_text(&self, i: usize, v: &Value, width: u16) -> (Vec<String>, Option<String>) {
+        let p = &self.dash.panels[i];
+        let exact = match (to_number(v), v) {
+            (Some(n), _) => fmt_num(n, &p.fmt),
+            (None, Value::Null) => "—".into(),
+            (None, other) => display(other, &p.fmt),
+        };
+        let fits = |t: &str| big_text(t)[0].chars().count() as u16 <= width;
+        if fits(&exact) {
+            return (big_text(&exact).to_vec(), None);
+        }
+        if let Some(n) = to_number(v) {
+            let money = p.fmt.format == super::mapping::Format::Money;
+            let whole = fmt_num(
+                n.round(),
+                &NumFmt {
+                    format: super::mapping::Format::Int,
+                    prefix: p
+                        .fmt
+                        .prefix
+                        .clone()
+                        .or_else(|| money.then(|| "$".to_string())),
+                    suffix: p.fmt.suffix.clone(),
+                },
+            );
+            if whole != exact && fits(&whole) {
+                return (big_text(&whole).to_vec(), Some(exact));
+            }
+            let compact = NumFmt {
+                format: super::mapping::Format::Compact,
+                prefix: p
+                    .fmt
+                    .prefix
+                    .clone()
+                    .or_else(|| money.then(|| "$".to_string())),
+                suffix: p.fmt.suffix.clone(),
+            };
+            let short = fmt_num(n, &compact);
+            if fits(&short) {
+                return (big_text(&short).to_vec(), Some(exact));
+            }
+        }
+        (vec![exact], None)
+    }
+
+    /// "▲ +12 (+8.1%) since last fetch", shortened to fit.
+    fn change_line(&self, i: usize, n: Option<f64>, width: u16) -> Line<'static> {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let (Some(now), Some(prev)) = (n, self.panels[i].prev_number) else {
+            return Line::from("");
+        };
+        let d = now - prev;
+        if d.abs() <= f64::EPSILON {
+            let t = if width >= 28 {
+                "= no change since last fetch"
+            } else {
+                "= no change"
+            };
+            return Line::from(Span::styled(t, self.st(pal.muted)));
+        }
+        let (arrow, c) = if d > 0.0 {
+            ("▲", pal.good)
+        } else {
+            ("▼", pal.bad)
+        };
+        let delta = format!(
+            "{arrow} {}{}",
+            if d > 0.0 { "+" } else { "" },
+            fmt_num(d, fmt)
+        );
+        let pct = if prev.abs() > f64::EPSILON {
+            format!(" ({:+.1}%)", d / prev.abs() * 100.0)
+        } else {
+            String::new()
+        };
+        let tail = " since last fetch";
+        let w = |s: &str| s.chars().count() as u16;
+        let mut spans = vec![Span::styled(delta.clone(), self.st(c))];
+        if w(&delta) + w(&pct) <= width {
+            spans.push(Span::styled(pct.clone(), self.st(c)));
+            if w(&delta) + w(&pct) + w(tail) <= width {
+                spans.push(Span::styled(tail, self.st(pal.muted)));
+            }
+        }
+        Line::from(spans)
+    }
+
+    fn draw_kpi(&self, f: &mut Frame, i: usize, r: Rect, v: &Value, color: Color) {
+        let style = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        let (rows, _) = self.kpi_text(i, v, r.width);
+        let mut lines: Vec<Line> = if r.height >= 4 || rows.len() == 1 {
+            rows.into_iter()
+                .map(|l| Line::from(Span::styled(l, style)))
+                .collect()
+        } else {
+            vec![Line::from(Span::styled(
+                display(v, &self.dash.panels[i].fmt),
+                style,
+            ))]
+        };
+        lines.push(self.change_line(i, to_number(v), r.width));
+        let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
+        let area = Rect::new(r.x, top, r.width, r.bottom() - top);
+        f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
+    }
+
+    fn draw_gauge(&self, f: &mut Frame, i: usize, r: Rect, value: f64, max: f64, color: Color) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let ratio = if max > 0.0 {
+            (value / max).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let top = r.y + r.height.saturating_sub(3) / 2;
+        let v = fmt_num(value, fmt);
+        let of = format!(" of {}", fmt_num(max, fmt));
+        let pct = format!("{:.0}%", ratio * 100.0);
+        let mut label = vec![Span::styled(
+            v.clone(),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        )];
+        if (v.chars().count() + of.chars().count()) as u16 <= r.width {
+            label.push(Span::styled(of, self.st(pal.muted)));
+        }
+        f.render_widget(
+            Paragraph::new(Line::from(label)).alignment(Alignment::Center),
+            Rect::new(r.x, top, r.width, 1),
+        );
+        if top + 1 < r.bottom() {
+            let g = LineGauge::default()
+                .ratio(ratio)
+                .label("")
+                .filled_symbol(symbols::line::THICK.horizontal)
+                .unfilled_symbol(symbols::line::THICK.horizontal)
+                .filled_style(self.st(color))
+                .unfilled_style(self.st(pal.line));
+            f.render_widget(g, Rect::new(r.x + 1, top + 1, r.width.saturating_sub(2), 1));
+        }
+        if top + 2 < r.bottom() {
+            f.render_widget(
+                Paragraph::new(Span::styled(pct, self.st(pal.muted))).alignment(Alignment::Center),
+                Rect::new(r.x, top + 2, r.width, 1),
+            );
+        }
+    }
+
+    fn draw_bars(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        pts: &[super::model::Point],
+        color: Color,
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let ps = &self.panels[i];
+        if pts.is_empty() {
+            f.render_widget(
+                Paragraph::new("nothing to show").style(self.st(pal.muted)),
+                r,
+            );
+            return;
+        }
+        let view = r.height as usize;
+        let offset = ps.offset.min(pts.len().saturating_sub(view));
+        let shown = &pts[offset..(offset + view).min(pts.len())];
+        let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
+        let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1) as u16;
+        let label_w = (r.width / 3).clamp(4, 24) as usize;
+        let max = pts.iter().map(|x| x.value).fold(0.0_f64, f64::max);
+        let scale = |v: f64| (v.max(0.0) * 100.0).round() as u64;
+        let focused = i == self.focus;
+        let bars: Vec<Bar> = shown
+            .iter()
+            .enumerate()
+            .map(|(j, x)| {
+                let idx = offset + j;
+                let mut ls = self.st(pal.text);
+                if focused && idx == ps.selected {
+                    ls = ls.add_modifier(Modifier::REVERSED);
+                }
+                if hovered == Some(idx) {
+                    ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                }
+                let label: String = x.label.chars().take(label_w).collect();
+                Bar::default()
+                    .value(scale(x.value))
+                    .text_value(String::new())
+                    .label(Line::from(Span::styled(format!("{label:<label_w$}"), ls)))
+                    .style(
+                        self.st(if hovered == Some(idx) || (focused && idx == ps.selected) {
+                            pal.accent
+                        } else {
+                            color
+                        }),
+                    )
+            })
+            .collect();
+        let chart_w = r.width.saturating_sub(vw + 1);
+        let chart = BarChart::default()
+            .direction(ratatui::layout::Direction::Horizontal)
+            .bar_width(1)
+            .bar_gap(0)
+            .max(scale(max).max(1))
+            .data(BarGroup::default().bars(&bars));
+        f.render_widget(chart, Rect::new(r.x, r.y, chart_w, shown.len() as u16));
+        for (j, _) in shown.iter().enumerate() {
+            let idx = offset + j;
+            let y = r.y + j as u16;
+            let v = Paragraph::new(Span::styled(
+                &values[idx],
+                self.st(pal.text).add_modifier(if hovered == Some(idx) {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+            ))
+            .alignment(Alignment::Right);
+            f.render_widget(v, Rect::new(r.x + chart_w, y, vw + 1, 1));
+            self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, idx));
+        }
+    }
+
+    /// The graph area Chart uses for these labels (its own layout rule).
+    fn chart_graph(r: Rect, y_label_w: u16) -> Rect {
+        let left = y_label_w.min(r.width / 3) + 1;
+        let bottom_reserved = 2.min(r.height.saturating_sub(1));
+        Rect::new(
+            r.x + left,
+            r.y,
+            r.width.saturating_sub(left),
+            r.height - bottom_reserved,
+        )
+    }
+
+    fn draw_line(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        pts: &[super::model::Point],
+        color: Color,
+    ) {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let ps = &self.panels[i];
+        if pts.is_empty() {
+            f.render_widget(
+                Paragraph::new("nothing to show").style(self.st(pal.muted)),
+                r,
+            );
+            return;
+        }
+        let data: Vec<(f64, f64)> = pts
+            .iter()
+            .enumerate()
+            .map(|(j, x)| (j as f64, x.value))
+            .collect();
+        let (lo, hi) = nice_bounds(pts.iter().map(|x| x.value));
+        let ylabels = [
+            fmt_num(lo, &p.fmt),
+            fmt_num((lo + hi) / 2.0, &p.fmt),
+            fmt_num(hi, &p.fmt),
+        ];
+        let yw = ylabels.iter().map(|l| l.chars().count()).max().unwrap_or(1) as u16;
+        let n = pts.len();
+        let xmax = (n.max(2) - 1) as f64;
+        let sel = match self.hover {
+            Some(Hit::Item(h, j)) if h == i => Some(j),
+            _ if i == self.focus => Some(ps.selected),
+            _ => None,
+        };
+        let guide: Vec<(f64, f64)> = sel
+            .map(|s| vec![(s as f64, lo), (s as f64, hi)])
+            .unwrap_or_default();
+        let dot: Vec<(f64, f64)> = sel.and_then(|s| data.get(s).copied()).into_iter().collect();
+        let datasets = vec![
+            Dataset::default()
+                .marker(symbols::Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(self.st(pal.line))
+                .data(&guide),
+            Dataset::default()
+                .marker(symbols::Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(self.st(color))
+                .data(&data),
+            Dataset::default()
+                .marker(symbols::Marker::Dot)
+                .graph_type(GraphType::Scatter)
+                .style(self.st(pal.accent))
+                .data(&dot),
+        ];
+        let first = pts[0].label.chars().take(12).collect::<String>();
+        let last = pts[n - 1].label.chars().take(12).collect::<String>();
+        let chart = Chart::new(datasets)
+            .x_axis(
+                Axis::default()
+                    .bounds([0.0, xmax])
+                    .style(self.st(pal.line))
+                    .labels_alignment(Alignment::Right)
+                    .labels([
+                        Span::styled(first, self.st(pal.muted)),
+                        Span::styled(last, self.st(pal.muted)),
+                    ]),
+            )
+            .y_axis(
+                Axis::default()
+                    .bounds([lo, hi])
+                    .style(self.st(pal.line))
+                    .labels(
+                        ylabels
+                            .into_iter()
+                            .map(|l| Span::styled(l, self.st(pal.muted))),
+                    ),
+            );
+        f.render_widget(chart, r);
+        let g = Self::chart_graph(r, yw);
+        self.point_hits(i, g, n);
+    }
+
+    /// One hit column per point across `g`.
+    fn point_hits(&self, i: usize, g: Rect, n: usize) {
+        if g.width == 0 || n == 0 {
+            return;
+        }
+        for x in 0..g.width {
+            let j = if n == 1 || g.width == 1 {
+                0
+            } else {
+                ((f64::from(x) / f64::from(g.width - 1)) * (n - 1) as f64).round() as usize
+            };
+            self.hit(
+                Rect::new(g.x + x, g.y, 1, g.height),
+                Hit::Item(i, j.min(n - 1)),
+            );
+        }
+    }
+
+    fn draw_sparkline(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        pts: &[super::model::Point],
+        color: Color,
+    ) {
+        let pal = &self.palette;
+        let ps = &self.panels[i];
+        if pts.is_empty() || r.width == 0 {
+            return;
+        }
+        let start = pts.len().saturating_sub(r.width as usize);
+        let shown = &pts[start..];
+        // Few points: each takes several columns, up to six.
+        let k = (r.width as usize / shown.len()).clamp(1, 6);
+        let sel = match self.hover {
+            Some(Hit::Item(h, j)) if h == i => Some(j),
+            _ if i == self.focus => Some(ps.selected),
+            _ => None,
+        };
+        let min = shown
+            .iter()
+            .map(|x| x.value)
+            .fold(f64::MAX, f64::min)
+            .min(0.0);
+        let bars: Vec<SparklineBar> = shown
+            .iter()
+            .enumerate()
+            .flat_map(|(j, x)| {
+                let b = SparklineBar::from(((x.value - min) * 100.0).round().max(0.0) as u64);
+                let b = if sel == Some(start + j) {
+                    b.style(Some(self.st(pal.accent)))
+                } else {
+                    b
+                };
+                std::iter::repeat_n(b, k)
+            })
+            .collect();
+        f.render_widget(Sparkline::default().data(bars).style(self.st(color)), r);
+        for j in 0..shown.len() {
+            let x = r.x + (j * k) as u16;
+            self.hit(
+                Rect::new(
+                    x,
+                    r.y,
+                    (k as u16).min(r.right().saturating_sub(x)),
+                    r.height,
+                ),
+                Hit::Item(i, start + j),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_table(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        headers: &[String],
+        right: &[bool],
+        cells: &[Vec<String>],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let ps = &self.panels[i];
+        let view = r.height.saturating_sub(1) as usize;
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = ps.offset.min(cells.len().saturating_sub(view));
+        let widths: Vec<Constraint> = (0..headers.len())
+            .map(|j| {
+                let w = cells
+                    .iter()
+                    .map(|c| c[j].chars().count())
+                    .chain([headers[j].chars().count()])
+                    .max()
+                    .unwrap_or(4);
+                if right[j] {
+                    Constraint::Length(w as u16)
+                } else {
+                    Constraint::Fill(w.clamp(4, 60) as u16)
+                }
+            })
+            .collect();
+        let align = |j: usize, s: String| {
+            let l = Line::from(s);
+            if right[j] { l.right_aligned() } else { l }
+        };
+        let header = Row::new(headers.iter().enumerate().map(|(j, h)| align(j, h.clone())))
+            .style(self.st(pal.muted).add_modifier(Modifier::BOLD));
+        let rows = cells.iter().enumerate().map(|(k, c)| {
+            let row = Row::new(c.iter().enumerate().map(|(j, s)| align(j, s.clone())));
+            if hovered == Some(k) {
+                row.style(Style::default().add_modifier(Modifier::BOLD))
+            } else {
+                row
+            }
+        });
+        let focused = i == self.focus;
+        let selected = (focused && ps.selected >= offset && ps.selected < offset + view)
+            .then_some(ps.selected);
+        let mut state = TableState::default()
+            .with_offset(offset)
+            .with_selected(selected);
+        let t = Table::new(rows, widths)
+            .header(header)
+            .column_spacing(2)
+            .style(self.st(pal.text))
+            .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+        f.render_stateful_widget(t, r, &mut state);
+        for k in 0..view.min(cells.len().saturating_sub(offset)) {
+            self.hit(
+                Rect::new(r.x, r.y + 1 + k as u16, r.width, 1),
+                Hit::Item(i, offset + k),
+            );
+        }
+    }
+
+    fn draw_list(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        items: &[(String, String, Value)],
+        color: Color,
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let ps = &self.panels[i];
+        let view = r.height as usize;
+        let offset = ps.offset.min(items.len().saturating_sub(view));
+        let focused = i == self.focus;
+        for (k, (label, detail, _)) in items.iter().skip(offset).take(view).enumerate() {
+            let idx = offset + k;
+            let y = r.y + k as u16;
+            let mut ls = self.st(pal.text);
+            if focused && idx == ps.selected {
+                ls = ls.add_modifier(Modifier::REVERSED);
+            }
+            if hovered == Some(idx) {
+                ls = ls.add_modifier(Modifier::BOLD);
+            }
+            let dw = detail.chars().count() as u16;
+            let lw = r.width.saturating_sub(if dw > 0 { dw + 3 } else { 2 }) as usize;
+            let label: String = label.chars().take(lw).collect();
+            let line = Line::from(vec![
+                Span::styled("• ", self.st(color)),
+                Span::styled(format!("{label:<lw$}"), ls),
+            ]);
+            f.render_widget(Paragraph::new(line), Rect::new(r.x, y, r.width, 1));
+            if dw > 0 {
+                let d = Paragraph::new(Span::styled(detail.clone(), self.st(pal.muted)))
+                    .alignment(Alignment::Right);
+                f.render_widget(d, Rect::new(r.x, y, r.width, 1));
+            }
+            self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, idx));
+        }
+    }
+
+    fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
+        let pal = &self.palette;
+        let lines: Vec<Line> = crate::translate::clean(text)
+            .lines()
+            .map(|l| {
+                let t = l.trim_start();
+                if let Some(h) = t.strip_prefix('#') {
+                    Line::from(Span::styled(
+                        h.trim_start_matches('#').trim().to_string(),
+                        Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+                    ))
+                } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                    Line::from(vec![
+                        Span::styled("• ", self.st(pal.accent)),
+                        Span::styled(b.replace("**", ""), self.st(pal.text)),
+                    ])
+                } else {
+                    Line::from(Span::styled(l.replace("**", ""), self.st(pal.text)))
+                }
+            })
+            .collect();
+        let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
+        f.render_widget(
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .scroll((scroll, 0)),
+            r,
+        );
+    }
+
+    fn draw_popup(&self, f: &mut Frame, area: Rect, popup: &Popup) {
+        let pal = &self.palette;
+        let (title, color, lines, buttons, scroll): PopupParts = match popup {
+            Popup::Detail {
+                title,
+                lines,
+                scroll,
+            } => (
+                title.clone(),
+                pal.accent,
+                lines
+                    .iter()
+                    .map(|l| Line::from(Span::styled(l.clone(), self.st(pal.text))))
+                    .collect(),
+                vec![],
+                *scroll,
+            ),
+            Popup::Result {
+                title,
+                lines,
+                error,
+                scroll,
+            } => (
+                title.clone(),
+                if *error { pal.bad } else { pal.good },
+                lines
+                    .iter()
+                    .map(|l| Line::from(Span::styled(l.clone(), self.st(pal.text))))
+                    .collect(),
+                vec![],
+                *scroll,
+            ),
+            Popup::Help => {
+                let mut l = vec![
+                    "Tab, Shift-Tab      move between panels (or click one)",
+                    "↑ ↓ ← →             select a bar, point or row (or click it)",
+                    "pointer             hover shows the exact value",
+                    "Enter               details (or double-click)",
+                    "wheel               scroll the panel under the pointer",
+                    "r  or  ⟳ refresh    refresh every source",
+                    "R                   refresh the focused panel's source",
+                    "q                   quit",
+                ]
+                .into_iter()
+                .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))
+                .collect::<Vec<_>>();
+                for a in &self.dash.actions {
+                    l.push(Line::from(vec![
+                        Span::styled(format!("{:<20}", a.key), self.st(pal.accent)),
+                        Span::styled(format!("{} (asks first)", a.label), self.st(pal.text)),
+                    ]));
+                }
+                ("keys".into(), pal.accent, l, vec![], 0)
+            }
+            Popup::Confirm { action, args } => {
+                let a = &self.dash.actions[*action];
+                let mut l = vec![
+                    Line::from(Span::styled(
+                        a.confirm.clone(),
+                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(""),
+                    Line::from(vec![
+                        Span::styled("tool  ", self.st(pal.muted)),
+                        Span::styled(a.via.describe(&a.tool), self.st(pal.text)),
+                    ]),
+                    Line::from(Span::styled("args", self.st(pal.muted))),
+                ];
+                for s in serde_json::to_string_pretty(args)
+                    .unwrap_or_default()
+                    .lines()
+                {
+                    l.push(Line::from(Span::styled(
+                        format!("  {}", crate::translate::clean(s)),
+                        self.st(pal.text),
+                    )));
+                }
+                if let Via::Connector(_) = a.via {
+                    l.push(Line::from(""));
+                    l.push(Line::from(Span::styled(
+                        "Runs claude -p with only this tool allowed.",
+                        self.st(pal.muted),
+                    )));
+                }
+                (
+                    a.label.clone(),
+                    pal.warn,
+                    l,
+                    vec![
+                        ("y  Yes, run it".into(), Hit::Yes, pal.warn),
+                        ("n  No".into(), Hit::No, pal.text),
+                    ],
+                    0,
+                )
+            }
+            Popup::ReadOnly { tools } => {
+                let mut l = vec![
+                    Line::from(Span::styled(
+                        "Refreshing calls these claude.ai connector tools through claude -p.",
+                        self.st(pal.text),
+                    )),
+                    Line::from(Span::styled(
+                        "Claude cannot see whether they only read. Do they only read",
+                        self.st(pal.text),
+                    )),
+                    Line::from(Span::styled(
+                        "(never write, send or delete)?",
+                        self.st(pal.text),
+                    )),
+                    Line::from(""),
+                ];
+                l.extend(tools.iter().map(|t| {
+                    Line::from(vec![
+                        Span::styled("• ", self.st(pal.accent)),
+                        Span::styled(t.clone(), self.st(pal.text)),
+                    ])
+                }));
+                (
+                    "check the sources".into(),
+                    pal.warn,
+                    l,
+                    vec![
+                        ("y  Yes, they only read".into(), Hit::Yes, pal.good),
+                        ("n  No".into(), Hit::No, pal.text),
+                    ],
+                    0,
+                )
+            }
+        };
+        let w = (lines
+            .iter()
+            .map(|l| l.width())
+            .max()
+            .unwrap_or(20)
+            .max(title.chars().count() + 6) as u16
+            + 4)
+        .clamp(30, 90)
+        .min(area.width.saturating_sub(2));
+        let extra = if buttons.is_empty() { 2 } else { 4 };
+        let h = (lines.len() as u16 + extra).min(area.height.saturating_sub(2));
+        let r = Rect::new(
+            area.x + (area.width - w) / 2,
+            area.y + (area.height.saturating_sub(h)) / 2,
+            w,
+            h,
+        );
+        self.clear(f, r);
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.st(color))
+            .title(Line::from(Span::styled(
+                format!(" {title} "),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            )))
+            .title(Line::from(Span::styled(" ✕ ", self.st(pal.muted))).right_aligned());
+        let inner = block.inner(r);
+        f.render_widget(block, r);
+        self.hit(r, Hit::Popup);
+        self.hit(
+            Rect::new(r.right().saturating_sub(4), r.y, 3, 1),
+            Hit::Close,
+        );
+        let body_h = inner
+            .height
+            .saturating_sub(if buttons.is_empty() { 0 } else { 2 });
+        let max_scroll = lines.len().saturating_sub(body_h as usize);
+        f.render_widget(
+            Paragraph::new(lines).scroll((scroll.min(max_scroll) as u16, 0)),
+            Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
+        );
+        if !buttons.is_empty() {
+            let y = inner.bottom() - 1;
+            let spans: Vec<Span> = buttons
+                .iter()
+                .flat_map(|(label, hit, c)| {
+                    [
+                        self.button(label, self.hover == Some(*hit), *c),
+                        Span::raw("   "),
+                    ]
+                })
+                .collect();
+            let total: u16 = spans
+                .iter()
+                .map(|s| s.width() as u16)
+                .sum::<u16>()
+                .saturating_sub(3);
+            let mut x = inner.x + inner.width.saturating_sub(total) / 2;
+            for (label, hit, _) in &buttons {
+                let bw = label.chars().count() as u16 + 2;
+                self.hit(Rect::new(x, y, bw, 1), *hit);
+                x += bw + 3;
+            }
+            f.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect::new(
+                    inner.x + inner.width.saturating_sub(total) / 2,
+                    y,
+                    total.min(inner.width),
+                    1,
+                ),
+            );
+        }
+    }
+}
+
+/// Round axis bounds around the data: whole steps of a power of ten.
+pub fn nice_bounds(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    let (lo, hi) = values.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    if lo > hi {
+        return (0.0, 1.0);
+    }
+    if hi == lo {
+        return (lo - 1.0, hi + 1.0);
+    }
+    let step = 10f64.powf((hi - lo).log10().floor());
+    ((lo / step).floor() * step, (hi / step).ceil() * step)
+}
+
+/// A number three rows tall in half blocks; other characters sit small in the
+/// middle row. Every row has the same width.
+pub fn big_text(s: &str) -> [String; 3] {
+    fn glyph(c: char) -> Option<[&'static str; 3]> {
+        Some(match c {
+            '0' => ["█▀█", "█ █", "▀▀▀"],
+            '1' => ["▀█ ", " █ ", "▀▀▀"],
+            '2' => ["▀▀█", "█▀▀", "▀▀▀"],
+            '3' => ["▀▀█", " ▀█", "▀▀▀"],
+            '4' => ["█ █", "▀▀█", "  ▀"],
+            '5' => ["█▀▀", "▀▀█", "▀▀▀"],
+            '6' => ["█▀▀", "█▀█", "▀▀▀"],
+            '7' => ["▀▀█", "  █", "  ▀"],
+            '8' => ["█▀█", "█▀█", "▀▀▀"],
+            '9' => ["█▀█", "▀▀█", "▀▀▀"],
+            '.' | ',' => [" ", " ", "▀"],
+            '-' => ["  ", "▀▀", "  "],
+            '+' => [" ▄ ", "▀█▀", "   "],
+            ' ' => [" ", " ", " "],
+            _ => return None,
+        })
+    }
+    let mut rows = [String::new(), String::new(), String::new()];
+    for (k, c) in s.chars().enumerate() {
+        if k > 0 {
+            rows.iter_mut().for_each(|r| r.push(' '));
+        }
+        match glyph(c) {
+            Some(g) => {
+                for (r, part) in rows.iter_mut().zip(g) {
+                    r.push_str(part);
+                }
+            }
+            None => {
+                rows[0].push(' ');
+                rows[1].push(c);
+                rows[2].push(' ');
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Preset;
+    use crossterm::event::{KeyEventState, MouseEvent};
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+
+    fn spec() -> Dashboard {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/dash_sales.toml"
+        ))
+        .unwrap();
+        Dashboard::parse(&text).unwrap()
+    }
+
+    fn charge(name: &str, plan: &str, amount: f64) -> Value {
+        let email = format!(
+            "{}@example.com",
+            name.split(' ').next().unwrap().to_lowercase()
+        );
+        json!({"customer": {"name": name, "email": email}, "plan": plan, "amount": amount})
+    }
+
+    fn text_result(v: Value) -> Value {
+        json!({"content": [{"type": "text", "text": v.to_string()}]})
+    }
+
+    /// The made-up dashboard, fetched twice so KPIs show a change.
+    pub fn sample() -> Dash {
+        let mut d = Dash::new(spec(), Palette::preset(Preset::Terminal), vec![]);
+        let charges = |extra: bool| {
+            let mut data = vec![
+                charge("Ana Lima", "Pro", 49.0),
+                charge("Raj Patel", "Team", 199.0),
+                charge("Sam Okafor", "Pro", 49.0),
+                charge("Mei Chen", "Enterprise", 899.0),
+                charge("Leo Rossi", "Team", 199.0),
+                charge("Ines Silva", "Pro", 49.0),
+                charge("Tom Berg", "Pro", 49.0),
+            ];
+            if extra {
+                data.push(charge("Zoe Adams", "Team", 199.0));
+            }
+            text_result(json!({"data": data, "failures": [
+                {"customer": "Kai Moreau", "reason": "card expired"},
+                {"customer": "Noa Levi", "reason": "insufficient funds"}
+            ]}))
+        };
+        let now = crate::views::now();
+        d.set_fetched(
+            0,
+            Fetched {
+                at: now - 7200,
+                result: charges(false),
+            },
+        );
+        d.set_fetched(
+            0,
+            Fetched {
+                at: now,
+                result: charges(true),
+            },
+        );
+        let users = [1210, 1302, 1288, 1405, 1530, 990, 940];
+        let series: Vec<Value> = users
+            .iter()
+            .enumerate()
+            .map(|(i, u)| json!({"date": format!("2026-11-{:02}", 30 + i).replace("2026-11-31", "2026-12-01").replace("2026-11-32", "2026-12-02").replace("2026-11-33", "2026-12-03").replace("2026-11-34", "2026-12-04").replace("2026-11-35", "2026-12-05").replace("2026-11-36", "2026-12-06"), "users": u}))
+            .collect();
+        d.set_fetched(
+            1,
+            Fetched {
+                at: now,
+                result: json!({"content": [], "structuredContent": {"series": series}}),
+            },
+        );
+        let signups = [
+            ("Mon", 12),
+            ("Tue", 18),
+            ("Wed", 9),
+            ("Thu", 22),
+            ("Fri", 30),
+            ("Sat", 7),
+            ("Sun", 5),
+        ];
+        let rows: Vec<Value> = signups
+            .iter()
+            .map(|(d, c)| json!({"day": d, "count": c}))
+            .collect();
+        d.set_fetched(
+            2,
+            Fetched {
+                at: now - 7200,
+                result: text_result(json!({"rows": rows})),
+            },
+        );
+        d
+    }
+
+    fn render(d: &Dash, w: u16, h: u16) -> Terminal<TestBackend> {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        t
+    }
+
+    fn find(t: &Terminal<TestBackend>, needle: &str) -> (u16, u16) {
+        let buf = t.backend().buffer();
+        for y in 0..buf.area.height {
+            let cells: Vec<String> = (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect();
+            let line: String = cells.concat();
+            if let Some(byte) = line.find(needle) {
+                let mut x = 0;
+                let mut acc = 0;
+                while acc < byte {
+                    acc += cells[x].len();
+                    x += 1;
+                }
+                return (x as u16, y);
+            }
+        }
+        panic!(
+            "{needle:?} not on screen:\n{}",
+            crate::dash::print_buffer(buf)
+        );
+    }
+
+    fn mouse(kind: MouseEventKind, (x, y): (u16, u16)) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn click(d: &mut Dash, at: (u16, u16)) -> Option<Effect> {
+        d.mouse(mouse(MouseEventKind::Down(MouseButton::Left), at))
+    }
+
+    fn key(c: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code: c,
+            modifiers: KeyModifiers::NONE,
+            kind: crossterm::event::KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        }
+    }
+
+    #[test]
+    fn snapshot_of_every_panel_kind() {
+        let d = sample();
+        let text = crate::dash::print(&d, 100);
+        for want in [
+            "Revenue",
+            "$1,692.00",
+            "▲ +$199.00 (+13.3%)",
+            "Enterprise",
+            "Mei Chen",
+            "card expired",
+            "On call",
+            "updated 2h ago",
+            "⟳ refresh",
+            "e Email receipt",
+        ] {
+            assert!(text.contains(want), "{want:?} missing:\n{text}");
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/dashboard.txt");
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() || !std::path::Path::new(path).exists() {
+            std::fs::write(path, &text).unwrap();
+        }
+        assert_eq!(
+            text,
+            std::fs::read_to_string(path).unwrap(),
+            "UPDATE_SNAPSHOTS=1 to accept"
+        );
+    }
+
+    #[test]
+    fn terminal_theme_leaves_every_background_at_reset() {
+        let mut d = sample();
+        d.focus = 6;
+        d.request_action(0);
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        let t = render(&d, 100, 50);
+        for cell in t.backend().buffer().content.iter() {
+            assert_eq!(cell.bg, Color::Reset, "{:?}", cell.symbol());
+            assert!(!matches!(cell.fg, Color::Rgb(..)), "{:?}", cell.symbol());
+        }
+        let float = Dash::new(spec(), Palette::resolve(None, &[], true).unwrap(), vec![]);
+        let t = render(&float, 80, 30);
+        assert!(
+            t.backend()
+                .buffer()
+                .content
+                .iter()
+                .all(|c| c.bg == Color::Black),
+            "a floating layer paints ANSI black"
+        );
+    }
+
+    #[test]
+    fn hit_testing_finds_panels_rows_bars_and_buttons() {
+        let d = sample();
+        let t = render(&d, 100, 50);
+        assert_eq!(d.hit_at(find(&t, "⟳ refresh").0, 0), Some(Hit::Refresh));
+        let (x, y) = find(&t, "e Email receipt");
+        assert_eq!(d.hit_at(x, y), Some(Hit::Action(0)));
+        assert_eq!(d.hit_at(x + 3, y), Some(Hit::Action(0)));
+        assert_eq!(
+            d.hit_at(find(&t, "Mei Chen").0, find(&t, "Mei Chen").1),
+            Some(Hit::Item(6, 3))
+        );
+        let (x, y) = find(&t, "Enterprise");
+        assert_eq!(
+            d.hit_at(x, y),
+            Some(Hit::Item(4, 0)),
+            "the biggest bar is first (sort = desc)"
+        );
+        let (x, y) = find(&t, "Revenue by plan");
+        assert_eq!(
+            d.hit_at(x, y),
+            Some(Hit::Panel(4)),
+            "a border belongs to its panel"
+        );
+        let (x, y) = find(&t, "Kai Moreau");
+        assert_eq!(d.hit_at(x, y), Some(Hit::Item(8, 0)));
+        assert_eq!(
+            d.hit_at(find(&t, "? help").0, find(&t, "? help").1),
+            Some(Hit::Help)
+        );
+    }
+
+    #[test]
+    fn hover_shows_the_exact_value_in_the_caption() {
+        let mut d = sample();
+        let t = render(&d, 100, 50);
+        let at = find(&t, "Team");
+        d.mouse(mouse(MouseEventKind::Moved, at));
+        assert_eq!(d.hover, Some(Hit::Item(4, 1)));
+        let t = render(&d, 100, 50);
+        find(&t, "Team · $597.00 (3 rows)");
+        let (x, y) = find(&t, "Daily active users");
+        let t2 = render(&d, 100, 50);
+        let below = (x + 30, y + 3);
+        d.mouse(mouse(MouseEventKind::Moved, below));
+        let Some(Hit::Item(5, j)) = d.hover else {
+            panic!("{:?}", d.hover)
+        };
+        drop(t2);
+        let t = render(&d, 100, 50);
+        let caption = d.panels[5]
+            .data
+            .as_ref()
+            .unwrap()
+            .caption(j, &NumFmt::default())
+            .unwrap();
+        find(&t, &caption);
+    }
+
+    #[test]
+    fn click_selects_double_click_opens_details_and_wheel_only_scrolls() {
+        let mut d = sample();
+        let t = render(&d, 100, 50);
+        let raj = find(&t, "Raj Patel");
+        assert_eq!(click(&mut d, raj), None);
+        assert_eq!((d.focus, d.panels[6].selected), (6, 1));
+        click(&mut d, raj);
+        assert!(
+            matches!(&d.popup, Some(Popup::Detail { lines, .. }) if lines.contains(&"customer.email: raj@example.com".to_string()))
+        );
+        d.key(key(KeyCode::Esc));
+        assert!(d.popup.is_none());
+        let before = d.panels[6].selected;
+        d.mouse(mouse(MouseEventKind::ScrollDown, raj));
+        d.mouse(mouse(MouseEventKind::ScrollDown, raj));
+        assert_eq!(
+            d.panels[6].selected, before,
+            "the wheel never moves the selection"
+        );
+        assert!(
+            d.panels[6].offset > 0,
+            "it scrolls the table under the pointer"
+        );
+        let t = render(&d, 100, 50);
+        let zoe = find(&t, "Zoe Adams");
+        assert_eq!(d.hit_at(zoe.0, zoe.1), Some(Hit::Item(6, 7)));
+    }
+
+    #[test]
+    fn click_to_confirm_an_action() {
+        let mut d = sample();
+        let t = render(&d, 100, 50);
+        let mei = find(&t, "Mei Chen");
+        click(&mut d, mei);
+        let button = find(&t, "e Email receipt");
+        assert_eq!(
+            click(&mut d, button),
+            None,
+            "a click only opens the confirm"
+        );
+        let want = json!({"to": "mei@example.com", "amount": 899.0});
+        assert_eq!(
+            d.popup,
+            Some(Popup::Confirm {
+                action: 0,
+                args: want.clone()
+            })
+        );
+        let t = render(&d, 100, 50);
+        find(&t, "send_receipt on mail-mcp");
+        find(&t, "mei@example.com");
+        let behind = find(&t, "Revenue by plan");
+        assert_eq!(
+            click(&mut d, behind),
+            None,
+            "a click outside does not answer"
+        );
+        assert!(d.popup.is_some());
+        assert_eq!(click(&mut d, find(&t, "n  No")), None);
+        assert!(d.popup.is_none());
+        assert_eq!(d.status.as_ref().unwrap().0, "cancelled; nothing was sent");
+        render(&d, 100, 50);
+        click(&mut d, button);
+        let t = render(&d, 100, 50);
+        assert_eq!(
+            click(&mut d, find(&t, "y  Yes, run it")),
+            Some(Effect::Run {
+                action: 0,
+                args: want
+            })
+        );
+    }
+
+    #[test]
+    fn action_gate_refuses_without_a_tty_in_print_and_while_refreshing() {
+        assert!(action_gate(false, false, false).is_err());
+        assert!(action_gate(true, true, false).is_err());
+        assert!(action_gate(true, false, true).is_err());
+        assert!(action_gate(true, false, false).is_ok());
+
+        let mut d = sample();
+        d.interactive = false;
+        assert_eq!(d.key(key(KeyCode::Char('e'))), None);
+        assert!(
+            d.popup.is_none(),
+            "no confirm without a person at a terminal"
+        );
+        let mut d = sample();
+        d.print = true;
+        d.key(key(KeyCode::Char('e')));
+        assert!(d.popup.is_none(), "never in --print");
+        let mut d = sample();
+        d.start_refresh(&[0]);
+        d.key(key(KeyCode::Char('e')));
+        assert!(d.popup.is_none(), "never during a refresh");
+
+        let mut d = sample();
+        assert_eq!(d.key(key(KeyCode::Char('e'))), None);
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        assert_eq!(d.key(key(KeyCode::Char('x'))), None);
+        assert_eq!(d.key(key(KeyCode::Enter)), None, "only y runs it");
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        let run = d.key(key(KeyCode::Char('y')));
+        assert!(matches!(run, Some(Effect::Run { action: 0, .. })));
+        d.key(key(KeyCode::Char('e')));
+        d.start_refresh(&[1]);
+        assert_eq!(
+            d.key(key(KeyCode::Char('y'))),
+            None,
+            "a refresh that started meanwhile blocks it"
+        );
+    }
+
+    #[test]
+    fn keys_move_focus_select_and_refresh() {
+        let mut d = sample();
+        d.key(key(KeyCode::Tab));
+        assert_eq!(d.focus, 1);
+        d.key(key(KeyCode::BackTab));
+        d.key(key(KeyCode::BackTab));
+        assert_eq!(d.focus, d.panels.len() - 1);
+        d.focus = 4;
+        d.key(key(KeyCode::Down));
+        assert_eq!(d.panels[4].selected, 1);
+        assert_eq!(
+            d.key(key(KeyCode::Char('r'))),
+            Some(Effect::Refresh(vec![0, 1, 2]))
+        );
+        assert_eq!(
+            d.key(key(KeyCode::Char('R'))),
+            Some(Effect::Refresh(vec![0]))
+        );
+        d.set_failed(2, "401 unauthorized".into());
+        let t = render(&d, 100, 50);
+        find(&t, "✕ refresh failed: 401 unauthorized");
+        assert_eq!(d.key(key(KeyCode::Char('q'))), Some(Effect::Quit));
+    }
+
+    #[test]
+    fn axis_bounds_are_round() {
+        assert_eq!(nice_bounds([940.0, 1530.0].into_iter()), (900.0, 1600.0));
+        assert_eq!(nice_bounds([3.0, 5.0, 4.0].into_iter()), (3.0, 5.0));
+        assert_eq!(nice_bounds([7.0].into_iter()), (6.0, 8.0));
+    }
+
+    #[test]
+    fn big_digits_line_up() {
+        let rows = big_text("$1,204");
+        assert!(
+            rows.iter()
+                .all(|r| r.chars().count() == rows[0].chars().count())
+        );
+        assert_eq!(rows[1].chars().next(), Some('$'));
+    }
+}

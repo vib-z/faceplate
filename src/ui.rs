@@ -7,7 +7,7 @@ use a2ui_tui::catalogs::basic::{build_basic_catalog, build_basic_registry};
 use a2ui_tui::component_impl::ComponentRegistry;
 use a2ui_tui::surface::SurfaceRenderer;
 use anyhow::{Context, Result};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, MouseEventKind};
 use ratatui::{
     Frame, Terminal,
     backend::TestBackend,
@@ -424,13 +424,38 @@ pub fn print(app: &App, width: u16) -> String {
         .join("\n")
 }
 
+/// The alternate screen with mouse capture (clicks, wheel and motion) and
+/// focus reports. Mouse capture is released on exit (`restore_terminal`) and
+/// on a panic, so the pane is never left in mouse mode.
+pub fn init_terminal() -> ratatui::DefaultTerminal {
+    use crossterm::event::{EnableFocusChange, EnableMouseCapture};
+    let term = ratatui::init();
+    let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange);
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        release_mouse();
+        previous(info);
+    }));
+    term
+}
+
+fn release_mouse() {
+    use crossterm::event::{DisableFocusChange, DisableMouseCapture};
+    let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture, DisableFocusChange);
+}
+
+pub fn restore_terminal() {
+    release_mouse();
+    ratatui::restore();
+}
+
 /// Run the interactive loop until the owner quits.
 pub fn run(
     mut app: App,
     rx: Receiver<Update>,
     mut on_action: impl FnMut(Action, &mut App),
 ) -> Result<()> {
-    let mut term = ratatui::init();
+    let mut term = init_terminal();
     let mut last = None;
     let result = (|| -> Result<()> {
         while !app.quit {
@@ -442,17 +467,27 @@ pub fn run(
                 last = Some(app.status.clone());
             }
             term.draw(|f| draw(f, &app))?;
-            if event::poll(Duration::from_millis(100))?
-                && let Event::Key(k) = event::read()?
-                && k.kind == KeyEventKind::Press
-                && let Some(a) = app.key(k.code)
-            {
-                on_action(a, &mut app);
+            if !event::poll(Duration::from_millis(100))? {
+                continue;
+            }
+            match event::read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Press => {
+                    if let Some(a) = app.key(k.code) {
+                        on_action(a, &mut app);
+                    }
+                }
+                // The wheel scrolls the result; it never moves the selection.
+                Event::Mouse(m) => match m.kind {
+                    MouseEventKind::ScrollDown => app.scroll_by(3),
+                    MouseEventKind::ScrollUp => app.scroll_by(-3),
+                    _ => {}
+                },
+                _ => {}
             }
         }
         Ok(())
     })();
-    ratatui::restore();
+    restore_terminal();
     rex::report("idle", None, None);
     result
 }
@@ -531,7 +566,15 @@ mod tests {
         term.draw(|f| draw(f, &app)).unwrap();
         let buf = term.backend().buffer();
         let allowed = [
-            p.text, p.muted, p.line, p.background, p.idle, p.accent, p.good, p.warn, p.bad,
+            p.text,
+            p.muted,
+            p.line,
+            p.background,
+            p.idle,
+            p.accent,
+            p.good,
+            p.warn,
+            p.bad,
         ];
         for cell in buf.content.iter() {
             assert!(

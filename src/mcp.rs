@@ -128,6 +128,37 @@ pub async fn call(peer: &Peer<RoleClient>, name: &str, args: &Value) -> Result<V
     Ok(serde_json::to_value(result)?)
 }
 
+/// Connect, re-check that `tool` is still marked `readOnlyHint: true`, call
+/// it, and disconnect. Saved views and dashboard sources refresh this way.
+pub async fn call_read_only(target: &Target, tool: &str, args: &Value) -> Result<Value> {
+    let client = connect(target, Handler { progress: None }).await?;
+    let peer = client.peer().clone();
+    let out = async {
+        let inv = inventory(&peer).await?;
+        let t = inv
+            .tools
+            .iter()
+            .find(|t| t["name"] == tool)
+            .with_context(|| format!("the server no longer has {tool}"))?;
+        if !read_only(t) {
+            anyhow::bail!("{tool} is not marked readOnlyHint: true: not refreshing");
+        }
+        call(&peer, tool, args).await
+    }
+    .await;
+    client.cancel().await.ok();
+    out
+}
+
+/// Connect, call `tool` (no read-only check: the caller has the owner's yes),
+/// and disconnect.
+pub async fn call_once(target: &Target, tool: &str, args: &Value) -> Result<Value> {
+    let client = connect(target, Handler { progress: None }).await?;
+    let out = call(client.peer(), tool, args).await;
+    client.cancel().await.ok();
+    out
+}
+
 /// Fill an App link's CSP and permissions from the resource's `_meta.ui`:
 /// the resources/list entry if it has them, else (when allowed) resources/read.
 pub async fn complete_app(

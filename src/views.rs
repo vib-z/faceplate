@@ -149,7 +149,7 @@ pub fn looks_secret(s: &str) -> bool {
 }
 
 /// `scheme://user:pass@host/...`: credentials in a URL.
-fn url_has_userinfo(url: &str) -> bool {
+pub(crate) fn url_has_userinfo(url: &str) -> bool {
     url.split_once("://")
         .is_some_and(|(_, rest)| rest.split('/').next().unwrap_or("").contains('@'))
 }
@@ -217,15 +217,55 @@ pub fn connector_tool_name(server: &str, tool: &str) -> String {
 
 pub const CLAUDE_MODEL: &str = "haiku";
 
-/// Arguments for a headless Claude that may use exactly one connector tool.
+/// One claude.ai connector tool call, made through `claude -p`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectorCall {
+    pub server: String,
+    pub tool: String,
+    pub args: Value,
+}
+
+impl ConnectorCall {
+    pub fn full(&self) -> String {
+        connector_tool_name(&self.server, &self.tool)
+    }
+    fn wanted_args(&self) -> Value {
+        if self.args.is_null() {
+            json!({})
+        } else {
+            self.args.clone()
+        }
+    }
+}
+
+/// Arguments for one headless Claude run that makes exactly these calls.
 /// ToolSearch stays on (and allowed): with hundreds of connector tools, Claude
 /// Code defers their definitions, and without it the prompt overflows.
-pub fn claude_args(full_tool: &str, args: &Value) -> Vec<String> {
+pub fn claude_args(calls: &[ConnectorCall]) -> Vec<String> {
+    let mut names: Vec<String> = vec![];
+    for c in calls {
+        if !names.contains(&c.full()) {
+            names.push(c.full());
+        }
+    }
+    let list: String = calls
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            format!(
+                "\n{}. {} with exactly these arguments: {}",
+                i + 1,
+                c.full(),
+                c.wanted_args()
+            )
+        })
+        .collect();
     let prompt = format!(
-        "Load the tool with ToolSearch (query \"select:{full_tool}\"), then call {full_tool} exactly once, \
-         with exactly these arguments: {args}. Do not call any other tool. After the call, reply with the single word: done."
+        "Load the tools with ToolSearch (query \"select:{}\"), then make each of these calls exactly once \
+         (in parallel if you can):{list}\nDo not call any other tool. After the calls, reply with the single word: done.",
+        names.join(",")
     );
-    let allowed = format!("ToolSearch,{full_tool}");
+    let allowed = format!("ToolSearch,{}", names.join(","));
     [
         "-p",
         &prompt,
@@ -245,13 +285,13 @@ pub fn claude_args(full_tool: &str, args: &Value) -> Vec<String> {
     .collect()
 }
 
-/// The raw `tool_result` of the one allowed call, as a `CallToolResult`, plus
-/// the run's cost if the stream reports one. Never the model's prose.
-pub fn tool_result_from_stream(
+/// The raw `tool_result` of each call, as a `CallToolResult`, matched by its
+/// `tool_use` id after checking the call's name and arguments against the
+/// spec; never the model's prose. Plus the run's cost if the stream has one.
+pub fn tool_results_from_stream(
     stream: &str,
-    full_tool: &str,
-    args: &Value,
-) -> Result<(Value, Option<f64>)> {
+    calls: &[ConnectorCall],
+) -> (Vec<Result<Value>>, Option<f64>) {
     let lines: Vec<Value> = stream
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
@@ -267,41 +307,52 @@ pub fn tool_result_from_stream(
                     .unwrap_or_default()
             })
     };
-    let call = blocks("assistant")
-        .find(|b| b["type"] == "tool_use" && b["name"] == full_tool)
-        .with_context(|| format!("Claude did not call {full_tool}"))?;
-    let input = if call["input"].is_null() {
-        json!({})
-    } else {
-        call["input"].clone()
+    let uses: Vec<Value> = blocks("assistant")
+        .filter(|b| b["type"] == "tool_use")
+        .collect();
+    let results: Vec<Value> = blocks("user")
+        .filter(|b| b["type"] == "tool_result")
+        .collect();
+    let input = |u: &Value| {
+        if u["input"].is_null() {
+            json!({})
+        } else {
+            u["input"].clone()
+        }
     };
-    let wanted = if args.is_null() {
-        json!({})
-    } else {
-        args.clone()
-    };
-    if input != wanted {
-        bail!(
-            "Claude called {full_tool} with different arguments ({input}); not using that result"
-        );
-    }
-    let result = blocks("user")
-        .find(|b| b["type"] == "tool_result" && b["tool_use_id"] == call["id"])
-        .context("no tool_result for the call in Claude's output")?;
-    let content = match &result["content"] {
-        Value::String(s) => vec![json!({"type": "text", "text": s})],
-        Value::Array(items) => items.iter().map(anthropic_to_mcp_block).collect(),
-        _ => vec![],
-    };
+    let out = calls
+        .iter()
+        .map(|c| {
+            let full = c.full();
+            let wanted = c.wanted_args();
+            let named: Vec<&Value> = uses.iter().filter(|u| u["name"] == full.as_str()).collect();
+            let Some(call) = named.iter().find(|u| input(u) == wanted) else {
+                return Err(match named.first() {
+                    Some(u) => anyhow::anyhow!(
+                        "Claude called {full} with different arguments ({}); not using that result",
+                        input(u)
+                    ),
+                    None => anyhow::anyhow!("Claude did not call {full}"),
+                });
+            };
+            let result = results
+                .iter()
+                .find(|r| r["tool_use_id"] == call["id"])
+                .with_context(|| format!("no tool_result for {full} in Claude's output"))?;
+            let content = match &result["content"] {
+                Value::String(s) => vec![json!({"type": "text", "text": s})],
+                Value::Array(items) => items.iter().map(anthropic_to_mcp_block).collect(),
+                _ => vec![],
+            };
+            Ok(json!({"content": content, "isError": result["is_error"] == true}))
+        })
+        .collect();
     let cost = lines
         .iter()
         .rev()
         .find(|l| l["type"] == "result")
         .and_then(|l| l["total_cost_usd"].as_f64());
-    Ok((
-        json!({"content": content, "isError": result["is_error"] == true}),
-        cost,
-    ))
+    (out, cost)
 }
 
 fn anthropic_to_mcp_block(b: &Value) -> Value {
@@ -313,16 +364,19 @@ fn anthropic_to_mcp_block(b: &Value) -> Value {
     }
 }
 
-pub fn refresh_connector(server: &str, tool: &str, args: &Value) -> Result<(Value, Option<f64>)> {
-    let full = connector_tool_name(server, tool);
+/// Make all `calls` in one `claude -p` run (the cheap model, only these tools).
+pub fn run_connectors(calls: &[ConnectorCall]) -> Result<(Vec<Result<Value>>, Option<f64>)> {
     let out = std::process::Command::new("claude")
-        .args(claude_args(&full, args))
+        .args(claude_args(calls))
         .current_dir(home())
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
         .context("running claude -p (is Claude Code installed?)")?;
-    tool_result_from_stream(&String::from_utf8_lossy(&out.stdout), &full, args)
+    Ok(tool_results_from_stream(
+        &String::from_utf8_lossy(&out.stdout),
+        calls,
+    ))
 }
 
 #[cfg(test)]
@@ -423,17 +477,33 @@ mod tests {
         assert!(check_saveable(&url).is_err());
     }
 
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    fn call(server: &str, tool: &str, args: Value) -> ConnectorCall {
+        ConnectorCall {
+            server: server.into(),
+            tool: tool.into(),
+            args,
+        }
+    }
+
     #[test]
     fn pulls_the_raw_tool_result_from_stream_json() {
-        let stream = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/claude_stream.jsonl"
-        ))
-        .unwrap();
-        let full = connector_tool_name("Google Calendar", "list_events");
-        assert_eq!(full, "mcp__claude_ai_Google_Calendar__list_events");
-        let args = json!({"timeMin": "2026-12-06T00:00:00Z"});
-        let (result, cost) = tool_result_from_stream(&stream, &full, &args).unwrap();
+        let stream = fixture("claude_stream.jsonl");
+        let c = call(
+            "Google Calendar",
+            "list_events",
+            json!({"timeMin": "2026-12-06T00:00:00Z"}),
+        );
+        assert_eq!(c.full(), "mcp__claude_ai_Google_Calendar__list_events");
+        let (results, cost) = tool_results_from_stream(&stream, std::slice::from_ref(&c));
+        let result = results[0].as_ref().unwrap();
         assert_eq!(result["isError"], false);
         assert!(
             result["content"][0]["text"]
@@ -446,14 +516,73 @@ mod tests {
             "never the model's retelling"
         );
         assert_eq!(cost, Some(0.0042));
-        assert!(tool_result_from_stream(&stream, &full, &json!({"timeMin": "other"})).is_err());
-        assert!(
-            tool_result_from_stream(&stream, "mcp__claude_ai_Gmail__search_threads", &args)
-                .is_err()
+        let other_args = call(
+            "Google Calendar",
+            "list_events",
+            json!({"timeMin": "other"}),
         );
-        let a = claude_args(&full, &args);
+        assert!(tool_results_from_stream(&stream, &[other_args]).0[0].is_err());
+        let other_tool = call("Gmail", "search_threads", json!({}));
+        assert!(tool_results_from_stream(&stream, &[other_tool]).0[0].is_err());
+        let a = claude_args(std::slice::from_ref(&c));
         let after = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
-        assert_eq!(after("--allowedTools"), format!("ToolSearch,{full}"));
+        assert_eq!(after("--allowedTools"), format!("ToolSearch,{}", c.full()));
         assert_eq!(after("--tools"), "ToolSearch");
+    }
+
+    #[test]
+    fn batch_takes_each_result_by_its_tool_use_id() {
+        let stream = fixture("claude_batch.jsonl");
+        let calls = [
+            call(
+                "Google Calendar",
+                "list_events",
+                json!({"orderBy": "startTime"}),
+            ),
+            call("Linear", "list_issues", json!({"assignee": "me"})),
+            call("Gmail", "search_threads", json!({"query": "is:unread"})),
+            call(
+                "Linear",
+                "list_issues",
+                json!({"assignee": "me", "state": "Done"}),
+            ),
+            call("Gmail", "list_labels", json!({})),
+        ];
+        let (results, cost) = tool_results_from_stream(&stream, &calls);
+        assert_eq!(cost, Some(0.0123));
+        let text = |i: usize| {
+            results[i].as_ref().unwrap()["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert!(
+            text(0).contains("Planning"),
+            "calendar result, though it arrived last"
+        );
+        assert!(text(1).contains("VAI-1"));
+        assert!(text(2).contains("threads"));
+        assert_eq!(
+            results[2].as_ref().unwrap()["isError"],
+            true,
+            "the tool's own error flag is kept"
+        );
+        let err = results[3].as_ref().unwrap_err().to_string();
+        assert!(err.contains("different arguments"), "{err}");
+        assert!(
+            results[4]
+                .as_ref()
+                .unwrap_err()
+                .to_string()
+                .contains("did not call")
+        );
+        let a = claude_args(&calls);
+        let allowed = &a[a.iter().position(|x| x == "--allowedTools").unwrap() + 1];
+        assert_eq!(
+            allowed,
+            "ToolSearch,mcp__claude_ai_Google_Calendar__list_events,mcp__claude_ai_Linear__list_issues,\
+             mcp__claude_ai_Gmail__search_threads,mcp__claude_ai_Gmail__list_labels",
+            "each tool allowed once"
+        );
     }
 }

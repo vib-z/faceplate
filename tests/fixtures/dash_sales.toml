@@ -1,0 +1,111 @@
+# A made-up dashboard for tests and the README: payments, product analytics
+# and a database, each through its own MCP server.
+title = "Sales this week"
+stale_after = "30m"
+
+[[source]]
+id = "payments"
+command = ["payments-mcp"]
+tool = "list_charges"
+args = { limit = 100 }
+
+[[source]]
+id = "analytics"
+command = ["analytics-mcp"]
+tool = "daily_active_users"
+args = { days = 7 }
+
+[[source]]
+id = "db"
+url = "http://localhost:8808/mcp"
+tool = "query_signups"
+args = { days = 7 }
+
+[[panel]]
+title = "Revenue"
+source = "payments"
+kind = "kpi"
+value = "data[].amount"
+format = "money"
+
+[[panel]]
+title = "Charges"
+source = "payments"
+kind = "kpi"
+value = "data[]"
+
+[[panel]]
+title = "Signups"
+source = "db"
+kind = "kpi"
+value = "rows[].count"
+
+[[panel]]
+title = "Weekly target"
+source = "payments"
+kind = "gauge"
+value = "data[].amount"
+max = 2000
+format = "money"
+
+[[panel]]
+title = "Revenue by plan"
+source = "payments"
+kind = "bar"
+group_by = "data[].plan"
+value = "data[].amount"
+format = "money"
+sort = "desc"
+
+[[panel]]
+title = "Daily active users"
+source = "analytics"
+kind = "line"
+value = "series[].users"
+label = "series[].date | day"
+height = 10
+
+[[panel]]
+id = "charges"
+title = "Latest charges"
+source = "payments"
+kind = "table"
+height = 7
+columns = [
+  { path = "data[].customer.name", title = "Customer" },
+  { path = "data[].plan", title = "Plan" },
+  { path = "data[].amount", title = "Amount", format = "money" },
+]
+
+[[panel]]
+title = "Signups per day"
+source = "db"
+kind = "sparkline"
+value = "rows[].count"
+label = "rows[].day"
+size = "large"
+height = 7
+
+[[panel]]
+title = "Failed payments"
+source = "payments"
+kind = "list"
+label = "failures[].customer"
+value = "failures[].reason"
+
+[[panel]]
+title = "Notes"
+kind = "text"
+text = """
+# On call
+- Ana until Friday
+- Refunds over $500 need a second pair of eyes"""
+
+[[action]]
+key = "e"
+label = "Email receipt"
+command = ["mail-mcp"]
+tool = "send_receipt"
+panel = "charges"
+args = { to = "{customer.email}", amount = "{amount}" }
+confirm = "Send this customer a receipt?"

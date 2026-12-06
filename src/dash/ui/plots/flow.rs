@@ -180,6 +180,13 @@ impl Dash {
                     let ya = plan.mid(la, pos(from.0, la));
                     let yb = plan.mid(lb, pos(to, lb));
                     let exit = plan.xs[la] + plan.ws[la];
+                    // A bare name shorter than its column reaches the exit by line.
+                    if let (false, Slot::Node(q)) = (plan.tall, from.0) {
+                        let end = plan.xs[la] + 2 + width(&self.step_text(fl, q, plan.secs).1);
+                        if end < exit {
+                            lines.h(end, exit, ya, lit);
+                        }
+                    }
                     let entry = plan.xs[lb] - 1;
                     // Two channels: a step's edges share one, its neighbour's the other.
                     let ch = exit + 1 + (pos(from.0, la) % 2) as u16;
@@ -229,7 +236,7 @@ impl Dash {
                 } else {
                     (x, y)
                 };
-                let tw = if plan.tall { w - 2 } else { w };
+                let tw = if plan.tall { w - 2 } else { 2 + width(&text) };
                 put(buf, tx, ty, &" ".repeat(tw as usize), tw, ts);
                 put(buf, tx, ty, &g, 1, self.st(gc));
                 put(buf, tx + 2, ty, &text, tw.saturating_sub(2), ts);

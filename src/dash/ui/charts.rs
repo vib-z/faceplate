@@ -2684,7 +2684,7 @@ mod tests {
         let s = text(&panel(&d, 3, 160, 40));
         assert!(s.contains("│✕ e2e 4m 12s│") && s.contains("─▸│○ package│"), "{s}");
         let s = text(&panel(&d, 3, 60, 20));
-        assert!(s.contains("✓ checkout─┼─▸✓ build") && !s.contains("4m 12s"), "{s}");
+        assert!(s.contains("✓ checkout─┼─▸✓ build") && s.contains("✓ lint──╯") && !s.contains("4m 12s"), "{s}");
         let s = text(&panel(&d, 3, 40, 12));
         assert!(s.contains("✕ e2e 4m 12s ← build, lint") && s.contains("✕ 1 error · ◐ 1 working · 9 steps"), "{s}");
         // Swimlanes: a row a lane on a clock axis, failures named, now marked.

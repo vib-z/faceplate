@@ -1055,3 +1055,11 @@ kind = "boxplot"
 label = "latency[].svc"
 value = "latency[].ms"
 format = "int"
+
+[[panel]]
+title = "icicle · cloud spend by team, $ a month"
+source = "charts2"
+kind = "icicle"
+items = "spend"
+format = "int"
+size = "large"

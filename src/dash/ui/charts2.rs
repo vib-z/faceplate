@@ -18,7 +18,7 @@ use super::charts::{axis, cells, fit_parts, put, trunc, width};
 use super::motion::grow::{self, Motion};
 use super::{Dash, Hit};
 use crate::dash::charts_model::{self as cm, Matrix};
-use crate::dash::charts2_model as c2;
+use crate::dash::charts2_model::{self as c2, Data};
 use crate::dash::mapping::{Format, NumFmt, fmt_num};
 use crate::dash::model::{PanelData, Point};
 use crate::dash::spec::Kind;
@@ -41,17 +41,21 @@ pub fn scrolls(k: Kind) -> bool {
     matches!(k, Kind::DivergingBar)
 }
 
+/// Marks for a combo's lines, so they read without colour.
+const LINE_MARKS: [&str; 4] = ["●", "▲", "◆", "■"];
+
 /// A value's place in the data shown before the change, by label and series.
 fn prior(before: Option<&PanelData>, label: &str, series: &str) -> Option<f64> {
-    match before? {
-        PanelData::Matrix(b) => {
-            let l = b.labels.iter().position(|x| x == label)?;
-            let s = b.series.iter().position(|x| x == series)?;
-            b.values[l][s]
-        }
-        PanelData::Series(pts) => pts.iter().find(|p| p.label == label).map(|p| p.value),
-        _ => None,
-    }
+    let b = match before? {
+        PanelData::Matrix(b) => b,
+        PanelData::Charts2(Data::Combo(c)) => &c.m,
+        PanelData::Charts2(Data::Bump(x)) => &x.m,
+        PanelData::Series(pts) => return pts.iter().find(|p| p.label == label).map(|p| p.value),
+        _ => return None,
+    };
+    let l = b.labels.iter().position(|x| x == label)?;
+    let s = b.series.iter().position(|x| x == series)?;
+    b.values[l][s]
 }
 
 impl Dash {
@@ -60,6 +64,7 @@ impl Dash {
         match self.dash.panels[i].kind {
             Kind::ColumnChart => 14,
             Kind::DivergingBar => (n + 3).clamp(5, 16),
+            Kind::Combo => 14,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -76,6 +81,7 @@ impl Dash {
             PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => self.nothing(f, r),
             PanelData::Matrix(m) if kind == Kind::ColumnChart => self.draw_columns(f, i, r, m, hovered),
             PanelData::Series(pts) if kind == Kind::DivergingBar => self.draw_diverging(f, i, r, pts, hovered),
+            PanelData::Charts2(Data::Combo(c)) => self.draw_combo(f, i, r, c, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -171,6 +177,30 @@ impl Dash {
                     vec![Span::styled(short(best), tone(best))],
                 ])
             }
+            PanelData::Charts2(Data::Combo(c)) => {
+                let m = &c.m;
+                let last = m.labels.len() - 1;
+                let mut full = vec![];
+                let mut bare = vec![];
+                for s in 0..m.series.len() {
+                    if s > 0 {
+                        full.push(Span::styled(" · ", self.st(pal.line)));
+                        bare.push(Span::styled(" · ", self.st(pal.line)));
+                    }
+                    let now = m.values[last][s].map_or("—".into(), |v| fmt_num(v, c.fmt(s)));
+                    let head = [Span::styled(format!("{} ", m.series[s]), text), Span::styled(now, if s == 0 { strong } else { text })];
+                    full.extend(head.clone());
+                    bare.extend(head);
+                    if let Some((glyph, role, words)) = combo_change(c, s) {
+                        full.push(Span::styled(format!(" {glyph} {words}"), self.st(role.pick(pal))));
+                    }
+                }
+                let first = vec![
+                    Span::styled(format!("{} ", m.series[0]), text),
+                    Span::styled(m.values[last][0].map_or("—".into(), |v| fmt_num(v, c.fmt(0))), strong),
+                ];
+                ladder(vec![full, bare, first])
+            }
             _ => {
                 let c = self.data_caption(i, d, 0).unwrap_or_default();
                 vec![Span::styled(fit_parts(&c, w as u16), text)]
@@ -196,6 +226,7 @@ impl Dash {
         match self.dash.panels.get(i).map(|p| p.kind) {
             Some(Kind::ColumnChart) => vec![("← →", "walk the columns; the edge shows every series at the one picked")],
             Some(Kind::DivergingBar) => vec![("↑ ↓", "walk the rows; the edge gives the exact signed value")],
+            Some(Kind::Combo) => vec![("← →", "walk the columns; the edge gives both series at the one picked")],
             _ => vec![],
         }
     }
@@ -253,24 +284,9 @@ impl Dash {
         // Cells below zero: zero sits on a cell edge so both sides stay crisp.
         let below = if lo < 0.0 { ((-lo / (hi - lo)) * ph as f64).round().clamp(1.0, ph as f64 - 1.0) as usize } else { 0 };
         let above = ph - below;
-        // The widest columns that let every label fit; the newest when none do.
-        let k16 = k as u16;
-        let gap = |cw: u16| if cw > 3 { 2 } else { 1 };
-        let cw = (1..=6u16).rev().find(|cw| (n as u16).saturating_mul(k16 * cw + gap(*cw)) <= g.width + gap(*cw)).unwrap_or(1);
-        let gw = k16 * cw + gap(cw);
-        let view = usize::from((g.width + gap(cw)) / gw).clamp(1, n);
-        self.visible.borrow_mut()[i] = view;
-        // Columns that leave room to spare sit in the middle.
-        let g = {
-            let used = (view as u16 * gw).saturating_sub(gap(cw)).min(g.width);
-            let pad = (g.width - used) / 2;
-            Rect::new(g.x + pad, g.y, used, g.height)
-        };
         let (sel, hov) = self.picks(i, hovered);
-        let mut start = n - view;
-        if let Some(s) = sel.filter(|s| *s < n) {
-            start = start.min(s).max((s + 1).saturating_sub(view));
-        }
+        let Slots { cw, gap, gw, view, start, g } = slots(n, k as u16, g, sel);
+        self.visible.borrow_mut()[i] = view;
         let buf = f.buffer_mut();
         for (t, l) in labels.iter().enumerate() {
             let y = match t {
@@ -339,7 +355,7 @@ impl Dash {
             }
             // The value over its column, once the column has landed.
             let total = if stack { m.total_of(l, &shown) } else { f64::NAN };
-            let group_w = usize::from(gw - gap(cw));
+            let group_w = usize::from(gw - gap);
             let tops_here: Vec<(f64, String)> = if stack {
                 vec![(total, axis(total, fmt))]
             } else {
@@ -378,9 +394,21 @@ impl Dash {
             }
             self.hit(Rect::new(x0, g.y, gw.min(g.right().saturating_sub(x0)), g.height + 1), Hit::Item(i, l));
         }
-        // X labels, thinned so none is cut: every nth, the picked one always.
+        self.x_labels(f, g, &m.labels, start, view, gw, sel, hov, r.right());
+        if sh > 0 {
+            let y = r.bottom() - 1;
+            let line = self.summary_line(i, &summary, r.width, tone_last.map(|t| t.0), m.total_of(n - 1, &shown));
+            f.buffer_mut().set_line(r.x, y, &line, r.width);
+        }
+    }
+
+    /// X labels under a row of columns, thinned so none is cut: every nth
+    /// counted from the newest, and the picked one always.
+    #[allow(clippy::too_many_arguments)]
+    fn x_labels(&self, f: &mut Frame, g: Rect, labels: &[String], start: usize, view: usize, gw: u16, sel: Option<usize>, hov: Option<usize>, limit: u16) {
+        let pal = &self.palette;
         let buf = f.buffer_mut();
-        let lw = (start..start + view).map(|l| width(&m.labels[l])).max().unwrap_or(1);
+        let lw = (start..start + view).map(|l| width(&labels[l])).max().unwrap_or(1);
         let stride = usize::from((lw + 1).div_ceil(gw)).max(1);
         let ly = g.bottom();
         let picked = hov.or(sel).filter(|p| (start..start + view).contains(p));
@@ -390,23 +418,18 @@ impl Dash {
                 continue;
             }
             let x = g.x + slot as u16 * gw;
-            let room = (stride as u16 * gw - 1).min(g.right().saturating_sub(x));
-            put(buf, x, ly, &trunc(&m.labels[l], room as usize), room, self.st(pal.muted));
+            let room = (stride as u16 * gw - 1).min(limit.saturating_sub(x));
+            put(buf, x, ly, &trunc(&labels[l], room as usize), room, self.st(pal.muted));
         }
         if let Some(l) = picked {
             let x = g.x + (l - start) as u16 * gw;
-            let room = (lw + 1).min(g.right().saturating_sub(x));
-            let label = trunc(&m.labels[l], room as usize);
+            let room = (lw + 1).min(limit.saturating_sub(x));
+            let label = trunc(&labels[l], room as usize);
             put(buf, x, ly, &format!("{label:<w$}", w = room as usize), room, self.label_style(l, sel, hov));
-        }
-        if sh > 0 {
-            let y = r.bottom() - 1;
-            let line = self.summary_line(i, &summary, r.width, tone_last.map(|t| t.0), m.total_of(n - 1, &shown));
-            f.buffer_mut().set_line(r.x, y, &line, r.width);
         }
     }
 
-    /// `12 columns · last Dec $48.2k · total $512k · max Nov $52.1k · min Feb $31.0k`.
+    /// `12 columns · last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31.0k`.
     fn column_summary(&self, i: usize, m: &Matrix, shown: &[usize]) -> String {
         let fmt = &self.dash.panels[i].fmt;
         let n = |v: f64| fmt_num(v, fmt);
@@ -540,10 +563,171 @@ impl Dash {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Combo
+    // -----------------------------------------------------------------------
+
+    fn draw_combo(&self, f: &mut Frame, i: usize, r: Rect, c: &c2::Combo, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let m = &c.m;
+        let n = m.labels.len();
+        let summary = combo_summary(c);
+        if r.height < 7 || r.width < 24 || m.series.len() < 2 {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Combo(c.clone())), &summary);
+        }
+        let motion = self.chart_motion(i);
+        let before = match motion {
+            Motion::Settle(b, _) => Some(b),
+            _ => None,
+        };
+        let entering = motion.entering();
+        let now = |l: usize, s: usize| m.values[l][s].map(|v| motion.settle(prior(before, &m.labels[l], &m.series[s]), v));
+        let few = {
+            let changed = before.map_or(0, |_| {
+                (0..n).flat_map(|l| (0..m.series.len()).map(move |s| (l, s))).filter(|(l, s)| prior(before, &m.labels[*l], &m.series[*s]) != m.values[*l][*s]).count()
+            });
+            grow::few_changed(changed, n * m.series.len())
+        };
+        // The legend, each series' last value in its own format.
+        let colors: Vec<Color> = (0..m.series.len()).map(|s| pal.series(s)).collect();
+        let mut legend = vec![];
+        for (s, name) in m.series.iter().enumerate() {
+            if s > 0 {
+                legend.push(Span::raw("  "));
+            }
+            let mark = if s == 0 { "▓" } else { LINE_MARKS[(s - 1) % LINE_MARKS.len()] };
+            legend.push(Span::styled(format!("{mark} "), self.st(colors[s])));
+            legend.push(Span::styled(format!("{name} "), self.st(pal.text)));
+            if let Some(v) = m.values[n - 1][s] {
+                let old = prior(before, &m.labels[n - 1], name).map(|b| fmt_num(b, c.fmt(s)));
+                let mut style = self.st(pal.muted);
+                if s > 0
+                    && let Some((col, _)) = self.tone(i, v)
+                {
+                    style = self.st(col).add_modifier(self.alarm(i, Some(v), prior(before, &m.labels[n - 1], name), self.tick()));
+                }
+                legend.extend(self.flash(i, old.as_deref().filter(|_| few), &fmt_num(v, c.fmt(s)), style));
+                if s > 0
+                    && let Some((_, word)) = self.tone(i, v)
+                {
+                    legend.push(Span::styled(format!(" {word}"), style));
+                }
+            }
+        }
+        f.buffer_mut().set_line(r.x, r.y, &Line::from(legend), r.width);
+        // Two axes, each in its own unit.
+        let cols: Vec<f64> = (0..n).filter_map(|l| m.values[l][0]).collect();
+        let hi0 = cm::nice_ceil(cols.iter().copied().fold(0.0, f64::max));
+        let lo0 = {
+            let low = cols.iter().copied().fold(0.0, f64::min);
+            if low < 0.0 { -cm::nice_ceil(-low) } else { 0.0 }
+        };
+        let (lo1, hi1) = super::nice_bounds((0..n).flat_map(|l| (1..m.series.len()).filter_map(move |s| m.values[l][s])).chain(c.target));
+        let left = [axis(hi0, c.fmt(0)), axis((hi0 + lo0) / 2.0, c.fmt(0)), axis(lo0, c.fmt(0))];
+        let right = [axis(hi1, c.fmt(1)), axis((hi1 + lo1) / 2.0, c.fmt(1)), axis(lo1, c.fmt(1))];
+        let lw = left.iter().map(|l| width(l)).max().unwrap_or(1);
+        let rw = right.iter().map(|l| width(l)).max().unwrap_or(1);
+        let body = Rect::new(r.x, r.y + 1, r.width, r.height - 2);
+        let room = Rect::new(body.x + lw + 1, body.y, body.width.saturating_sub(lw + rw + 2), body.height - 1);
+        let (sel, hov) = self.picks(i, hovered);
+        let Slots { cw, gw, view, start, g, .. } = slots(n, 1, room, sel);
+        self.visible.borrow_mut()[i] = view;
+        let ph = usize::from(g.height);
+        let below = if lo0 < 0.0 { ((-lo0 / (hi0 - lo0)) * ph as f64).round().clamp(1.0, ph as f64 - 1.0) as usize } else { 0 };
+        let above = ph - below;
+        let buf = f.buffer_mut();
+        for (t, (a, b)) in left.iter().zip(&right).enumerate() {
+            let y = [g.y, g.y + g.height / 2, g.bottom() - 1][t];
+            put(buf, g.x - lw - 1, y, &format!("{a:>w$}", w = lw as usize), lw, self.st(pal.muted));
+            put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
+            put(buf, g.right(), y, "├", 1, self.st(pal.line));
+            put(buf, g.right() + 1, y, b, rw, self.st(pal.muted));
+        }
+        // Columns on the left axis, in a lighter texture than a column chart's.
+        let grow_cols = grow::stage(entering, 0.0, 0.6);
+        for (slot, l) in (start..start + view).enumerate() {
+            let x = g.x + slot as u16 * gw;
+            let Some(v) = now(l, 0) else { continue };
+            let v = v * grow_cols;
+            let style = self.st(colors[0]);
+            if v > 0.0 {
+                let e = ((v / hi0) * (above * 8) as f64).round() as usize;
+                for row in 0..e.div_ceil(8).min(above) {
+                    let top = (e - row * 8).min(8);
+                    let glyph = if top >= 8 { "▓" } else { VB[top] };
+                    for dx in 0..cw {
+                        put(buf, x + dx, g.y + (above - 1 - row) as u16, glyph, 1, style);
+                    }
+                }
+            } else if v < 0.0 && below > 0 {
+                let e = ((-v / -lo0) * (below * 8) as f64).round().max(1.0) as usize;
+                for row in 0..e.div_ceil(8).min(below) {
+                    let glyph = if e - row * 8 >= 8 { "▓" } else { hang(e - row * 8) };
+                    for dx in 0..cw {
+                        put(buf, x + dx, g.y + (above + row) as u16, glyph, 1, style);
+                    }
+                }
+            }
+        }
+        // The target on the line's axis, in the gaps.
+        let yrow = |v: f64| -> u16 { g.y + (((hi1 - v) / (hi1 - lo1).max(f64::EPSILON)) * f64::from(g.height - 1)).round() as u16 };
+        if let Some(t) = c.target.filter(|t| (lo1..=hi1).contains(t)) {
+            let y = yrow(t);
+            for x in g.x..g.right() {
+                super::charts::mark(buf, x, y, "┄", self.st(pal.warn));
+            }
+            put(buf, g.right() + 1, y, &axis(t, c.fmt(1)), rw, self.st(pal.warn));
+        }
+        // Lines on the right axis, traced left to right after the columns;
+        // where a line and a column share a cell, the line's dots win.
+        let trace = grow::stage(entering, 0.4, 1.0);
+        for s in 1..m.series.len() {
+            let mut dots = Dots::new(g);
+            let pts: Vec<(i64, i64)> = (start..start + view)
+                .enumerate()
+                .filter_map(|(slot, l)| {
+                    let v = now(l, s)?;
+                    let x = ((f64::from(slot as u16 * gw) + f64::from(cw) / 2.0) * 2.0 - 1.0).round() as i64;
+                    let y = ((hi1 - v) / (hi1 - lo1).max(f64::EPSILON) * (dots.h() - 1) as f64).round() as i64;
+                    Some((x, y))
+                })
+                .collect();
+            for w in pts.windows(2) {
+                dots.line(w[0], w[1]);
+            }
+            if let [one] = pts.as_slice() {
+                dots.set(one.0, one.1);
+            }
+            dots.clip_x((trace * dots.w() as f64).round() as i64);
+            dots.draw(buf, g, self.st(colors[s]));
+        }
+        // The picked label: its line points marked.
+        if let Some(l) = hov.or(sel).filter(|l| (start..start + view).contains(l)) {
+            let x = g.x + (l - start) as u16 * gw + (cw.saturating_sub(1)) / 2;
+            for s in 1..m.series.len() {
+                if let Some(v) = m.values[l][s] {
+                    put(buf, x, yrow(v), LINE_MARKS[(s - 1) % LINE_MARKS.len()], 1, self.st(colors[s]));
+                }
+            }
+        }
+        for (slot, l) in (start..start + view).enumerate() {
+            let x = g.x + slot as u16 * gw;
+            self.hit(Rect::new(x, g.y, gw.min(g.right().saturating_sub(x)).max(1), g.height + 1), Hit::Item(i, l));
+        }
+        self.x_labels(f, g, &m.labels, start, view, gw, sel, hov, r.right());
+        let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
+        f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+    }
+
     /// What a charts2 panel watches for crossings: (label, now, before).
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
         let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Combo(c))) if c.m.series.len() > 1 && !c.m.labels.is_empty() => {
+                let l = c.m.labels.len() - 1;
+                let s = &c.m.series[1];
+                vec![(format!("{s} "), c.m.values[l][1], prior(before, &c.m.labels[l], s))]
+            }
             Ok(PanelData::Series(pts)) if self.dash.panels[i].kind == Kind::DivergingBar => pts
                 .iter()
                 .map(|p| (format!("{} ", p.label), Some(p.value), prior(before, &p.label, "")))
@@ -556,6 +740,51 @@ impl Dash {
             _ => vec![],
         }
     }
+}
+
+/// The change of a combo's series `s` from its last label but one: its
+/// glyph, role and words, `+8.4%` for the columns, `2 pt` for a line in
+/// percent, else the change in the series' own format.
+fn combo_change(c: &c2::Combo, s: usize) -> Option<(&'static str, Role, String)> {
+    let m = &c.m;
+    let n = m.labels.len();
+    let (prev, now) = (m.values.get(n.checked_sub(2)?)?[s]?, m.values[n - 1][s]?);
+    let d = now - prev;
+    let (glyph, role) = updown(d);
+    let fmt = c.fmt(s);
+    let words = if s == 0 {
+        if prev.abs() < f64::EPSILON {
+            return None;
+        }
+        format!("{:.1}%", (d / prev.abs() * 100.0).abs())
+    } else if fmt.suffix.as_deref() == Some("%") {
+        format!("{} pt", fmt_num(d.abs(), &NumFmt { suffix: None, ..fmt.clone() }))
+    } else {
+        fmt_num(d.abs(), fmt)
+    };
+    Some((glyph, role, words))
+}
+
+/// `12 columns · revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31%`.
+fn combo_summary(c: &c2::Combo) -> String {
+    let m = &c.m;
+    let n = m.labels.len();
+    let mut parts = vec![format!("{n} columns")];
+    for s in 0..m.series.len() {
+        let vals: Vec<f64> = m.values.iter().filter_map(|r| r[s]).collect();
+        if vals.is_empty() {
+            continue;
+        }
+        let sum: f64 = vals.iter().sum();
+        parts.push(if s == 0 {
+            format!("{} total {}", m.series[s], fmt_num(sum, c.fmt(s)))
+        } else {
+            format!("{} avg {}", m.series[s], fmt_num(sum / vals.len() as f64, c.fmt(s)))
+        });
+    }
+    let last: Vec<String> = (0..m.series.len()).map(|s| m.values[n - 1][s].map_or("—".into(), |v| fmt_num(v, c.fmt(s)))).collect();
+    parts.push(format!("last {} {}", m.labels[n - 1], last.join(" · ")));
+    parts.join(" · ")
 }
 
 /// `4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%`.
@@ -574,6 +803,102 @@ fn diverging_summary(pts: &[Point], fmt: &NumFmt) -> String {
         parts.push(format!("worst {} {}", w.label, c2::signed(w.value, fmt)));
     }
     parts.join(" · ")
+}
+
+/// Where a row of columns goes in a plot `g` wide.
+struct Slots {
+    /// Cells per series in a column, and the gap after a column.
+    cw: u16,
+    gap: u16,
+    /// Cells from one column to the next.
+    gw: u16,
+    /// Columns shown, from `start`.
+    view: usize,
+    start: usize,
+    /// The plot narrowed to the columns, in the middle of the room.
+    g: Rect,
+}
+
+/// The widest columns (one to six cells a series) that let `n` labels of `k`
+/// series fit; the newest when none do, or the window holding the picked one.
+fn slots(n: usize, k: u16, g: Rect, sel: Option<usize>) -> Slots {
+    let gap = |cw: u16| if cw > 3 { 2 } else { 1 };
+    let cw = (1..=6u16)
+        .rev()
+        .find(|cw| (n as u16).saturating_mul(k * cw + gap(*cw)) <= g.width + gap(*cw))
+        .unwrap_or(1);
+    let gw = k * cw + gap(cw);
+    let view = usize::from((g.width + gap(cw)) / gw).clamp(1, n.max(1));
+    let used = (view as u16 * gw).saturating_sub(gap(cw)).min(g.width);
+    let pad = (g.width - used) / 2;
+    let mut start = n.saturating_sub(view);
+    if let Some(s) = sel.filter(|s| *s < n) {
+        start = start.min(s).max((s + 1).saturating_sub(view));
+    }
+    Slots { cw, gap: gap(cw), gw, view, start, g: Rect::new(g.x + pad, g.y, used, g.height) }
+}
+
+/// A braille dot grid over a box, two dots across and four down a cell.
+struct Dots {
+    cols: usize,
+    rows: usize,
+    bits: Vec<u8>,
+}
+
+impl Dots {
+    const BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+
+    fn new(r: Rect) -> Dots {
+        let (cols, rows) = (usize::from(r.width), usize::from(r.height));
+        Dots { cols, rows, bits: vec![0; cols * rows] }
+    }
+
+    fn w(&self) -> i64 {
+        self.cols as i64 * 2
+    }
+
+    fn h(&self) -> i64 {
+        self.rows as i64 * 4
+    }
+
+    fn set(&mut self, x: i64, y: i64) {
+        if x < 0 || y < 0 || x >= self.w() || y >= self.h() {
+            return;
+        }
+        let (x, y) = (x as usize, y as usize);
+        self.bits[(y / 4) * self.cols + x / 2] |= Self::BITS[y % 4][x % 2];
+    }
+
+    /// Dots from one point to another, every step one dot.
+    fn line(&mut self, (x0, y0): (i64, i64), (x1, y1): (i64, i64)) {
+        let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+        for k in 0..=n {
+            let x = x0 + ((x1 - x0) as f64 * k as f64 / n as f64).round() as i64;
+            let y = y0 + ((y1 - y0) as f64 * k as f64 / n as f64).round() as i64;
+            self.set(x, y);
+        }
+    }
+
+    /// Clear every dot right of dot column `x`.
+    fn clip_x(&mut self, x: i64) {
+        for (k, b) in self.bits.iter_mut().enumerate() {
+            let left = (k % self.cols) as i64 * 2;
+            if left > x {
+                *b = 0;
+            } else if left + 1 > x {
+                *b &= 0x47;
+            }
+        }
+    }
+
+    /// The cells with dots, over what is there.
+    fn draw(&self, buf: &mut ratatui::buffer::Buffer, r: Rect, style: Style) {
+        for (k, b) in self.bits.iter().enumerate().filter(|(_, b)| **b != 0) {
+            let (x, y) = ((k % self.cols) as u16, (k / self.cols) as u16);
+            let c = char::from_u32(0x2800 + u32::from(*b)).unwrap_or(' ');
+            put(buf, r.x + x, r.y + y, &c.to_string(), 1, style);
+        }
+    }
 }
 
 /// Which way a change goes: its glyph and role.
@@ -798,6 +1123,72 @@ pub(crate) mod tests {
         let still = one(spec, rows(-4.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 40, 8)), body(&rest));
+    }
+
+    /// Braille cells with any dot.
+    pub(crate) fn braille(s: &str) -> usize {
+        s.chars().filter(|c| ('\u{2801}'..='\u{28ff}').contains(c)).count()
+    }
+
+    #[test]
+    fn a_combo_puts_columns_on_one_axis_and_a_line_on_the_other() {
+        let d = gallery("combo · revenue and margin");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("$48.2k"), "{w}x{h}:\n{s}");
+        }
+        let s = draw(&d, 60, 16);
+        for needle in ["▓ revenue $48.2k", "● margin 31%", "$60k┤", "├34%", "30%", "Dec", "margin avg 31%"] {
+            assert!(s.contains(needle), "{needle}:\n{s}");
+        }
+        assert!(braille(&s) > 10 && count(&s, "▓") > 30, "{s}");
+        assert!(draw(&d, 60, 3).contains("revenue $48.2k ▼ 7.5% · margin 31% ▼ 2 pt"), "{}", draw(&d, 60, 3));
+        // Odd data: one series is a spec error; gaps, empty and huge never panic or lie.
+        assert!(Dashboard::parse("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"p\"\nsource = \"s\"\nkind = \"combo\"\nlabel = \"m[].k\"\nseries = [\"m[].a\"]").is_err());
+        let spec = "kind = \"combo\"\nlabel = \"m[].k\"\nseries = [\"m[].a\", \"m[].b\"]";
+        assert!(draw(&one(spec, json!({"m": []})), 40, 10).contains("nothing to show"));
+        let gaps = one(spec, json!({"m": [{"k": "x", "a": 1}, {"k": "東京", "b": 2}, {"k": "z", "a": 1e300, "b": -1}]}));
+        gaps.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            let s = draw(&gaps, w, h);
+            assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_combo_grows_its_columns_then_traces_its_line() {
+        let spec = "kind = \"combo\"\nlabel = \"m[].k\"\nseries = [\"m[].a\", \"m[].b\"]";
+        let rows = |last: f64| {
+            let m: Vec<Value> = (0..6).map(|k| json!({"k": format!("p{k}"), "a": 10 + k, "b": if k == 5 { last } else { 3.0 + k as f64 }})).collect();
+            json!({ "m": m })
+        };
+        let mut d = one(spec, rows(9.0));
+        at(&d, 1000);
+        let rest = draw(&d, 50, 14);
+        let frames: Vec<(usize, usize)> = (100..=106)
+            .map(|f| {
+                at(&d, f);
+                let s = draw(&d, 50, 14);
+                (count(&s, "▓▁▂▃▄▅▆▇"), braille(&s))
+            })
+            .collect();
+        assert_eq!(frames[0].1, 0, "the line waits for the columns: {frames:?}");
+        assert!(frames[0].0 > 0 && frames[2].1 < frames[6].1, "{frames:?}");
+        assert!(frames.windows(2).all(|w| w[0].1 <= w[1].1), "the line only grows: {frames:?}");
+        at(&d, 106);
+        assert_eq!(draw(&d, 50, 14), rest);
+        // An update settles and lands; reduced motion draws the rest at once.
+        at(&d, 200);
+        feed(&mut d, rows(1.0));
+        at(&d, 1200);
+        let after = draw(&d, 50, 14);
+        at(&d, 200);
+        assert_ne!(body(&draw(&d, 50, 14)), body(&after));
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 50, 14)), body(&after));
+        let still = one(spec, rows(9.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 50, 14)), body(&rest));
     }
 
     #[test]

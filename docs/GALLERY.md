@@ -6008,4 +6008,108 @@ bad = -8
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### combo
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "combo · revenue and margin"
+source = "charts2"
+kind = "combo"
+label = "months[].month"
+series = [
+  { path = "months[].revenue", title = "revenue", format = "compact", prefix = "$" },
+  { path = "months[].margin", title = "margin", format = "int", suffix = "%" },
+]
+target = 30
+warn = 28
+bad = 25
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ combo · revenue and margin ╮
+│revenue $48.2k · margin 31% │
+│12 columns · …              │
+╰ Jan · revenue $38.4k… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ combo · revenue and margin ──────────────────── just now ╮
+│▓ revenue $48.2k  ● margin 31%                            │
+│ $60k┤                                  ⢀⠤⠒⠑⠢⣀       ├34% │
+│                                     ⣀⠤⠊⠁ ▃▃▃ ⠉⠢⡀ ▂▂▂     │
+│                      ⣀⢄▁     ▃▃▃ ⣀⠔⠊ ▓▓▓ ▓▓▓ ▓▓⠑⢄▓▓▓     │
+│      ▆▆▆     ▃▃▃ ▓⡠⠔⠉▓▓⠣⡀▅▅▅ ▓⡠⠔⠉▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ⠣⡀▓     │
+│ $30k┤▓▓▓ ▅▅▅ ▓⢀⡠⠒⠉▓▓ ▓▓▓⠈⢆⢀⡠⠒⠉▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓├31% │
+│      ▓▓▓┄▓▓▓┄⡰⠁▓┄▓▓▓┄▓▓▓┄▓⠁▓┄▓▓▓┄▓▓▓┄▓▓▓┄▓▓▓┄▓▓▓┄▓▓▓ 30% │
+│      ▓●⡀ ▓▓▓⡰⠁▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓     │
+│      ▓▓⠑⢄▓▓⡰⠁▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓     │
+│   $0┤▓▓▓ ⠣⡰⠁ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓├27% │
+│      Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec     │
+│12 columns · revenue total $506.1k · margin avg 31% · …   │
+╰ Jan · revenue $38.4k · margin 29% ───────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ combo · revenue and margin ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│▓ revenue $48.2k  ● margin 31%                                                                                                                                │
+│                           $60k┤                                                                     ⣀⡠⠤⠔⠒⠉⠑⠒⠤⢄⣀⡀             ├34%                            │
+│                                                                                              ⢀⣀⡠⠤⠒⠊⠉   ▃▃▃▃▃▃  ⠈⠉⠒⠤⡀▇  ▂▂▂▂▂▂                                │
+│                                                                ⢀⣀⠤⣀▁▁          ▃▃▃▃▃▃  ⢀⣀⠤⠔⠒⠉⠁ ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓⠈⠑⠢⣀▓▓▓▓▓▓                                │
+│                                ▆▆▆▆▆▆          ▃▃▃▃▃▃  ▓▓⣀⡠⠤⠒⠊⠉⠁▓▓▓⠑⠢⢄ ▅▅▅▅▅▅  ▓▓⣀⡠⠤⠒⠊⠉⠁▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ⠑⠢⢄▓▓▓                                │
+│                           $30k┤▓▓▓▓▓▓  ▅▅▅▅▅▅  ▓▓▓⢀⣀⠤⠔⠒⠊⠉▓▓▓▓  ▓▓▓▓▓▓ ⠉⠢⢄⡀⢀⣀⠤⠔⠒⠊⠉▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓├31%                            │
+│                                ▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓⡠⠊⠁▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓⠈⠁▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓┄┄▓▓▓▓▓▓ 30%                            │
+│                                ▓▓●⠤⡀▓  ▓▓▓▓▓▓⢀⡠⠊▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓                                │
+│                                ▓▓▓▓⠈⠑⠢⣀▓▓▓▓⢀⠔⠁ ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓                                │
+│                             $0┤▓▓▓▓▓▓  ⠑⠢⢄⠔⠁▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓├27%                            │
+│                                Jan     Feb     Mar     Apr     May     Jun     Jul     Aug     Sep     Oct     Nov     Dec                                   │
+│12 columns · revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31%                                                                                   │
+╰ Jan · revenue $38.4k · margin 29% ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

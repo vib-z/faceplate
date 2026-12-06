@@ -5,84 +5,96 @@
       "revenue": 38400,
       "free": 412,
       "pro": 96,
-      "team": 21
+      "team": 21,
+      "margin": 29
     },
     {
       "month": "Feb",
       "revenue": 31000,
       "free": 388,
       "pro": 88,
-      "team": 19
+      "team": 19,
+      "margin": 27
     },
     {
       "month": "Mar",
       "revenue": 35600,
       "free": 450,
       "pro": 104,
-      "team": 26
+      "team": 26,
+      "margin": 30
     },
     {
       "month": "Apr",
       "revenue": 39900,
       "free": 471,
       "pro": 117,
-      "team": 24
+      "team": 24,
+      "margin": 31
     },
     {
       "month": "May",
       "revenue": 41200,
       "free": 502,
       "pro": 121,
-      "team": 30
+      "team": 30,
+      "margin": 32
     },
     {
       "month": "Jun",
       "revenue": 37500,
       "free": 466,
       "pro": 112,
-      "team": 33
+      "team": 33,
+      "margin": 30
     },
     {
       "month": "Jul",
       "revenue": 42800,
       "free": 530,
       "pro": 128,
-      "team": 35
+      "team": 35,
+      "margin": 31
     },
     {
       "month": "Aug",
       "revenue": 44100,
       "free": 548,
       "pro": 140,
-      "team": 38
+      "team": 38,
+      "margin": 32
     },
     {
       "month": "Sep",
       "revenue": 46300,
       "free": 561,
       "pro": 151,
-      "team": 41
+      "team": 41,
+      "margin": 33
     },
     {
       "month": "Oct",
       "revenue": 49000,
       "free": 590,
       "pro": 163,
-      "team": 44
+      "team": 44,
+      "margin": 34
     },
     {
       "month": "Nov",
       "revenue": 52100,
       "free": 622,
       "pro": 170,
-      "team": 49
+      "team": 49,
+      "margin": 33
     },
     {
       "month": "Dec",
       "revenue": 48200,
       "free": 604,
       "pro": 176,
-      "team": 52
+      "team": 52,
+      "margin": 31
     }
   ],
   "movers": [

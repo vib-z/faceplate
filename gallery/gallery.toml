@@ -739,3 +739,17 @@ format = "number"
 suffix = "%"
 warn = -4
 bad = -8
+
+[[panel]]
+title = "combo · revenue and margin"
+source = "charts2"
+kind = "combo"
+label = "months[].month"
+series = [
+  { path = "months[].revenue", title = "revenue", format = "compact", prefix = "$" },
+  { path = "months[].margin", title = "margin", format = "int", suffix = "%" },
+]
+target = 30
+warn = 28
+bad = 25
+size = "large"

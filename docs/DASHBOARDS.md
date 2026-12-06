@@ -415,6 +415,8 @@ Chart fields, on top of the panel fields above:
 | `dial` | gauge | `true` draws a half-circle dial instead of a bar |
 | `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
 | `stack` | column_chart | `true` stacks the series in one column, with the total over it |
+| `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
+| `target` | combo | a number or a path read once: a threshold on the line's axis |
 
 A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
 
@@ -774,6 +776,25 @@ format = "number"
 suffix = "%"
 warn = -4                      # falling: a lower value is worse
 bad = -8
+```
+
+### combo
+
+Columns and a line over the same labels, each on its own axis in its own unit: revenue in dollars on the left, margin in percent on the right. The first `series` path draws columns, in a lighter texture (`▓`) than a column chart's, ending in eighths; each next path draws a braille line through the middle of each column. Where a line and a column meet in one cell, the line's dots win, so both read. Each axis has three round ticks in its series' format, which a `{ path, title, format, prefix, suffix }` entry sets. The legend gives each series' last value: `▓ revenue $48.2k  ● margin 31%`. `target` draws a dotted threshold `┄` on the line's axis, its value at the right. The last line reads `12 columns · revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31%`. In one row: `revenue $48.2k ▼ 7.5% · margin 31% ▼ 2 pt`, the columns' change in percent and a percent line's in points, then without the changes, then the columns' value alone. Hovering or picking a column gives both values, `Nov · revenue $52.1k · margin 33%`, and marks the line's point there. With `warn` or `bad`, the line's last value says the word when past a line.
+
+Motion: while the first data loads, a skeleton of columns in shades with the scan. Then the columns grow from the baseline, and the line traces left to right over them, 600 ms in all. On a change the columns and the line settle in eighths within 300 ms, and the legend's last values go bold from their first changed digit, unless over a quarter of the values changed at once. The line's last value crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest both series, both axes and the last line read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Revenue and margin"
+source = "billing"
+kind = "combo"
+label = "months[].month"
+series = [
+  { path = "months[].revenue", title = "revenue", format = "compact", prefix = "$" },
+  { path = "months[].margin", title = "margin", format = "int", suffix = "%" },
+]
+target = 30
 ```
 
 ## Mapping language

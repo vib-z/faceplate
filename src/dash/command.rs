@@ -51,7 +51,8 @@ impl Command {
         let cwd = std::fs::canonicalize(dir)
             .with_context(|| format!("the spec's folder {}", dir.display()))?;
         let program = if first.contains('/') {
-            cwd.join(first)
+            // "./x" shows and is kept as "/folder/x": the same file.
+            cwd.join(first).components().collect()
         } else {
             on_path(first).ok_or_else(|| anyhow!("{first:?} is not on PATH"))?
         };
@@ -60,11 +61,6 @@ impl Command {
             .ok_or_else(|| anyhow!("{} is not a UTF-8 path", program.display()))?
             .to_string();
         Ok(Command { program, cwd, args: args.to_vec() })
-    }
-
-    /// The runner's argv: the resolved program, then the arguments.
-    pub fn argv(&self) -> Vec<String> {
-        std::iter::once(self.program.clone()).chain(self.args.iter().cloned()).collect()
     }
 
     /// The confirm's lines. Every value is a quoted literal with tabs,
@@ -158,11 +154,14 @@ fn on_path(name: &str) -> Option<PathBuf> {
 
 /// How much of a confirm the owner has seen at the current width: `y` runs
 /// only once every line has been on screen.
+/// The most rows a confirm can be scrolled through.
+pub const MOST_ROWS: usize = u16::MAX as usize;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Review {
     width: u16,
     /// Rows the popup shows at once; 0 when it cannot show any.
-    pub page: u16,
+    pub page: usize,
     /// Wrapped rows in all.
     pub rows: usize,
     /// Rows seen from the top without a gap.
@@ -171,24 +170,27 @@ pub struct Review {
 
 impl Review {
     /// After a draw at `width`, showing `page` of `rows` rows from `top`.
-    pub fn saw(self, width: u16, page: u16, rows: usize, top: usize) -> Review {
+    pub fn saw(self, width: u16, page: usize, rows: usize, top: usize) -> Review {
         let mut r = if self.width == width { self } else { Review { width, ..Review::default() } };
         (r.page, r.rows) = (page, rows);
         if page > 0 && top <= r.seen {
-            r.seen = r.seen.max(top + page as usize);
+            r.seen = r.seen.max(top + page);
         }
         r
     }
 
+    /// Every row has been on screen, and every row could be: a widget
+    /// scrolls by u16 rows, so a longer preview never counts as read.
     pub fn complete(&self) -> bool {
-        self.page > 0 && self.seen >= self.rows
+        self.page > 0 && self.rows <= MOST_ROWS && self.seen >= self.rows
     }
 
     /// Why `y` waits, or nothing when it may run.
     pub fn why_not(&self) -> Option<&'static str> {
         match () {
             _ if self.complete() => None,
-            _ if self.page == 0 => Some("too small to show what runs: make the window larger"),
+            _ if self.rows > MOST_ROWS => Some("too long to show whole, so it cannot run"),
+            _ if self.page == 0 => Some("make the pane bigger · Esc cancels"),
             _ => Some("↓ read to the end first, then y"),
         }
     }
@@ -217,6 +219,18 @@ mod tests {
         assert!(!r.saw(40, 3, 5, 4).complete(), "a jump past unseen rows does not count");
         assert!(r.saw(40, 3, 5, 2).complete());
         assert!(!r.saw(40, 3, 5, 2).saw(30, 3, 7, 4).complete(), "a new width starts again");
-        assert!(Review::default().saw(40, 0, 5, 0).why_not().unwrap().contains("too small"));
+        assert!(Review::default().saw(40, 0, 5, 0).why_not().is_some());
+    }
+
+    #[test]
+    fn a_confirm_too_long_to_scroll_through_never_runs() {
+        // A widget scrolls by u16 rows: past that, rows cannot all be shown.
+        let rows = u16::MAX as usize + 10;
+        let (mut r, mut top) = (Review::default(), 0);
+        while top < rows {
+            r = r.saw(80, 20, rows, top);
+            top += 20;
+        }
+        assert!(!r.complete() && r.why_not().is_some(), "{r:?}");
     }
 }

@@ -4,16 +4,20 @@
 
 use super::model::PanelData;
 use super::ui::Dash;
-use super::{Msg, apply, json_view, launch, start_refresh, unconfirmed, write_cache};
+use super::{Msg, apply, images, json_view, launch, start_refresh, unconfirmed, write_cache};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-/// What the agent last saw: each panel's data, error and source error, and
-/// each source's error (a source with no panel can fail too).
-type Seen = (Vec<(Result<PanelData, String>, Value, Value)>, Vec<Value>);
+/// What the agent last saw: each panel's data, error, source error and
+/// picture status, and each source's error (a source with no panel can fail
+/// too).
+type Seen = (
+    Vec<(Result<PanelData, String>, Value, Value, Value)>,
+    Vec<Value>,
+);
 
 /// Follow `d`, writing lines to `out` while `more(change lines so far)`
 /// holds. `cache` names the dashboard whose cache each fetch updates.
@@ -28,6 +32,7 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
             Err(_) => break,
         }
     }
+    images::prefetch(d, false);
     let mut seen = None;
     let mut changes = 0;
     if let Some(l) = line(d, &mut seen) {
@@ -37,17 +42,24 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
     }
     while more(changes) {
         launch(d, &rt, &tx, &due(d), true);
-        match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(m) => apply(d, m),
-            Err(RecvTimeoutError::Timeout) => continue,
+        let mut fetched = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(m) => {
+                apply(d, m);
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => false,
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
-        }
+        };
         while let Ok(m) = rx.try_recv() {
             apply(d, m);
+            fetched = true;
         }
-        if let Some(name) = cache {
+        if let (true, Some(name)) = (fetched, cache) {
             write_cache(name, &d.dash, &d.sources)?;
         }
+        // New data can name new pictures, and a picture that settles sends
+        // no message: every tick loads what is new and looks again.
+        images::prefetch(d, false);
         if let Some(l) = line(d, &mut seen) {
             if !emit(out, &l)? {
                 return Ok(());
@@ -79,7 +91,14 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
         d.panels
             .iter()
             .zip(&panels)
-            .map(|(ps, p)| (ps.data.clone(), p["error"].clone(), p["source_error"].clone()))
+            .map(|(ps, p)| {
+                (
+                    ps.data.clone(),
+                    p["error"].clone(),
+                    p["source_error"].clone(),
+                    p["data"]["status"].clone(),
+                )
+            })
             .collect(),
         view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
     );
@@ -229,5 +248,99 @@ value = "n"
         assert_eq!(lines[1]["event"], "change");
         assert_eq!(titles(&lines[1]), ["A"], "b is not live and did not change");
         assert_eq!(lines[1]["panels"][0]["data"]["value"], 7.0);
+    }
+
+    /// A 2x2 PNG.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
+
+    /// A dashboard of one picture panel whose source names `pic.png` in a
+    /// fresh folder; the picture is written there only when `with_png`.
+    fn picture(name: &str, with_png: bool) -> (Dash, std::path::PathBuf) {
+        use base64::Engine;
+        let dir = std::env::temp_dir().join(format!("mcp-view-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("data.json"), r#"{"src": "pic.png"}"#).unwrap();
+        if with_png {
+            std::fs::write(
+                dir.join("pic.png"),
+                base64::engine::general_purpose::STANDARD
+                    .decode(PNG)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"data.json\"\n\
+                    [[panel]]\ntitle = \"Pic\"\nsource = \"s\"\nkind = \"image\"\nvalue = \"src\"\n";
+        let mut dash = Dashboard::parse(spec).unwrap();
+        dash.dir = dir.clone();
+        (
+            Dash::new(dash, Palette::preset(Preset::Terminal), vec![]),
+            dir,
+        )
+    }
+
+    #[test]
+    fn a_picture_that_settles_is_a_change() {
+        use base64::Engine;
+        let (mut d, dir) = picture("settles", false);
+        let text = r#"{"src": "pic.png"}"#;
+        d.set_fetched(
+            0,
+            Fetched {
+                at: crate::views::now(),
+                result: json!({"content": [{"type": "text", "text": text}]}),
+            },
+        );
+        let mut seen = None;
+        let first = line(&d, &mut seen).unwrap();
+        assert_eq!(first["panels"][0]["data"]["status"], "loading");
+        std::fs::write(
+            dir.join("pic.png"),
+            base64::engine::general_purpose::STANDARD
+                .decode(PNG)
+                .unwrap(),
+        )
+        .unwrap();
+        super::super::images::prefetch(&d, false);
+        super::super::images::settle(Duration::from_secs(5));
+        let ready = line(&d, &mut seen).expect("loading to ready is news");
+        assert_eq!(
+            (ready["event"].as_str(), titles(&ready)),
+            (Some("change"), vec!["Pic"])
+        );
+        assert_eq!(ready["panels"][0]["data"]["status"], "ready");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn follow_loads_the_pictures_its_data_names() {
+        #[derive(Clone, Default)]
+        struct Tape(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+        impl Write for Tape {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.borrow_mut().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (mut d, dir) = picture("loads", true);
+        let tape = Tape::default();
+        let said = |t: &Tape| String::from_utf8_lossy(&t.0.borrow()).into_owned();
+        let start = Instant::now();
+        let watch = tape.clone();
+        run(&mut d, None, &mut tape.clone(), |_| {
+            !said(&watch).contains(r#""status":"ready""#)
+                && start.elapsed() < Duration::from_secs(10)
+        })
+        .unwrap();
+        assert!(
+            said(&tape).contains(r#""status":"ready""#),
+            "{}",
+            said(&tape)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

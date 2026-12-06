@@ -895,7 +895,7 @@ impl Dash {
                 p
             {
                 let r = review.get();
-                let max = r.rows.saturating_sub(r.page as usize) as i64;
+                let max = r.rows.saturating_sub(r.page) as i64;
                 *scroll = (*scroll as i64 + d.signum()).clamp(0, max) as usize;
             }
             return;
@@ -2398,15 +2398,16 @@ impl Dash {
                 )
             }
         };
-        let w = (lines
+        // Sizes count in usize until they are known to fit a u16.
+        let widest = lines
             .iter()
             .map(|l| l.width())
             .max()
             .unwrap_or(20)
-            .max(title.chars().count() + 6) as u16
-            + 4)
-        .clamp(30, 90)
-        .min(area.width.saturating_sub(2));
+            .max(title.chars().count() + 6);
+        let w = (widest + 4)
+            .clamp(30, 90)
+            .min(area.width.saturating_sub(2) as usize) as u16;
         // Long lines wrap: the confirm shows the whole tool and every
         // argument, cut by character so no space hides at a row's end.
         let lines: Vec<Line> = match popup {
@@ -2417,9 +2418,49 @@ impl Dash {
             _ => lines,
         };
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let rows = body.line_count(w.saturating_sub(4)) as u16;
+        let rows = body.line_count(w.saturating_sub(4));
         let extra = if buttons.is_empty() { 2 } else { 4 };
-        let h = (rows + extra).min(area.height.saturating_sub(2));
+        let h = (rows + extra).min(area.height.saturating_sub(2) as usize) as u16;
+        let body_h = h.saturating_sub(extra as u16);
+        let max_scroll = rows.saturating_sub(body_h as usize);
+        let top = scroll.min(max_scroll);
+        // A confirm answers y only once every row of it has been on screen.
+        let waiting = match popup {
+            Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
+                let seen = review
+                    .get()
+                    .saw(w.saturating_sub(4), body_h as usize, rows, top);
+                review.set(seen);
+                seen.why_not()
+            }
+            _ => None,
+        };
+        if body_h == 0 {
+            // No room for any of it: one short line that fits, never a cut one.
+            let hint = [
+                "make the pane bigger · Esc cancels",
+                "too small · Esc cancels",
+                "too small · Esc",
+                "Esc",
+            ]
+            .into_iter()
+            .find(|t| Span::raw(*t).width() <= area.width as usize)
+            .unwrap_or("");
+            let row = Rect::new(
+                area.x,
+                area.y + area.height / 2,
+                area.width,
+                area.height.min(1),
+            );
+            self.clear(f, row);
+            f.render_widget(
+                Paragraph::new(Span::styled(hint, self.st(pal.warn)))
+                    .alignment(ratatui::layout::Alignment::Center),
+                row,
+            );
+            self.hit(row, Hit::Popup);
+            return;
+        }
         let r = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,
@@ -2442,23 +2483,11 @@ impl Dash {
             Rect::new(r.right().saturating_sub(4), r.y, 3, 1),
             Hit::Close,
         );
-        let body_h = inner
-            .height
-            .saturating_sub(if buttons.is_empty() { 0 } else { 2 });
-        let max_scroll = (rows as usize).saturating_sub(body_h as usize);
+        // Past u16 rows the review has already failed closed.
         f.render_widget(
-            body.scroll((scroll.min(max_scroll) as u16, 0)),
+            body.scroll((top.min(u16::MAX as usize) as u16, 0)),
             Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
         );
-        // A confirm answers y only once every line of it has been on screen.
-        let waiting = match popup {
-            Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
-                let seen = review.get().saw(w.saturating_sub(4), body_h, rows as usize, scroll.min(max_scroll));
-                review.set(seen);
-                seen.why_not()
-            }
-            _ => None,
-        };
         if let (Some(why), false) = (waiting, inner.is_empty()) {
             f.render_widget(
                 Paragraph::new(Span::styled(why, self.st(pal.warn))).alignment(ratatui::layout::Alignment::Center),
@@ -2566,10 +2595,7 @@ pub fn big_text(s: &str) -> [String; 3] {
 
 /// Up, down, a page and either end move a confirm within its rows.
 fn review_scroll(code: KeyCode, scroll: &mut usize, r: super::command::Review) {
-    let (max, page) = (
-        r.rows.saturating_sub(r.page as usize),
-        (r.page as usize).max(1),
-    );
+    let (max, page) = (r.rows.saturating_sub(r.page), r.page.max(1));
     *scroll = match code {
         KeyCode::Down | KeyCode::Char('j') => *scroll + 1,
         KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
@@ -2687,6 +2713,48 @@ mod tests {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         t
+    }
+
+    #[test]
+    fn a_popup_with_no_room_for_its_body_says_so_in_one_whole_line() {
+        let mut d = sample();
+        let question = || Popup::ReadOnly {
+            tools: vec![],
+            commands: vec![vec!["program  \"/bin/echo\"".into()]],
+            scroll: 0,
+            review: Default::default(),
+        };
+        let screen = |t: &Terminal<TestBackend>| {
+            let buf = t.backend().buffer();
+            (0..buf.area.height)
+                .map(|y| {
+                    (0..buf.area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for (w, h, hint) in [
+            (20, 3, "too small · Esc"),
+            (40, 6, "make the pane bigger · Esc cancels"),
+        ] {
+            d.popup = Some(question());
+            let s = screen(&render(&d, w, h));
+            assert!(s.contains(hint), "{w}x{h}:\n{s}");
+            assert!(
+                d.key(KeyEvent::from(KeyCode::Char('y'))).is_none(),
+                "{w}x{h}: y with nothing shown"
+            );
+        }
+        // Sizes count in usize: a line wider than u16 holds does not wrap round.
+        d.popup = Some(Popup::Result {
+            title: "ran".into(),
+            lines: vec!["x".repeat(65_533)],
+            error: false,
+            scroll: 0,
+        });
+        render(&d, 80, 24);
     }
 
     fn find(t: &Terminal<TestBackend>, needle: &str) -> (u16, u16) {

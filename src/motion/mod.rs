@@ -330,6 +330,12 @@ pub fn thinking_text(w: [u8; 3]) -> String {
     w.iter().map(|i| DOTS3[usize::from(*i).min(2)]).collect()
 }
 
+/// cell-motion's Thinking as three cells (`·•●` rolling, 1.2 s): the mark for
+/// work in flight with no progress to show, such as an agent that is working.
+pub fn thinking_cells(t: f64) -> String {
+    thinking_text(thinking(t, 1.2))
+}
+
 pub fn breathe_text(lvl: u8) -> &'static str {
     SHADES[1 + usize::from(lvl).min(3)]
 }

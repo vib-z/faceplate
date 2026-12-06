@@ -282,6 +282,19 @@ impl Dash {
         Some(g)
     }
 
+    /// Work in flight with no progress to show: cell-motion's Thinking, three
+    /// dots rolling at 1.2 s. Reduced motion rests on Rex's `◐`. The agents
+    /// lane draws its working rows with this too.
+    pub(crate) fn thinking(&self, color: Color) -> Span<'static> {
+        let t = self.tick();
+        if t.still {
+            Span::styled(State::Working.glyph(), self.st(color))
+        } else {
+            self.moving();
+            Span::styled(m::thinking_cells(t.t()), self.st(color))
+        }
+    }
+
     /// A shade breathing at 0.4 Hz: something waits for the owner.
     pub(super) fn breathe(&self) -> &'static str {
         let t = self.tick();
@@ -754,6 +767,8 @@ impl Dash {
                     {
                         Span::styled(m::moon_text(v), self.st(color))
                     }
+                    // An agent at work with no progress to show thinks.
+                    (Kind::Status, State::Working, None) => self.thinking(color),
                     _ => self.state_glyph(i, it, st, tick, color),
                 });
                 let word = match (p.kind, st, it.value) {
@@ -1217,7 +1232,11 @@ impl Dash {
             }
             Kind::Status => {
                 let st = self.item_state(i, it);
-                let mut spans = vec![self.state_glyph(i, it, st, tick, color), Span::raw(" ")];
+                let glyph = match (st, it.value) {
+                    (State::Working, None) => self.thinking(color),
+                    _ => self.state_glyph(i, it, st, tick, color),
+                };
+                let mut spans = vec![glyph, Span::raw(" ")];
                 spans.push(Span::styled(it.state.clone(), bold(self.word_color(st))));
                 if it.label != p.title && r.height >= 2 {
                     lines.push(Line::from(Span::styled(it.label.clone(), self.st(pal.muted))));
@@ -1656,7 +1675,7 @@ mod tests {
         let big = screen(&d, 160, 120);
         for want in [
             "✓ fetch sources", "20.0s", "◐ parse", "running", "pending", "1 of 6", "cdn", "warn",
-            "32s ago", "○ stale 1m", "▲ research", "✕ ERROR", "28 · 3.5/s", "✓ empty", "stalled",
+            "32s ago", "○ stale 1m", "▲   research", "✕ ERROR", "28 · 3.5/s", "✓ empty", "stalled",
             "↑ 71%", "50% ↓", "ACME 176.83 ▼2.53", "8:20 left", "overdue 7m", "150.1 bad",
             "19:43:43 INFO",
         ] {
@@ -1665,19 +1684,25 @@ mod tests {
     }
 
     #[test]
-    fn states_are_rex_words_with_static_glyphs_and_one_loop_in_the_title() {
+    fn states_are_rex_words_and_only_working_rows_think() {
         let keep = ["Agents", "Last activity", "Queues"];
         let (a, b) = (sample_of(3, &keep), sample_of(13, &keep));
         let (a, b) = (screen(&a, 160, 60), screen(&b, 160, 60));
         for want in [
-            "▲ research", "◐ core", "○ review", " 2 blocked ╮", "▒ research", "▓ charts", "░ agents",
+            "▲   research", "●•· core", "○   review", " 2 blocked ╮", "▒ research", "▓ charts", "░ agents",
         ] {
             assert!(a.contains(want), "{want:?} missing:\n{a}");
         }
-        // Rows hold still between frames; only the title's mark may move.
-        let rows = |s: &str| -> Vec<String> { s.lines().filter(|l| !l.contains("blocked ╮")).map(String::from).collect() };
-        assert_eq!(rows(&a), rows(&b));
-        assert_ne!(a, b, "the title breathes");
+        assert!(b.contains("●·· core"), "Thinking rolls on:\n{b}");
+        // Other rows hold still between frames; the title breathes.
+        let calm = |s: &str| -> Vec<String> {
+            s.lines().filter(|l| !l.contains("working") && !l.contains("blocked ╮")).map(String::from).collect()
+        };
+        assert_eq!(calm(&a), calm(&b));
+        let still = sample_of(3, &keep);
+        still.hold_still();
+        let still = screen(&still, 160, 60);
+        assert!(still.contains("◐ core") && still.contains("▲ research"), "{still}");
     }
 
     #[test]

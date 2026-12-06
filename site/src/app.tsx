@@ -125,9 +125,9 @@ export function App() {
         </header>
 
         <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
-          <h2>Made for people and agents to work from together. <span>Other terminal dashboards are made for a person to look at.</span></h2>
+          <h2>One board, for you and your agents. <span>The same data, two readers.</span></h2>
           <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
-          <p class="lead2">faceplate is step one. A board shows live data to you, and the same board reaches your agents as JSON. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+          <p class="lead2">faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
         </Pane>
 
         <Pane id="kinds" title="kinds" meta="91 · simulated data" lit={on === "kinds"}>
@@ -144,7 +144,7 @@ export function App() {
           <Recipes recipes={recipes} />
         </Pane>
 
-        <Pane id="watch" title="watch" meta="recorded · 12 s" lit={on === "watch"} cls="duo">
+        <Pane id="watch" title="watch" meta="recorded" lit={on === "watch"} cls="duo">
           <div class="duo__say">
             <h2>Watch it run. <span>The gallery board, recorded in a terminal.</span></h2>
             <p>Type one command. The panels draw in cell by cell, then the numbers and charts update as their sources refresh.</p>
@@ -156,23 +156,25 @@ export function App() {
         </Pane>
 
         <Pane id="agents" title="agents" meta="--json" lit={on === "agents"} cls="duo duo--flip">
-          <Term title="faceplate --json --follow dash market">
-            <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left; on the right, one JSON line per changed panel, each with its title and a one-line summary" />
+          <Term title="a market recipe · --json --follow | jq">
+            <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left. On the right, its --json --follow stream through jq: each change event carries a panels array of the panels that changed, printed one title and summary per line" />
           </Term>
           <div class="duo__say">
             <h2>Agents read the same board. <span>As JSON, once or as a stream of changes.</span></h2>
             <p>Each panel comes with a one-line summary, the same line it draws when it folds. An agent sees what you see without scraping the screen.</p>
-            <Cmd lines={["faceplate --json dash fleet", "faceplate --json --follow dash fleet | jq -c \\", "  'select(.event == \"change\") | .panels[] | {title, summary}'"]} />
-            <p class="small">In the picture: a board on the left, and <code>--json --follow</code> on the same board on the right.</p>
+            <Cmd lines={["faceplate --json dash gallery", "faceplate --json --follow dash board.toml | jq -c \\", "  'select(.event == \"change\") | .panels[] | {title, summary}'"]} />
+            <p class="small">The first line works straight after install: the gallery ships in the binary and is read once. <code>--follow</code> streams a board file you write, one event per change, each with a <code>panels</code> array. In the picture: a market recipe on the left, and its stream on the right.</p>
           </div>
         </Pane>
 
         <Pane id="safety" title="safety" meta="y/N" lit={on === "safety"}>
-          <h2>It asks before it runs anything.</h2>
+          <h2>Each kind of source has its own gate.</h2>
           <dl class="rules">
-            <div><dt>Commands wait for your yes.</dt><dd>A command a source runs, or an MCP tool not marked read-only, shows the exact program, arguments and folder first. The yes is remembered for that exact command.</dd></div>
-            <div><dt>Actions run only from their key.</dt><dd>After a y/N that shows what will run. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
-            <div><dt>Server content is untrusted.</dt><dd>App HTML is never run, control characters are stripped, and secret files are never read.</dd></div>
+            <div><dt>Commands ask once.</dt><dd>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</dd></div>
+            <div><dt>Connectors ask once per tool.</dt><dd>You confirm each connector and tool the first time.</dd></div>
+            <div><dt>MCP tools must be read-only.</dt><dd>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</dd></div>
+            <div><dt>Secret files are refused by name.</dt><dd>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</dd></div>
+            <div><dt>Actions need you.</dt><dd>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
           </dl>
         </Pane>
 

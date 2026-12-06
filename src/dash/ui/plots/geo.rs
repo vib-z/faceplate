@@ -115,7 +115,7 @@ impl Dash {
     }
 
     /// The map's short form: a place a row, biggest first, with where it is.
-    fn draw_place_list(&self, f: &mut Frame, i: usize, r: Rect, ps: &[Place], color: Color, hovered: Option<usize>) {
+    pub(in crate::dash::ui) fn draw_place_list(&self, f: &mut Frame, i: usize, r: Rect, ps: &[Place], color: Color, hovered: Option<usize>) {
         let pal = &self.palette;
         if ps.is_empty() {
             return self.nothing(f, r);

@@ -293,6 +293,44 @@ mod tests {
         assert_eq!(left, 0, "nothing left of twelve yet\n{first}");
     }
 
+    /// Bars grow from their baseline one after another (the first leads),
+    /// an area traces in on standing axes, bullet bars grow on standing
+    /// bands and their targets land last; the numbers are final.
+    #[test]
+    fn bars_grow_areas_trace_and_bullets_land() {
+        let full = |s: &str| s.chars().filter(|c| *c == '█').count();
+        for title in ["bar · movers, change %", "bar · log lines by source", "area · requests per hour by service"] {
+            let frames = draws_in(title, 80, 20);
+            assert_eq!(words(&frames[0]), words(&frames[4]), "{title}: the numbers are final\n{}", frames[0]);
+        }
+        // The first bar leads: on frame one it is longer than the last.
+        let first = &draws_in("bar · movers, change %", 80, 20)[0];
+        let bars: Vec<usize> = first.lines().filter(|l| l.contains('%') && l.starts_with('│')).map(full).collect();
+        assert!(bars.len() > 2 && bars[0] > *bars.last().unwrap(), "{bars:?}\n{first}");
+
+        // Bullets: bands and numbers stand, bars grow, targets come last.
+        let title = "bullet · quarter goals, % of plan";
+        let rest = screen(&load("gallery/gallery.toml", 100, &[title]), 80, 20);
+        let frames: Vec<String> = (100..106)
+            .map(|f| {
+                let mut d = load("gallery/gallery.toml", 100, &[title]);
+                d.enter();
+                d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                screen(&d, 80, 20)
+            })
+            .collect();
+        let grown: Vec<usize> = frames.iter().map(|s| full(s)).collect();
+        assert!(grown.windows(2).all(|p| p[0] <= p[1]) && grown[0] < full(&rest), "{grown:?}");
+        let targets = |s: &str| s.chars().filter(|c| *c == '┃').count();
+        assert!(targets(&frames[0]) < targets(&rest), "a target waits for its bar\n{}", frames[0]);
+        assert_eq!(words(&frames[0]), words(&rest), "the numbers are final");
+        assert_eq!(frames[4], rest);
+        let mut still = load("gallery/gallery.toml", 100, &[title]);
+        still.hold_still();
+        still.enter();
+        assert_eq!(screen(&still, 80, 20), rest, "reduced motion");
+    }
+
     /// Columns and stages grow from their baseline, tiles arrive largest
     /// first, a pipeline draws in left to right; the numbers are final.
     #[test]

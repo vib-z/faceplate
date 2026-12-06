@@ -68,6 +68,8 @@ pub enum PanelData {
     Motion(Vec<motion::Item>),
     /// Card kinds: stat cards, trees, cohorts and the rest (cards.rs).
     Card(super::cards::Card),
+    /// Things that move: order book, notifications, globe and the rest.
+    Motion2(super::motion2::Data),
 }
 
 impl PanelData {
@@ -89,6 +91,7 @@ impl PanelData {
             PanelData::Collab(c) => c.len(),
             PanelData::Motion(items) => items.len(),
             PanelData::Card(c) => c.len(),
+            PanelData::Motion2(d) => d.len(),
             _ => 0,
         }
     }
@@ -125,6 +128,7 @@ impl PanelData {
             PanelData::Collab(c) => c.row(i),
             PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             PanelData::Card(c) => c.row(i, &NumFmt::default()),
+            PanelData::Motion2(d) => d.row(i),
             _ => None,
         }
     }
@@ -172,6 +176,7 @@ impl PanelData {
                 "text": x.caption,
             })).collect::<Vec<_>>()}),
             PanelData::Card(c) => c.json(fmt),
+            PanelData::Motion2(d) => d.json(fmt),
         }
     }
 
@@ -213,6 +218,7 @@ impl PanelData {
             PanelData::Collab(c) => c.caption(i, crate::views::now()),
             PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             PanelData::Card(c) => c.caption(i, fmt),
+            PanelData::Motion2(d) => d.caption(i, fmt),
             _ => None,
         }
     }
@@ -351,6 +357,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     if let Some(cfg) = &panel.chart.plot {
         return super::plots::evaluate(panel.kind, cfg, &root).map(PanelData::Plot);
     }
+    if let Some(cfg) = &panel.motion2 {
+        return super::motion2::evaluate(panel.kind, cfg, &root).map(PanelData::Motion2);
+    }
     let skip = panel.rows.as_ref().map_or(0, Vec::len);
     let rows: Vec<&Value> = match &panel.rows {
         Some(prefix) => {
@@ -368,7 +377,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     }
     let limited = |n: usize| panel.limit.map_or(n, |l| l.min(n));
     let mut data = match panel.kind {
-        Kind::Kpi => PanelData::Kpi(reduce(
+        Kind::Kpi | Kind::Odometer => PanelData::Kpi(reduce(
             panel,
             panel.value.as_ref().expect("validated"),
             &rows,
@@ -506,6 +515,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
         Kind::StatCard | Kind::TokenMeter => unreachable!("cards are evaluated above"),
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar
         | Kind::Combo

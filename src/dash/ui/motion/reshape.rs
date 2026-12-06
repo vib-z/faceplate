@@ -116,25 +116,53 @@ source = "s"
 kind = "stacked"
 label = "days[].d"
 series = ["days[].a", "days[].b"]
+
+[[panel]]
+title = "Movers"
+source = "s"
+kind = "bar"
+label = "parts[].name"
+value = "parts[].n"
+
+[[panel]]
+title = "Load"
+source = "s"
+kind = "area"
+label = "days[].d"
+series = ["days[].a", "days[].b"]
+
+[[panel]]
+title = "Goals"
+source = "s"
+kind = "bullet"
+label = "goals[].name"
+value = "goals[].pct"
+target = "goals[].target"
+max = 120
 "#;
 
     fn before() -> Value {
         json!({"used": 20, "parts": [{"name": "free", "n": 60}, {"name": "pro", "n": 30}, {"name": "team", "n": 10}],
-               "days": [{"d": "Mon", "a": 10, "b": 5}, {"d": "Tue", "a": 20, "b": 10}]})
+               "days": [{"d": "Mon", "a": 10, "b": 5}, {"d": "Tue", "a": 20, "b": 10}, {"d": "Wed", "a": 15, "b": 5}],
+               "goals": [{"name": "sales", "pct": 40, "target": 100}, {"name": "hires", "pct": 90, "target": 80}]})
     }
 
     fn after() -> Value {
         json!({"used": 80, "parts": [{"name": "free", "n": 40}, {"name": "pro", "n": 35}, {"name": "team", "n": 25}],
-               "days": [{"d": "Mon", "a": 30, "b": 25}, {"d": "Tue", "a": 10, "b": 5}]})
+               "days": [{"d": "Mon", "a": 30, "b": 25}, {"d": "Tue", "a": 10, "b": 5}, {"d": "Wed", "a": 25, "b": 20}],
+               "goals": [{"name": "sales", "pct": 95, "target": 100}, {"name": "hires", "pct": 50, "target": 80}]})
     }
 
     fn fetched(v: Value) -> Fetched {
         Fetched { at: NOW, result: json!({"content": [], "structuredContent": v}) }
     }
 
-    /// The board showing `first`, then `next` arriving at frame 100.
-    fn board(first: Value, next: Option<Value>, still: bool) -> Dash {
-        let mut d = Dash::new(Dashboard::parse(SPEC).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+    /// The board, with only the panel titled `only`, showing `first`, then
+    /// `next` arriving at frame 100.
+    fn board(only: &str, first: Value, next: Option<Value>, still: bool) -> Dash {
+        let mut spec = Dashboard::parse(SPEC).unwrap();
+        spec.panels.retain(|p| p.title == only);
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
         d.clock.set(Clock { pinned: Some(100), now: Some(NOW), still, ..Clock::default() });
         d.set_fetched(0, fetched(first));
         // The first data is in place, its entrance long done.
@@ -149,7 +177,7 @@ series = ["days[].a", "days[].b"]
     /// one-shot.
     fn at(d: &Dash, frame: u64) -> String {
         d.clock.set(Clock { pinned: Some(frame), ..d.clock.get() });
-        screen(d, 100, 40).lines().filter(|l| !l.contains('╭')).collect::<Vec<_>>().join("\n")
+        screen(d, 80, 16).lines().filter(|l| !l.contains('╭')).collect::<Vec<_>>().join("\n")
     }
 
     fn words(s: &str) -> Vec<String> {
@@ -158,22 +186,24 @@ series = ["days[].a", "days[].b"]
         w
     }
 
+    /// Each kind on its own: the shapes step from before to now and rest
+    /// within 300 ms, and the numbers are the new ones from the first frame.
     #[test]
     fn chart_shapes_settle_in_steps_and_numbers_are_new_at_once() {
-        let rest = at(&board(after(), None, false), 100);
-        let old = at(&board(before(), None, false), 100);
-        let d = board(before(), Some(after()), false);
-        let frames: Vec<String> = (100..105).map(|f| at(&d, f)).collect();
-        // The change starts from the shapes before and steps to the new ones.
-        assert_ne!(frames[1], frames[0], "a step\n{}", frames[1]);
-        assert_ne!(frames[1], rest, "not there yet\n{}", frames[1]);
-        assert_ne!(frames[1], old);
-        assert_eq!(frames[3], rest, "settled within 300 ms\n{}", frames[3]);
-        assert_eq!(frames[4], rest);
-        for f in &frames {
-            assert_eq!(words(f), words(&rest), "the numbers are new from the first frame\n{f}");
+        for t in ["Budget", "Plans", "Steps", "Mix", "Days", "Movers", "Load", "Goals"] {
+            let rest = at(&board(t, after(), None, false), 100);
+            let old = at(&board(t, before(), None, false), 100);
+            let d = board(t, before(), Some(after()), false);
+            let frames: Vec<String> = (100..105).map(|f| at(&d, f)).collect();
+            assert_ne!(frames[1], rest, "{t}: not there yet\n{}", frames[1]);
+            assert_ne!(frames[1], old, "{t}: already moving\n{}", frames[1]);
+            assert_eq!(frames[3], rest, "{t}: settled within 300 ms\n{}", frames[3]);
+            assert_eq!(frames[4], rest);
+            for f in &frames {
+                assert_eq!(words(f), words(&rest), "{t}: the numbers are new from the first frame\n{f}");
+            }
+            // Reduced motion: the new shapes at once.
+            assert_eq!(at(&board(t, before(), Some(after()), true), 100), at(&board(t, after(), None, true), 100), "{t}");
         }
-        // Reduced motion: the new shapes at once.
-        assert_eq!(at(&board(before(), Some(after()), true), 100), at(&board(after(), None, true), 100));
     }
 }

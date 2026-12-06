@@ -129,6 +129,9 @@ impl Dash {
         if self.zoom && i == self.focus {
             want.push(("zoom · Esc to go back".into(), pal.muted, true));
         }
+        if let Some((m, c)) = self.motion2_mark(i) {
+            want.push((m, c, true));
+        }
         if let Some(b) = self.blocked_mark(i) {
             want.push((b.to_string(), pal.warn, true));
         } else if let Some(g) = self.ping(i) {

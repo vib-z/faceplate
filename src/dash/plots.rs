@@ -280,7 +280,7 @@ pub enum Slot {
 // Evaluation
 // ---------------------------------------------------------------------------
 
-fn items(e: Option<&Expr>, root: &Value) -> Vec<Value> {
+pub fn items(e: Option<&Expr>, root: &Value) -> Vec<Value> {
     let v = match e {
         Some(e) => e.at(root, 0),
         None => match root {
@@ -295,14 +295,14 @@ fn items(e: Option<&Expr>, root: &Value) -> Vec<Value> {
     }
 }
 
-fn text(v: &Value) -> String {
+pub fn text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         other => display(other, &NumFmt::default()).replace(['\n', '\t'], " ").trim().to_string(),
     }
 }
 
-fn state_of(v: &Value) -> Option<State> {
+pub fn state_of(v: &Value) -> Option<State> {
     let w = text(v);
     (!w.is_empty()).then(|| collab::state(&w))
 }

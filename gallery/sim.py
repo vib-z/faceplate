@@ -597,9 +597,132 @@ def cards():
             "tasks": tasks, "tool_calls": tool_calls}
 
 
+def markets():
+    """For the market kinds: an order book around the made-up BTC price, in
+    steps of 0.5, whose sizes shift a few levels at a time."""
+    tick = 0.5
+    t = int(NOW)
+    mid = price("BTC", int(NOW // TICK))
+    best_bid = math.floor(mid / tick) * tick
+    best_ask = best_bid + tick * (1 + int(noise("gap", t // 6) * 2))
+
+    def level(side, k, p):
+        base = 0.04 + 2.4 * noise(side, round(p, 1)) ** 2 + 0.25 * k
+        # A few levels move each second; the rest hold.
+        moved = noise(side, k, t) > 0.75
+        size = base * (1 + (0.35 * math.sin(t / 3 + k) if moved else 0))
+        return [f"{p:.1f}", f"{size:.3f}"]
+
+    asks = [level("ask", k, best_ask + k * tick * (1 + k // 6)) for k in range(14)]
+    bids = [level("bid", k, best_bid - k * tick * (1 + k // 6)) for k in range(14)]
+
+    # The tape: a few prints a second at the touch, the last 30 of them,
+    # newest first; one in twenty is large.
+    trades = []
+    for sec in range(t, t - 20, -1):
+        for j in reversed(range(int(noise("n", sec) * 4))):
+            buy = noise("side", sec, j) > 0.42
+            size = 0.002 + 0.9 * noise("size", sec, j) ** 3
+            if noise("big", sec, j) > 0.95:
+                size = 4 + 8 * noise("huge", sec, j)
+            ms = sec * 1000 + int(noise("ms", sec, j) * 1000) // (j + 1)
+            at = best_ask if buy else best_bid
+            trades.append({"ts": ms, "side": "buy" if buy else "sell", "price": f"{at:.1f}", "qty": f"{size:.3f}"})
+    trades.sort(key=lambda x: -x["ts"])
+    return {"updated": iso(NOW), "symbol": "BTC-USD (sim)", "book": {"asks": asks, "bids": bids}, "trades": trades[:30]}
+
+
+NOTES = [
+    ("payment", "Payment received", "Invoice {n} from Acme Corp · ${amt}"),
+    ("mention", "New comment on the launch doc", "\"Can we move the date to Friday?\""),
+    ("deploy", "Deploy finished", "web {n} is live in 2 regions"),
+    ("error", "Webhook failed", "POST /hooks/orders returned 502 three times"),
+    ("approval", "Refund needs approval", "Order {n} · ${amt} · asked by support"),
+    ("success", "Export ready", "orders-{n}.csv · 1.2 MB"),
+]
+
+
+def inbox():
+    """For notifications: a card every 9 seconds, newest first. The three
+    newest are unread; a refund waiting for approval needs the owner."""
+    step = 9
+    now = int(NOW // step)
+    cards = []
+    for k in range(10):
+        n = now - k
+        kind, title, detail = NOTES[n % len(NOTES)]
+        amt = 20 + int(noise("amt", n) * 480)
+        cards.append({
+            "title": title,
+            "detail": detail.format(n=1000 + n % 9000, amt=amt),
+            "at": iso(n * step),
+            "type": kind,
+            "unread": k < 3,
+            "needs": kind == "approval" and k < 3,
+        })
+    return {"updated": iso(NOW), "notifications": cards}
+
+
+ROUTES = [("London", "Virginia"), ("Frankfurt", "Singapore"), ("Virginia", "Oregon"), ("Tokyo", "Sydney"),
+          ("London", "Mumbai"), ("São Paulo", "Virginia"), ("Singapore", "Tokyo"), ("Frankfurt", "London")]
+
+
+def edges():
+    """For globe and routes: the edge regions, one of them with the newest
+    request every six seconds, and the routes between them with a rate and
+    a running count that rises on its own beat."""
+    step, n = 6, len(REGIONS)
+    turn = int(NOW // step)
+    places = [{"name": name, "lat": lat, "lon": lon,
+               "value": int(base * 10 * (0.8 + 0.4 * noise("rpm", name, int(NOW // 10)))),
+               "last_seen": iso((turn - (turn - k) % n) * step),
+               "status": "down" if noise("edge", name, int(NOW // 60)) > 0.97 else "up"}
+              for k, (name, lat, lon, base) in enumerate(REGIONS)]
+    beat = int(NOW % 86400 // 2)  # counts since midnight
+    routes = [{"from": a, "to": b,
+               "rate": int(200 + 1800 * noise("route", a, b) * (0.9 + 0.2 * noise("rr", a, b, int(NOW // 10)))),
+               "count": 1000 * (k + 1) + beat // (3 + k),
+               "status": "failed" if noise("rfail", a, b, int(NOW // 60)) > 0.93 else "ok"}
+              for k, (a, b) in enumerate(ROUTES)]
+    return {"updated": iso(NOW), "places": places, "routes": routes}
+
+
+THOUGHT = [
+    "The test fails only on the merge commit, so start from the merge base.",
+    "The base passes, so the conflict resolution changed something.",
+    "Checking the merge: the config loader was edited on both sides.",
+    "One side renamed refresh to refresh_every; the other added a default.",
+    "The resolution kept the old name, so the default never applies.",
+    "Fix: read refresh_every, and fall back to refresh with a warning.",
+]
+
+
+def thinking():
+    """For reasoning: a thought every 30 seconds that streams for 20, its
+    text arriving a sentence every few seconds, then done."""
+    cycle, stream = 30, 20
+    start = int(NOW // cycle) * cycle
+    age = NOW - start
+    done = age >= stream
+    said = THOUGHT if done else THOUGHT[: 1 + int(age / stream * len(THOUGHT))]
+    def step(label, at, sources=()):
+        state = "complete" if done or age > at + 6 else "active" if age > at else "pending"
+        return {"label": label, "status": state, "sources": list(sources)}
+    out = {
+        "status": "complete" if done else "running",
+        "started_at": iso(start),
+        "reasoning": "\n".join(said),
+        "steps": [step("Find where it breaks", 0, ["ci log"]), step("Read the merge", 6, ["git diff", "config.rs"]),
+                  step("Write the fix", 12)],
+    }
+    if done:
+        out["secs"] = stream
+    return {"updated": iso(NOW), "thought": out}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, cards]}
+                                  fleet, motion, cards, markets, inbox, thinking, edges]}
 
 
 def write_all(folder):

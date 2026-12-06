@@ -59,7 +59,7 @@ fn fit(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
 impl Dash {
     /// A number panel: in a tight pane it moves into the one-line strip.
     pub(super) fn is_number(&self, i: usize) -> bool {
-        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Gauge | Kind::StatCard)
+        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Odometer | Kind::Gauge | Kind::StatCard)
     }
 
     /// The fewest rows the panel's full form is comfortable in (the layout
@@ -67,7 +67,7 @@ impl Dash {
     pub(super) fn min_height(&self, i: usize) -> u16 {
         let p = &self.dash.panels[i];
         let min = match p.kind {
-            Kind::Kpi | Kind::Gauge => 3,
+            Kind::Kpi | Kind::Odometer | Kind::Gauge => 3,
             Kind::Sparkline => 4,
             Kind::Line => 8,
             Kind::Pie => 7,
@@ -119,6 +119,9 @@ impl Dash {
             Kind::Bar if crate::dash::charts_model::is_multi(p) => 0,
             Kind::List | Kind::Bar | Kind::Log | Kind::Diff => n + 2,
             Kind::Table => n + 3,
+            // Every level, the header, the spread and the border.
+            Kind::Orderbook => n + 4,
+            Kind::Notifications => 2 * n + 2,
             Kind::Text | Kind::Typewriter => match &self.panels[i].data {
                 Ok(PanelData::Text(t)) => t.lines().count().min(u16::MAX as usize - 2) as u16 + 2,
                 _ => 0,
@@ -132,6 +135,9 @@ impl Dash {
     pub(super) fn full_form_fits(&self, i: usize, h: u16) -> bool {
         h >= match self.dash.panels[i].kind {
             Kind::Line => 6,
+            // An ask, the spread and a bid.
+            Kind::Orderbook => 5,
+            Kind::Notifications => 4,
             Kind::Pie | Kind::Table | Kind::Bar | Kind::List => 4,
             k if k.is_card() => self.card_fits(i),
             _ => 3,
@@ -287,6 +293,7 @@ impl Dash {
             }
             PanelData::Collab(c) => self.collab_line(c, w, crate::views::now()),
             PanelData::Motion(items) => self.motion_line(i, items, w),
+            PanelData::Motion2(d) => self.motion2_line(i, d, w),
             other => vec![Span::styled(
                 other
                     .caption(0, &p.fmt)
@@ -437,6 +444,9 @@ impl Dash {
     /// trend over `last now · low to high`; anything else its compact line
     /// on the middle row.
     pub(super) fn draw_compact_inner(&self, f: &mut Frame, i: usize, inner: Rect) {
+        if self.motion2_compact(f, i, inner) {
+            return;
+        }
         let p = &self.dash.panels[i];
         if let Ok(PanelData::Series(pts)) = &self.panels[i].data
             && matches!(p.kind, Kind::Line | Kind::Sparkline)

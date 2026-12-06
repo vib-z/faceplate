@@ -31,6 +31,7 @@ pub(crate) mod enter;
 mod frames;
 pub(super) mod grow;
 mod line;
+pub(crate) mod moves;
 mod pace;
 mod reshape;
 mod switches;
@@ -265,12 +266,12 @@ impl Dash {
         self.clock.set(c);
     }
 
-    fn wall(&self) -> i64 {
+    pub(in crate::dash::ui) fn wall(&self) -> i64 {
         self.clock.get().now.unwrap_or_else(crate::views::now)
     }
 
     /// This frame animates: draw again on the next tick.
-    fn moving(&self) {
+    pub(super) fn moving(&self) {
         let mut c = self.clock.get();
         c.moving = true;
         self.clock.set(c);
@@ -554,7 +555,7 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
-        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::StatCard) || kind.is_charts2() {
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::StatCard | Kind::Odometer) || kind.is_charts2() {
             return self.toast_crossings(i);
         }
         if kind.is_card() {
@@ -562,6 +563,9 @@ impl Dash {
         }
         if kind == Kind::Calls {
             return self.tool_call_toasts(i);
+        }
+        if crate::dash::motion2::is_motion2(kind) {
+            return self.motion2_toasts(i);
         }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
             return;
@@ -740,7 +744,7 @@ impl Dash {
         let frac = |k: usize| [0.92, 0.7, 0.84, 0.55, 0.76, 0.4, 0.64][k % 7];
         let shape: Vec<(usize, usize)> = match self.dash.panels[i].kind {
             // Big digits in the middle.
-            Kind::Kpi | Kind::Gauge => {
+            Kind::Kpi | Kind::Odometer | Kind::Gauge => {
                 let bw = (w * 2 / 5).max(3);
                 (0..rows.min(3)).map(|_| ((w - bw) / 2, bw)).collect()
             }

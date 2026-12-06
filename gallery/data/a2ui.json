@@ -1,0 +1,87 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "card": [
+  {
+   "version": "v1.0",
+   "createSurface": {
+    "surfaceId": "deploy",
+    "catalogId": "basic"
+   }
+  },
+  {
+   "version": "v1.0",
+   "updateComponents": {
+    "surfaceId": "deploy",
+    "components": [
+     {
+      "id": "root",
+      "component": "Column",
+      "children": [
+       "title",
+       "steps",
+       "ack"
+      ]
+     },
+     {
+      "id": "title",
+      "component": "Text",
+      "text": "Deploy api v2.14",
+      "variant": "h3"
+     },
+     {
+      "id": "steps",
+      "component": "List",
+      "children": [
+       "s0",
+       "s1",
+       "s2",
+       "s3"
+      ]
+     },
+     {
+      "id": "s0",
+      "component": "Text",
+      "text": "\u2713 build passed",
+      "variant": "body"
+     },
+     {
+      "id": "s1",
+      "component": "Text",
+      "text": "\u2713 tests 412 passed",
+      "variant": "body"
+     },
+     {
+      "id": "s2",
+      "component": "Text",
+      "text": "\u25d0 canary 5% of traffic",
+      "variant": "body"
+     },
+     {
+      "id": "s3",
+      "component": "Text",
+      "text": "\u25cb rollout waits for you",
+      "variant": "body"
+     },
+     {
+      "id": "ack",
+      "component": "Button",
+      "child": "ack_label",
+      "action": {
+       "event": {
+        "name": "ack",
+        "context": {
+         "deploy": "api v2.14"
+        }
+       }
+      }
+     },
+     {
+      "id": "ack_label",
+      "component": "Text",
+      "text": "Acknowledge"
+     }
+    ]
+   }
+  }
+ ]
+}

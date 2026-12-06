@@ -10,6 +10,7 @@ use super::Options;
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
 const DATA: &[(&str, &str)] = &[
     ("prices", include_str!("../../gallery/data/prices.json")),
+    ("a2ui", include_str!("../../gallery/data/a2ui.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
     ("checks", include_str!("../../gallery/data/checks.json")),
@@ -102,6 +103,9 @@ mod tests {
         if let Some(g) = &mut one.panels[0].blocks.group {
             g.children = (1..=kids.len()).collect();
         }
+        // The panel's own actions, on its new number.
+        one.actions.retain(|a| a.panel == Some(panel));
+        one.actions.iter_mut().for_each(|a| a.panel = Some(0));
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
         // Captures are snapshots: every animation rests on its still frame.
         d.hold_still();

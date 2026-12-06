@@ -13,6 +13,7 @@ pub mod month;
 pub mod compare;
 pub mod changelog;
 pub mod badges;
+pub mod a2ui;
 pub mod groups;
 pub use board::Entry;
 
@@ -25,7 +26,7 @@ use super::spec::{Kind, Max, Panel, PanelSpec, Size};
 impl Kind {
     /// The kinds this module evaluates and `ui::cards` draws.
     pub fn is_card(self) -> bool {
-        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges)
+        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges | Kind::A2ui)
     }
 }
 
@@ -34,6 +35,7 @@ pub fn default_size(kind: Kind) -> Size {
         Kind::StatCard => Size::Small,
         Kind::TokenMeter | Kind::Tree | Kind::Changelog => Size::Medium,
         Kind::Badges => Size::Small,
+        Kind::A2ui => Size::Medium,
         _ => Size::Large,
     }
 }
@@ -191,6 +193,15 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         }
         return Ok(Some(Config { fields, rank: true, ..Config::default() }));
     }
+    if p.path.is_some() && p.kind != Kind::A2ui {
+        bail!("path works on a2ui panels");
+    }
+    if p.kind == Kind::A2ui {
+        if !p.fields.is_empty() || p.items.is_some() {
+            bail!("an a2ui panel reads path, not items or fields");
+        }
+        return Ok(Some(Config { items: p.path.as_deref().map(Expr::parse).transpose()?, ..Config::default() }));
+    }
     if !p.kind.is_card() {
         for (set, field) in [(p.period.is_some(), "period"), (p.note.is_some(), "note")] {
             if set {
@@ -251,6 +262,8 @@ pub enum Card {
     Compare(compare::Compare),
     Changelog(Vec<changelog::Entry>),
     Badges(Vec<badges::Badge>),
+    /// The UI a source describes, drawn by a2ui-tui; its items are its buttons.
+    A2ui(Box<a2ui::Ui>),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -608,6 +621,7 @@ impl Card {
             Card::Compare(c) => c.len(),
             Card::Changelog(e) => e.len(),
             Card::Badges(b) => b.len(),
+            Card::A2ui(u) => u.buttons.len(),
         }
     }
 
@@ -623,6 +637,7 @@ impl Card {
             Card::Compare(_) => None,
             Card::Changelog(_) => None,
             Card::Badges(_) => None,
+            Card::A2ui(_) => None,
         }
     }
 
@@ -654,6 +669,7 @@ impl Card {
             }
             Card::Changelog(e) => e.get(i).map(|x| x.row.clone()),
             Card::Badges(b) => b.get(i).map(|x| x.row.clone()),
+            Card::A2ui(u) => u.buttons.get(i).map(|x| x.row.clone()),
         }
     }
 
@@ -675,6 +691,7 @@ impl Card {
             }
             Card::Changelog(e) => e.get(k).map(changelog::Entry::key),
             Card::Badges(b) => b.get(k).map(badges::Badge::key),
+            Card::A2ui(u) => u.buttons.get(k).map(|b| format!("{} {}", b.id, b.name)),
         }
     }
 
@@ -717,6 +734,7 @@ impl Card {
             Card::Compare(c) => c.caption(i),
             Card::Changelog(e) => changelog::caption(e, i),
             Card::Badges(b) => badges::caption(b, i),
+            Card::A2ui(u) => u.caption(i),
         }
     }
 
@@ -741,6 +759,7 @@ impl Card {
             Card::Compare(c) => c.parts().join(" · "),
             Card::Changelog(e) => changelog::summary(e),
             Card::Badges(b) => badges::summary(b),
+            Card::A2ui(u) => u.summary(),
         }
     }
 
@@ -780,6 +799,7 @@ impl Card {
             Card::Compare(c) => c.json(),
             Card::Changelog(e) => changelog::json(e),
             Card::Badges(b) => badges::json(b),
+            Card::A2ui(u) => u.json(),
         }
     }
 }

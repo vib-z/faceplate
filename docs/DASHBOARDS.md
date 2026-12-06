@@ -812,6 +812,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 | `badges` | pills of a glyph, a word and a count on lines that wrap: `● open 12   ▲ blocked 2   ✓ merged 31`, a zero dim, a signed count a move (see [badges](#badges)) | `items`, `fields` (`label`, `value`, `state`, `waiting`), `format`, `good` |
 | `changelog` | releases and incidents newest first along a rail: a header with the version, day, tag and age, the title, notes in Markdown, an incident's stage (see [changelog](#changelog)) | `items`, `fields` (`version`, `date`, `tag`, `title`, `body`, `status`) |
+| `a2ui` | the UI its source describes: A2UI messages drawn as they are, any other tool result through the same mapping `faceplate render` uses; buttons run only the board's own actions (see [a2ui](#a2ui)) | `path`; actions with `on` |
 
 ### stat_card
 
@@ -1179,6 +1180,64 @@ title = "Releases"
 source = "status"
 kind = "changelog"
 items = "changes"
+```
+
+### a2ui
+
+A panel whose source draws it. An MCP server author ships their own panel as A2UI, and every faceplate user sees it with no new faceplate build:
+
+```text
+╭ Deploy ─────────────────────────────── 12s ago ╮
+│ Deploy api v2.14                               │
+│ ✓ build passed                                 │
+│ ✓ tests 412 passed                             │
+│ ◐ canary 25% of traffic                        │
+│ ○ rollout waits for you                        │
+│ ┌────────────────────────────────────────────┐ │
+│ │ Acknowledge                                │ │
+│ └────────────────────────────────────────────┘ │
+╰────────────────────────────────────────────────╯
+```
+
+- `source` is any source. `path` (optional) says where the UI is in its data; without it the whole result is read.
+- If the data is A2UI messages (a list of `createSurface`, `updateComponents` and `updateDataModel` messages, in `structuredContent`, a JSON text block, or an embedded resource whose mime type says `a2ui`), they are drawn as they are. Anything else goes through the tool result mapping that `faceplate render` uses, so any tool result can be a panel: objects as `key: value` lines, lists as cards, number lists as sparklines.
+- MCP Apps (HTML `ui://` resources) are not drawn: the panel shows the result's text fallback under one line saying so.
+- The panel draws in the terminal's colours, by theme role, with no painted backgrounds. The margins a2ui-tui leaves around each component for a full screen are dropped, so it fits small boxes. Images show as their description in brackets.
+- Keys: `↑↓`, PgUp, PgDn, `g` and `G` scroll it like a `text` panel, and so does the wheel. `←→` picks a button; `Enter` or a click presses it.
+- One line, and `--json`'s `summary`: the first heading, else the first text, else `N items`. `--json` also gives `buttons` (each one's A2UI action `name`, `label` and the row its action reads), `components`, `app` and the sanitized `messages`.
+- **Motion**: in, the rows arrive top down, as in a text panel. Update: the surface is laid out again and draws whole. Rest: the surface.
+
+**Buttons.** A button runs nothing by itself. It runs only an `[[action]]` the board defines for that panel, matched by the button's A2UI action name with `on`:
+
+```toml
+[[panel]]
+id = "deploy"
+title = "Deploy"
+source = "deploys"
+kind = "a2ui"
+path = "card"
+
+[[action]]
+key = "a"
+label = "Acknowledge"
+panel = "deploy"
+on = "ack"
+exec = ["deployctl", "ack", "--", "{deploy}"]
+confirm = "Acknowledge the deploy?"
+```
+
+- The action goes through the usual path: its confirm with the exact command or tool and final arguments, the same hostile-data rules as any row (a value never becomes the program or an option; free text goes after `--`), and a click counts only on the button the frame showed.
+- `{fields}` read the pressed button: `{name}` its action name, `{label}` its words, `{button}` its component id, and each key of the A2UI action's `context`, a path in it read from the surface's data.
+- With `input = "..."` the action asks for a line first; what you type fills both `{input}` and `{value}`.
+- The action's own key presses its button too. A button with no matching action is drawn dim, and pressing it says `no action for <name>`.
+- `on` needs `panel` to name an `a2ui` panel; two actions cannot be on one name in one panel. A button inside a template list is drawn but cannot be pressed.
+
+**Safety.** What a server sends is untrusted. Every string has control characters stripped and is cut at 4,000 characters; lists and objects keep 200 items; data nests at most six levels; a surface keeps 800 components and draws at most 500 rows. Only the first surface is drawn. A component tree that contains itself, nests more than 32 deep or would draw more than 50,000 components is not drawn; the panel says why. No link opens and no image loads from a URL or a file: an image in a panel is its description.
+
+**A server returning A2UI.** A tool's result can carry the UI as its `structuredContent`, or as a JSON text block:
+
+```json
+{"content": [{"type": "text", "text": "[{\"version\": \"v1.0\", \"createSurface\": {\"surfaceId\": \"deploy\", \"catalogId\": \"basic\"}}, {\"version\": \"v1.0\", \"updateComponents\": {\"surfaceId\": \"deploy\", \"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"title\", \"ack\"]}, {\"id\": \"title\", \"component\": \"Text\", \"text\": \"Deploy api v2.14\", \"variant\": \"h3\"}, {\"id\": \"ack\", \"component\": \"Button\", \"child\": \"ack_label\", \"action\": {\"event\": {\"name\": \"ack\", \"context\": {\"deploy\": \"api v2.14\"}}}}, {\"id\": \"ack_label\", \"component\": \"Text\", \"text\": \"Acknowledge\"}]}}]"}]}
 ```
 
 ## Things that move
@@ -1733,6 +1792,7 @@ Roles: `text`, `muted`, `line`, `background`, `accent` (focus, selection), `good
 
 - An `exec` source runs a program on your computer, as you, so it runs only after you say yes. The first time a dashboard would run a command you have not confirmed, one question lists every such command of the dashboard. Each command has its own lines: the folder it runs in, the program as found on PATH, and each argument, all in quotes with tabs and newlines written out. Connector tools not yet confirmed are in the same question. The question scrolls (↓, space, the wheel), and `y` waits until every row of it has been on screen. A command is resolved once, when the dashboard opens: its folder, and its program's path (found on PATH, or the spec's folder joined with a path like `./x`). The question shows that record, the yes and the cache name it, and it is what runs; nothing looks the program up again until the dashboard is opened again. A yes is remembered in `~/.config/faceplate/read-only.json` once for each command, for exactly that program path, those arguments and that folder. A changed or added command asks again on its own, and so does one that resolves to another path when reopened. The yes is for the path, not the file's contents: a program updated in place keeps it. A command that cannot be resolved asks nothing and fails with its reason. `n` refuses them all until you press `r`. `--print`, `--json`, `--follow` and `dash check` never run a command you have not confirmed; its panel says `not confirmed: open it once and press y`.
 - Sources only read. An `exec` command that looks like it writes is refused when the spec loads (see Files and commands). That word check is an early warning; your yes is the guard. A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, in the same one question, and remembers a yes in `~/.config/faceplate/read-only.json`.
+- An `a2ui` panel draws what a server describes, but its buttons run only actions the board itself defines (`on`), behind the same confirm; the server's text is cleaned and capped (see [a2ui](#a2ui)).
 - Actions run only from their key or button, never during a refresh you started (a live fetch in the background does not block them), never in `--print` or without a terminal, and only after `y` on a confirm that shows the exact tool and final arguments.
 - Spec files never hold secrets: arguments, commands and URLs that look like keys or tokens are refused.
 - All connector sources refresh in one `claude -p` run (haiku), allowed only those tools. Each panel shows the tool's raw result, matched by its call id and checked against the arguments asked for. A connector action runs in its own `claude -p` allowed only that tool.

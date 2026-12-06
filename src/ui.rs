@@ -66,6 +66,25 @@ impl Surface {
             r.render_scrolled(frame, area, scroll, None);
         }
     }
+
+    /// The tree laid out at its natural height into `area` from its top,
+    /// with `focused` drawn focused; no modal overlays.
+    pub fn draw(&self, frame: &mut Frame, area: Rect, focused: Option<&str>) {
+        if let Some(r) = self.renderer() {
+            r.render_scrolled(frame, area, 0, focused);
+        }
+    }
+
+    /// The surface's components and data model, read-only.
+    pub fn with_model<T>(&self, f: impl FnOnce(&a2ui_base::model::components_model::SurfaceComponentsModel, &a2ui_base::model::data_model::DataModel) -> T) -> Option<T> {
+        let s = self
+            .processor
+            .model
+            .get_surface(SURFACE)
+            .or_else(|| self.processor.model.surfaces().next())?;
+        let (c, d) = (s.components.borrow(), s.data_model.borrow());
+        Some(f(&c, &d))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

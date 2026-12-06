@@ -645,7 +645,7 @@ impl Dash {
                 self.collab_scroll(panel, d);
                 return self.collab_extent(panel).1 != before.1;
             }
-            Kind::Text | Kind::Typewriter => {
+            Kind::Text | Kind::Typewriter | Kind::A2ui => {
                 let lines = self.wheel.lines.borrow().get(&panel).copied();
                 lines.map_or(10_000, |n| n.saturating_sub(self.view(panel)))
             }
@@ -724,6 +724,13 @@ impl Dash {
             return;
         }
         let action = &self.dash.actions[a];
+        if let (Some(name), Some(p)) = (action.on.clone(), action.panel)
+            && !self.a2ui_select(p, &name)
+        {
+            self.status = Some((format!("{}: no {name} button on show; nothing was sent", self.dash.actions[a].label), true));
+            return;
+        }
+        let action = &self.dash.actions[a];
         if action.panel.is_some_and(|p| self.panels[p].unpicked) {
             self.status = Some(("the rows were replaced: pick a row first".into(), true));
             return;
@@ -759,11 +766,16 @@ impl Dash {
     fn confirm_action(&mut self, a: usize, input: Option<String>, mut row: Option<Value>) {
         let action = &self.dash.actions[a];
         if let Some(text) = input {
+            // On an A2UI button, what was typed is its value too.
+            let value = action.on.is_some().then(|| text.clone());
             match &mut row {
                 Some(Value::Object(m)) => {
                     m.insert("input".into(), Value::String(text));
                 }
                 _ => row = Some(serde_json::json!({ "input": text })),
+            }
+            if let (Some(v), Some(Value::Object(m))) = (value, &mut row) {
+                m.insert("value".into(), Value::String(v));
             }
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
@@ -1104,6 +1116,11 @@ impl Dash {
             }
             Hit::Tab(t) => self.go_tab(t),
             Hit::Choice(i, k) => self.choose(i, k),
+            Hit::Item(i, j) if self.is_a2ui(i) => {
+                let j = self.drawn_row(i, j)?;
+                self.set_focus(i);
+                self.a2ui_press(i, j);
+            }
             Hit::Item(i, j) => {
                 let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
@@ -1184,7 +1201,7 @@ impl Dash {
 
     fn hit(&self, r: Rect, h: Hit) {
         if let Hit::Item(i, j) = h
-            && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List)
+            && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List | Kind::A2ui)
         {
             let ps = &self.panels[i];
             let cached = self.records.borrow().get(&i).filter(|(rev, _)| *rev == ps.rev).map(|(_, r)| r.clone());
@@ -1643,7 +1660,7 @@ impl Dash {
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
             Kind::TabGroup => 1,
-            Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges => self.card_height(i),
+            Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges | Kind::A2ui => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => self.motion2_height(i),
         }
     }

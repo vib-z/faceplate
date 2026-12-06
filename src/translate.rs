@@ -5,9 +5,20 @@ use serde_json::{Map, Value, json};
 pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 pub const SURFACE: &str = "main";
 
-const MAX_DEPTH: usize = 6;
-const MAX_ITEMS: usize = 200;
-const MAX_CHARS: usize = 4000;
+pub const MAX_DEPTH: usize = 6;
+pub const MAX_ITEMS: usize = 200;
+pub const MAX_CHARS: usize = 4000;
+/// A passed-through surface keeps at most this many components.
+pub const MAX_COMPONENTS: usize = 4 * MAX_ITEMS;
+/// A message's envelope (message, payload, components, a component) sits
+/// above the data that `MAX_DEPTH` counts.
+const ENVELOPE: usize = 4;
+/// Components nest at most this deep from the root; deeper, or a loop, and
+/// the surface is not drawn (the renderer walks the tree recursively).
+const MAX_TREE: usize = 32;
+/// At most this many components drawn, shared children and templates counted
+/// each time they draw.
+const MAX_DRAWN: usize = 50_000;
 
 /// A tool's link to an MCP App (`_meta.ui.resourceUri` on the tool, plus the
 /// resource's `_meta.ui` when we have read it).
@@ -39,11 +50,20 @@ impl AppLink {
 /// Translate a tool result (a `CallToolResult`, its `content` array, or any
 /// other JSON value) into the A2UI messages for one surface.
 pub fn translate(result: &Value, title: &str, app: Option<&AppLink>) -> Vec<Value> {
+    translate_titled(result, Some(title), app)
+}
+
+/// As `translate`, without the title heading: a dashboard panel has its own.
+pub fn translate_untitled(result: &Value) -> Vec<Value> {
+    translate_titled(result, None, None)
+}
+
+fn translate_titled(result: &Value, title: Option<&str>, app: Option<&AppLink>) -> Vec<Value> {
     if let Some(messages) = find_a2ui(result) {
         return sanitize_messages(messages);
     }
     let mut b = Builder::default();
-    let mut children = vec![b.text(title, "h2")];
+    let mut children: Vec<String> = title.map(|t| b.text(t, "h2")).into_iter().collect();
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         children.push(b.text("Error: the tool reported a failure", "caption"));
     }
@@ -51,7 +71,7 @@ pub fn translate(result: &Value, title: &str, app: Option<&AppLink>) -> Vec<Valu
         children.push(b.app_card(app));
     }
     children.extend(b.result_body(result));
-    if children.len() == 1 + usize::from(app.is_some()) {
+    if children.len() == usize::from(title.is_some()) + usize::from(app.is_some()) {
         children.push(b.text("(empty result)", "caption"));
     }
     let root = b.add(
@@ -517,12 +537,32 @@ pub fn safe_image_url(url: &str) -> bool {
 }
 
 /// Make a passed-through A2UI payload safe for our renderer: one surface on the
-/// basic catalog, raster `data:` images only, no audio or video sources.
+/// basic catalog, raster `data:` images only, no audio or video sources. Every
+/// string is cleaned and cut, every list and object capped, nesting capped,
+/// and a component tree that loops or nests too deep is not drawn.
 pub fn sanitize_messages(messages: Vec<Value>) -> Vec<Value> {
     let mut first_surface: Option<String> = None;
-    messages
+    let mut count = 0;
+    let mut out: Vec<Value> = messages
         .into_iter()
-        .map(|mut m| {
+        .take(MAX_ITEMS)
+        .filter_map(|mut m| {
+            // A surface's component list has its own, larger cap.
+            let lists: Vec<(&str, Value)> = ["createSurface", "updateComponents"]
+                .into_iter()
+                .filter_map(|k| Some((k, m.get_mut(k)?.get_mut("components")?.take())))
+                .collect();
+            limit(&mut m, 0);
+            for (k, mut list) in lists {
+                if let Value::Array(a) = &mut list {
+                    a.truncate(MAX_COMPONENTS.saturating_sub(count));
+                    count += a.len();
+                    a.iter_mut().for_each(|c| limit(c, ENVELOPE - 1));
+                }
+                if let Some(payload) = m.get_mut(k).filter(|p| p.is_object()) {
+                    payload["components"] = list;
+                }
+            }
             m["version"] = json!("v1.0");
             for key in [
                 "createSurface",
@@ -537,9 +577,11 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Vec<Value> {
                         .unwrap_or(SURFACE)
                         .to_string();
                     let first = first_surface.get_or_insert(id.clone());
-                    if *first == id {
-                        payload["surfaceId"] = json!(SURFACE);
+                    // One surface: another's messages are dropped.
+                    if *first != id {
+                        return None;
                     }
+                    payload["surfaceId"] = json!(SURFACE);
                     if key == "createSurface" {
                         payload["catalogId"] = json!(BASIC_CATALOG);
                     }
@@ -549,9 +591,104 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Vec<Value> {
                     }
                 }
             }
-            m
+            Some(m)
         })
-        .collect()
+        .collect();
+    let comps: Vec<&Value> = out
+        .iter()
+        .filter_map(|m| m.pointer("/updateComponents/components").and_then(Value::as_array))
+        .flatten()
+        .collect();
+    if let Some(why) = tree_problem(&comps) {
+        out.retain(|m| m.get("updateComponents").is_none());
+        out.push(json!({"version": "v1.0", "updateComponents": {"surfaceId": SURFACE, "components": [
+            {"id": "root", "component": "Text", "text": format!("This UI is not drawn: {why}."), "variant": "caption"}
+        ]}}));
+    }
+    out
+}
+
+/// Cap a value from a server: strings cleaned and cut, lists and objects
+/// at `MAX_ITEMS`, nesting at `MAX_DEPTH` below a message's envelope.
+fn limit(v: &mut Value, depth: usize) {
+    if depth > MAX_DEPTH + ENVELOPE {
+        *v = Value::Null;
+        return;
+    }
+    match v {
+        Value::String(s) => *s = clean(s),
+        Value::Array(a) => {
+            a.truncate(MAX_ITEMS);
+            a.iter_mut().for_each(|x| limit(x, depth + 1));
+        }
+        Value::Object(o) => {
+            if o.len() > MAX_ITEMS {
+                let keep: Map<String, Value> = std::mem::take(o).into_iter().take(MAX_ITEMS).collect();
+                *o = keep;
+            }
+            o.values_mut().for_each(|x| limit(x, depth + 1));
+        }
+        _ => {}
+    }
+}
+
+/// Why a component tree cannot be walked safely: a component that is its own
+/// ancestor, nesting past `MAX_TREE`, or more than `MAX_DRAWN` components
+/// once shared children and templates are drawn out.
+fn tree_problem(comps: &[&Value]) -> Option<String> {
+    use std::collections::HashMap;
+    type Seen = HashMap<String, (usize, usize)>;
+    let by_id: HashMap<&str, &Value> = comps
+        .iter()
+        .filter_map(|c| Some((c.get("id")?.as_str()?, *c)))
+        .collect();
+    /// The components `c` draws, each with how many times: a template
+    /// child may repeat once per item of its list.
+    fn refs(c: &Value) -> Vec<(String, usize)> {
+        let one = |v: Option<&Value>| v.and_then(Value::as_str).map(|s| (s.to_string(), 1));
+        let mut out: Vec<(String, usize)> = ["child", "trigger", "content"].iter().filter_map(|k| one(c.get(*k))).collect();
+        match c.get("children") {
+            Some(Value::Array(a)) => out.extend(a.iter().filter_map(|x| one(Some(x)))),
+            Some(Value::Object(o)) => out.extend(one(o.get("componentId")).map(|(id, _)| (id, MAX_ITEMS))),
+            _ => {}
+        }
+        if let Some(tabs) = c.get("tabs").and_then(Value::as_array) {
+            out.extend(tabs.iter().filter_map(|t| one(t.get("child"))));
+        }
+        out
+    }
+    /// (components drawn, height) under `id`.
+    fn walk(id: &str, stack: &mut Vec<String>, seen: &mut Seen, by_id: &HashMap<&str, &Value>) -> Result<(usize, usize), String> {
+        if stack.iter().any(|p| p == id) {
+            return Err(format!("component {id:?} contains itself"));
+        }
+        let (size, height) = match seen.get(id) {
+            Some(&x) => x,
+            None => {
+                let Some(c) = by_id.get(id) else { return Ok((1, 1)) };
+                stack.push(id.to_string());
+                let (mut size, mut height) = (1usize, 1usize);
+                for (r, times) in refs(c) {
+                    let (s, h) = walk(&r, stack, seen, by_id)?;
+                    size = size.saturating_add(s.saturating_mul(times));
+                    height = height.max(h + 1);
+                    if size > MAX_DRAWN {
+                        return Err(format!("it would draw more than {MAX_DRAWN} components"));
+                    }
+                }
+                stack.pop();
+                seen.insert(id.to_string(), (size, height));
+                (size, height)
+            }
+        };
+        if stack.len() + height > MAX_TREE {
+            return Err(format!("components nest more than {MAX_TREE} deep"));
+        }
+        Ok((size, height))
+    }
+    let mut seen = Seen::new();
+    // From every component, so a loop away from the root is found too.
+    by_id.keys().find_map(|id| walk(id, &mut vec![], &mut seen, &by_id).err())
 }
 
 fn sanitize_component(c: &mut Value) {
@@ -742,4 +879,54 @@ mod tests {
         let m = translate(&deep, "deep", None);
         assert!(comps(&m).len() < 40);
     }
+
+    fn surface(components: Vec<Value>, data: Value) -> Vec<Value> {
+        vec![
+            json!({"version": "v1.0", "createSurface": {"surfaceId": "s", "catalogId": "x", "dataModel": data}}),
+            json!({"version": "v1.0", "updateComponents": {"surfaceId": "s", "components": components}}),
+        ]
+    }
+
+    #[test]
+    fn passed_through_a2ui_is_cleaned_and_capped_everywhere() {
+        let long = "x".repeat(MAX_CHARS + 50);
+        let deep = (0..20).fold(json!("bottom"), |acc, _| json!({"k": acc}));
+        let many: Vec<Value> = (0..MAX_ITEMS + 50).map(|i| json!(i)).collect();
+        let mut list = vec![json!({"id": "root", "component": "Column", "children": ["t"], "extra": {"note": "a\u{1b}[31mb"}})];
+        list.push(json!({"id": "t", "component": "Text", "text": format!("bad\u{1b}]0;title\u{7}{long}")}));
+        list.extend((0..MAX_COMPONENTS + 10).map(|i| json!({"id": format!("c{i}"), "component": "Text", "text": "x"})));
+        let mut msgs = surface(list, json!({"name": "e\u{8}vil", "deep": deep, "many": many}));
+        msgs.push(json!({"version": "v1.0", "updateComponents": {"surfaceId": "other", "components": [{"id": "root", "component": "Text", "text": "other surface"}]}}));
+        let m = translate(&Value::Array(msgs), "t", None);
+        let all = Value::Array(m.clone()).to_string();
+        assert!(!all.contains('\u{1b}') && !all.contains('\u{7}') && !all.contains('\u{8}'), "control characters stripped");
+        assert!(!all.contains("other surface"), "one surface");
+        assert_eq!(comps(&m).len(), MAX_COMPONENTS);
+        let text = comps(&m)[1]["text"].as_str().unwrap();
+        assert!(text.chars().count() <= MAX_CHARS + 1 && text.ends_with('…'), "cut, with an ellipsis");
+        let data = &m[0]["createSurface"]["dataModel"];
+        assert_eq!(data["many"].as_array().unwrap().len(), MAX_ITEMS);
+        assert!(!data.to_string().contains("bottom"), "nesting capped");
+    }
+
+    #[test]
+    fn a_tree_that_loops_or_explodes_is_not_drawn() {
+        let looped = surface(vec![
+            json!({"id": "root", "component": "Column", "children": ["a"]}),
+            json!({"id": "a", "component": "Card", "child": "b"}),
+            json!({"id": "b", "component": "Column", "children": ["root"]}),
+        ], json!({}));
+        let m = translate(&Value::Array(looped), "t", None);
+        assert!(texts(&m).contains("This UI is not drawn: component"), "{}", texts(&m));
+        // Each level draws the next twice: 2^30 components.
+        let mut fan: Vec<Value> = (0..30).map(|i| json!({"id": if i == 0 { "root".to_string() } else { format!("n{i}") }, "component": "Column", "children": [format!("n{}", i + 1), format!("n{}", i + 1)]})).collect();
+        fan.push(json!({"id": "n30", "component": "Text", "text": "leaf"}));
+        let m = translate(&Value::Array(surface(fan, json!({}))), "t", None);
+        assert!(texts(&m).contains("not drawn"), "{}", texts(&m));
+        // Drawing either is safe.
+        for msgs in [m] {
+            crate::ui::Surface::new(&msgs).unwrap().height(40);
+        }
+    }
+
 }

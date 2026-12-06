@@ -451,6 +451,11 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
     if let Some(e) = error_text(result) {
         return Err(e);
     }
+    // The raw result: an A2UI payload can sit in a resource the root drops.
+    if panel.kind == Kind::A2ui {
+        let path = panel.cards.as_ref().and_then(|c| c.items.as_ref());
+        return super::cards::a2ui::evaluate(result, path).map(|u| PanelData::Card(super::cards::Card::A2ui(Box::new(u))));
+    }
     let root = super::mapping::shared_root(result);
     if let Some(cfg) = &panel.collab {
         return super::collab::evaluate(panel.kind, cfg, &root).map(PanelData::Collab);
@@ -647,7 +652,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Quota
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
-        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges => unreachable!("cards are evaluated above"),
+        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges | Kind::A2ui => unreachable!("cards are evaluated above"),
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar

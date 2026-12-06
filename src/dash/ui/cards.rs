@@ -11,6 +11,7 @@ mod month;
 mod compare;
 mod changelog;
 mod badges;
+mod a2ui;
 mod groups;
 mod data_table;
 mod tool_calls;
@@ -84,6 +85,7 @@ impl Dash {
             Some(Card::Compare(c)) => Self::compare_height(c),
             Some(Card::Changelog(e)) => self.changelog_height(e),
             Some(Card::Badges(b)) => Self::badges_height(b),
+            Some(Card::A2ui(u)) => Self::a2ui_height(u),
             None => match self.dash.panels[i].kind {
                 Kind::StatCard => 8,
                 _ => 6,
@@ -97,6 +99,7 @@ impl Dash {
             Kind::TokenMeter => 3,
             Kind::Tree => 4,
             Kind::Badges => 3,
+            Kind::A2ui => 3,
             _ => 5,
         }
     }
@@ -128,6 +131,7 @@ impl Dash {
             Card::Compare(c) => self.draw_compare(f, i, r, c, color, hovered),
             Card::Changelog(e) => self.draw_changelog(f, i, r, e, color, hovered),
             Card::Badges(b) => self.draw_badges(f, i, r, b, color, hovered),
+            Card::A2ui(u) => self.draw_a2ui(f, i, r, u, hovered),
         }
     }
 
@@ -319,6 +323,7 @@ impl Dash {
             Card::Compare(c) => self.compare_line(c, w),
             Card::Changelog(e) => self.changelog_line(e, w),
             Card::Badges(b) => self.badges_line(i, b, w),
+            Card::A2ui(u) => self.a2ui_line(u, w),
         }
     }
 
@@ -381,6 +386,7 @@ impl Dash {
             Card::Compare(c) => self.compare_line(c, 24),
             Card::Changelog(e) => self.changelog_line(e, 24),
             Card::Badges(b) => self.badges_line(i, b, 24),
+            Card::A2ui(u) => self.a2ui_line(u, 24),
         }
     }
 
@@ -409,7 +415,7 @@ impl Dash {
 
     /// A card panel's own keys. None hands the key on.
     pub(super) fn card_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
-        self.tree_key(k).or_else(|| self.month_key(k)).or_else(|| self.compare_key(k)).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
+        self.a2ui_key(k).or_else(|| self.tree_key(k)).or_else(|| self.month_key(k)).or_else(|| self.compare_key(k)).or_else(|| self.cohort_key(k)).or_else(|| self.group_key(k)).or_else(|| self.data_key(k))
     }
 
     /// Keys the focused card answers, for help.
@@ -419,6 +425,11 @@ impl Dash {
             Some(Kind::TokenMeter) => vec![("↑↓", "a context"), ("Enter", "its tokens and costs, as text")],
             Some(Kind::Changelog) => vec![("↑↓", "an entry"), ("Enter", "the whole entry, its notes as written")],
             Some(Kind::Badges) => vec![("←→", "a badge"), ("Enter", "the panel's action on it, behind y/N; without one, the badge as text")],
+            Some(Kind::A2ui) => vec![
+                ("↑↓", "scroll"),
+                ("←→", "a button"),
+                ("Enter", "the board's action on the button, behind y/N; a dim button has none"),
+            ],
             Some(Kind::Tree) => vec![
                 ("↑↓", "a node"),
                 ("←", "fold the node, or go to its parent"),
@@ -479,7 +490,7 @@ impl Dash {
 
     /// Enter on a card that opens its own view. False hands it on.
     pub(super) fn card_enter(&mut self, i: usize) -> bool {
-        self.changelog_enter(i) || self.badges_enter(i)
+        self.changelog_enter(i) || self.badges_enter(i) || self.a2ui_enter(i)
     }
 
     /// Hover text a card words itself, with the pinned clock.

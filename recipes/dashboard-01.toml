@@ -1,0 +1,125 @@
+# A proposal workspace, after shadcn's dashboard-01: four cards with six
+# months behind them, visitors with a range toggle, and the outline of the
+# document with who reviews what. Made-up data from gallery/sim.py; swap
+# the exec sources for a tool that prints the same fields.
+title = "Proposal workspace"
+stale_after = "5m"
+
+[[source]]
+id = "work"
+exec = ["python3", "../gallery/sim.py", "proposal"]
+refresh_every = "30s"
+
+[[source]]
+id = "visitors"
+exec = ["python3", "../gallery/sim.py", "visitors"]
+refresh_every = "5m"
+
+[[panel]]
+title = "Total revenue"
+source = "work"
+kind = "scorecard"
+value = "months[].revenue"
+label = "months[].month"
+format = "int"
+prefix = "$"
+size = "small"
+priority = 1
+
+[[panel]]
+title = "New customers"
+source = "work"
+kind = "scorecard"
+value = "months[].customers"
+label = "months[].month"
+format = "int"
+size = "small"
+priority = 1
+
+[[panel]]
+title = "Active accounts"
+source = "work"
+kind = "scorecard"
+value = "months[].accounts"
+label = "months[].month"
+format = "int"
+size = "small"
+
+[[panel]]
+title = "Growth rate"
+source = "work"
+kind = "scorecard"
+value = "months[].growth"
+label = "months[].month"
+suffix = "%"
+size = "small"
+
+[[panel]]
+id = "visitors"
+title = "Total visitors"
+source = "visitors"
+kind = "area"
+label = "days[].date | day"
+series = ["days[].desktop", "days[].mobile"]
+ranges = ["7d", "30d", "90d"]
+range_by = "days[].date"
+size = "full"
+
+[[panel]]
+id = "outline"
+title = "Outline"
+source = "work"
+kind = "table"
+size = "full"
+columns = [
+  { path = "outline[].header", title = "Header" },
+  { path = "outline[].type", title = "Section type", priority = 3 },
+  { path = "outline[].status", title = "Status" },
+  { path = "outline[].pages", title = "Pages", format = "int" },
+  { path = "outline[].target", title = "Target", format = "int" },
+  { path = "outline[].limit", title = "Limit", format = "int", priority = 3 },
+  { path = "outline[].reviewer", title = "Reviewer" },
+]
+
+[[panel]]
+id = "past"
+title = "Past performance"
+source = "work"
+kind = "table"
+size = "large"
+priority = 3
+columns = [
+  { path = "past[].project", title = "Project" },
+  { path = "past[].client", title = "Client" },
+  { path = "past[].year", title = "Delivered" },
+  { path = "past[].value", title = "Value", format = "int", prefix = "$" },
+  { path = "past[].rating", title = "Rating" },
+]
+
+[[panel]]
+id = "personnel"
+title = "Key personnel"
+source = "work"
+kind = "table"
+size = "large"
+priority = 3
+columns = [
+  { path = "people[].name", title = "Name" },
+  { path = "people[].role", title = "Role" },
+  { path = "people[].years", title = "Years", format = "int" },
+  { path = "people[].time", title = "Time" },
+]
+
+[[panel]]
+id = "documents"
+title = "Focus documents"
+source = "work"
+kind = "table"
+size = "full"
+priority = 3
+columns = [
+  { path = "documents[].title", title = "Document" },
+  { path = "documents[].owner", title = "Owner" },
+  { path = "documents[].words", title = "Words", format = "int" },
+  { path = "documents[].updated | date", title = "Updated" },
+]

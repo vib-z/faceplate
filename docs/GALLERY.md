@@ -2866,15 +2866,18 @@ size = "large"
 
 ```toml
 [[source]]
-id = "traffic"
-file = "data/traffic.json"
+id = "visitors"
+file = "data/visitors.json"
 
 [[panel]]
-title = "area · requests per hour by service"
-source = "traffic"
+id = "visitors_area"
+title = "area · visitors by device, with a range toggle"
+source = "visitors"
 kind = "area"
-label = "hours[].t | hour"
-series = ["hours[].web", "hours[].api", "hours[].jobs"]
+label = "days[].date | day"
+series = ["days[].desktop", "days[].mobile"]
+ranges = ["7d", "30d", "90d"]
+range_by = "days[].date"
 size = "large"
 ```
 
@@ -2882,10 +2885,10 @@ size = "large"
 
 ```text
  ◆ Gallery · eve…  ⟳ refresh
-╭ area · requests per hour by╮
-│■ web  ▂▂▄▅▆▇▇▇███▇▆▅▄▃▁ 326│
-│● api  ▁▃▄▅▆▇▇████▇▆▅▄▃▁ 339│
-╰ 00 · web 250 · api 335… ───╯
+╭ area · visitors by device, ╮
+│■ desktop ▁▇▆▇▆▅▃▁▆▅▅▅█▂ 176│
+│● mobile  ▅▅▅▄▃▁██▃▅▄▂▆▆ 239│
+╰ last 90 days ──────────────╯
   : commands  ? help  q quit
 ```
 
@@ -2893,18 +2896,18 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ area · requests per hour by service ─────────── just now ╮
-│■ web 326  ● api 339  ▲ jobs 173                          │
-│2,000┤                                 ⢀⣀⡀⡀ ⣀             │
-│                               ⡀⡔⠄⡂⣌⣋⡍⡂⡥⡆⡁⡂⡁⡦⣅⡃⠆⣀         │
-│                           ⡠⡐⢄⡋⡅⡂⡋⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡊⡓⡢⣍⡂⠄⡀     │
-│                        ⡀⠔⡃⡕⡊⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡊⡓⡆⡅⡂⠄  │
-│1,000┤⣀           ⢀ ⡀⠄⡂⡅⡖⡋⡂⡂⡂⡂⡂⣂⡂⡦⡢⡢⡢⡢⡲⡢⡢⡫⡣⡢⡲⡢⡢⡆⣂⡂⡂⡂⡂⡂⡃⡃⡂▲│
-│      ⣂⠅⡠⠤⡤ ⡀ ⡀⠤⡄⠔⡃⡅⡒⡋⡂⡂⡂⣂⡂⡦⡢⡫⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡢⡢⡢⡂⡂⡂⡂●│
-│      ⡂⡊⡒⡓⡒⡃⡂⡁⡂⡓⡂⡋⡂⡂⡢⡦⡢⡲⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡣⡢■│
-│    0┤⡫⡢⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪│
-│      00                                                23│
-╰ 00 · web 250 · api 335 · jobs 248 · total 833 ───────────╯
+╭ area · visitors by device, with a range toggle ──‹[90d]›─╮
+│■ desktop 176  ● mobile 239                               │
+│800┤                                                      │
+│                   ⠐                                      │
+│                    ⡃                        ⢀     ⣀     ⡀│
+│             ⡀⡀⡀  ⡀ ⡂ ⢀⡠⡀⡄⢀⡀ ⡄⠠⣀⡈⡂ ⣀ ⡔⡂⢀⡀⡂⡢ ⡊⡀⡂⣄⡐⣂⡂⡂⣂⡄⡄⡒⡀●│
+│400┤⡤⡂⡌⡃⡄⡀⡋⡠⡂⡂⡂⡂⡂⡒⡢⡃⡂⡐⡃⡂⡒⡊⡂⡂⡀⡂⡂⡂⡂⡂⡃⡂⡂⡂⡂⡂⡂⡂⡂⡃⡂⡂⡂⡂⡂⡂⡂⣂⡂⡂⡂⡂⡂⡂│
+│    ⡂⣂⡂⡂⡂⡂⣂⡂⡂⡢⡦⡂⡂⡂⡪⡮⡆⡂⡶⡂⡂⡢⡢⡢⡂⡢⡂⡦⡂⡢⡢⣆⡂⡂⡢⡂⡂⡢⡢⡂⡢⡂⡪⡢⡪⡂⡮⡫⡣⡂⡢⡢⡪⡂│
+│    ⡪⡪⡫⡢⡪⡣⡪⡲⡪⡪⡪⡢⡦⡪⡪⡪⡪⡪⡪⡪⡢⡪⡪⡪⡶⡪⡪⡪⡪⡪⡪⡪⡢⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡲⡪⡪⡪⡢⡪⡪⡪■│
+│  0┤⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪│
+│    Mon 7 Sep                                    Sat 5 Dec│
+╰ last 90 days · total 38,531 · 7d 3,255 · 30d 13,910 ─────╯
 
 
 
@@ -2918,18 +2921,117 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ area · requests per hour by service ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
-│■ web 326  ● api 339  ▲ jobs 173                                                                                                                              │
-│2,000┤                                                                                                 ⢀⣀⣀⣀⣀⣀⣀⡀ ⡀ ⡀ ⡀⣀⣀⣀⡀                                     │
-│                                                                                ⣀ ⡤⠄⡒⠄⡂⠄⡂⠄⣂⣄⣂⣍⣋⣍⣋⣍⡋⡍⡂⡅⡢⡥⡦⡥⡦⡁⡂⡁⡂⡁⡂⡁⡂⡁⡂⡥⡦⡅⡂⣅⣂⠍⡋⠄⡒⠆⡠⠄⣀⡀                          │
-│                                                                   ⣀⡀⠠⡄⠔⡒⠆⡂⢄⣋⡍⡋⡥⡆⡁⡒⡃⡂⡋⡋⡋⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡊⡋⡂⡓⡒⡁⡢⡥⡂⣍⣃⠔⡒⠄⡠⠤⡀⢀⡀               │
-│                                                           ⣀⡀⠤⡀⠖⡂⣍⡂⡥⡆⡑⡂⡃⡋⡃⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡋⡃⡂⡓⡂⡡⡦⡅⣋⡅⡂⠖⡂⠄⡤⠄⣀     │
-│1,000┤⡀⣀                                   ⣀⡀⠤⡀⠄⡀⠄⡀⠄⡐⠖⡂⣄⡋⡅⡦⡅⡒⡃⡊⡃⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⣂⣂⡂⡂⡢⡦⡦⡦⡢⡢⡢⡢⡢⡢⡢⡢⡢⡢⡢⡲⡲⡲⡲⡢⡢⡢⡢⡢⡢⡫⡫⡫⡫⡣⡢⡢⡢⡢⡢⡲⡲⡲⡢⡢⡢⡦⡦⡆⡂⡂⣂⣂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡋⡃⡃⡒⡃⡦⡍⡃⠖⡀▲│
-│      ⡂⣅⡂⠍⡂⠖⡀⠤⡤⠤⡤⠤⡤⠤⡄ ⡀ ⡀ ⡀ ⡀ ⡀⠠⡤⠤⡤⠄⡀⠄⡀⠖⡂⢍⣂⡅⡦⡅⡂⡓⡒⡃⡂⡋⡋⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⣂⣂⡂⡢⡦⡢⡲⡲⡢⡢⡪⡫⡫⡫⡫⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡫⡣⡢⡲⡲⡢⡢⡢⡦⡦⡂⡂⣂⣂⡂⡂⡂⡂⡂⡂⡂⡊⡃●│
-│      ⡂⡂⡂⡂⡋⡃⡒⡓⡒⡓⡒⡓⡒⡓⡒⡃⡂⡁⡂⡁⡂⡁⡂⡁⡂⡁⡒⡓⡒⡃⡂⡃⡂⡋⡃⡂⡂⡂⣂⡂⡂⡂⡦⡦⡦⡦⡢⡢⡢⡲⡲⡲⡢⡢⡫⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡫⡣⡢⡲⡢⡢⡦■│
-│    0┤⡫⡫⡫⡢⡢⡢⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡲⡢⡪⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪│
-│      00                                                                                                                                                    23│
-╰ 00 · web 250 · api 335 · jobs 248 · total 833 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ area · visitors by device, with a range toggle ─────────────────────────────────────────────────────────────────────────────────── 7d · 30d ·[90d]─ just now ╮
+│■ desktop 176  ● mobile 239                                                                                                                                   │
+│800┤                                             ⡀                                                                                                            │
+│                                             ⢀   ⡂                                                                                                            │
+│                                             ⡂⡄ ⡂⡂⡂                                                                    ⢀   ⡀             ⡀⡀⣀⣀               ⡀ │
+│                              ⣀⡀⡀⡀⡀⣄         ⡂⡒ ⡂⡂⡊⣀     ⢀⡀⡀⡤⣄  ⡠⡀   ⡔⡠⡀  ⡠⡠⡄  ⢀⡄⡀⣀⣀⡔⡋⡂⡒⡀⣀  ⡄⣀⣀⡀  ⡀⡀⡂⡂⡂⡀  ⣀⡠⡄⡠⡐⡂⡂⡒⡠⡀  ⡀⡂⡃⡀⡊⡂⡓⡊⡂⡢ ⡠⡀⡒⡒⡒⣄⢀⡂⡂⡂⡂⡂⡊⡂⡀ ⡀⡂⡠⡄⡐⡊⡒⡠⡄⡐⡂⡂●│
+│400┤⡤⡤⡐⡊⡢⡀⡐⡋⡋⡓⡠⡤⡄⣀⣀⣀⡄⡊⡋⡒⡠⡤⡐⡂⡃⡂⡂⡂⡂⡂⡂⡂⡊⡂⡂⡢⡀⡀⡃⡂⡂⡪⡆⡃⡂⡂⡂⡂⡒⡀⡐⡊⡂⡂⡂⡂⡂⡂⡓⡂⡂⡊⡒⡒⡂⡂⡂⡂⡓⡀⡂⡂⡂⡊⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡋⡂⡂⡂⡂⡂⡊⡊⡂⡂⡂⡂⡂⡂⡂⡃⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡊⡃⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡃⡂⡂⡂⡂⣂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⣂⡂⡂│
+│    ⡂⡂⡂⡦⣂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⡂⣂⡂⡂⡂⡂⣂⡂⣂⡂⡦⡢⡆⡦⣆⡂⡂⡂⡂⡂⡂⡂⣂⡪⡪⡪⡢⡪⡲⡂⡂⡂⡂⣂⡢⡢⡲⡢⡆⡂⡂⡂⡂⡶⡢⡂⣂⡢⡢⡢⡂⡂⡂⡂⣂⡦⡆⡂⣂⡂⡢⡦⡢⣆⡂⡂⡂⡢⡢⡢⡢⡳⣆⣂⡂⡂⡂⡂⡂⡢⡢⡢⡦⡂⡂⡦⡢⡂⡂⣂⡂⡲⡢⡢⡂⣂⡂⡶⡪⡂⡂⡂⣂⡶⡫⡣⡢⡂⡦⡢⡫⡣⡂⡂⡂⡦⡪⡫⡪⡪⡪⡲⡢⣆⡂⡂⡂⡢⡲⡲⡢⡦⡢⡢⡪⡲⡂│
+│    ⡢⡫⡪⡪⡪⡫⡪⡪⡢⡦⡦⡢⡫⡫⡫⡢⡫⡪⡪⡪⡢⡲⡢⡪⡪⡪⡪⡪⡪⡪⡪⡪⡣⡢⡆⡲⡪⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡫⡪⡪⡪⡪⡪⡪⡪⡪⡢⡢⡦⡪⡪⡪⡪⡪⡪⡪⡪⡪⡲⡦⡲⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡲⡢⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡲⡢⡫⡪⡪⡪⡪⡪⡪⡪⡪⡪⡢⡲⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡲⡢⡪⡪⡪⡪⡪⡪⡪⡪⡪■│
+│  0┤⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪⡪│
+│    Mon 7 Sep                                                                                                                                        Sat 5 Dec│
+╰ last 90 days · total 38,531 · 7d 3,255 · 30d 13,910 ─────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### metric_tabs
+
+```toml
+[[source]]
+id = "visitors"
+file = "data/visitors.json"
+
+[[panel]]
+title = "metric_tabs · desktop or mobile on the area above"
+kind = "metric_tabs"
+drives = "visitors_area"
+cards = [
+  { series = "desktop", title = "Desktop" },
+  { series = "mobile", title = "Mobile" },
+  { series = "mobile", title = "Busiest mobile day", agg = "max" },
+]
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ metric_tabs · desktop or mo╮
+│▌[Desktop]            20,596│
+│  Mobile              17,935│
+╰ Desktop · 20,596 ──────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ metric_tabs · desktop or mobile on the area above ───────╮
+│ [Desktop]         │ Mobile           │ Busiest mobile…   │
+│  20,596           │ 17,935           │ 426               │
+│ ━━━━━━━━━━━━━━━━━                                        │
+╰ Desktop · 20,596 · last 90 days ─────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ metric_tabs · desktop or mobile on the area above ───────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│ [Desktop]                                          │ Mobile                                            │ Busiest mobile day                                  │
+│  20,596                                            │ 17,935                                            │ 426                                                 │
+│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━                                                                                                           │
+╰ Desktop · 20,596 · last 90 days ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
 
 
 
@@ -8056,6 +8158,106 @@ elapsed = "steps[].seconds"
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### leaderboard
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "leaderboard · top accounts"
+source = "cards"
+kind = "bar"
+label = "leaders[].name"
+value = "leaders[].revenue"
+rank = true
+fields = { detail = "leaders[].domain" }
+format = "money"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ leaderboard · top accounts ╮
+│1  Acme Ltd      $12,430.00 │
+│+6 more                     │
+╰ #1 Acme Ltd · acme.exam… ──╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ leaderboard · top accounts ──────────────────── just now ╮
+│1  AL  Acme Ltd     acme.example        ███████ $12,430.00│
+│2  BF  Blue Finch   bluefinch.example   █████▏   $9,130.00│
+│3  CC  Cobalt & Co  cobalt.example      ████▉    $8,730.00│
+│4  DL  Dune Labs    dunelabs.example    ████▊    $8,380.00│
+│5  EW  Ember Works  ember.example       ███▌     $6,230.00│
+│6  FH  Fern Hollow  fernhollow.example  ██▍      $4,130.00│
+│7  GB  Granite Bay  granite.example     █▋       $2,930.00│
+╰ #1 Acme Ltd · acme.example · $12,430.00 ─────────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ leaderboard · top accounts ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│1  AL  Acme Ltd     acme.example        ████████████████████████████████████████ $12,430.00                                                                   │
+│2  BF  Blue Finch   bluefinch.example   █████████████████████████████▍            $9,130.00                                                                   │
+│3  CC  Cobalt & Co  cobalt.example      ████████████████████████████▏             $8,730.00                                                                   │
+│4  DL  Dune Labs    dunelabs.example    ███████████████████████████               $8,380.00                                                                   │
+│5  EW  Ember Works  ember.example       ████████████████████                      $6,230.00                                                                   │
+│6  FH  Fern Hollow  fernhollow.example  █████████████▎                            $4,130.00                                                                   │
+│7  GB  Granite Bay  granite.example     █████████▍                                $2,930.00                                                                   │
+╰ #1 Acme Ltd · acme.example · $12,430.00 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

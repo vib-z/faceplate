@@ -313,7 +313,8 @@ impl Dash {
             r
         };
         let item_ids: Vec<usize> = rows.iter().filter_map(|(_, it)| *it).collect();
-        let arriving = self.arriving(i);
+        let shown: Vec<usize> = rows.iter().skip(top).take(h).filter_map(|(_, it)| *it).collect();
+        let arriving = self.arriving_in_view(i, &shown);
         for (k, (line, item)) in rows.into_iter().skip(top).take(h).enumerate() {
             let row = Rect::new(r.x, r.y + k as u16, r.width, 1);
             if item.is_some_and(|j| arriving.get(j) == Some(&true)) {
@@ -2691,6 +2692,7 @@ fields = { at = "start", what = "title" }
             0,
             Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": rows.to_string()}]}) },
         );
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         let (t, text) = render(&d, 60, 10);
         // The second row: the first is selected, and selection restyles it.
         let (x, y) = find(&t, "untitled");

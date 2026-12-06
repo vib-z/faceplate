@@ -1,0 +1,459 @@
+{
+ "days": [
+  {
+   "date": "2026-09-06",
+   "desktop": 167,
+   "mobile": 235
+  },
+  {
+   "date": "2026-09-07",
+   "desktop": 171,
+   "mobile": 179
+  },
+  {
+   "date": "2026-09-08",
+   "desktop": 217,
+   "mobile": 133
+  },
+  {
+   "date": "2026-09-09",
+   "desktop": 247,
+   "mobile": 143
+  },
+  {
+   "date": "2026-09-10",
+   "desktop": 192,
+   "mobile": 124
+  },
+  {
+   "date": "2026-09-11",
+   "desktop": 215,
+   "mobile": 174
+  },
+  {
+   "date": "2026-09-12",
+   "desktop": 150,
+   "mobile": 250
+  },
+  {
+   "date": "2026-09-13",
+   "desktop": 144,
+   "mobile": 201
+  },
+  {
+   "date": "2026-09-14",
+   "desktop": 195,
+   "mobile": 149
+  },
+  {
+   "date": "2026-09-15",
+   "desktop": 197,
+   "mobile": 118
+  },
+  {
+   "date": "2026-09-16",
+   "desktop": 177,
+   "mobile": 140
+  },
+  {
+   "date": "2026-09-17",
+   "desktop": 231,
+   "mobile": 164
+  },
+  {
+   "date": "2026-09-18",
+   "desktop": 211,
+   "mobile": 176
+  },
+  {
+   "date": "2026-09-19",
+   "desktop": 154,
+   "mobile": 183
+  },
+  {
+   "date": "2026-09-20",
+   "desktop": 183,
+   "mobile": 181
+  },
+  {
+   "date": "2026-09-21",
+   "desktop": 239,
+   "mobile": 160
+  },
+  {
+   "date": "2026-09-22",
+   "desktop": 218,
+   "mobile": 197
+  },
+  {
+   "date": "2026-09-23",
+   "desktop": 255,
+   "mobile": 174
+  },
+  {
+   "date": "2026-09-24",
+   "desktop": 236,
+   "mobile": 196
+  },
+  {
+   "date": "2026-09-25",
+   "desktop": 241,
+   "mobile": 198
+  },
+  {
+   "date": "2026-09-26",
+   "desktop": 164,
+   "mobile": 221
+  },
+  {
+   "date": "2026-09-27",
+   "desktop": 137,
+   "mobile": 250
+  },
+  {
+   "date": "2026-09-28",
+   "desktop": 190,
+   "mobile": 133
+  },
+  {
+   "date": "2026-09-29",
+   "desktop": 209,
+   "mobile": 191
+  },
+  {
+   "date": "2026-09-30",
+   "desktop": 215,
+   "mobile": 130
+  },
+  {
+   "date": "2026-10-01",
+   "desktop": 406,
+   "mobile": 227
+  },
+  {
+   "date": "2026-10-02",
+   "desktop": 242,
+   "mobile": 138
+  },
+  {
+   "date": "2026-10-03",
+   "desktop": 325,
+   "mobile": 426
+  },
+  {
+   "date": "2026-10-04",
+   "desktop": 187,
+   "mobile": 301
+  },
+  {
+   "date": "2026-10-05",
+   "desktop": 205,
+   "mobile": 158
+  },
+  {
+   "date": "2026-10-06",
+   "desktop": 203,
+   "mobile": 156
+  },
+  {
+   "date": "2026-10-07",
+   "desktop": 248,
+   "mobile": 149
+  },
+  {
+   "date": "2026-10-08",
+   "desktop": 273,
+   "mobile": 145
+  },
+  {
+   "date": "2026-10-09",
+   "desktop": 242,
+   "mobile": 190
+  },
+  {
+   "date": "2026-10-10",
+   "desktop": 166,
+   "mobile": 287
+  },
+  {
+   "date": "2026-10-11",
+   "desktop": 138,
+   "mobile": 227
+  },
+  {
+   "date": "2026-10-12",
+   "desktop": 266,
+   "mobile": 182
+  },
+  {
+   "date": "2026-10-13",
+   "desktop": 234,
+   "mobile": 138
+  },
+  {
+   "date": "2026-10-14",
+   "desktop": 218,
+   "mobile": 153
+  },
+  {
+   "date": "2026-10-15",
+   "desktop": 277,
+   "mobile": 191
+  },
+  {
+   "date": "2026-10-16",
+   "desktop": 248,
+   "mobile": 167
+  },
+  {
+   "date": "2026-10-17",
+   "desktop": 139,
+   "mobile": 213
+  },
+  {
+   "date": "2026-10-18",
+   "desktop": 171,
+   "mobile": 291
+  },
+  {
+   "date": "2026-10-19",
+   "desktop": 264,
+   "mobile": 170
+  },
+  {
+   "date": "2026-10-20",
+   "desktop": 202,
+   "mobile": 164
+  },
+  {
+   "date": "2026-10-21",
+   "desktop": 226,
+   "mobile": 213
+  },
+  {
+   "date": "2026-10-22",
+   "desktop": 242,
+   "mobile": 183
+  },
+  {
+   "date": "2026-10-23",
+   "desktop": 263,
+   "mobile": 152
+  },
+  {
+   "date": "2026-10-24",
+   "desktop": 199,
+   "mobile": 297
+  },
+  {
+   "date": "2026-10-25",
+   "desktop": 206,
+   "mobile": 273
+  },
+  {
+   "date": "2026-10-26",
+   "desktop": 280,
+   "mobile": 175
+  },
+  {
+   "date": "2026-10-27",
+   "desktop": 229,
+   "mobile": 160
+  },
+  {
+   "date": "2026-10-28",
+   "desktop": 292,
+   "mobile": 147
+  },
+  {
+   "date": "2026-10-29",
+   "desktop": 208,
+   "mobile": 209
+  },
+  {
+   "date": "2026-10-30",
+   "desktop": 234,
+   "mobile": 179
+  },
+  {
+   "date": "2026-10-31",
+   "desktop": 180,
+   "mobile": 201
+  },
+  {
+   "date": "2026-11-01",
+   "desktop": 152,
+   "mobile": 299
+  },
+  {
+   "date": "2026-11-02",
+   "desktop": 264,
+   "mobile": 215
+  },
+  {
+   "date": "2026-11-03",
+   "desktop": 261,
+   "mobile": 211
+  },
+  {
+   "date": "2026-11-04",
+   "desktop": 231,
+   "mobile": 146
+  },
+  {
+   "date": "2026-11-05",
+   "desktop": 232,
+   "mobile": 182
+  },
+  {
+   "date": "2026-11-06",
+   "desktop": 278,
+   "mobile": 161
+  },
+  {
+   "date": "2026-11-07",
+   "desktop": 209,
+   "mobile": 226
+  },
+  {
+   "date": "2026-11-08",
+   "desktop": 218,
+   "mobile": 269
+  },
+  {
+   "date": "2026-11-09",
+   "desktop": 274,
+   "mobile": 213
+  },
+  {
+   "date": "2026-11-10",
+   "desktop": 280,
+   "mobile": 164
+  },
+  {
+   "date": "2026-11-11",
+   "desktop": 213,
+   "mobile": 168
+  },
+  {
+   "date": "2026-11-12",
+   "desktop": 236,
+   "mobile": 176
+  },
+  {
+   "date": "2026-11-13",
+   "desktop": 305,
+   "mobile": 212
+  },
+  {
+   "date": "2026-11-14",
+   "desktop": 162,
+   "mobile": 279
+  },
+  {
+   "date": "2026-11-15",
+   "desktop": 189,
+   "mobile": 331
+  },
+  {
+   "date": "2026-11-16",
+   "desktop": 288,
+   "mobile": 180
+  },
+  {
+   "date": "2026-11-17",
+   "desktop": 289,
+   "mobile": 225
+  },
+  {
+   "date": "2026-11-18",
+   "desktop": 225,
+   "mobile": 167
+  },
+  {
+   "date": "2026-11-19",
+   "desktop": 261,
+   "mobile": 191
+  },
+  {
+   "date": "2026-11-20",
+   "desktop": 315,
+   "mobile": 154
+  },
+  {
+   "date": "2026-11-21",
+   "desktop": 190,
+   "mobile": 284
+  },
+  {
+   "date": "2026-11-22",
+   "desktop": 155,
+   "mobile": 233
+  },
+  {
+   "date": "2026-11-23",
+   "desktop": 313,
+   "mobile": 225
+  },
+  {
+   "date": "2026-11-24",
+   "desktop": 293,
+   "mobile": 233
+  },
+  {
+   "date": "2026-11-25",
+   "desktop": 319,
+   "mobile": 204
+  },
+  {
+   "date": "2026-11-26",
+   "desktop": 282,
+   "mobile": 192
+  },
+  {
+   "date": "2026-11-27",
+   "desktop": 247,
+   "mobile": 149
+  },
+  {
+   "date": "2026-11-28",
+   "desktop": 194,
+   "mobile": 284
+  },
+  {
+   "date": "2026-11-29",
+   "desktop": 157,
+   "mobile": 276
+  },
+  {
+   "date": "2026-11-30",
+   "desktop": 280,
+   "mobile": 179
+  },
+  {
+   "date": "2026-12-01",
+   "desktop": 263,
+   "mobile": 228
+  },
+  {
+   "date": "2026-12-02",
+   "desktop": 245,
+   "mobile": 206
+  },
+  {
+   "date": "2026-12-03",
+   "desktop": 264,
+   "mobile": 159
+  },
+  {
+   "date": "2026-12-04",
+   "desktop": 335,
+   "mobile": 248
+  },
+  {
+   "date": "2026-12-05",
+   "desktop": 176,
+   "mobile": 239
+  }
+ ]
+}

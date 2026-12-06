@@ -1,0 +1,263 @@
+{
+ "months": [
+  {
+   "month": "2026-07",
+   "revenue": 36849,
+   "customers": 1124,
+   "accounts": 41103,
+   "growth": 5.0
+  },
+  {
+   "month": "2026-08",
+   "revenue": 37274,
+   "customers": 1169,
+   "accounts": 42220,
+   "growth": 3.8
+  },
+  {
+   "month": "2026-09",
+   "revenue": 43546,
+   "customers": 1122,
+   "accounts": 42849,
+   "growth": 3.7
+  },
+  {
+   "month": "2026-10",
+   "revenue": 43559,
+   "customers": 1188,
+   "accounts": 44071,
+   "growth": 3.3
+  },
+  {
+   "month": "2026-11",
+   "revenue": 43458,
+   "customers": 1096,
+   "accounts": 44894,
+   "growth": 3.9
+  },
+  {
+   "month": "2026-12",
+   "revenue": 43242,
+   "customers": 1243,
+   "accounts": 45746,
+   "growth": 3.4
+  }
+ ],
+ "outline": [
+  {
+   "header": "Cover page",
+   "type": "Cover page",
+   "status": "In progress",
+   "target": 1,
+   "pages": 1,
+   "limit": 4,
+   "reviewer": "ana"
+  },
+  {
+   "header": "Table of contents",
+   "type": "Table of contents",
+   "status": "Not started",
+   "target": 2,
+   "pages": 0,
+   "limit": 3,
+   "reviewer": "tom"
+  },
+  {
+   "header": "Executive summary",
+   "type": "Narrative",
+   "status": "Not started",
+   "target": 4,
+   "pages": 0,
+   "limit": 5,
+   "reviewer": "raj"
+  },
+  {
+   "header": "Technical approach",
+   "type": "Narrative",
+   "status": "Not started",
+   "target": 12,
+   "pages": 0,
+   "limit": 15,
+   "reviewer": "raj"
+  },
+  {
+   "header": "Design",
+   "type": "Narrative",
+   "status": "Not started",
+   "target": 8,
+   "pages": 0,
+   "limit": 10,
+   "reviewer": "ana"
+  },
+  {
+   "header": "Capabilities",
+   "type": "Narrative",
+   "status": "Done",
+   "target": 6,
+   "pages": 6,
+   "limit": 7,
+   "reviewer": "ana"
+  },
+  {
+   "header": "Integration with current systems",
+   "type": "Narrative",
+   "status": "Done",
+   "target": 7,
+   "pages": 7,
+   "limit": 9,
+   "reviewer": "ana"
+  },
+  {
+   "header": "What sets us apart",
+   "type": "Narrative",
+   "status": "Done",
+   "target": 3,
+   "pages": 3,
+   "limit": 5,
+   "reviewer": "mei"
+  },
+  {
+   "header": "Services we offer",
+   "type": "Technical content",
+   "status": "Done",
+   "target": 9,
+   "pages": 9,
+   "limit": 11,
+   "reviewer": "raj"
+  },
+  {
+   "header": "Rollout plan",
+   "type": "Planning",
+   "status": "In progress",
+   "target": 5,
+   "pages": 2,
+   "limit": 7,
+   "reviewer": "tom"
+  },
+  {
+   "header": "Risks and how we handle them",
+   "type": "Narrative",
+   "status": "Not started",
+   "target": 4,
+   "pages": 0,
+   "limit": 5,
+   "reviewer": "tom"
+  },
+  {
+   "header": "Pricing",
+   "type": "Financials",
+   "status": "In progress",
+   "target": 3,
+   "pages": 2,
+   "limit": 5,
+   "reviewer": "ana"
+  },
+  {
+   "header": "Team and staffing",
+   "type": "Narrative",
+   "status": "Not started",
+   "target": 4,
+   "pages": 0,
+   "limit": 6,
+   "reviewer": "tom"
+  },
+  {
+   "header": "Timeline",
+   "type": "Planning",
+   "status": "Done",
+   "target": 2,
+   "pages": 2,
+   "limit": 4,
+   "reviewer": "tom"
+  },
+  {
+   "header": "Support after launch",
+   "type": "Technical content",
+   "status": "Not started",
+   "target": 3,
+   "pages": 0,
+   "limit": 4,
+   "reviewer": "unassigned"
+  },
+  {
+   "header": "Appendix",
+   "type": "Reference",
+   "status": "Not started",
+   "target": 10,
+   "pages": 0,
+   "limit": 13,
+   "reviewer": "mei"
+  }
+ ],
+ "past": [
+  {
+   "project": "Records portal rebuild",
+   "client": "Northwind (sim)",
+   "year": "2025 Q3",
+   "value": 420000,
+   "rating": "Exceeded"
+  },
+  {
+   "project": "Field app for inspectors",
+   "client": "Contoso (sim)",
+   "year": "2024 Q4",
+   "value": 185000,
+   "rating": "Met"
+  },
+  {
+   "project": "Payments migration",
+   "client": "Fabrikam (sim)",
+   "year": "2024 Q1",
+   "value": 310000,
+   "rating": "Met"
+  }
+ ],
+ "people": [
+  {
+   "name": "ana",
+   "role": "Delivery lead",
+   "years": 12,
+   "time": "60%"
+  },
+  {
+   "name": "raj",
+   "role": "Lead engineer",
+   "years": 9,
+   "time": "100%"
+  }
+ ],
+ "documents": [
+  {
+   "title": "Requirements matrix",
+   "owner": "mei",
+   "words": 1922,
+   "updated": "2026-12-04T11:00:00Z"
+  },
+  {
+   "title": "Security answers",
+   "owner": "raj",
+   "words": 2020,
+   "updated": "2026-12-05T02:00:00Z"
+  },
+  {
+   "title": "Pricing sheet",
+   "owner": "raj",
+   "words": 1429,
+   "updated": "2026-12-04T06:00:00Z"
+  },
+  {
+   "title": "Staffing plan",
+   "owner": "mei",
+   "words": 2004,
+   "updated": "2026-12-04T13:00:00Z"
+  },
+  {
+   "title": "Past work summaries",
+   "owner": "raj",
+   "words": 4107,
+   "updated": "2026-12-03T19:00:00Z"
+  }
+ ],
+ "done": 5,
+ "sections": 16
+}

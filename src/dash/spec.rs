@@ -36,6 +36,8 @@ pub struct Spec {
     pub actions: Vec<ActionSpec>,
     #[serde(default, rename = "page")]
     pub pages: Vec<PageSpec>,
+    #[serde(default, rename = "filter")]
+    pub filters: Vec<super::blocks::FilterSpec>,
     #[serde(default)]
     pub theme: ThemeSpec,
     /// `motion = false` rests every animation on its still frame.
@@ -170,6 +172,9 @@ pub enum Kind {
     Typewriter,
     Toggle,
     Listening,
+    // Blocks, drawn in ui/blocks.rs.
+    #[serde(rename = "metric_tabs")]
+    MetricTabs,
     // Cards: data display, evaluated in cards.rs and drawn in ui/cards.rs.
     /// A KPI as a card: the value, its change as a badge, a trend and a note.
     #[serde(rename = "stat_card", alias = "statcard")]
@@ -348,6 +353,19 @@ pub struct PanelSpec {
     pub down: Option<String>,
     /// Progress and steps: seconds taken; a finished line shows it.
     pub elapsed: Option<String>,
+    // Blocks (src/dash/blocks.rs).
+    /// A range toggle in the top border: `ranges = ["7d", "30d", "90d"]`.
+    #[serde(default)]
+    pub ranges: Vec<String>,
+    /// The time each row is at, for `ranges` (`days[].date`).
+    pub range_by: Option<String>,
+    /// The range shown first (default: the last of `ranges`).
+    pub range: Option<String>,
+    /// Metric tabs: the chart whose series the cards choose.
+    pub drives: Option<String>,
+    /// Metric tabs: the cards, when not one per series summed.
+    #[serde(default)]
+    pub cards: Vec<super::blocks::CardSpec>,
     /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
     pub period: Option<String>,
     /// Stat card: a muted line under the trend ("Visitors for the last 6 months").
@@ -368,6 +386,8 @@ pub struct PanelSpec {
     pub large: Option<f64>,
     /// Trades: a print at least this size posts a toast.
     pub alert: Option<f64>,
+    /// Bar: rank the rows as a leaderboard, with moves and initials.
+    pub rank: Option<bool>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,
@@ -518,6 +538,8 @@ pub struct Panel {
     pub up: Option<Expr>,
     pub down: Option<Expr>,
     pub elapsed: Option<Expr>,
+    /// Range toggles, linked panels and the drawer's history.
+    pub blocks: super::blocks::PanelCfg,
     /// Card kinds (stat_card, tree, cohort...): roles and options.
     pub cards: Option<super::cards::Config>,
     /// A data table's facet columns and whether rows tick.
@@ -554,6 +576,8 @@ pub struct Dashboard {
     pub theme: ThemeSpec,
     /// False rests every animation on its still frame (`motion = false`).
     pub motion: bool,
+    /// `[[filter]]`: choices the sources take as `{filter.<id>}`.
+    pub filters: super::blocks::Filters,
 }
 
 #[derive(Debug, Clone)]
@@ -735,12 +759,17 @@ impl Dashboard {
             note(r);
         }
 
+        let filters = super::blocks::filters(&spec.filters, &mut sources, &mut note);
+
         let mut panels: Vec<Panel> = vec![];
         for (i, p) in spec.panels.iter().enumerate() {
             match compile_panel(i, p, &sources, &panels) {
                 Ok(panel) => panels.push(panel),
                 Err(e) => note(Err(e)),
             }
+        }
+        if panels.len() == spec.panels.len() {
+            note(super::blocks::link(&spec.panels, &mut panels));
         }
 
         let mut pages: Vec<Page> = vec![];
@@ -905,6 +934,7 @@ impl Dashboard {
             pages,
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
+            filters,
         })
     }
 }
@@ -1071,6 +1101,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         None if p.kind == Kind::Image && p.src.is_some() => None,
         None if p.kind == Kind::Clock => None,
         None if p.kind == Kind::Typewriter && p.text.is_some() => None,
+        None if p.kind == Kind::MetricTabs => None,
         None => bail!("{what}: needs a source"),
     };
     let value = expr(&p.value)?;
@@ -1157,6 +1188,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         )),
     };
     let chart = super::charts_model::compile(&what, p, &fmt)?;
+    let blocks = super::blocks::compile(&what, p)?;
 
     let need = |ok: bool, msg: &str| {
         if ok {
@@ -1260,6 +1292,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
+        // Checked by blocks::compile and blocks::link.
+        Kind::MetricTabs => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
         Kind::TokenMeter => {}
         // Checked by motion2::compile.
@@ -1299,6 +1333,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     all.extend(columns.iter().map(|c| &c.expr));
     all.extend(chart.exprs());
     all.extend([&delta, &rate, &up, &down, &elapsed].into_iter().flatten());
+    all.extend(blocks.exprs());
     if let Some(Max::Expr(e)) = &max {
         all.push(e);
     }
@@ -1392,6 +1427,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         up,
         down,
         elapsed,
+        blocks,
         cards,
         facets,
         select: p.select.unwrap_or(false),

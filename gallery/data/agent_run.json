@@ -1,0 +1,220 @@
+{
+ "agent": "builder",
+ "task": "Add CSV export to the reports page",
+ "state": "blocked",
+ "step": "Ask before touching the shared schema",
+ "thread": [
+  {
+   "who": "owner",
+   "text": "Add CSV export to the reports page. Keep the filters.",
+   "at": "2026-12-05T19:44:00Z"
+  },
+  {
+   "who": "agent:builder",
+   "text": "Read the reports page and its tests: done.",
+   "at": "2026-12-05T19:44:05Z"
+  },
+  {
+   "who": "agent:builder",
+   "text": "Add an export button: done.",
+   "at": "2026-12-05T19:44:35Z"
+  },
+  {
+   "who": "agent:builder",
+   "text": "Write the CSV writer: done.",
+   "at": "2026-12-05T19:45:05Z"
+  },
+  {
+   "who": "agent:builder",
+   "text": "Working on: ask before touching the shared schema.",
+   "at": "2026-12-05T19:45:35Z"
+  }
+ ],
+ "reasoning": "Exports should record when they ran, which needs an exported_at column in the shared schema. That is not mine to change without a yes.",
+ "thought": {
+  "text": "Exports should record when they ran, which needs an exported_at column in the shared schema. That is not mine to change without a yes.",
+  "state": "done",
+  "started": "2026-12-05T19:45:32Z",
+  "ended": "2026-12-05T19:45:44Z"
+ },
+ "calls": [
+  {
+   "toolName": "bash",
+   "input": {
+    "command": "rg -n build_rows src/reports"
+   },
+   "state": "output-available",
+   "duration": 4.4,
+   "at": "2026-12-05T19:44:08Z",
+   "output": "src/reports/page.rs:41: fn build_rows(filter: &Filter) -> Vec<Row>"
+  },
+  {
+   "toolName": "bash",
+   "input": {
+    "command": "cargo check -p reports"
+   },
+   "state": "output-available",
+   "duration": 3.6,
+   "at": "2026-12-05T19:44:38Z",
+   "output": "    Checking reports v0.3.1\n    Finished `dev` profile in 3.4s"
+  },
+  {
+   "toolName": "bash",
+   "input": {
+    "command": "cargo test -p reports csv"
+   },
+   "state": "output-available",
+   "duration": 0.8,
+   "at": "2026-12-05T19:45:08Z",
+   "output": "running 6 tests\ntest csv::quotes_commas ... ok\ntest result: ok. 6 passed"
+  },
+  {
+   "toolName": "apply_migration",
+   "input": {
+    "file": "db/schema.sql",
+    "change": "add column exported_at"
+   },
+   "state": "approval-requested",
+   "at": "2026-12-05T19:45:38Z",
+   "duration": null,
+   "output": ""
+  }
+ ],
+ "plan": [
+  {
+   "title": "Read the reports page and its tests",
+   "done": true,
+   "status": "done",
+   "owner": "builder"
+  },
+  {
+   "title": "Add an export button",
+   "done": true,
+   "status": "done",
+   "owner": "builder"
+  },
+  {
+   "title": "Write the CSV writer",
+   "done": true,
+   "status": "done",
+   "owner": "builder"
+  },
+  {
+   "title": "Ask before touching the shared schema",
+   "done": false,
+   "status": "blocked",
+   "owner": "builder"
+  },
+  {
+   "title": "Test with 10,000 rows",
+   "done": false,
+   "status": "todo",
+   "owner": "builder"
+  },
+  {
+   "title": "Commit and open a draft PR",
+   "done": false,
+   "status": "todo",
+   "owner": "builder"
+  }
+ ],
+ "queue": [
+  {
+   "title": "Document the export in the user guide",
+   "done": false,
+   "owner": "builder"
+  },
+  {
+   "title": "Add XLSX after the CSV lands",
+   "done": false,
+   "owner": "owner"
+  },
+  {
+   "title": "Review the schema change",
+   "done": false,
+   "owner": "owner"
+  }
+ ],
+ "files": [
+  {
+   "path": "src/reports/csv.rs",
+   "added": 26,
+   "removed": 9
+  },
+  {
+   "path": "src/reports/toolbar.rs",
+   "added": 75,
+   "removed": 7
+  }
+ ],
+ "added": 101,
+ "removed": 16,
+ "checks": [
+  {
+   "name": "csv::quotes_commas",
+   "status": "pass",
+   "latency_ms": 395
+  },
+  {
+   "name": "csv::iso_dates",
+   "status": "pass",
+   "latency_ms": 644
+  },
+  {
+   "name": "csv::money_in_cents",
+   "status": "pass",
+   "latency_ms": 268
+  },
+  {
+   "name": "toolbar::disabled_while_loading",
+   "status": "pass",
+   "latency_ms": 90
+  },
+  {
+   "name": "export::ten_thousand_rows",
+   "status": "pending",
+   "latency_ms": null
+  },
+  {
+   "name": "export::keeps_filters",
+   "status": "pending",
+   "latency_ms": null
+  }
+ ],
+ "meters": [
+  {
+   "name": "context",
+   "used": 106593,
+   "limit": 200000,
+   "unit": "tokens"
+  },
+  {
+   "name": "output",
+   "used": 9593,
+   "limit": 32000,
+   "unit": "tokens"
+  },
+  {
+   "name": "cost",
+   "used": 1.28,
+   "limit": 5,
+   "unit": "usd"
+  }
+ ],
+ "usage": {
+  "input_tokens": 58626,
+  "output_tokens": 9593,
+  "reasoning_tokens": 6395,
+  "cache_read_input_tokens": 31979,
+  "context_window": 200000,
+  "cost_usd": 1.28
+ },
+ "needs": [
+  {
+   "label": "builder",
+   "state": "blocked",
+   "since": "2026-12-05T19:45:32Z",
+   "question": "The export needs an exported_at column in the shared schema. OK to add it?"
+  }
+ ]
+}

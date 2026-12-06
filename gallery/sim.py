@@ -593,8 +593,17 @@ def cards():
          **({"output": last[1], "duration": 0.8} if last[1] else {}),
          **({"started": iso(NOW - s % 20)} if last[0] == "input-available" else {})},
     ]
+    # Made-up accounts by revenue; the middle of the table trades places
+    # every ten seconds.
+    accounts = [("Acme Ltd", "acme.example", 12400), ("Blue Finch", "bluefinch.example", 9100),
+                ("Cobalt & Co", "cobalt.example", 8700), ("Dune Labs", "dunelabs.example", 8650),
+                ("Ember Works", "ember.example", 6200), ("Fern Hollow", "fernhollow.example", 4100),
+                ("Granite Bay", "granite.example", 2900)]
+    swing = 300 if (s // 10) % 2 else -300
+    leaders = [{"name": n, "domain": d, "revenue": v + (swing if n == "Dune Labs" else 0) + (s // 5 % 7) * 10}
+               for n, d, v in accounts]
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks, "tool_calls": tool_calls}
+            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders}
 
 
 def markets():
@@ -764,6 +773,223 @@ def checkout():
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
                                   fleet, motion, cards, markets, inbox, thinking, edges, connectors, checkout]}
+
+
+# --- blocks lane: dashboard blocks and recipes --------------------------------
+
+
+def visitors(days=91):
+    """Daily visitors by device for the last 91 days, as shadcn's interactive
+    area chart shows them: a weekly rhythm (mobile up at weekends), a slow
+    rise, and the odd spike."""
+    today = int(NOW // 86400)
+    out = []
+    for d in range(today - days + 1, today + 1):
+        weekend = (d + 3) % 7 >= 5  # 1970-01-01 was a Thursday
+        rise = 1 + 0.35 * (d - today + days) / days
+        spike = 1.7 if noise("spike", d) > 0.95 else 1.0
+        desktop = 210 * (0.7 if weekend else 1.0) * rise * spike * (0.8 + 0.4 * noise("desktop", d))
+        mobile = 150 * (1.45 if weekend else 1.0) * rise * spike * (0.75 + 0.5 * noise("mobile", d))
+        out.append({"date": iso(d * 86400)[:10], "desktop": round(desktop), "mobile": round(mobile)})
+    return {"days": out}
+
+
+SECTIONS = [  # (header, section type, target pages)
+    ("Cover page", "Cover page", 1), ("Table of contents", "Table of contents", 2), ("Executive summary", "Narrative", 4),
+    ("Technical approach", "Narrative", 12), ("Design", "Narrative", 8), ("Capabilities", "Narrative", 6),
+    ("Integration with current systems", "Narrative", 7), ("What sets us apart", "Narrative", 3),
+    ("Services we offer", "Technical content", 9), ("Rollout plan", "Planning", 5), ("Risks and how we handle them", "Narrative", 4),
+    ("Pricing", "Financials", 3), ("Team and staffing", "Narrative", 4), ("Timeline", "Planning", 2),
+    ("Support after launch", "Technical content", 3), ("Appendix", "Reference", 10),
+]
+REVIEWERS = ["ana", "raj", "mei", "tom"]
+
+
+def proposal():
+    """A proposal being written, after shadcn's dashboard-01: four cards with
+    six months behind them, the outline with who reviews what, past work,
+    key people and the documents in focus. Sections finish over time."""
+    today = datetime.fromtimestamp(NOW, timezone.utc)
+    months = []
+    for k in range(6):
+        m = today.year * 12 + today.month - 1 - 5 + k  # calendar months, oldest first
+        months.append({
+            "month": f"{m // 12}-{m % 12 + 1:02d}",
+            "revenue": int(38000 * (1 + 0.04 * k) * (0.92 + 0.16 * noise("rev", m))),
+            "customers": int(1100 * (1.15 - 0.03 * k) * (0.8 + 0.4 * noise("cus", m))),
+            "accounts": int(41000 + 900 * k + 600 * noise("acc", m)),
+            "growth": round(2.5 + 2.5 * noise("gro", m), 1),
+        })
+    hour = int(NOW // 3600)
+    outline = []
+    for k, (header, kind, pages) in enumerate(SECTIONS):
+        done_at = 12 + int(200 * noise("done", k))  # hours into the quarter
+        start_at = done_at - 30 - int(60 * noise("start", k))
+        at = hour % 240 + 24
+        status = "Done" if at >= done_at else "In progress" if at >= start_at else "Not started"
+        written = pages if status == "Done" else 0 if status == "Not started" else max(1, int(pages * (at - start_at) / (done_at - start_at)))
+        outline.append({"header": header, "type": kind, "status": status, "target": pages, "pages": written,
+                        "limit": pages + 1 + int(3 * noise("lim", k)),
+                        "reviewer": pick(REVIEWERS, "rev", k) if noise("assign", k) > 0.2 else "unassigned"})
+    past = [
+        {"project": "Records portal rebuild", "client": "Northwind (sim)", "year": "2025 Q3", "value": 420000, "rating": "Exceeded"},
+        {"project": "Field app for inspectors", "client": "Contoso (sim)", "year": "2024 Q4", "value": 185000, "rating": "Met"},
+        {"project": "Payments migration", "client": "Fabrikam (sim)", "year": "2024 Q1", "value": 310000, "rating": "Met"},
+    ]
+    people = [
+        {"name": "ana", "role": "Delivery lead", "years": 12, "time": "60%"},
+        {"name": "raj", "role": "Lead engineer", "years": 9, "time": "100%"},
+    ]
+    documents = [{"title": t, "owner": pick(REVIEWERS, "own", t), "words": int(800 + 5200 * noise("w", t, hour // 6)),
+                  "updated": iso((hour - int(70 * noise("upd", t, hour // 6))) * 3600)}
+                 for t in ["Requirements matrix", "Security answers", "Pricing sheet", "Staffing plan", "Past work summaries"]]
+    done = sum(o["status"] == "Done" for o in outline)
+    return {"months": months, "outline": outline, "past": past, "people": people, "documents": documents,
+            "done": done, "sections": len(outline)}
+
+
+FEEDS.update({f.__name__: f for f in [visitors, proposal]})
+
+
+RUN_STEPS = [  # (plan step, what it thinks, the call it makes, its output, files it touches)
+    ("Read the reports page and its tests", "The export belongs next to the existing filters. The page already builds rows for the table, so the CSV can reuse them instead of querying again.",
+     ["rg", "-n", "build_rows", "src/reports"], "src/reports/page.rs:41: fn build_rows(filter: &Filter) -> Vec<Row>", []),
+    ("Add an export button", "One button in the toolbar, disabled while rows load. It should export what the filters show, not the whole table.",
+     ["cargo", "check", "-p", "reports"], "    Checking reports v0.3.1\n    Finished `dev` profile in 3.4s", ["src/reports/toolbar.rs"]),
+    ("Write the CSV writer", "Quote every field and write dates as ISO, so a spreadsheet never guesses the format. Money stays in cents with a header that says so.",
+     ["cargo", "test", "-p", "reports", "csv"], "running 6 tests\ntest csv::quotes_commas ... ok\ntest result: ok. 6 passed", ["src/reports/csv.rs", "src/reports/toolbar.rs"]),
+    ("Ask before touching the shared schema", "Exports should record when they ran, which needs an exported_at column in the shared schema. That is not mine to change without a yes.",
+     None, None, ["src/reports/csv.rs"]),
+    ("Test with 10,000 rows", "Ten thousand rows must stream: buffering them all doubles memory. Writing row by row keeps it flat.",
+     ["cargo", "test", "-p", "reports", "--", "--ignored", "large"], "test csv::ten_thousand_rows ... ok (1.8s)", ["src/reports/csv.rs", "tests/export.rs"]),
+    ("Commit and open a draft PR", "Everything passes. One commit, the PR as a draft so the schema change gets its own review.",
+     ["git", "commit", "-m", "Reports export to CSV"], "[export-csv 4f2a9c1] Reports export to CSV\n 4 files changed, 212 insertions(+), 9 deletions(-)", ["src/reports/csv.rs", "src/reports/toolbar.rs", "tests/export.rs", "migrations/0042_exported_at.sql"]),
+]
+
+
+def agent_run():
+    """One agent's run on one task, a step every 30 seconds: what it was
+    asked, what it thinks, the commands it ran, its plan and queue, what
+    it changed, its tests and the tokens it spent. It stops once to ask."""
+    tick = int(NOW // 30)
+    n = len(RUN_STEPS) + 2
+    k = tick % n  # 0..len: the step under way; len and len+1: done
+    start = (tick - k) * 30
+    done = k >= len(RUN_STEPS)
+    step = min(k, len(RUN_STEPS) - 1)
+    blocked = k == 3
+    thread = [{"who": "owner", "text": "Add CSV export to the reports page. Keep the filters.", "at": iso(start)}]
+    thread += [{"who": "agent:builder", "text": f"{RUN_STEPS[j][0]}: done." if j < k else f"Working on: {RUN_STEPS[j][0].lower()}.", "at": iso(start + 30 * j + 5)}
+               for j in range(min(k + 1, len(RUN_STEPS)))]
+    if k > 3:
+        thread.insert(5, {"who": "owner", "text": "yes, add exported_at", "at": iso(start + 30 * 3 + 20)})
+    calls = []
+    for j in range(min(k + 1, len(RUN_STEPS))):
+        argv, out = RUN_STEPS[j][2], RUN_STEPS[j][3]
+        if argv is None:
+            calls.append({"toolName": "apply_migration", "input": {"file": "db/schema.sql", "change": "add column exported_at"},
+                          "state": "output-available" if j < k else "approval-requested", "at": iso(start + 30 * j + 8),
+                          "duration": 0.6 if j < k else None, "output": "ALTER TABLE exports ADD COLUMN exported_at" if j < k else ""})
+            continue
+        running = j == k and not done and int(NOW) % 30 < 12
+        calls.append({"toolName": "bash", "input": {"command": " ".join(argv)}, "state": "input-available" if running else "output-available",
+                      "duration": None if running else round(0.4 + 4 * noise("dur", j), 1),
+                      "at": iso(start + 30 * j + 8), "output": "" if running else out})
+    plan = [{"title": t, "done": j < k, "status": "blocked" if j == k and blocked else "in progress" if j == k else "done" if j < k else "todo",
+             "owner": "builder"} for j, (t, *_rest) in enumerate(RUN_STEPS)]
+    queue = [{"title": t, "done": done and j == 0, "owner": o} for j, (t, o) in enumerate(
+        [("Document the export in the user guide", "builder"), ("Add XLSX after the CSV lands", "owner"), ("Review the schema change", "owner")])]
+    touched = sorted({f for j in range(step + 1) for f in RUN_STEPS[j][4]})
+    files = [{"path": f, "added": int(10 + 90 * noise("add", f, step)), "removed": int(12 * noise("rm", f, step))} for f in touched]
+    tests = [("csv::quotes_commas", 2), ("csv::iso_dates", 2), ("csv::money_in_cents", 2), ("toolbar::disabled_while_loading", 1),
+             ("export::ten_thousand_rows", 4), ("export::keeps_filters", 4)]
+    checks = [{"name": t, "status": "pass" if k > at or done else "running" if k == at else "pending",
+               "latency_ms": int(40 + 900 * noise("t", t)) if k > at or done else None} for t, at in tests if k >= at - 1 or done]
+    if k == 4 and int(NOW) % 30 < 10:
+        checks[-1]["status"] = "fail"
+    context = int(18000 + (180000 - 18000) * min(1.0, (k + (NOW % 30) / 30) / (len(RUN_STEPS) + 0.4)))
+    meters = [{"name": "context", "used": context, "limit": 200000, "unit": "tokens"},
+              {"name": "output", "used": int(context * 0.09), "limit": 32000, "unit": "tokens"},
+              {"name": "cost", "used": round(context / 200000 * 2.4, 2), "limit": 5, "unit": "usd"}]
+    usage = {"input_tokens": int(context * 0.55), "output_tokens": int(context * 0.09), "reasoning_tokens": int(context * 0.06),
+             "cache_read_input_tokens": context - int(context * 0.55) - int(context * 0.09) - int(context * 0.06),
+             "context_window": 200000, "cost_usd": round(context / 200000 * 2.4, 2)}
+    needs = [{"label": "builder", "state": "blocked", "since": iso(start + 30 * 3 + 2),
+              "question": "The export needs an exported_at column in the shared schema. OK to add it?"}] if blocked else []
+    state = "done" if done else "blocked" if blocked else "working"
+    reasoning = "Done. The PR is open as a draft." if done else RUN_STEPS[step][1]
+    thought = {"text": reasoning, "state": "done" if done or blocked else "working", "started": iso(start + 30 * step + 2)}
+    if done or blocked:
+        thought["ended"] = iso(start + 30 * step + 14)
+    return {"agent": "builder", "task": "Add CSV export to the reports page", "state": state, "step": RUN_STEPS[step][0],
+            "thread": thread, "reasoning": reasoning, "thought": thought, "calls": calls, "plan": plan, "queue": queue, "files": files,
+            "added": sum(f["added"] for f in files), "removed": sum(f["removed"] for f in files),
+            "checks": checks, "meters": meters, "usage": usage, "needs": needs}
+
+
+FEEDS.update({f.__name__: f for f in [agent_run]})
+
+
+def desk(focus="ACME", levels=10):
+    """The prices feed plus one symbol's order book (sizes around the last
+    price, as rows and as [price, size] levels), a tape of the last trades,
+    and where each symbol's last sits in its day range."""
+    p = prices()
+    s = next(x for x in p["symbols"] if x["symbol"] == focus)
+    mid, step, at = s["last"], 0.05, int(NOW // 2)
+    size = lambda side, k: int(40 + 960 * noise(side, focus, k, at) ** 2 * (1 + k / levels))
+    bids = [(round(mid - step * (k + 0.5), 2), size("bid", k)) for k in range(levels)]
+    asks = [(round(mid + step * (k + 0.5), 2), size("ask", k)) for k in range(levels)]
+    book = [{"bid": b, "bid_size": bs, "ask": a, "ask_size": as_} for (b, bs), (a, as_) in zip(bids, asks)]
+    trades = []
+    for k in range(24):
+        t = int(NOW) - 3 * k - int(2 * noise("gap", k, int(NOW // 3)))
+        buy = noise("side", t) > 0.45
+        trades.append({"time": iso(t), "side": "buy" if buy else "sell", "price": round(mid + (step if buy else -step) * noise("px", t), 2),
+                       "size": int(5 + 400 * noise("sz", t) ** 3)})
+    ranges = [{"symbol": x["symbol"], "where": round(100 * (x["last"] - x["low"]) / max(x["high"] - x["low"], 1e-9), 1),
+               "open": round(100 * (x["open"] - x["low"]) / max(x["high"] - x["low"], 1e-9), 1)} for x in p["symbols"]]
+    return {**p, "focus": focus, "book": book, "spread": round(asks[0][0] - bids[0][0], 2),
+            "levels": {"bids": [list(b) for b in bids], "asks": [list(a) for a in asks]},
+            "trades": trades, "ranges": ranges}
+
+
+FEEDS.update({f.__name__: f for f in [desk]})
+
+
+INCIDENTS = [("api", "Elevated error rate on writes", 42), ("mail", "Delayed delivery to one provider", 95),
+             ("search", "Slow queries after an index rebuild", 28), ("web", "Static assets failed in one region", 12),
+             ("db", "Failover to the replica", 7), ("auth", "Sign-in errors for SSO accounts", 33)]
+
+
+def status_page():
+    """A public status page: the overall state, what is open now, 90 days
+    of uptime per service, latency percentiles, past incidents and the
+    regions that check from outside."""
+    c = checks()
+    open_now = [x for x in c["checks"] if x["status"] != "up"]
+    down = sum(x["status"] == "down" for x in open_now)
+    summary = ("All systems operational" if not open_now
+               else f"{down} down" if down == len(open_now) else f"{len(open_now)} degraded" if not down
+               else f"{down} down, {len(open_now) - down} degraded")
+    minute = int(NOW // 60)
+    latency = []
+    for m in range(minute - 59, minute + 1):
+        base = 80 + 30 * math.sin(m / 9) + 25 * noise("p50", m)
+        latency.append({"time": iso(m * 60), "p50": round(base), "p95": round(base * (1.9 + 0.4 * noise("p95", m))),
+                        "p99": round(base * (3.1 + 1.2 * noise("p99", m) ** 2))})
+    day = int(NOW // 86400)
+    incidents = [{"at": iso((day - 3 - 11 * k) * 86400 + int(86400 * noise("inc", k))), "who": svc,
+                  "what": f"Resolved · {what} · {mins} min"} for k, (svc, what, mins) in enumerate(INCIDENTS)]
+    incidents = [{"at": x["checked"], "who": x["name"], "what": f"Investigating · {x['name']} is {x['status']}"} for x in open_now] + incidents
+    return {"summary": summary, "operational": not open_now, "alerts": c["alerts"],
+            "services": [{"name": x["name"], "days": x["history"]} for x in c["checks"]],
+            "checks": c["checks"], "up": c["up"], "total": c["total"], "latency": latency,
+            "incidents": incidents,
+            "regions": [{**r, "p95_ms": None if r["status"] == "down" else r["p95_ms"]} for r in c["regions"]]}
+
+
+FEEDS.update({f.__name__: f for f in [status_page]})
 
 
 def write_all(folder):

@@ -62,15 +62,7 @@ impl Dash {
             return vec![];
         }
         if !self.dash.pages.is_empty() {
-            return self
-                .dash
-                .pages
-                .iter()
-                .map(|p| Tab {
-                    name: p.title.clone(),
-                    panels: self.places(p.panels.iter().copied()),
-                })
-                .collect();
+            return self.spec_tabs();
         }
         // Under 40 columns one-line summaries already show more at once
         // than a page of boxes would.
@@ -102,6 +94,18 @@ impl Dash {
         let tabs = self.split_tabs(w, h, mode);
         *self.tabs_memo.borrow_mut() = Some((key, tabs.clone()));
         tabs
+    }
+
+    /// The spec's own pages.
+    pub(super) fn spec_tabs(&self) -> Vec<Tab> {
+        self.dash
+            .pages
+            .iter()
+            .map(|p| Tab {
+                name: p.title.clone(),
+                panels: self.places(p.panels.iter().copied()),
+            })
+            .collect()
     }
 
     fn split_tabs(&self, w: u16, h: u16, mode: Mode) -> Vec<Tab> {

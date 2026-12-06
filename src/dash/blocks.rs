@@ -440,6 +440,34 @@ fn pct_text(p: f64) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Sidebar
+// ---------------------------------------------------------------------------
+
+/// `nav`: how a board with pages names them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Nav {
+    /// A tab row under the header.
+    #[default]
+    Tabs,
+    /// A rail down the left with each page's glyph, title and problems.
+    Sidebar,
+}
+
+/// A page's glyph: the one given, else its title's first letter, else ◆.
+/// One cell wide, so the folded rail lines up.
+pub fn glyph(title: &str, given: Option<&str>) -> Result<char> {
+    let one = |c: char| ratatui::text::Span::raw(c.to_string()).width() == 1;
+    match given {
+        Some(g) => match g.chars().collect::<Vec<_>>()[..] {
+            [c] if one(c) => Ok(c),
+            _ => bail!("glyph is one narrow character, such as \"◆\", not {g:?}"),
+        },
+        None => Ok(title.chars().next().filter(|c| c.is_alphanumeric() && one(*c)).map_or('◆', |c| c.to_uppercase().next().unwrap_or(c))),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Board filters
 // ---------------------------------------------------------------------------
 

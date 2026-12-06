@@ -143,7 +143,7 @@ impl Dash {
     }
 
     /// A panel whose data or last fetch failed.
-    fn failing(&self, c: usize) -> bool {
+    pub(super) fn failing(&self, c: usize) -> bool {
         matches!(&self.panels[c].data, Err(e) if e != "no data yet")
             || self.dash.panels[c].source.is_some_and(|s| self.sources[s].error.is_some())
     }

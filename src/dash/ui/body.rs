@@ -65,6 +65,7 @@ impl Dash {
             self.hidden.borrow_mut().clear();
             return;
         }
+        let body = self.draw_rail(f, body);
         let body = self.draw_chips(f, body);
         if self.zoom {
             self.more_below.set(false);
@@ -79,9 +80,12 @@ impl Dash {
             self.places(0..self.dash.panels.len())
         } else {
             let t = self.current_tab(&tabs);
-            self.draw_tabs(f, &tabs, t, Rect::new(body.x, body.y, body.width, 1));
-            body.y += 1;
-            body.height -= 1;
+            // A sidebar board names its pages in the rail or the header.
+            if self.dash.nav == crate::dash::blocks::Nav::Tabs {
+                self.draw_tabs(f, &tabs, t, Rect::new(body.x, body.y, body.width, 1));
+                body.y += 1;
+                body.height -= 1;
+            }
             tabs[t].panels.clone()
         };
         *self.tabs.borrow_mut() = tabs;

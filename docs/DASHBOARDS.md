@@ -1632,9 +1632,45 @@ panels = ["Visitors", "Visits per day", "Deploys today"]
 
 Without pages of its own, a dashboard pages itself when over a third of its panels would be out of sight at 40 columns or more: in order, each page holds as many panels as fit with nothing folded, and it is named after its first panel. Under 40 columns the numbers strip and one-line summaries already show the most at once, so there are no automatic pages there.
 
-A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
+A tab row under the header names the pages (a rail with `nav = "sidebar"`, below): ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
 
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
+
+### Sidebar
+
+`nav = "sidebar"` names a board's pages in a rail down the left instead of a tab row, after shadcn's sidebar blocks. Each `[[page]]` may add a `group`, the heading over it and the pages after it, and a `glyph`, one narrow character. Without a glyph a page takes its title's first letter. A group's pages sit together, and a sidebar needs pages of its own.
+
+```toml
+nav = "sidebar"
+
+[[page]]
+title = "Overview"
+glyph = "◆"
+group = "Service"
+panels = ["Requests", "Errors"]
+
+[[page]]
+title = "Releases"
+group = "Service"
+panels = ["Deploys"]
+```
+
+From 100 columns each page shows its glyph, its title and its problems: the panels on it whose data or source failed, and those with something blocked (`▲ 1`). The last line sums the board as `▲ 1 failed · 1 blocked`, shorter as room runs out, or `✓ all clear`. Headings give way first when the pages need the rows.
+
+```
+ Service        │ ╭ Requests ──────
+▌◆ Overview     │ │
+ R Releases ▲ 1 │ │
+                │
+ Edge           │
+ ∿ Latency  ▲ 1 │
+                │
+ ▲ 2 problems   │
+```
+
+From 60 columns the rail folds to glyphs, with `▲` beside a page with problems (sidebar-07). Under 60, or when the pages do not fit its height, the rail goes and the header names the page instead: ` ◆ Releases ▲ 1 · 3 pages`. The page count goes first when room is short. The digits open a page, a click on a page opens it, and a click on the header's page name opens the next. Hovering a page names it beside the rail with its panel count and problems: ` Overview · 2 panels · all clear `. `--print` draws every panel and no rail. `recipes/dashboard-01.toml` has one.
+
+Motion: in, the rows cascade in top down, one a frame, the board's sum last · update, the marker `▌` slides to a new page in four steps with a dim trail, and a page's count that changed goes bold for 300 ms · attention, another page's problem count breathes (`▒ 1`) · rest, the rail with its counts. Reduced motion and `--print` show the rest frame.
 
 ## Blocks
 

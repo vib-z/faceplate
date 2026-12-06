@@ -36,7 +36,7 @@ Whole dashboards are in `recipes/`. Open one with `mcp-view dash recipes/NAME.to
 | activity | 26 weeks of daily counts, by month, weekday and hour | sim | sim |
 | launch | funnel, traffic per second, what just happened | sim | sim |
 | review-queue | asks waiting, files changed, the thread | sim | sim |
-| dashboard-01 | after shadcn's dashboard-01: four cards with six months behind them, visitors with a range toggle, and a tab group of the proposal outline, past work, key people and documents | sim | sim |
+| dashboard-01 | after shadcn's dashboard-01: four cards with six months behind them, visitors with a range toggle, a tab group of the proposal outline, past work and key people, and a sidebar with the documents on a page of their own | sim | sim |
 | agent-run | after AI Elements: one agent's run, what it waits on, its tokens, its thinking, the conversation, tool calls, plan and queue, the commit and its tests | sim | sim |
 | trading-desk | one symbol's desk: tape, watchlist, candles, order book, depth, trades, day ranges and movers | sim | sim |
 | status-page | after OpenStatus: what is open now, 90 days of uptime per service, latency p50, p95 and p99, services and regions now, incident history | sim | sim |

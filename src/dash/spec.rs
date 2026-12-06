@@ -42,6 +42,9 @@ pub struct Spec {
     pub theme: ThemeSpec,
     /// `motion = false` rests every animation on its still frame.
     pub motion: Option<bool>,
+    /// `nav = "sidebar"`: the pages in a rail down the left, not a tab row.
+    #[serde(default)]
+    pub nav: super::blocks::Nav,
 }
 
 /// A page of panels, named by id or title; digits and a tab row switch pages.
@@ -50,6 +53,10 @@ pub struct Spec {
 pub struct PageSpec {
     pub title: String,
     pub panels: Vec<String>,
+    /// The sidebar's heading over this page and the ones after it.
+    pub group: Option<String>,
+    /// The page's mark in the sidebar, one narrow character.
+    pub glyph: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -589,12 +596,16 @@ pub struct Dashboard {
     pub motion: bool,
     /// `[[filter]]`: choices the sources take as `{filter.<id>}`.
     pub filters: super::blocks::Filters,
+    /// How the pages are named: a tab row, or the sidebar.
+    pub nav: super::blocks::Nav,
 }
 
 #[derive(Debug, Clone)]
 pub struct Page {
     pub title: String,
     pub panels: Vec<usize>,
+    pub group: Option<String>,
+    pub glyph: char,
 }
 
 /// Keys the dashboard uses itself; actions may not take them.
@@ -807,17 +818,39 @@ impl Dashboard {
                     }
                     on.push(i);
                 }
+                if spec.nav != super::blocks::Nav::Sidebar && (pg.group.is_some() || pg.glyph.is_some()) {
+                    bail!("{what}: group and glyph show in the sidebar; set nav = \"sidebar\"");
+                }
+                if let Some(g) = &pg.group
+                    && spec.pages[..k].iter().any(|p| p.group.as_ref() == Some(g))
+                    && spec.pages[k - 1].group.as_ref() != Some(g)
+                {
+                    bail!("{what}: the group {g:?} is split; keep a group's pages together");
+                }
+                let glyph = super::blocks::glyph(&pg.title, pg.glyph.as_deref()).map_err(|e| anyhow::anyhow!("{what}: {e}"))?;
                 pages.push(Page {
                     title: pg.title.clone(),
                     panels: on,
+                    group: pg.group.clone(),
+                    glyph,
                 });
                 Ok(())
             })();
             note(r);
         }
+        if spec.nav == super::blocks::Nav::Sidebar && spec.pages.is_empty() {
+            note(Err(anyhow::anyhow!("nav = \"sidebar\" lists the board's pages: add [[page]] blocks")));
+        }
         if !spec.pages.is_empty() && pages.len() == spec.pages.len() {
+            // A tab group's panels are on the pages the group is on.
+            let named = |n: &String| spec.panels.iter().position(|p| p.id.as_deref() == Some(n.as_str()) || p.title == *n);
+            let placed: Vec<usize> = pages
+                .iter()
+                .flat_map(|pg| &pg.panels)
+                .flat_map(|&i| std::iter::once(i).chain(spec.panels[i].panels.iter().filter_map(named)))
+                .collect();
             for (i, p) in spec.panels.iter().enumerate() {
-                if !pages.iter().any(|pg| pg.panels.contains(&i)) {
+                if !placed.contains(&i) {
                     note(Err(anyhow::anyhow!(
                         "panel {:?} is on no page: add it to a [[page]]",
                         p.title
@@ -946,6 +979,7 @@ impl Dashboard {
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
             filters,
+            nav: spec.nav,
         })
     }
 }

@@ -219,12 +219,13 @@ pub fn natural_height(needs: &[Need], mode: Mode) -> u16 {
     build(needs, &vec![Level::Natural; needs.len()], mode).height()
 }
 
-/// Lay out `needs` in `h` rows, keeping `focus` whole.
 #[cfg(test)]
 thread_local! {
     /// How many plans were made, for the page split's test.
     pub static PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// Lay out `needs` in `h` rows, keeping `focus` whole.
 
 pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
     #[cfg(test)]

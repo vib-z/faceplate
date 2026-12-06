@@ -31,8 +31,6 @@ pub struct State {
     switched: HashMap<usize, (u64, usize)>,
     /// When a panel's chart began to retrace after what it shows changed.
     traced: HashMap<usize, u64>,
-    /// The frame a panel first drew data: its entrance.
-    entered: HashMap<usize, u64>,
     /// Each metric tabs panel's chosen card.
     tab: HashMap<usize, usize>,
 }
@@ -80,7 +78,6 @@ fn fit_spans(dash: &Dash, parts: Vec<Vec<Span<'static>>>, keep: usize, w: usize)
 impl Dash {
     /// After panels were evaluated (all, or one source's).
     pub(super) fn blocks_recomputed(&mut self, source: Option<usize>) {
-        let frame = self.tick().frame;
         for i in 0..self.dash.panels.len() {
             let p = &self.dash.panels[i];
             if source.is_some() && p.source != source {
@@ -89,8 +86,7 @@ impl Dash {
             if p.blocks.range.is_some() {
                 self.evaluate_ranges(i);
             }
-            if self.panels[i].data.is_ok() && !self.blocks.entered.contains_key(&i) {
-                self.blocks.entered.insert(i, frame);
+            if self.panels[i].data.is_ok() {
                 self.drive(i);
             }
         }

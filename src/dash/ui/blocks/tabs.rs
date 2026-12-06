@@ -104,7 +104,7 @@ impl Dash {
     /// after a change) and exact.
     fn card_value(&self, i: usize, k: usize, now: &Metric) -> Option<(f64, f64)> {
         let v = now.value?;
-        if let Some(s) = self.blocks.entered.get(&i).and_then(|&at| self.running(at, m::SETTLE)) {
+        if let Some(s) = self.entry(i).filter(|s| *s < m::SETTLE) {
             return Some((m::settle(0.0, v, s), v));
         }
         let before = self.metrics_in(i, self.panels[i].before.as_ref()).get(k).and_then(|c| c.value);
@@ -292,8 +292,8 @@ impl Dash {
             buf.set_string(x, y, "━".repeat(w as usize), st);
         };
         let accent = self.st(pal.accent);
-        if let Some(s) = self.blocks.entered.get(&i).and_then(|&at| self.running(at, m::SETTLE + wipe::RETRACE)) {
-            let shown = wipe::trace(w as usize, wipe::RETRACE, m::SETTLE, Some(s));
+        if let Some(s) = self.entry(i) {
+            let shown = wipe::trace(w as usize, wipe::RETRACE, 1, Some(s));
             draw(x, shown as f64, accent);
         } else if let Some((s, from)) = self.since_switch(i, wipe::SLIDE) {
             let (tx, tw) = if s == 0 { bar(from) } else { pos(s - 1, from) };
@@ -458,15 +458,17 @@ range = "30d"
         let d = fed(TABS, visitors(), 100);
         let value = |s: &str| -> f64 { s.lines().nth(3).unwrap().split_whitespace().nth(1).unwrap().replace(',', "").parse().unwrap() };
         let bar = |s: &str| s.lines().nth(4).unwrap().matches('━').count();
-        // Entrance: numbers settle up from nothing, the underline waits.
+        // Entrance, on the board's shared clock: numbers settle up from
+        // nothing while the underline waits a frame, then traces in.
         at(&d, 100);
         let first = screen(&d, 160, 40);
         assert!(value(&first) < 7455.0 && bar(&first) == 0, "{first}");
+        at(&d, 101);
+        let second = screen(&d, 160, 40);
+        assert!(bar(&second) > 0 && bar(&second) < 30, "the underline draws in: {second}");
         at(&d, 100 + m::SETTLE);
-        let settled = screen(&d, 160, 40);
-        assert_eq!(value(&settled), 7455.0);
-        assert!(bar(&settled) > 0 && bar(&settled) < 50, "the underline draws in: {settled}");
-        at(&d, 100 + m::SETTLE + wipe::RETRACE);
+        assert_eq!(value(&screen(&d, 160, 40)), 7455.0);
+        at(&d, 100 + crate::dash::ui::motion::enter::ENTER);
         let rest = screen(&d, 160, 40);
         let whole = bar(&rest);
         assert!(whole > 40, "{rest}");

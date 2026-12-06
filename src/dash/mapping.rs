@@ -275,12 +275,24 @@ fn ymd(s: &str) -> Option<(i32, u32, u32)> {
     if b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    Some((
-        d[..4].parse().ok()?,
-        d[5..7].parse().ok()?,
-        d[8..10].parse().ok()?,
-    ))
+    let (y, m, day) = (d[..4].parse().ok()?, d[5..7].parse().ok()?, d[8..10].parse().ok()?);
+    ((1..=12).contains(&m) && (1..=31).contains(&day)).then_some((y, m, day))
 }
+
+/// A date with a time after it: "2026-12-07T09:30" or "2026-12-07 09:30".
+fn stamp(s: &str) -> bool {
+    ymd(s).is_some() && matches!(s.as_bytes().get(10), Some(b'T' | b' '))
+}
+
+/// Two ASCII digits at `at` below `max`, by checked access: data can hold
+/// a wide character anywhere.
+fn two_digits(s: &str, at: usize, max: u32) -> Option<u32> {
+    let p = s.get(at..at + 2)?;
+    p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse().ok()).flatten().filter(|n| *n < max)
+}
+
+/// The first second of year 10000: later epochs are not dates.
+const EPOCH_END: f64 = 253_402_300_800.0;
 
 fn weekday(y: i32, m: u32, d: u32) -> &'static str {
     const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
@@ -290,9 +302,8 @@ fn weekday(y: i32, m: u32, d: u32) -> &'static str {
     ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][w as usize]
 }
 
-/// UTC calendar date of a Unix time in seconds, or milliseconds past 1e11.
-fn epoch_date(n: f64) -> String {
-    let secs = if n > 1e11 { n / 1000.0 } else { n };
+/// UTC calendar date of a Unix time in seconds (from `epoch_secs`).
+fn epoch_date(secs: f64) -> String {
     // Howard Hinnant's civil_from_days.
     let z = (secs / 86_400.0).floor() as i64 + 719_468;
     let era = z.div_euclid(146_097);
@@ -319,36 +330,39 @@ fn transform(t: Transform, v: Value) -> Value {
             _ => Value::Null,
         };
     }
+    // Epoch numbers (seconds, or milliseconds past 1e11) read in UTC. One too
+    // large to be a date is a missing value, never a cast that overflows.
+    let secs = v.as_f64().filter(|n| *n > 1e9).map(|n| if n > 1e11 { n / 1000.0 } else { n });
+    if secs.is_some_and(|s| s >= EPOCH_END) {
+        return Value::Null;
+    }
     if t == Transform::Time {
-        let hm = |secs: i64| format!("{:02}:{:02}", secs.rem_euclid(86_400) / 3600, secs.rem_euclid(3600) / 60);
-        return match &v {
-            Value::Number(n) => match n.as_f64() {
-                Some(n) if n > 1e11 => Value::String(hm((n / 1000.0) as i64)),
-                Some(n) if n > 1e9 => Value::String(hm(n as i64)),
-                _ => v,
+        if let Some(secs) = secs {
+            let secs = secs.floor() as i64;
+            return Value::String(format!("{:02}:{:02}", secs.rem_euclid(86_400) / 3600, secs.rem_euclid(3600) / 60));
+        }
+        // A timestamp's time as written; a malformed one is missing. Other
+        // words pass through ("all day").
+        return match v.as_str() {
+            Some(s) if stamp(s) => match (two_digits(s, 11, 24), s.as_bytes().get(13), two_digits(s, 14, 60)) {
+                (Some(h), Some(b':'), Some(m)) => Value::String(format!("{h:02}:{m:02}")),
+                _ => Value::Null,
             },
-            Value::String(s) if s.len() >= 16 && matches!(s.as_bytes()[10], b'T' | b' ') => {
-                Value::String(s[11..16].to_string())
-            }
             _ => v,
         };
     }
     if t == Transform::Hour {
-        return match (v.as_f64(), v.as_str()) {
-            (Some(n), _) if n > 1e9 => {
-                let secs = if n > 1e11 { n / 1000.0 } else { n };
-                Value::String(format!("{:02}", (secs / 3600.0).floor().rem_euclid(24.0) as u8))
-            }
-            (_, Some(s)) if s.len() >= 13 && ymd(s).is_some() && s[11..13].bytes().all(|b| b.is_ascii_digit()) => {
-                Value::String(s[11..13].to_string())
-            }
+        if let Some(secs) = secs {
+            return Value::String(format!("{:02}", (secs / 3600.0).floor().rem_euclid(24.0) as u8));
+        }
+        return match v.as_str() {
+            Some(s) if stamp(s) => two_digits(s, 11, 24).map_or(Value::Null, |h| Value::String(format!("{h:02}"))),
             _ => v,
         };
     }
-    // Epoch numbers (seconds or milliseconds) become their UTC date.
-    let v = match v.as_f64() {
-        Some(n) if n > 1e9 => Value::String(epoch_date(n)),
-        _ => v,
+    let v = match secs {
+        Some(secs) => Value::String(epoch_date(secs)),
+        None => v,
     };
     let Some(s) = v.as_str() else { return v };
     let Some((y, m, d)) = ymd(s) else { return v };
@@ -786,7 +800,8 @@ mod tests {
         let md = parse_text_table("| a | b |\n|---|---|\n| x | 1 |").unwrap();
         assert_eq!(md, vec![json!({"a": "x", "b": 1.0})]);
         assert!(parse_text_table("not | a table").is_none());
-        assert_eq!(epoch_date(1_796_466_796_994.0), "2026-12-05");
+        assert_eq!(epoch_date(1_796_466_796.994), "2026-12-05");
+        assert_eq!(transform(Transform::Date, json!(1_796_466_796_994_i64)), json!("2026-12-05"));
         assert_eq!(epoch_date(951_782_400.0), "2000-02-29");
     }
 
@@ -809,5 +824,78 @@ mod tests {
         assert_eq!(t(json!(1_796_500_000_000_i64)), json!("19:46"));
         assert_eq!(t(json!("2026-12-07")), json!("2026-12-07"));
         assert!(Expr::parse("a[].b | time").is_ok());
+    }
+
+    const ALL: [Transform; 7] = [
+        Transform::Date,
+        Transform::Day,
+        Transform::Weekday,
+        Transform::Month,
+        Transform::Len,
+        Transform::Time,
+        Transform::Hour,
+    ];
+
+    /// Review finding 7: a tool result once crashed `| time` (a wide
+    /// character at byte 16) and `| date` (1e30 overflowed the epoch cast).
+    /// Malformed timestamps and out-of-range epochs are a missing value.
+    #[test]
+    fn malformed_times_and_huge_epochs_are_missing_not_a_crash() {
+        assert_eq!(transform(Transform::Time, json!("2026-12-06T12:3界")), Value::Null);
+        assert_eq!(transform(Transform::Hour, json!("2026-12-06T界")), Value::Null);
+        for t in [Transform::Date, Transform::Day, Transform::Weekday, Transform::Month, Transform::Time, Transform::Hour] {
+            assert_eq!(transform(t, json!(1e30)), Value::Null, "{t:?} of 1e30");
+            assert_eq!(transform(t, json!(f64::MAX)), Value::Null, "{t:?} of f64::MAX");
+        }
+        // The last millisecond of year 9999 still reads; the next does not.
+        assert_eq!(transform(Transform::Date, json!(253_402_300_799_999_i64)), json!("9999-12-31"));
+        assert_eq!(transform(Transform::Date, json!(253_402_300_800_000_i64)), Value::Null);
+        // Words that are not timestamps pass through, as recipes rely on
+        // (`start ?? "all day" | time`).
+        assert_eq!(transform(Transform::Time, json!("all day")), json!("all day"));
+    }
+
+    /// Every transform over odd inputs: no panic, and the result is the input
+    /// unchanged, a missing value, or (for len) a count, never a wrong date.
+    #[test]
+    fn every_transform_survives_odd_inputs() {
+        let base = "2026-12-06T12:34:56Z";
+        let mut inputs: Vec<Value> = vec![
+            json!(null), json!(true), json!(""), json!(" "), json!("NaN"), json!("inf"), json!("-inf"),
+            json!("1e30"), json!("-1"), json!("界"), json!("😀😀😀😀😀😀😀😀😀😀😀😀"), json!("2026-12-0"),
+            json!("2026-12-06"), json!("2026-13-45"), json!("0000-00-00T00:00"), json!("-001-01-01"),
+            json!([]), json!([1, 2]), json!({}), json!({"a": 1}),
+            json!(0), json!(-1), json!(-1e30), json!(1e9), json!(1e9 + 1.0), json!(1e11), json!(1e11 + 1.0),
+            json!(2.6e14), json!(1e30), json!(f64::MAX), json!(f64::MIN), json!(f64::MIN_POSITIVE),
+            json!(i64::MAX), json!(i64::MIN), json!(u64::MAX),
+        ];
+        // A wide, an accented and an astral character at every position of a timestamp.
+        for wide in ["界", "é", "😀"] {
+            for i in 0..=base.len() {
+                inputs.push(json!(format!("{}{wide}{}", &base[..i], &base[i..])));
+                if i < base.len() {
+                    inputs.push(json!(format!("{}{wide}{}", &base[..i], &base[i + 1..])));
+                }
+            }
+        }
+        for v in &inputs {
+            for t in ALL {
+                let out = transform(t, v.clone());
+                match (t, &out) {
+                    (Transform::Len, _) => assert!(out.is_null() || out.is_u64(), "{t:?} {v} -> {out}"),
+                    (_, Value::Null) => {}
+                    (_, o) if o == v => {}
+                    (Transform::Time, Value::String(s)) => assert!(
+                        s.len() == 5 && s.as_bytes()[2] == b':' && s.bytes().filter(u8::is_ascii_digit).count() == 4,
+                        "{v} -> {s}"
+                    ),
+                    (Transform::Hour, Value::String(s)) => {
+                        assert!(s.len() == 2 && s.parse::<u8>().is_ok_and(|h| h < 24), "{v} -> {s}")
+                    }
+                    (_, Value::String(s)) => assert!(!s.is_empty(), "{t:?} {v} -> empty"),
+                    _ => panic!("{t:?} {v} -> {out}"),
+                }
+            }
+        }
     }
 }

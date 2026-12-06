@@ -153,8 +153,8 @@ impl Dash {
 
     /// Switch panel `i` to choice `k`: a range, or a metric tab.
     pub(super) fn choose(&mut self, i: usize, k: usize) {
-        if self.children(i).is_some() {
-            return self.switch_group(i, k);
+        if self.tab_panels(i).is_some() {
+            return self.switch_tab_group(i, k);
         }
         self.set_focus(i);
         if self.dash.panels[i].blocks.tabs.is_some() {
@@ -175,12 +175,12 @@ impl Dash {
         {
             return None;
         }
-        self.group_key(k).or_else(|| self.tabs_key(k)).or_else(|| self.range_key(k))
+        self.tab_group_key(k).or_else(|| self.tabs_key(k)).or_else(|| self.range_key(k))
     }
 
     pub(super) fn block_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
         let p = &self.dash.panels[i];
-        let mut keys: Vec<_> = self.group_keys(i).into_iter().collect();
+        let mut keys: Vec<_> = self.tab_group_keys(i).into_iter().collect();
         if p.blocks.tabs.is_some() {
             keys.push(("← →", "the card before or after, and the series its chart shows (or click one)"));
         } else if p.blocks.range.is_some() {
@@ -209,8 +209,8 @@ impl Dash {
 
     /// The caption while the pointer is on choice `k` of panel `i`.
     pub(super) fn choice_caption(&self, i: usize, k: usize, width: u16) -> Option<(String, Color)> {
-        let text = if self.children(i).is_some() {
-            self.group_caption(i, k, width)
+        let text = if self.tab_panels(i).is_some() {
+            self.tab_group_caption(i, k, width)
         } else if self.dash.panels[i].blocks.tabs.is_some() {
             self.card_caption(i, k, width)
         } else {
@@ -221,8 +221,8 @@ impl Dash {
 
     /// The one-line form of a block.
     pub(super) fn block_line(&self, i: usize, d: &PanelData, w: usize) -> Option<Vec<Span<'static>>> {
-        if self.children(i).is_some() {
-            return self.group_line(i, w);
+        if self.tab_panels(i).is_some() {
+            return self.tab_group_line(i, w);
         }
         if self.dash.panels[i].blocks.tabs.is_some() {
             return self.tabs_line(i, w);
@@ -242,7 +242,7 @@ impl Dash {
     pub fn blocks_json(&self, i: usize, o: &mut Value) {
         self.range_json(i, o);
         self.tabs_json(i, o);
-        self.group_json(i, o);
+        self.tab_group_json(i, o);
     }
 
     /// What a block draws over a panel already drawn in `r`: the range
@@ -252,7 +252,7 @@ impl Dash {
             return;
         }
         self.range_tabs(f, i, r);
-        self.group_tabs(f, i, r);
+        self.tab_group_tabs(f, i, r);
         if let Some(s) = self.blocks.traced.get(&i).and_then(|&at| self.running(at, wipe::RETRACE)) {
             let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
             let shown = wipe::trace(inner.width as usize, wipe::RETRACE, 0, Some(s));

@@ -101,7 +101,8 @@ mod tests {
         let mut out = String::new();
         let mut seen = vec![];
         for (i, p) in dash.panels.iter().enumerate().rev() {
-            let kind = p.kind.name();
+            // A table variant (a spark table) gets its own capture.
+            let kind = crate::dash::cards::variant(p).map_or_else(|| p.kind.name(), str::to_string);
             if seen.contains(&kind) {
                 continue;
             }

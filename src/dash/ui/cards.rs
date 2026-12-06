@@ -529,4 +529,100 @@ mod tests {
         let t = styled(&d, 20, 6);
         assert!(!style_at(&t, "800").unwrap().add_modifier.contains(Modifier::REVERSED));
     }
+
+    /// The whole board at `w` x `h`, as text.
+    pub(crate) fn board(d: &Dash, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        crate::dash::print_buffer(t.backend().buffer())
+    }
+
+    // -- spark table: the table kind's spark, delta and range columns ------
+
+    const SPARKS: &str = "[[panel]]\ntitle = \"Watchlist\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [\n { path = \"r[].sym\", title = \"Symbol\" },\n { path = \"r[].last\", title = \"Last\", format = \"number\", spark = \"r[].h\", range = true },\n { path = \"r[].chg\", title = \"Change\", format = \"percent\", delta = true },\n]\n";
+
+    fn market() -> Value {
+        json!({"r": [
+            {"sym": "BTC", "last": 62874.87, "chg": 6.6, "h": [58000, 59000, 60500, 61000, 62874.87]},
+            {"sym": "ACME", "last": 176.83, "chg": -1.4, "h": [180, 179, 178, 177, 176.83]},
+            {"sym": "FLAT", "last": 10, "chg": 0, "h": [10, 10, 10]},
+            {"sym": "ODD", "last": null, "chg": "n/a", "h": [1, "x", null, 3]},
+            {"sym": "NONE", "last": 5, "chg": 1e300, "h": []},
+        ]})
+    }
+
+    #[test]
+    fn a_spark_table_draws_sparks_deltas_and_ranges() {
+        let d = fed(SPARKS, market(), 100);
+        d.hold_still();
+        let s = panel(&d, 60, 9);
+        let btc = s.lines().find(|l| l.contains("BTC")).unwrap();
+        assert!(btc.contains("62,874.87") && btc.contains("▁▂▅▅█") && btc.contains("├──●┤"), "{s}");
+        assert!(btc.contains("▲ +6.6%"), "{s}");
+        assert!(s.lines().any(|l| l.contains("ACME") && l.contains("▼ −1.4%")), "{s}");
+        assert!(s.lines().any(|l| l.contains("FLAT") && l.contains("■ 0%") && l.contains("▅▅▅")), "a flat series sits mid-height:\n{s}");
+        // Odd data: a gap in a series is skipped, an empty one draws nothing,
+        // a word stays a word.
+        assert!(s.lines().any(|l| l.contains("ODD") && l.contains("n/a") && l.contains("▁█")), "{s}");
+        // Tone: up good, down bad (the selected row reads reversed instead).
+        let t = styled(&d, 60, 9);
+        assert_eq!(style_at(&t, "▲ +1.0e300%").unwrap().fg, Some(d.palette.good));
+        assert_eq!(style_at(&t, "▼ −1.4%").unwrap().fg, Some(d.palette.bad));
+        // Three sizes and a board; narrow drops the extras before a column.
+        for (w, h) in [(30, 6), (160, 40), (40, 12)] {
+            panel(&d, w, h);
+            board(&d, w, h);
+        }
+        let narrow = panel(&d, 34, 8);
+        assert!(narrow.contains("Last") && !narrow.contains('├'), "{narrow}");
+        // One line: the selected row with its spark.
+        let line = d.compact_line(0, 80).to_string();
+        assert!(line.starts_with("5 rows · BTC · 62,874.87 · ▲ +6.6%") && line.ends_with("▁▂▅▅█"), "{line}");
+        // Hover: the trend's first, low, high and last.
+        let cap = d.data_caption(0, d.panels[0].data.as_ref().unwrap(), 0).unwrap();
+        assert!(cap.ends_with("Last trend first 58,000 · low 58,000 · high 62,874.87 · last 62,874.87"), "{cap}");
+    }
+
+    #[test]
+    fn a_spark_table_sorts_by_its_delta_as_numbers_and_json_has_the_series() {
+        let mut d = fed(SPARKS, market(), 100);
+        d.hold_still();
+        d.sort_column(0, 2);
+        let Ok(PanelData::Table { cells, .. }) = &d.panels[0].data else { panic!() };
+        let order: Vec<&str> = cells.iter().map(|c| c[0].as_str()).collect();
+        assert_eq!(order, ["NONE", "BTC", "FLAT", "ACME", "ODD"], "high to low, the word last: {order:?}");
+        d.sort_column(0, 2);
+        let Ok(PanelData::Table { cells, .. }) = &d.panels[0].data else { panic!() };
+        let order: Vec<&str> = cells.iter().map(|c| c[0].as_str()).collect();
+        assert_eq!(order, ["ACME", "FLAT", "BTC", "NONE", "ODD"], "low to high, the word still last: {order:?}");
+        let j = crate::dash::cards::table_json(&d.dash.panels[0], d.panels[0].data.as_ref().unwrap());
+        assert_eq!(j["series"]["Last"][0], json!([180.0, 179.0, 178.0, 177.0, 176.83]));
+        assert_eq!(crate::dash::cards::delta_text(&json!(-0.0), &NumFmt::default()), "■ 0");
+    }
+
+    #[test]
+    fn a_spark_table_enters_top_down_and_shows_changed_digits_in_bold() {
+        let mut d = fed(SPARKS, market(), 100);
+        // Frame one: the header and the first rows; sparks partly traced.
+        let first = panel(&d, 60, 9);
+        assert!(first.contains("Symbol") && first.contains("BTC") && !first.contains("NONE"), "{first}");
+        at(&d, 100 + crate::dash::ui::motion::ENTER);
+        let rest = panel(&d, 60, 9);
+        assert!(rest.contains("NONE") && rest.contains("▁▂▅▅█"), "{rest}");
+        // Reduced motion draws the rest frame at once.
+        let still = fed(SPARKS, market(), 100);
+        still.hold_still();
+        assert_eq!(panel(&still, 60, 9), rest);
+        // An update: the changed price goes bold from its first changed digit.
+        at(&d, 200);
+        let mut m = market();
+        m["r"][0]["last"] = json!(62880.12);
+        feed(&mut d, m);
+        let t = styled(&d, 60, 9);
+        let bold = |needle: &str| style_at(&t, needle).unwrap().add_modifier.contains(Modifier::BOLD);
+        assert!(bold("80.12") && !bold("62,8"), "bold from the first changed digit");
+        at(&d, 200 + m::SETTLE);
+        let t = styled(&d, 60, 9);
+        assert!(!style_at(&t, "80.12").unwrap().add_modifier.contains(Modifier::BOLD), "then plain");
+    }
 }

@@ -733,3 +733,15 @@ period = "last month"
 format = "money"
 note = "Visitors for the last 6 months"
 size = "medium"
+
+[[panel]]
+title = "table · spark table: watchlist with trends"
+source = "prices"
+kind = "table"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].name", title = "Name", priority = 9 },
+  { path = "symbols[].last", title = "Last", format = "number", spark = "symbols[].trend", range = true },
+  { path = "symbols[].change_percent", title = "Change", format = "percent", delta = true },
+]
+size = "large"

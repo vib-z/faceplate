@@ -41,11 +41,6 @@ impl Dash {
         self.since(i, self.tick()).filter(|s| *s < ENTER)
     }
 
-    /// The share of panel `i`'s shape drawn: 1.0 at rest.
-    pub(in crate::dash::ui) fn drawn_in(&self, i: usize) -> f64 {
-        self.entering(i).map_or(1.0, drawn)
-    }
-
     /// Frames since panel `i`'s data changed from data it already showed,
     /// while a changed number settles (300 ms); None otherwise.
     pub(in crate::dash::ui) fn updating(&self, i: usize, tick: Tick) -> Option<u64> {

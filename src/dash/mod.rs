@@ -915,6 +915,9 @@ pub fn json_view(d: &Dash) -> Value {
             if let (Some(Value::Object(o)), Some((status, _))) = (&mut data, &picture) {
                 o.insert("status".into(), json!(status));
             }
+            if let (Some(Value::Object(o)), Ok(d)) = (&mut data, &ps.data) {
+                o.extend(cards::table_json(p, d));
+            }
             json!({
                 "id": p.id,
                 "title": p.title,

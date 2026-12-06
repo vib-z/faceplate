@@ -431,6 +431,9 @@ impl Dash {
             ));
         }
         let c = d.caption(item, fmt)?;
+        if let Some(more) = self.spark_caption(i, d, item) {
+            return Some(format!("{c} · {more}"));
+        }
         let PanelData::Matrix(m) = d else { return Some(c) };
         let shown = self.shown(i, m);
         if m.pick != cm::Pick::Label || m.series.len() < 2 || shown.len() == m.series.len() {

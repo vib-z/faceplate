@@ -5910,4 +5910,106 @@ size = "medium"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### spark_table
+
+```toml
+[[source]]
+id = "prices"
+file = "data/prices.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "table · spark table: watchlist with trends"
+source = "prices"
+kind = "table"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].name", title = "Name", priority = 9 },
+  { path = "symbols[].last", title = "Last", format = "number", spark = "symbols[].trend", range = true },
+  { path = "symbols[].change_percent", title = "Change", format = "percent", delta = true },
+]
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ table · spark table: watchl╮
+│ACME         176.83 ├──●┤   │
+│GLOBX         67.07 ├──●┤   │
+╰ Symbol: ACME · Name:… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ table · spark table: watchlist with trends ──── just now ╮
+│Symbol   Name                Last                   Change│
+│ACME     Acme Corp         176.83 ▁▂▃▅▇▇█▇ ├──●┤   ▼ −1.4%│
+│GLOBX    Globex             67.07 ▁▂▃▅▆▇██ ├──●┤  ▲ +11.4%│
+│INITC    Initech            25.26 ▁▃▂▂▁▃▅█ ├──●┤  ▲ +15.3%│
+│UMBR     Umbrella          415.51 ▅▇██▂▁▃▆ ├─●─┤   ▲ +2.5%│
+│HOOLI    Hooli              97.69 █▆▄▄▄▃▃▁ ├●──┤   ▼ −4.3%│
+│BTC      Bitcoin (sim)  62,874.87 █▆▃▁▁▂▄▅ ├─●─┤   ▲ +6.6%│
+╰ Symbol: ACME · Name: Acme Corp · Last: 176.83… ──────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ table · spark table: watchlist with trends ──────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│Symbol                                  Name                                                                                     Last                   Change│
+│ACME                                    Acme Corp                                                                              176.83 ▁▂▃▅▇▇█▇ ├──●┤   ▼ −1.4%│
+│GLOBX                                   Globex                                                                                  67.07 ▁▂▃▅▆▇██ ├──●┤  ▲ +11.4%│
+│INITC                                   Initech                                                                                 25.26 ▁▃▂▂▁▃▅█ ├──●┤  ▲ +15.3%│
+│UMBR                                    Umbrella                                                                               415.51 ▅▇██▂▁▃▆ ├─●─┤   ▲ +2.5%│
+│HOOLI                                   Hooli                                                                                   97.69 █▆▄▄▄▃▃▁ ├●──┤   ▼ −4.3%│
+│BTC                                     Bitcoin (sim)                                                                       62,874.87 █▆▃▁▁▂▄▅ ├─●─┤   ▲ +6.6%│
+╰ Symbol: ACME · Name: Acme Corp · Last: 176.83 · Change: ▼ −1.4% · Last trend first 177.98 · low 173.95 · high 177.98 · last 176.83 ──────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

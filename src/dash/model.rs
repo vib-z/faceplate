@@ -412,7 +412,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                     .map(|v| {
                         v.iter()
                             .zip(&panel.columns)
-                            .map(|(x, c)| display(x, &c.fmt))
+                            .map(|(x, c)| if c.delta { super::cards::delta_text(x, &c.fmt) } else { display(x, &c.fmt) })
                             .collect()
                     })
                     .collect(),

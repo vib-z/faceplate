@@ -356,6 +356,57 @@ pub fn stat_text(s: &Stat, fmt: &NumFmt) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Table column options: spark, delta and range (a spark table)
+// ---------------------------------------------------------------------------
+
+/// The name of the variant a panel is, when it is one: a table with spark,
+/// delta or range columns is a spark table.
+pub fn variant(p: &Panel) -> Option<&'static str> {
+    match p.kind {
+        Kind::Table if p.columns.iter().any(|c| c.spark.is_some() || c.delta || c.range) => Some("spark_table"),
+        _ => None,
+    }
+}
+
+/// A change as a table cell: "▲ +2.4%", "▼ −1.2%", "■ 0.0%"; text as it is.
+pub fn delta_text(v: &Value, fmt: &NumFmt) -> String {
+    match to_number(v).filter(|n| n.is_finite()) {
+        Some(n) if n > 0.0 => format!("▲ +{}", fmt_num(n, fmt)),
+        Some(n) if n < 0.0 => format!("▼ −{}", fmt_num(-n, fmt)),
+        Some(n) => format!("■ {}", fmt_num(n, fmt)),
+        None => display(v, fmt),
+    }
+}
+
+/// A series' numbers, in order; anything else in it is a gap, skipped.
+pub fn series(v: &Value) -> Vec<f64> {
+    match v {
+        Value::Array(xs) => xs.iter().filter_map(to_number).filter(|n| n.is_finite()).collect(),
+        _ => vec![],
+    }
+}
+
+/// What `--json` adds to a table with spark columns: each row's series by
+/// column title, in the rows' shown order.
+pub fn table_json(p: &Panel, d: &super::model::PanelData) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    let super::model::PanelData::Table { rows, .. } = d else { return out };
+    let skip = p.rows.as_ref().map_or(0, Vec::len);
+    let by: serde_json::Map<String, Value> = p
+        .columns
+        .iter()
+        .filter_map(|c| {
+            let e = c.spark.as_ref()?;
+            Some((c.title.clone(), Value::Array(rows.iter().map(|r| json!(series(&e.at(r, skip)))).collect())))
+        })
+        .collect();
+    if !by.is_empty() {
+        out.insert("series".into(), Value::Object(by));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

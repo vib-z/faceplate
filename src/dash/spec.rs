@@ -195,6 +195,14 @@ pub enum ColumnSpec {
         priority: Option<usize>,
         /// Draw a bar beside the number, scaled to the column's largest.
         meter: Option<bool>,
+        /// A series per row (`rows[].history`), drawn after the number as a
+        /// sparkline on the row's own low to high.
+        spark: Option<String>,
+        /// The number is a change: `▲ +2.4%` in the good or bad role.
+        delta: Option<bool>,
+        /// Where the number sits in its row's series (or else the column):
+        /// a small `├─●─┤`.
+        range: Option<bool>,
     },
 }
 
@@ -386,6 +394,9 @@ pub struct Column {
     pub fmt: NumFmt,
     pub priority: Option<usize>,
     pub meter: bool,
+    pub spark: Option<Expr>,
+    pub delta: bool,
+    pub range: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1003,8 +1014,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .columns
         .iter()
         .map(|c| {
-            let (path, title, format, prefix, suffix, priority, meter) = match c {
-                ColumnSpec::Path(path) => (path, None, None, None, None, None, false),
+            let (path, title, format, prefix, suffix, priority, meter, extras) = match c {
+                ColumnSpec::Path(path) => (path, None, None, None, None, None, false, (None, false, false)),
                 ColumnSpec::Full {
                     path,
                     title,
@@ -1013,6 +1024,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     suffix,
                     priority,
                     meter,
+                    spark,
+                    delta,
+                    range,
                 } => (
                     path,
                     title.clone(),
@@ -1021,8 +1035,11 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                     suffix.clone(),
                     *priority,
                     meter.unwrap_or(false),
+                    (spark.clone(), delta.unwrap_or(false), range.unwrap_or(false)),
                 ),
             };
+            let (spark, delta, range) = extras;
+            let spark = spark.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?;
             let e = Expr::parse(path).map_err(|e| e.context(what.clone()))?;
             let title = title.unwrap_or_else(|| match e.alts[0].steps.last() {
                 Some(Step::Key(k)) => k.clone(),
@@ -1038,6 +1055,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 },
                 priority,
                 meter,
+                spark,
+                delta,
+                range,
             })
         })
         .collect::<Result<Vec<_>>>()?;

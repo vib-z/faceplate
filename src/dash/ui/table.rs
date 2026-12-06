@@ -10,7 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::Modifier,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -21,6 +21,17 @@ use std::collections::HashMap;
 const GAP: usize = 2;
 /// A meter column's bar at its widest.
 const METER: usize = 8;
+/// A spark column's sparkline: its last eight points.
+const SPARK: usize = 8;
+/// A range column's `├─●─┤`.
+const RANGE: usize = 5;
+
+/// Where `pos` (0 to 1) sits between two ends, `w` cells wide: `├─●─┤`.
+pub fn range_text(pos: f64, w: usize) -> (String, String, String) {
+    let inner = w.saturating_sub(2).max(1);
+    let at = (pos.clamp(0.0, 1.0) * (inner - 1) as f64).round() as usize;
+    (format!("├{}", "─".repeat(at)), "●".into(), format!("{}┤", "─".repeat(inner - 1 - at)))
+}
 
 /// How the user arranged one panel's rows.
 #[derive(Debug, Default, Clone)]
@@ -51,9 +62,11 @@ fn compare(a: &Option<Result<f64, String>>, b: &Option<Result<f64, String>>, des
         (None, None) => return Ordering::Equal,
         (None, _) => return Ordering::Greater,
         (_, None) => return Ordering::Less,
+        // A word among numbers ("n/a") is not the largest: it goes after
+        // the numbers whichever way the column runs.
+        (Some(Ok(_)), Some(Err(_))) => return Ordering::Less,
+        (Some(Err(_)), Some(Ok(_))) => return Ordering::Greater,
         (Some(Ok(x)), Some(Ok(y))) => x.total_cmp(y),
-        (Some(Ok(_)), Some(Err(_))) => Ordering::Less,
-        (Some(Err(_)), Some(Ok(_))) => Ordering::Greater,
         (Some(Err(x)), Some(Err(y))) => natural(x, y),
     };
     if desc { o.reverse() } else { o }
@@ -299,6 +312,12 @@ impl Dash {
         let offset = ps.offset.min(cells.len().saturating_sub(view));
         let skip = p.rows.as_ref().map_or(0, Vec::len);
         let meter = |j: usize| p.columns.get(j).is_some_and(|c| c.meter);
+        let col = |j: usize| p.columns.get(j);
+        // Cells after the number: a sparkline, a range, or both.
+        let trail = |j: usize| {
+            col(j).map_or(0, |c| if c.spark.is_some() { 1 + SPARK } else { 0 } + if c.range { 1 + RANGE } else { 0 })
+        };
+        let numeric = |j: usize| col(j).is_some_and(|c| c.meter || c.range || c.delta);
         let sort = self.charts.arrange.get(&i).and_then(|a| a.sort);
         let arrow = |j: usize| match sort {
             Some((c, d)) if c == j => if d { " ▼" } else { " ▲" },
@@ -310,23 +329,56 @@ impl Dash {
         let prep = self.memo(i, Rect::default(), || {
             let values: Vec<Vec<Option<f64>>> = (0..n)
                 .map(|j| {
-                    if !meter(j) {
+                    if !numeric(j) {
                         return vec![];
                     }
-                    rows.iter().map(|row| to_number(&p.columns[j].expr.at(row, skip))).collect()
+                    rows.iter().map(|row| to_number(&p.columns[j].expr.at(row, skip)).filter(|v| v.is_finite())).collect()
                 })
                 .collect();
             let tops: Vec<f64> = values.iter().map(|vs| vs.iter().flatten().fold(0.0f64, |m, v| m.max(*v))).collect();
+            let sparks: Vec<Vec<Vec<f64>>> = (0..n)
+                .map(|j| match col(j).and_then(|c| c.spark.as_ref()) {
+                    Some(e) => rows.iter().map(|row| crate::dash::cards::series(&e.at(row, skip))).collect(),
+                    None => vec![],
+                })
+                .collect();
+            // A range sits on its row's series, else on the column's low to high.
+            let ranges: Vec<Vec<Option<f64>>> = (0..n)
+                .map(|j| {
+                    if !col(j).is_some_and(|c| c.range) {
+                        return vec![];
+                    }
+                    let all: Vec<f64> = values[j].iter().flatten().copied().collect();
+                    let span = |xs: &[f64], v: f64| {
+                        let lo = xs.iter().copied().fold(v, f64::min);
+                        let hi = xs.iter().copied().fold(v, f64::max);
+                        if hi > lo { (v - lo) / (hi - lo) } else { 0.5 }
+                    };
+                    (0..rows.len())
+                        .map(|k| {
+                            let v = values[j][k]?;
+                            Some(match sparks[j].get(k).filter(|s| !s.is_empty()) {
+                                Some(s) => span(&s[s.len().saturating_sub(SPARK)..], v),
+                                None => span(&all, v),
+                            })
+                        })
+                        .collect()
+                })
+                .collect();
+            let spark_text: Vec<Vec<String>> = sparks.iter().map(|rs| rs.iter().map(|s| super::compact::spark(s, SPARK)).collect()).collect();
             let text_w: Vec<usize> = (0..n)
                 .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
                 .collect();
-            (values, tops, text_w)
+            (values, tops, text_w, ranges, spark_text)
         });
-        let (values, tops, text_w) = (&prep.0, &prep.1, &prep.2);
-        let natural = |j: usize| if meter(j) { text_w[j] + 1 + METER } else if right[j] { text_w[j] } else { text_w[j].min(40) };
+        let (values, tops, text_w, ranges, spark_text) = (&prep.0, &prep.1, &prep.2, &prep.3, &prep.4);
+        // A spark or a range is extra: it shows when the column has room for
+        // it, and a narrow table drops it before it drops the column.
+        let plain = |j: usize| if meter(j) { text_w[j] + 1 + METER } else if right[j] { text_w[j] } else { text_w[j].min(40) };
+        let natural = |j: usize| plain(j) + trail(j);
         let least = |j: usize| if meter(j) { text_w[j] + 2 } else if right[j] { text_w[j] } else { text_w[j].min(8) };
         // Wide enough to read: a column that cannot have this goes, by priority.
-        let comfy = |j: usize| if meter(j) || right[j] { natural(j) } else { text_w[j].min(16) };
+        let comfy = |j: usize| if meter(j) || right[j] { plain(j) } else { text_w[j].min(16) };
         // Narrow: columns go by priority, highest number first, then from the right.
         let rank = |j: usize| (p.columns.get(j).map_or(j + 1, |c| c.priority.unwrap_or(j + 1)), j);
         let width = r.width as usize;
@@ -376,6 +428,15 @@ impl Dash {
                 Some(at as u16)
             })
             .collect();
+        // The cells a shown column has after its number, and which extras
+        // fit there: (width, spark, range); the spark goes in first.
+        let extra = |k: usize, j: usize| {
+            let room = w[k].saturating_sub(plain(j));
+            let c = col(j);
+            let spark = c.is_some_and(|c| c.spark.is_some()) && room > SPARK;
+            let range = c.is_some_and(|c| c.range) && room >= usize::from(spark) * (1 + SPARK) + 1 + RANGE;
+            (usize::from(spark) * (1 + SPARK) + usize::from(range) * (1 + RANGE), spark, range)
+        };
         let buf = f.buffer_mut();
         let fit = |s: &str, cw: usize, right: bool| {
             let s = super::charts::trunc(s, cw);
@@ -387,7 +448,9 @@ impl Dash {
                 let sorted = sort.is_some_and(|(c, _)| c == j);
                 let style = self.st(if sorted { pal.accent } else { pal.muted }).add_modifier(Modifier::BOLD);
                 let title = format!("{}{}", headers[j], arrow(j));
-                buf.set_stringn(xs[k], r.y, fit(&title, w[k], right[j]), w[k], style);
+                // Over the number, not over its spark or range.
+                let hw = w[k] - extra(k, j).0;
+                buf.set_stringn(xs[k], r.y, fit(&title, hw, right[j]), w[k], style);
                 self.hit(Rect::new(xs[k], r.y, w[k] as u16, 1), Hit::Column(i, j));
             }
             if !more.is_empty() {
@@ -404,10 +467,21 @@ impl Dash {
         }
         let focused = i == self.focus;
         let color = self.panel_color(i);
-        // New rows cascade in: those not yet arrived stay blank.
+        // New rows cascade in: those not yet arrived stay blank. The first
+        // data enters top down the same way, each spark tracing left to right.
         let arriving = self.arriving(i);
+        let entering = self.entering(i);
+        let traced = entering.map_or(1.0, super::motion::drawn);
+        let landed = entering.map_or(usize::MAX, |fr| super::motion::rows_in(view.min(cells.len() - offset), fr));
+        // An update: a changed cell goes bold from its first changed character.
+        let old: HashMap<&str, &Vec<String>> = match (&ps.before, self.updating(i, self.tick())) {
+            (Some(PanelData::Table { cells: was, .. }), Some(_)) => {
+                was.iter().filter_map(|c| Some((c.first()?.as_str(), c))).collect()
+            }
+            _ => HashMap::new(),
+        };
         for (k, c) in cells.iter().enumerate().skip(offset).take(view) {
-            if arriving.get(k) == Some(&true) {
+            if arriving.get(k) == Some(&true) || k - offset >= landed {
                 continue;
             }
             let y = top + (k - offset) as u16;
@@ -418,8 +492,20 @@ impl Dash {
             } else if hovered == Some(k) {
                 row = row.add_modifier(Modifier::BOLD);
             }
+            let reversed = row.add_modifier.contains(Modifier::REVERSED);
             for (s, &j) in shown.iter().enumerate() {
-                let (x, cw) = (xs[s], w[s]);
+                let (tw, has_spark, has_range) = extra(s, j);
+                let (x, cw) = (xs[s], w[s] - tw);
+                // A change takes its tone: up good, down bad, none muted.
+                let row = match values[j].get(k).copied().flatten().filter(|_| col(j).is_some_and(|c| c.delta)) {
+                    Some(v) if !reversed => self.st(if v > 0.0 { pal.good } else if v < 0.0 { pal.bad } else { pal.muted }).patch(Style::default().add_modifier(row.add_modifier)),
+                    _ => row,
+                };
+                let num_w = match values[j].get(k).copied().flatten().filter(|_| meter(j)) {
+                    Some(_) => cw - cw.saturating_sub(text_w[j] + 1).min(METER) - usize::from(cw.saturating_sub(text_w[j] + 1).min(METER) > 0),
+                    None => cw,
+                };
+                let num_x = x + (cw - num_w) as u16;
                 match values[j].get(k).copied().flatten().filter(|_| meter(j)) {
                     Some(v) => {
                         let top_v = self.charts.arrange.get(&i).and_then(|a| a.tops.get(j).copied().flatten()).unwrap_or(tops[j]);
@@ -439,9 +525,78 @@ impl Dash {
                         buf.set_stringn(x, y, fit(&c[j], cw, right[j]), cw, row);
                     }
                 }
+                if let Some(was) = old.get(c[0].as_str()).and_then(|o| o.get(j)).filter(|o| **o != c[j]) {
+                    let text = super::charts::trunc(&c[j], num_w);
+                    let same = was.chars().zip(text.chars()).take_while(|(a, b)| a == b).count();
+                    let head: String = text.chars().take(same).collect();
+                    let tail: String = text.chars().skip(same).collect();
+                    let start = if right[j] { num_x as usize + num_w - chars(&text) } else { num_x as usize };
+                    buf.set_stringn((start + chars(&head)) as u16, y, &tail, num_w, row.add_modifier(Modifier::BOLD));
+                }
+                // After the number: the row's sparkline, its last point marked,
+                // then where the number sits in its range.
+                let mut tx = x + cw as u16;
+                if let Some(sp) = spark_text[j].get(k).filter(|t| !t.is_empty() && has_spark) {
+                    let n = sp.chars().count();
+                    let shown_n = ((n as f64 * traced).ceil() as usize).min(n);
+                    let head: String = sp.chars().take(shown_n.min(n - 1)).collect();
+                    let (st_head, st_last) =
+                        if reversed { (row, row) } else { (self.st(pal.muted), self.st(color).add_modifier(Modifier::BOLD)) };
+                    let pad = SPARK - n;
+                    let x2 = buf.set_stringn(tx + 1 + pad as u16, y, &head, SPARK, st_head).0;
+                    if shown_n == n {
+                        buf.set_stringn(x2, y, sp.chars().last().map(String::from).unwrap_or_default(), 1, st_last);
+                    }
+                }
+                if has_spark {
+                    tx += 1 + SPARK as u16;
+                }
+                if let Some(pos) = ranges[j].get(k).copied().flatten().filter(|_| has_range && entering.is_none()) {
+                    let (a, dot, b) = range_text(pos, RANGE);
+                    let (line, mark) = if reversed { (row, row) } else { (self.st(pal.line), self.st(color)) };
+                    let x2 = buf.set_stringn(tx + 1, y, &a, RANGE, line).0;
+                    let x3 = buf.set_stringn(x2, y, &dot, 1, mark).0;
+                    buf.set_stringn(x3, y, &b, RANGE, line);
+                }
             }
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
         }
+    }
+}
+
+impl Dash {
+    /// The sparklines of a table row, for its one-line form: " ▁▃▅█".
+    pub(super) fn row_sparks(&self, i: usize, row: Option<&Value>) -> Vec<Span<'static>> {
+        let p = &self.dash.panels[i];
+        let skip = p.rows.as_ref().map_or(0, Vec::len);
+        let Some(row) = row else { return vec![] };
+        p.columns
+            .iter()
+            .filter_map(|c| c.spark.as_ref())
+            .map(|e| crate::dash::cards::series(&e.at(row, skip)))
+            .filter(|s| !s.is_empty())
+            .map(|s| Span::styled(format!(" {}", super::compact::spark(&s, SPARK)), self.st(self.palette.muted)))
+            .collect()
+    }
+
+    /// A spark table row's hover: each series' first, low, high and last.
+    pub(super) fn spark_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
+        let PanelData::Table { rows, .. } = d else { return None };
+        let p = &self.dash.panels[i];
+        let skip = p.rows.as_ref().map_or(0, Vec::len);
+        let parts: Vec<String> = p
+            .columns
+            .iter()
+            .filter_map(|c| {
+                let s = crate::dash::cards::series(&c.spark.as_ref()?.at(rows.get(item)?, skip));
+                let (first, last) = (*s.first()?, *s.last()?);
+                let lo = s.iter().copied().fold(f64::INFINITY, f64::min);
+                let hi = s.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let f = |v: f64| crate::dash::mapping::fmt_num(v, &c.fmt);
+                Some(format!("{} trend first {} · low {} · high {} · last {}", c.title, f(first), f(lo), f(hi), f(last)))
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 
@@ -481,6 +636,8 @@ columns = [
         let mut d = Dash::new(Dashboard::parse(SPEC).unwrap(), Palette::preset(Preset::Terminal), vec![]);
         let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
         d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        // At rest: these tests read rows, not the rows' entrance.
+        d.hold_still();
         d
     }
 

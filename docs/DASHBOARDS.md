@@ -57,7 +57,7 @@ Panel fields:
 | `label` | bar, line, sparkline, pie, list | each item's name |
 | `group_by` | bar, line, sparkline, pie | one item per distinct value, in first-seen order |
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
-| `columns` | table | paths, or `{ path, title, format, priority, meter }`: see [Tables](#tables) |
+| `columns` | table | paths, or `{ path, title, format, priority, meter, spark, delta, range }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
 | `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
@@ -83,6 +83,20 @@ columns = [
 ```
 
 - `meter = true` draws a bar in eighths beside the number, scaled to the column's largest value. The number is always printed too.
+- A spark table, after Tremor's spark charts in tables: `spark = "rows[].history"` draws each row's series after the number as a sparkline of its last eight points, on the row's own low to high, with the last point marked. `delta = true` reads the number as a change and writes it `▲ +2.4%`, `▼ −1.2%` or `■ 0%`, in the good, bad or muted role. `range = true` draws a small `├──●┤` for where the number sits in the row's series, or in the column's low to high without one. A narrow table drops the range, then the spark, before it drops a column. Sorting by a delta column sorts by the number. Hover a row for each series' first, low, high and last; `--json` adds the series as `series` by column title. The one-line form ends in the selected row's spark: `6 rows · BTC · 62,874.87 · ▲ +6.6% ▁▂▅▅█`. **Motion**: in, the header draws, then the rows arrive top down over half a second, each spark tracing left to right as its row lands. Update: a changed cell goes bold from its first changed digit for 300 ms, the `▲`/`▼` stays, a spark shifts by its new point, and rows keep their place unless you sorted. Attention: none of its own. Rest: rows, sparks with the last point marked, and changes with their glyphs.
+
+```toml
+[[panel]]
+title = "Watchlist"
+source = "prices"
+kind = "table"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last", format = "number", spark = "symbols[].trend", range = true },
+  { path = "symbols[].change_percent", title = "Change", format = "percent", delta = true },
+]
+```
+
 - `priority` decides which columns stay when the panel is narrow. Higher numbers go first; without it a column's number is its position, so columns go from the right. The header shows how many are hidden (`+2`), and the details (Enter) still show them all.
 - `s` sorts by the first column, then turns it around, then moves to the next column. After the last, the source's order comes back. A click on a header sorts by that column, and a second click turns it around. Numbers sort high to low first, text A to Z, names with numbers in number order (`web-2` before `web-10`), and empty cells always last. The header marks the column with `▲` or `▼`.
 - `/` filters the focused table or list: type, and only rows containing the text (in any column, any case) stay. Enter keeps the filter, Esc clears it. The bottom line shows the filter and how many rows match (`/ web  3 of 12`).
@@ -738,6 +752,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | Kind | Shows | Fields |
 |---|---|---|
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
+| `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 
 ### stat_card
 

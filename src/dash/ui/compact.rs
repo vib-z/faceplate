@@ -247,7 +247,7 @@ impl Dash {
                 }
                 s
             }
-            PanelData::Table { cells, .. } => {
+            PanelData::Table { cells, rows, .. } => {
                 let row = if i == self.focus { ps.selected } else { 0 };
                 let mut s = vec![Span::styled(
                     format!("{} rows", cells.len()),
@@ -257,6 +257,7 @@ impl Dash {
                     s.push(Span::styled(" · ", self.st(pal.line)));
                     s.push(Span::styled(c.join(" · "), self.st(pal.text)));
                 }
+                s.extend(self.row_sparks(i, rows.get(row)));
                 s
             }
             PanelData::List(items) => {

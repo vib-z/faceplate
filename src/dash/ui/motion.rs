@@ -262,7 +262,7 @@ impl Dash {
         self.clock.set(c);
     }
 
-    fn wall(&self) -> i64 {
+    pub(in crate::dash::ui) fn wall(&self) -> i64 {
         self.clock.get().now.unwrap_or_else(crate::views::now)
     }
 

@@ -6003,4 +6003,100 @@ format = "number"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### notifications
+
+```toml
+[[source]]
+id = "inbox"
+file = "data/inbox.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "notifications · inbox (sim)"
+source = "inbox"
+kind = "notifications"
+items = "notifications"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ notifications · ● 3 unread ╮
+│✕ Webhook failed  just now ●│
+│+9 older                    │
+╰ Webhook failed · POST… ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ notifications · inbox (sim) ────── ● 3 unread ─ just now ╮
+│✕ Webhook failed                                just now ●│
+│  POST /hooks/orders returned 502 three times             │
+│◆ Deploy finished                                10s ago ●│
+│  web 1110 is live in 2 regions                           │
+│@ New comment on the launch doc                  19s ago ●│
+│  "Can we move the date to Friday?"                       │
+│$ Payment received                               28s ago  │
+│  Invoice 1108 from Acme Corp · $54                       │
+│✓ Export ready                                   37s ago  │
+│  orders-1107.csv · 1.2 MB                                │
+│◆ Refund needs approval                          46s ago  │
+│  Order 1106 · $137 · asked by support                    │
+│✕ Webhook failed                                 55s ago  │
+│  POST /hooks/orders returned 502 three times             │
+│+3 older                                                  │
+│                                                          │
+╰ Webhook failed · POST /hooks/orders returned 502… ───────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ notifications · inbox (sim) ────────────────────────────────────────────────────────────────────────────────────────────────────────── ● 3 unread ─ just now ╮
+│✕ Webhook failed                                                                                                                                    just now ●│
+│  POST /hooks/orders returned 502 three times                                                                                                                 │
+│◆ Deploy finished                                                                                                                                    10s ago ●│
+│  web 1110 is live in 2 regions                                                                                                                               │
+│@ New comment on the launch doc                                                                                                                      19s ago ●│
+│  "Can we move the date to Friday?"                                                                                                                           │
+│$ Payment received                                                                                                                                   28s ago  │
+│  Invoice 1108 from Acme Corp · $54                                                                                                                           │
+│✓ Export ready                                                                                                                                       37s ago  │
+│  orders-1107.csv · 1.2 MB                                                                                                                                    │
+│◆ Refund needs approval                                                                                                                              46s ago  │
+│  Order 1106 · $137 · asked by support                                                                                                                        │
+│✕ Webhook failed                                                                                                                                     55s ago  │
+│  POST /hooks/orders returned 502 three times                                                                                                                 │
+│◆ Deploy finished                                                                                                                                     1m ago  │
+│  web 1104 is live in 2 regions                                                                                                                               │
+│+2 older                                                                                                                                                      │
+╰ Webhook failed · POST /hooks/orders returned 502 three times ────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

@@ -725,3 +725,14 @@ source = "metrics"
 kind = "odometer"
 value = "now.rps"
 format = "number"
+
+[[source]]
+id = "inbox"
+file = "data/inbox.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "notifications · inbox (sim)"
+source = "inbox"
+kind = "notifications"
+items = "notifications"

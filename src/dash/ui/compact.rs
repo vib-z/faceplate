@@ -117,6 +117,9 @@ impl Dash {
             Kind::Bar if crate::dash::charts_model::is_multi(p) => 0,
             Kind::List | Kind::Bar | Kind::Log | Kind::Diff => n + 2,
             Kind::Table => n + 3,
+            // Every level, the header, the spread and the border.
+            Kind::Orderbook => n + 4,
+            Kind::Notifications => 2 * n + 2,
             Kind::Text | Kind::Typewriter => match &self.panels[i].data {
                 Ok(PanelData::Text(t)) => t.lines().count().min(u16::MAX as usize - 2) as u16 + 2,
                 _ => 0,
@@ -132,6 +135,7 @@ impl Dash {
             Kind::Line => 6,
             // An ask, the spread and a bid.
             Kind::Orderbook => 5,
+            Kind::Notifications => 4,
             Kind::Pie | Kind::Table | Kind::Bar | Kind::List => 4,
             _ => 3,
         }

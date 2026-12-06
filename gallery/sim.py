@@ -552,9 +552,40 @@ def markets():
     return {"updated": iso(NOW), "symbol": "BTC-USD (sim)", "book": {"asks": asks, "bids": bids}}
 
 
+NOTES = [
+    ("payment", "Payment received", "Invoice {n} from Acme Corp · ${amt}"),
+    ("mention", "New comment on the launch doc", "\"Can we move the date to Friday?\""),
+    ("deploy", "Deploy finished", "web {n} is live in 2 regions"),
+    ("error", "Webhook failed", "POST /hooks/orders returned 502 three times"),
+    ("approval", "Refund needs approval", "Order {n} · ${amt} · asked by support"),
+    ("success", "Export ready", "orders-{n}.csv · 1.2 MB"),
+]
+
+
+def inbox():
+    """For notifications: a card every 9 seconds, newest first. The three
+    newest are unread; a refund waiting for approval needs the owner."""
+    step = 9
+    now = int(NOW // step)
+    cards = []
+    for k in range(10):
+        n = now - k
+        kind, title, detail = NOTES[n % len(NOTES)]
+        amt = 20 + int(noise("amt", n) * 480)
+        cards.append({
+            "title": title,
+            "detail": detail.format(n=1000 + n % 9000, amt=amt),
+            "at": iso(n * step),
+            "type": kind,
+            "unread": k < 3,
+            "needs": kind == "approval" and k < 3,
+        })
+    return {"updated": iso(NOW), "notifications": cards}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, markets]}
+                                  fleet, motion, markets, inbox]}
 
 
 def write_all(folder):

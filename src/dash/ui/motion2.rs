@@ -21,6 +21,7 @@ use crate::dash::motion2::Data;
 use crate::dash::spec::Kind;
 
 mod book;
+mod notes;
 mod odometer;
 
 impl Dash {
@@ -29,6 +30,8 @@ impl Dash {
             Ok(crate::dash::model::PanelData::Motion2(d)) => match d {
                 // Ten levels a side, the header and the spread.
                 Data::Book(b) => (b.asks.len().min(10) + b.bids.len().min(10)) as u16 + 4,
+                // Eight cards, the count of older ones and the border.
+                Data::Notes(n) => (2 * n.len().min(8) + usize::from(n.len() > 8) + 2) as u16,
             },
             _ => 8,
         }
@@ -46,6 +49,7 @@ impl Dash {
     ) {
         match d {
             Data::Book(b) => self.draw_book(f, i, r, b, hovered),
+            Data::Notes(n) => self.draw_notes(f, i, r, n, hovered),
         }
         let _ = color;
     }
@@ -54,6 +58,7 @@ impl Dash {
     pub(super) fn motion2_line(&self, i: usize, d: &Data, w: usize) -> Vec<Span<'static>> {
         match d {
             Data::Book(b) => self.book_line(i, b, w),
+            Data::Notes(n) => self.notes_line(i, n, w),
         }
     }
 
@@ -68,6 +73,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
+            Data::Notes(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -86,7 +92,19 @@ impl Dash {
                 ("↑ ↓", "walk the levels; the window follows"),
                 ("Enter", "the level's row"),
             ],
+            Some(Kind::Notifications) => vec![
+                ("↑ ↓", "select a card"),
+                ("Enter", "the card's row, every field"),
+            ],
             _ => vec![],
+        }
+    }
+
+    /// A count for the panel's title, such as "● 3 unread".
+    pub(super) fn motion2_mark(&self, i: usize) -> Option<(String, Color)> {
+        match &self.panels[i].data {
+            Ok(crate::dash::model::PanelData::Motion2(Data::Notes(n))) => self.notes_mark(n),
+            _ => None,
         }
     }
 

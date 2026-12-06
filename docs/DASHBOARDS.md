@@ -774,6 +774,29 @@ value = "now.rps"
 
 Motion: in: the digits roll up from zero in four steps · update: each changed digit rolls through the digits between, up for a rise and down for a fall, within 300 ms; digits left of the change hold, and the change line follows at the end · attention: a crossing of `warn` or `bad` pulses reversed twice, then bold, and posts a toast · rest: the number and its change line.
 
+### notifications
+
+Two-line cards, newest on top, as an app's notification centre shows them. The first line is a glyph for the card's type, its title and its age (`2m ago`), with `●` while it is unread; the second is the detail, muted. Unread titles are bold, and the panel's title counts them: `● 3 unread`. The glyph comes from the type word: `$` for payments and orders, `@` for mentions and messages, and `✓ ✕ ▲ ◐` for words that mean done, failed, waiting and working; anything else is `◆`. Cards that do not fit end in `+12 older`, and arrows walk them all. Hovering a card gives its whole detail. One row high it is `● 3 unread · Payment received · 2m`, dropping the age, then the title.
+
+| Role | Names it looks for |
+|---|---|
+| `title`, `detail` | `title`, `subject`, `summary`, `what`, `name`, `text`; `detail`, `body`, `description`, `desc`, `message`, `msg` |
+| `at` | `at`, `time`, `ts`, `timestamp`, `date`, `created_at`, `created` |
+| `read`, `unread` | `read`, `seen`, `is_read`, `read_at` (a time counts as read); `unread`, `new`, `is_new` |
+| `type`, `needs` | `type`, `kind`, `category`, `level`, `severity`; `needs`, `needs_owner`, `action_required`, `urgent` |
+
+Without a read or unread flag a card shows no `●`. A time it cannot read shows as written. To mark a card read from the board, give the panel an `[[action]]` (such as `key = "r"`, `label = "Mark read"`); it runs on the selected card after a y/N.
+
+```toml
+[[panel]]
+title = "Inbox"
+source = "app"
+kind = "notifications"
+items = "notifications"
+```
+
+Motion: in: cards cascade top down, one a frame · update: a new card enters at the top while the others step down a row a frame; the title pings and counts the unread · attention: a card that needs the owner breathes its glyph until it is read · rest: cards with titles, details and ages.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

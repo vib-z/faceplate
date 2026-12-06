@@ -16,7 +16,7 @@ use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
 pub fn is_motion2(k: Kind) -> bool {
-    matches!(k, Kind::Orderbook)
+    matches!(k, Kind::Orderbook | Kind::Notifications)
 }
 
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
@@ -27,6 +27,15 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("asks", "asks ?? ask ?? sell ?? sells ?? a"),
             ("price", "price ?? px ?? p ?? rate"),
             ("size", "size ?? qty ?? quantity ?? amount ?? volume ?? sz ?? q"),
+        ],
+        Kind::Notifications => &[
+            ("title", "title ?? subject ?? summary ?? what ?? name ?? text"),
+            ("detail", "detail ?? body ?? description ?? desc ?? message ?? msg"),
+            ("at", "at ?? time ?? ts ?? timestamp ?? date ?? created_at ?? created"),
+            ("read", "read ?? seen ?? is_read ?? read_at"),
+            ("unread", "unread ?? new ?? is_new"),
+            ("type", "type ?? kind ?? category ?? level ?? severity"),
+            ("needs", "needs ?? needs_owner ?? action_required ?? urgent"),
         ],
         _ => &[],
     }
@@ -84,6 +93,41 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Data {
     Book(Book),
+    Notes(Vec<Note>),
+}
+
+/// One notification card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub title: String,
+    pub detail: String,
+    /// Unix seconds, when the time reads as one; `when` is the time as written.
+    pub at: Option<i64>,
+    pub when: String,
+    pub unread: bool,
+    /// The data's own word for its type ("payment", "error").
+    pub kind: String,
+    /// It waits for the owner.
+    pub needs: bool,
+    pub row: Value,
+}
+
+impl Note {
+    /// What tells one card from another across refreshes.
+    pub fn key(&self) -> String {
+        format!("{} {} {}", self.when, self.title, self.detail)
+    }
+}
+
+/// A flag as data writes it: true, 1, "yes", or a time it happened at.
+fn truthy(v: &Value) -> Option<bool> {
+    match v {
+        Value::Null => None,
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => Some(n.as_f64() != Some(0.0)),
+        Value::String(s) => Some(!matches!(s.trim().to_lowercase().as_str(), "" | "false" | "0" | "no" | "n")),
+        _ => Some(true),
+    }
 }
 
 /// One price level: its size and the running total from the spread out.
@@ -221,8 +265,43 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
     };
     match kind {
         Kind::Orderbook => book(&obj, cfg, &f).map(Data::Book),
+        Kind::Notifications => Ok(Data::Notes(notes(cfg, root, &f))),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
+}
+
+fn notes(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Note> {
+    let mut out: Vec<Note> = super::plots::items(cfg.items.as_ref(), root)
+        .into_iter()
+        .map(|r| {
+            let s = |role: &str| text(&f(role, &r));
+            let (title, detail) = match (s("title"), s("detail")) {
+                (t, d) if t.is_empty() => (d, String::new()),
+                (t, d) if t == d => (t, String::new()),
+                pair => pair,
+            };
+            let at = f("at", &r);
+            // Unread when it says so, or when a read flag says it is not.
+            let unread = match (truthy(&f("unread", &r)), truthy(&f("read", &r))) {
+                (Some(u), _) => u,
+                (None, Some(read)) => !read,
+                (None, None) => false,
+            };
+            Note {
+                title,
+                detail,
+                at: super::collab::epoch(&at),
+                when: text(&at),
+                unread,
+                kind: s("type"),
+                needs: truthy(&f("needs", &r)).unwrap_or(false),
+                row: r,
+            }
+        })
+        .collect();
+    // Newest first; cards without a time keep their order at the end.
+    out.sort_by_key(|n| std::cmp::Reverse(n.at.unwrap_or(i64::MIN)));
+    out
 }
 
 fn book(obj: &Value, cfg: &Config, f: &dyn Fn(&str, &Value) -> Value) -> Result<Book, String> {
@@ -314,12 +393,14 @@ impl Data {
     pub fn len(&self) -> usize {
         match self {
             Data::Book(b) => b.len(),
+            Data::Notes(n) => n.len(),
         }
     }
 
     pub fn row(&self, i: usize) -> Option<Value> {
         match self {
             Data::Book(b) => b.level(i).map(|(_, l)| l.row.clone()),
+            Data::Notes(n) => n.get(i).map(|x| x.row.clone()),
         }
     }
 
@@ -340,6 +421,11 @@ impl Data {
                     b.size(l.total)
                 )
             }),
+            // The whole detail, which the card cuts.
+            Data::Notes(n) => n.get(i).map(|x| match x.detail.as_str() {
+                "" => x.title.clone(),
+                d => format!("{} · {d}", x.title),
+            }),
         }
     }
 
@@ -351,6 +437,11 @@ impl Data {
                 b.asks.len(),
                 b.bids.len(),
                 b.spread_text(fmt).map(|s| format!(" · {s}")).unwrap_or_default()
+            ),
+            Data::Notes(n) => format!(
+                "{} · {} unread",
+                super::collab::count(n.len(), "notification", "notifications"),
+                n.iter().filter(|x| x.unread).count()
             ),
         }
     }
@@ -372,6 +463,18 @@ impl Data {
                     "text": b.spread_text(fmt),
                 })
             }
+            Data::Notes(n) => json!({
+                "unread": n.iter().filter(|x| x.unread).count(),
+                "notes": n.iter().map(|x| json!({
+                    "title": x.title,
+                    "detail": x.detail,
+                    "at": x.at,
+                    "when": x.when,
+                    "unread": x.unread,
+                    "type": x.kind,
+                    "needs": x.needs,
+                })).collect::<Vec<_>>(),
+            }),
         }
     }
 }
@@ -396,7 +499,7 @@ mod tests {
             "bids": [["62873.5", "0.40"], ["62874.0", "1.2"], ["62870", "0"]],
             "asks": [{"price": 62875.5, "size": 2.0}, {"price": 62874.5, "size": 0.812}],
         });
-        let Data::Book(b) = data("kind = \"orderbook\"", book).unwrap();
+        let Data::Book(b) = data("kind = \"orderbook\"", book).unwrap() else { panic!("a book") };
         let prices: Vec<f64> = (0..b.len()).map(|k| b.level(k).unwrap().1.price).collect();
         assert_eq!(
             prices,
@@ -417,9 +520,31 @@ mod tests {
     }
 
     #[test]
+    fn notifications_sort_newest_first_and_read_flags_every_way() {
+        let rows = json!({"notifications": [
+            {"title": "Old", "at": "2026-12-05T10:00:00Z", "read": true},
+            {"subject": "Paid", "body": "Invoice 12 · $49", "time": 1796500000, "unread": true, "type": "payment"},
+            {"title": "Deploy failed", "at": "2026-12-05T11:00:00Z", "read_at": null, "seen": false, "needs": "yes"},
+            {"message": "no title, only a message"},
+            "a bare string",
+        ]});
+        let d = data("kind = \"notifications\"", rows).unwrap();
+        let Data::Notes(n) = &d else { panic!() };
+        let titles: Vec<&str> = n.iter().map(|x| x.title.as_str()).collect();
+        assert_eq!(titles, ["Paid", "Deploy failed", "Old", "no title, only a message", ""]);
+        assert_eq!(n.iter().map(|x| x.unread).collect::<Vec<_>>(), [true, true, false, false, false]);
+        assert!(n[1].needs && !n[0].needs);
+        assert_eq!(n[0].kind, "payment");
+        assert_eq!(d.caption(0, &NumFmt::default()).unwrap(), "Paid · Invoice 12 · $49");
+        assert_eq!(d.summary(&NumFmt::default()), "5 notifications · 2 unread");
+        assert_eq!(d.json(&NumFmt::default())["unread"], 2);
+        assert!(data("kind = \"notifications\"", json!(null)).is_ok_and(|d| d.len() == 0));
+    }
+
+    #[test]
     fn an_order_book_groups_prices_and_names_odd_rows() {
         let book = json!({"bids": [[100.2, 1], [100.4, 2], [99.9, 1]], "asks": [[100.6, 1], [100.9, 3]]});
-        let Data::Book(b) = data("kind = \"orderbook\"\ngroup = 0.5", book).unwrap();
+        let Data::Book(b) = data("kind = \"orderbook\"\ngroup = 0.5", book).unwrap() else { panic!("a book") };
         let bids: Vec<(f64, f64)> = b.bids.iter().map(|l| (l.price, l.size)).collect();
         assert_eq!(bids, [(100.0, 3.0), (99.5, 1.0)], "bids round down to the step");
         assert_eq!(
@@ -434,10 +559,10 @@ mod tests {
         assert_eq!(neg, "asks row 1: size -2 is below zero");
         let inf = data("kind = \"orderbook\"", json!({"asks": [{"price": null, "size": 1}]})).unwrap_err();
         assert_eq!(inf, "asks row 1: price is missing");
-        let Data::Book(empty) = data("kind = \"orderbook\"", json!({})).unwrap();
+        let Data::Book(empty) = data("kind = \"orderbook\"", json!({})).unwrap() else { panic!("a book") };
         assert_eq!((empty.len(), empty.spread_text(&NumFmt::default())), (0, None));
         let crossed = json!({"bids": [[101, 1]], "asks": [[100.5, 1]]});
-        let Data::Book(x) = data("kind = \"orderbook\"", crossed).unwrap();
+        let Data::Book(x) = data("kind = \"orderbook\"", crossed).unwrap() else { panic!("a book") };
         assert_eq!(x.spread_text(&NumFmt::default()).unwrap(), "crossed by 0.5 · 49.6 bp");
         assert!(data("kind = \"orderbook\"\ngroup = 0", json!({})).is_err());
         assert!(data("kind = \"orderbook\"\nfields = { prize = \"p\" }", json!({})).is_err());

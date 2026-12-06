@@ -1,0 +1,74 @@
+# Product analytics, after PostHog and Plausible: the month's page views,
+# visitors and signups as tabs over the daily columns, the funnel from a
+# visit to a paid plan, weekly retention by signup cohort, the top pages
+# and the plan mix. Made-up numbers from gallery/sim.py; swap the exec
+# source for your analytics export with the same fields.
+title = "Product analytics"
+stale_after = "10m"
+
+[[source]]
+id = "product"
+exec = ["python3", "../gallery/sim.py", "product"]
+refresh_every = "1m"
+
+[[panel]]
+title = "Traffic"
+kind = "metric_tabs"
+drives = "traffic"
+priority = 1
+cards = [
+  { series = "pageviews", title = "Page views" },
+  { series = "visitors", title = "Visitors" },
+  { series = "signups", title = "Signups" },
+]
+
+[[panel]]
+id = "traffic"
+title = "By day"
+source = "product"
+kind = "column_chart"
+label = "days[].date | day"
+series = ["days[].pageviews", "days[].visitors", "days[].signups"]
+ranges = ["7d", "30d", "90d"]
+range_by = "days[].date"
+range = "30d"
+format = "compact"
+size = "full"
+
+[[panel]]
+title = "Visit to paid · 30 days"
+source = "product"
+kind = "funnel"
+label = "funnel[].step"
+value = "funnel[].n"
+size = "medium"
+
+[[panel]]
+title = "Retention by signup week"
+source = "product"
+kind = "heatmap"
+group_by = "cohort[].age"
+split_by = "cohort[].week"
+value = "cohort[].retained"
+agg = "max"
+suffix = "%"
+size = "large"
+
+[[panel]]
+title = "Top pages · 30 days"
+source = "product"
+kind = "bar"
+label = "pages[].path"
+value = "pages[].views"
+rank = true
+limit = 8
+format = "compact"
+size = "medium"
+
+[[panel]]
+title = "Plan mix by week"
+source = "product"
+kind = "share_area"
+label = "plans[].week | day"
+series = ["plans[].free", "plans[].pro", "plans[].team"]
+size = "medium"

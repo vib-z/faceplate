@@ -622,8 +622,20 @@ def cards():
             share = curve[w] + (0 if w == 0 else int(noise("ret", k, w) * 7) - 3)
             active = round(size * share / 100) + (s // 5 % 6) * 2 * (w == 8 - k and w > 0)
             retention.append({"cohort": f"W{44 + k}", "week": f"W{w}", "active": active})
+    # A made-up project by lines for the tree: one file grows while it is
+    # worked on, one fails, one is blocked, and a new one comes and goes
+    # every twenty seconds.
+    files = [("app/src/main.rs", 210, "done"), ("app/src/ui/table.rs", 1520, "done"),
+             ("app/src/ui/cards.rs", 980 + (s // 5 % 6) * 15, "working"), ("app/src/ui/charts.rs", 1340, "done"),
+             ("app/src/model.rs", 760, "done"), ("app/src/spec.rs", 640, "failed"),
+             ("app/tests/render.rs", 420, "done"), ("app/tests/gallery.rs", 180, "blocked"),
+             ("app/docs/guide.md", 350, "done"), ("app/docs/gallery.md", 900, "done")]
+    if (s // 20) % 2:
+        files.append(("app/src/ui/tree.rs", 120, "working"))
+    files = [{"path": p, "lines": n, "status": st} for p, n, st in files]
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention}
+            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention,
+            "files": files}
 
 
 def markets():
@@ -1046,6 +1058,50 @@ def status_page():
 
 
 FEEDS.update({f.__name__: f for f in [status_page]})
+
+PAGES = ["/", "/pricing", "/docs/getting-started", "/blog/launch-week", "/docs/api", "/changelog", "/customers", "/docs/billing",
+         "/signup", "/about"]
+
+
+def product(days=91):
+    """A product's analytics, after PostHog and Plausible: page views,
+    visitors and signups a day, the funnel from a visit to a paid plan,
+    weekly retention by signup cohort, the top pages and the plan mix."""
+    today = int(NOW // 86400)
+    hour = (NOW % 86400) / 86400
+    out, plans = [], []
+    for d in range(today - days + 1, today + 1):
+        weekend = (d + 3) % 7 >= 5
+        rise = 1 + 0.5 * (d - today + days) / days
+        part = hour if d == today else 1.0
+        visitors = 900 * (0.62 if weekend else 1.0) * rise * (0.85 + 0.3 * noise("pv", d)) * part
+        out.append({"date": iso(d * 86400)[:10], "pageviews": round(visitors * (2.6 + 0.6 * noise("depth", d))),
+                    "visitors": round(visitors), "signups": round(visitors * (0.028 + 0.012 * noise("su", d)))})
+        if (d - today) % 7 == 0:
+            pro = 0.22 + 0.10 * (d - today + days) / days + 0.02 * noise("pro", d)
+            team = 0.08 + 0.05 * (d - today + days) / days + 0.01 * noise("team", d)
+            plans.append({"week": iso(d * 86400)[:10], "free": round(1800 * (1 - pro - team)), "pro": round(1800 * pro),
+                          "team": round(1800 * team)})
+    month = out[-30:]
+    visits = sum(r["visitors"] for r in month)
+    steps, n = [], visits
+    for step, keep in [("Visited", 1.0), ("Viewed pricing", 0.31), ("Signed up", 0.12), ("Activated", 0.58), ("Subscribed", 0.21)]:
+        n = round(n * keep * (0.95 + 0.1 * noise("f", step, today // 7)))
+        steps.append({"step": step, "n": n})
+    cohort = []
+    for w in range(8, 0, -1):
+        start = (today // 7 - w) * 7
+        for age in range(w):
+            kept = 100 * (0.42 + 0.08 * noise("c0", w)) * (0.86 ** age) + (0 if age else 58)
+            week = datetime.fromtimestamp(start * 86400, timezone.utc).strftime("%b %-d")
+            cohort.append({"week": week, "age": f"week {age}", "retained": round(min(100, kept), 1)})
+    pages = sorted(({"path": p, "views": round(sum(r["pageviews"] for r in month) * share)}
+                    for p, share in zip(PAGES, [0.24, 0.15, 0.11, 0.09 + 0.05 * noise("blog", today), 0.07, 0.06, 0.05, 0.04, 0.035, 0.02])),
+                   key=lambda r: -r["views"])
+    return {"days": out, "funnel": steps, "cohort": cohort, "pages": pages, "plans": plans}
+
+
+FEEDS.update({f.__name__: f for f in [product]})
 
 
 def write_all(folder):

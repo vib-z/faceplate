@@ -1018,5 +1018,57 @@
    "week": "W0",
    "active": 1063
   }
+ ],
+ "files": [
+  {
+   "path": "app/src/main.rs",
+   "lines": 210,
+   "status": "done"
+  },
+  {
+   "path": "app/src/ui/table.rs",
+   "lines": 1520,
+   "status": "done"
+  },
+  {
+   "path": "app/src/ui/cards.rs",
+   "lines": 1010,
+   "status": "working"
+  },
+  {
+   "path": "app/src/ui/charts.rs",
+   "lines": 1340,
+   "status": "done"
+  },
+  {
+   "path": "app/src/model.rs",
+   "lines": 760,
+   "status": "done"
+  },
+  {
+   "path": "app/src/spec.rs",
+   "lines": 640,
+   "status": "failed"
+  },
+  {
+   "path": "app/tests/render.rs",
+   "lines": 420,
+   "status": "done"
+  },
+  {
+   "path": "app/tests/gallery.rs",
+   "lines": 180,
+   "status": "blocked"
+  },
+  {
+   "path": "app/docs/guide.md",
+   "lines": 350,
+   "status": "done"
+  },
+  {
+   "path": "app/docs/gallery.md",
+   "lines": 900,
+   "status": "done"
+  }
  ]
 }

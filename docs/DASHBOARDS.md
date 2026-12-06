@@ -768,6 +768,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `table` with `group_by` | a grouped table: a header row per group with its size and subtotals, rows indented under it, groups that fold (see [grouped_table](#grouped_table)) | `group_by`, `agg` |
 | `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
+| `tree` | rows as a tree, from paths or id and parent: guides, folds, a state glyph per node, a size bar in eighths and the value, folders adding up (see [tree](#tree)) | `label`, `value`, `fields` (`id`, `parent`, `state`), `format` |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
 ### stat_card
@@ -938,6 +939,39 @@ label = "approve"
 panel = "tools"
 tool = "approve_tool_call"
 args = { id = "{toolCallId}" }
+```
+
+### tree
+
+After shadcn's file tree and collapsible sidebar, and the size view of disk usage tools. A `tree` panel reads its rows as nodes and draws them depth first:
+
+```text
+▾ app                         ██████████ 7,330
+├─ ▾ src                      ███████▌   5,480
+│  ├─ ▾ ui                    █████▎     3,870
+│  │  ├─ ✓ table.rs           ██▏        1,520
+│  │  └─ ◐ cards.rs           █▍         1,010
+│  └─ ✕ spec.rs               ▉            640
+└─ ▸ tests                    ▉            600
+```
+
+`label` names each node. As a path (`files[].path`, `src/dash/ui.rs`), every prefix becomes a folder. With `fields = { id = "nodes[].id", parent = "nodes[].parent" }`, `label` is the name and each row hangs under its parent; a row whose parent is missing or unknown is a root, and a loop is drawn once. `value` is the node's size: a folder shows its own value plus everything under it, children go largest first, and the bar is a share of the largest root. Without `value` every row counts one and rows keep their order. `fields.state` gives a node a state word, drawn as a glyph (`✓` done, `◐` working, `▲` blocked, `✕` failed, `○` other); a leaf without one shows `·`. Narrow, the bar goes first, then names cut with `…`.
+
+- Keys: `↑↓` walk the nodes shown, `←` folds a node or goes to its parent, `→` opens a folded node or goes to its first child, `/` filters by name and keeps each match's ancestors.
+- One line: `app 7,330 · 12 items · largest src 75%`, whole parts only, with `▲ 1 blocked` when a fold hides one.
+- Hover a node: `app/src/ui/cards.rs · 1,010 · 14% of app · working`.
+- `--print` opens the tree to the depth that fits and counts the rest: `+5 more`. `--json` nests `tree` with each node's `name`, `path`, `value`, `state` and `children`.
+- **Motion**: in, the rows arrive depth first, top down, while their bars grow. Update: a changed value goes bold from its first changed digit, its folders' totals with it; a new node arrives under its parent a frame later. Opening a fold cascades its rows in, one a frame; folding is immediate. Attention: a folded node that hides a blocked or failed one turns its `▸` to the bad role, and the title breathes `▓ 1 blocked in tests`, the panel's one loop. Rest: the nodes, their sizes and states.
+
+```toml
+[[panel]]
+title = "Project by lines"
+source = "repo"
+kind = "tree"
+label = "files[].path"
+value = "files[].lines"
+fields = { state = "files[].status" }
+format = "int"
 ```
 
 ### token_meter
@@ -1686,9 +1720,45 @@ panels = ["Visitors", "Visits per day", "Deploys today"]
 
 Without pages of its own, a dashboard pages itself when over a third of its panels would be out of sight at 40 columns or more: in order, each page holds as many panels as fit with nothing folded, and it is named after its first panel. Under 40 columns the numbers strip and one-line summaries already show the most at once, so there are no automatic pages there.
 
-A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
+A tab row under the header names the pages (a rail with `nav = "sidebar"`, below): ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
 
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
+
+### Sidebar
+
+`nav = "sidebar"` names a board's pages in a rail down the left instead of a tab row, after shadcn's sidebar blocks. Each `[[page]]` may add a `group`, the heading over it and the pages after it, and a `glyph`, one narrow character. Without a glyph a page takes its title's first letter. A group's pages sit together, and a sidebar needs pages of its own.
+
+```toml
+nav = "sidebar"
+
+[[page]]
+title = "Overview"
+glyph = "◆"
+group = "Service"
+panels = ["Requests", "Errors"]
+
+[[page]]
+title = "Releases"
+group = "Service"
+panels = ["Deploys"]
+```
+
+From 100 columns each page shows its glyph, its title and its problems: the panels on it whose data or source failed, and those with something blocked (`▲ 1`). The last line sums the board as `▲ 1 failed · 1 blocked`, shorter as room runs out, or `✓ all clear`. Headings give way first when the pages need the rows.
+
+```
+ Service        │ ╭ Requests ──────
+▌◆ Overview     │ │
+ R Releases ▲ 1 │ │
+                │
+ Edge           │
+ ∿ Latency  ▲ 1 │
+                │
+ ▲ 2 problems   │
+```
+
+From 60 columns the rail folds to glyphs, with `▲` beside a page with problems (sidebar-07). Under 60, or when the pages do not fit its height, the rail goes and the header names the page instead: ` ◆ Releases ▲ 1 · 3 pages`. The page count goes first when room is short. The digits open a page, a click on a page opens it, and a click on the header's page name opens the next. Hovering a page names it beside the rail with its panel count and problems: ` Overview · 2 panels · all clear `. `--print` draws every panel and no rail. `recipes/dashboard-01.toml` has one.
+
+Motion: in, the rows cascade in top down, one a frame, the board's sum last · update, the marker `▌` slides to a new page in four steps with a dim trail, and a page's count that changed goes bold for 300 ms · attention, another page's problem count breathes (`▒ 1`) · rest, the rail with its counts. Reduced motion and `--print` show the rest frame.
 
 ## Blocks
 
@@ -1718,13 +1788,13 @@ Motion. In: as its chart. Update: on a switch the bracket slides to the new rang
 
 ### metric_tabs
 
-A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
+A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). A `column_chart` shows one series at a time anyway: the tabs set which, and the columns retrace on a switch; it names its `series` rather than splitting by a field. The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
 
 ```toml
 [[panel]]
 title = "Traffic"
 kind = "metric_tabs"
-drives = "visitors"            # the id or title of a line, area, bar, stacked or grouped chart
+drives = "visitors"            # the id or title of a line, area, bar, stacked, grouped or column chart
 cards = [                      # optional: one card per series, summed
   { series = "desktop", title = "Desktop" },
   { series = "mobile", title = "Mobile" },

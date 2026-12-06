@@ -1,9 +1,10 @@
-# A proposal workspace, after shadcn's dashboard-01: four cards with six
-# months behind them, visitors with a range toggle, and the outline of the
-# document with who reviews what. Made-up data from gallery/sim.py; swap
+# A proposal workspace, after shadcn's dashboard-01: a sidebar of pages,
+# four cards with six months behind them, visitors with a range toggle,
+# and the outline of the document with who reviews what in a tab group. Made-up data from gallery/sim.py; swap
 # the exec sources for a tool that prints the same fields.
 title = "Proposal workspace"
 stale_after = "5m"
+nav = "sidebar"
 
 [[source]]
 id = "work"
@@ -68,7 +69,7 @@ size = "full"
 [[panel]]
 title = "Proposal"
 kind = "tab_group"
-panels = ["outline", "past", "personnel", "documents"]
+panels = ["outline", "past", "personnel"]
 size = "full"
 
 [[panel]]
@@ -129,3 +130,21 @@ columns = [
   { path = "documents[].words", title = "Words", format = "int" },
   { path = "documents[].updated | date", title = "Updated" },
 ]
+
+[[page]]
+title = "Dashboard"
+glyph = "◆"
+group = "Workspace"
+panels = ["Total revenue", "New customers", "Active accounts", "Growth rate", "visitors", "Proposal"]
+
+[[page]]
+title = "Traffic"
+glyph = "∿"
+group = "Workspace"
+panels = ["visitors"]
+
+[[page]]
+title = "Documents"
+glyph = "▤"
+group = "Library"
+panels = ["documents"]

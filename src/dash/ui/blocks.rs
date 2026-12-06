@@ -1,12 +1,14 @@
 //! Dashboard blocks, drawn (the model is `dash/blocks.rs`): a range toggle
 //! in a chart's top border (`range.rs`), metric tabs that choose a chart's
 //! series (`tabs.rs`), board filters (`chips.rs`) and tab groups
-//! (`group.rs`). The hooks the rest of the screen calls are
+//! (`group.rs`), and the sidebar that names a board's pages
+//! (`sidebar.rs`). The hooks the rest of the screen calls are
 //! here; each asks every block in turn.
 
 mod chips;
 mod group;
 mod range;
+mod sidebar;
 mod tabs;
 
 use std::collections::HashMap;
@@ -43,6 +45,8 @@ pub struct State {
     chip_at: HashMap<usize, u64>,
     /// Each tab group's tab on show.
     active: HashMap<usize, usize>,
+    /// The sidebar's rail, and what it keeps between frames.
+    rail: std::cell::RefCell<sidebar::Memo>,
 }
 
 /// Cells a string takes.
@@ -273,7 +277,12 @@ pub(super) mod tests {
     /// A board of `panels` over one file source holding `data`, its clock
     /// pinned to `frame`.
     pub fn fed(panels: &str, data: Value, frame: u64) -> Dash {
-        let spec = format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n{panels}");
+        fed_board("", panels, data, frame)
+    }
+
+    /// As `fed`, with `head` among the board's own keys.
+    pub fn fed_board(head: &str, panels: &str, data: Value, frame: u64) -> Dash {
+        let spec = format!("title = \"t\"\n{head}[[source]]\nid = \"s\"\nfile = \"s.json\"\n{panels}");
         let spec = crate::dash::spec::Dashboard::parse(&spec).unwrap();
         let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
         d.clock.set(Clock { pinned: Some(frame), ..Clock::default() });

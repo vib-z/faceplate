@@ -867,6 +867,15 @@ value = "retention[].active"
 cohort = true
 
 [[panel]]
+title = "tree · a project by lines"
+source = "cards"
+kind = "tree"
+label = "files[].path"
+value = "files[].lines"
+fields = { state = "files[].status" }
+format = "int"
+
+[[panel]]
 title = "tool_calls · an assistant's tools"
 source = "cards"
 kind = "calls"

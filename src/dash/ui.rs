@@ -343,6 +343,7 @@ impl Dash {
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
                 .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
+            ps.selected = crate::dash::cards::follow(old.as_ref().ok(), ps.data.as_ref().ok(), ps.selected);
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
@@ -1114,11 +1115,13 @@ impl Dash {
             Constraint::Length(u16::from(bars >= 2)),
         ])
         .areas(area);
+        self.plan_rail(body.width, body.height);
         self.draw_header(f, head);
         self.draw_body(f, body);
         self.draw_footer(f, foot);
         self.draw_toasts(f, body);
         self.draw_menu(f, area);
+        self.draw_rail_tip(f, area);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             self.draw_popup(f, area, p);
@@ -1188,7 +1191,9 @@ impl Dash {
         }
         candidates.push(lead());
         candidates.push(vec![]);
-        let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
+        let full = self
+            .nav_name()
+            .unwrap_or_else(|| display(&Value::String(self.dash.title.clone()), &NumFmt::default()));
         let keep = full.chars().count().min(12) as u16 + glyph.width() as u16 + 1;
         let width = |c: &[Span]| c.iter().map(|s| s.width() as u16).sum::<u16>() + bw + 1;
         let mut spans = candidates
@@ -1213,9 +1218,12 @@ impl Dash {
         } else {
             full
         };
-        let title = Span::styled(shown, Style::default().fg(p.text).add_modifier(Modifier::BOLD));
+        let at = Rect::new(r.x + glyph.width() as u16, r.y, room as u16, 1);
+        let title = self
+            .nav_title(at)
+            .unwrap_or_else(|| vec![Span::styled(shown, Style::default().fg(p.text).add_modifier(Modifier::BOLD))]);
         f.render_widget(
-            Paragraph::new(Line::from(vec![glyph, title])),
+            Paragraph::new(Line::from([vec![glyph], title].concat())),
             Rect::new(r.x, r.y, r.width.saturating_sub(w), 1),
         );
         self.hit(
@@ -1433,7 +1441,7 @@ impl Dash {
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
             Kind::TabGroup => 1,
-            Kind::StatCard | Kind::TokenMeter => self.card_height(i),
+            Kind::StatCard | Kind::TokenMeter | Kind::Tree => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => self.motion2_height(i),
         }
     }

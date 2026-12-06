@@ -263,7 +263,7 @@ impl Dash {
             }
             PanelData::Charts2(Data::Depth(b)) => {
                 let plain = |v: f64| fmt_num(v, &NumFmt::default());
-                let (bids, asks) = depth_totals(b);
+                let (bids, asks) = b.within();
                 let mid = b.mid().map_or("—".into(), n);
                 let core = vec![
                     Span::styled(format!("bid {} ", plain(bids)), self.st(pal.good)),
@@ -1110,7 +1110,7 @@ impl Dash {
         let fmt = &self.dash.panels[i].fmt;
         let plain = |v: f64| fmt_num(v, &NumFmt::default());
         let summary = depth_summary(b);
-        let (Some(mid), Some(half)) = (b.mid(), depth_half(b)) else {
+        let (Some(mid), Some(half)) = (b.mid(), b.half()) else {
             return self.draw_short(f, i, r, &PanelData::Charts2(Data::Depth(b.clone())), &summary);
         };
         if r.height < 7 || r.width < 24 {
@@ -1134,7 +1134,7 @@ impl Dash {
             }
             None => {}
         }
-        let (bids, asks) = depth_totals(b);
+        let (bids, asks) = b.within();
         let imb = imbalance(b);
         // Either way: the lines apply to the imbalance's size.
         let alarm = imb
@@ -1144,6 +1144,13 @@ impl Dash {
         head.push(Span::styled(plain(bids), self.st(pal.good)));
         head.push(Span::styled(" · asks ", self.st(pal.muted)));
         head.push(Span::styled(plain(asks), self.st(pal.bad)));
+        // The sizes are the window's: say so, and give the book's when it holds more.
+        if let Some(w) = b.window {
+            head.push(Span::styled(format!(" within {}%", plain(w)), self.st(pal.muted)));
+        }
+        if b.windowed() {
+            head.push(Span::styled(format!(" · book {} / {}", plain(b.bid_total()), plain(b.ask_total())), self.st(pal.muted)));
+        }
         if let Some((c, word, m)) = alarm {
             head.push(Span::styled(format!(" · imbalance {}% {word}", c2::signed(imb.unwrap_or(0.0).round(), &NumFmt::default())), self.st(c).add_modifier(m)));
         }
@@ -1362,29 +1369,9 @@ fn waterfall_summary(w: &c2::Waterfall, fmt: &NumFmt) -> String {
 
 /// The price range a depth chart shows either side of the mid: `window`
 /// percent of it, else the farthest level.
-fn depth_half(b: &c2::Book) -> Option<f64> {
-    let mid = b.mid()?;
-    let far = b.bids.last().map_or(0.0, |l| mid - l.price).max(b.asks.last().map_or(0.0, |l| l.price - mid));
-    let half = match b.window {
-        Some(w) => mid.abs() * w / 100.0,
-        None => far,
-    };
-    (half > 0.0 && half.is_finite()).then_some(half)
-}
-
-/// Size on each side within the window.
-fn depth_totals(b: &c2::Book) -> (f64, f64) {
-    let (Some(mid), Some(half)) = (b.mid(), depth_half(b)) else {
-        return (b.bid_total(), b.ask_total());
-    };
-    let bids = b.bids.iter().filter(|l| l.price >= mid - half).map(|l| l.size).sum();
-    let asks = b.asks.iter().filter(|l| l.price <= mid + half).map(|l| l.size).sum();
-    (bids, asks)
-}
-
 /// Bids against asks in the window, in percent: + when bids lead.
 fn imbalance(b: &c2::Book) -> Option<f64> {
-    let (bids, asks) = depth_totals(b);
+    let (bids, asks) = b.within();
     (bids + asks > 0.0).then(|| (bids - asks) / (bids + asks) * 100.0)
 }
 
@@ -1402,11 +1389,14 @@ fn depth_at(b: &c2::Book, p: f64, bid: bool) -> (f64, Option<usize>) {
 /// `bids 312.4 within 0.08% · asks 287.1 · imbalance +4%`.
 fn depth_summary(b: &c2::Book) -> String {
     let plain = |v: f64| fmt_num(v, &NumFmt::default());
-    let (bids, asks) = depth_totals(b);
+    let (bids, asks) = b.within();
     let within = b.window.map_or(String::new(), |w| format!(" within {}%", plain(w)));
     let mut parts = vec![format!("bids {}{within}", plain(bids)), format!("asks {}", plain(asks))];
     if let Some(imb) = imbalance(b) {
         parts.push(format!("imbalance {}%", c2::signed(imb.round(), &NumFmt::default())));
+    }
+    if b.windowed() {
+        parts.push(format!("book {} bid / {} ask", plain(b.bid_total()), plain(b.ask_total())));
     }
     parts.push(format!("{} levels", b.bids.len() + b.asks.len()));
     parts.join(" · ")
@@ -2129,6 +2119,16 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn depth_says_its_sizes_are_the_windows_and_gives_the_books() {
+        // Review 16: the header gave the window's 5 and 8 with nothing to say so.
+        let d = one("kind = \"depth\"\nwindow = 2", json!({"bids": [[99, 5], [50, 500]], "asks": [[101, 8], [150, 800]]}));
+        d.hold_still();
+        let s = draw(&d, 100, 14);
+        assert!(s.contains("bids 5 · asks 8 within 2% · book 505 / 808"), "{s}");
+        assert!(s.contains("book 505 bid / 808 ask"), "{s}");
     }
 
     #[test]

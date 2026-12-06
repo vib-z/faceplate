@@ -358,6 +358,34 @@ impl Book {
         Some(self.asks.first()?.price - self.bids.first()?.price)
     }
 
+    /// Half the window's width in price: `window` percent of the mid, or
+    /// out to the farthest level. The one window every view and the JSON use.
+    pub fn half(&self) -> Option<f64> {
+        let mid = self.mid()?;
+        let far = self.bids.last().map_or(0.0, |l| mid - l.price).max(self.asks.last().map_or(0.0, |l| l.price - mid));
+        let half = match self.window {
+            Some(w) => mid.abs() * w / 100.0,
+            None => far,
+        };
+        (half > 0.0 && half.is_finite()).then_some(half)
+    }
+
+    /// Size on each side within the window; the whole book without one.
+    pub fn within(&self) -> (f64, f64) {
+        let (Some(mid), Some(half)) = (self.mid(), self.half()) else {
+            return (self.bid_total(), self.ask_total());
+        };
+        let bids = self.bids.iter().filter(|l| l.price >= mid - half).map(|l| l.size).sum();
+        let asks = self.asks.iter().filter(|l| l.price <= mid + half).map(|l| l.size).sum();
+        (bids, asks)
+    }
+
+    /// The window leaves some of the book out.
+    pub fn windowed(&self) -> bool {
+        self.within() != (self.bid_total(), self.ask_total())
+    }
+
+    /// Size on the whole bid side.
     pub fn bid_total(&self) -> f64 {
         self.bids.last().map_or(0.0, |l| l.cum)
     }
@@ -762,6 +790,7 @@ impl Data {
                 "mid": b.mid(), "spread": b.spread(),
                 "spread_bp": b.spread().zip(b.mid()).map(|(s, m)| s / m * 1e4),
                 "bids_total": b.bid_total(), "asks_total": b.ask_total(),
+                "window": b.window, "bids_within": b.within().0, "asks_within": b.within().1,
                 "bids": b.bids.iter().map(|l| json!({"price": l.price, "size": l.size, "cum": l.cum})).collect::<Vec<_>>(),
                 "asks": b.asks.iter().map(|l| json!({"price": l.price, "size": l.size, "cum": l.cum})).collect::<Vec<_>>(),
             }),
@@ -1201,11 +1230,14 @@ fn book(cfg: &Config, root: &Value) -> Result<Book, String> {
     let (mut bids, mut asks) = (side("bids")?, side("asks")?);
     bids.sort_by(|a, b| b.price.total_cmp(&a.price));
     asks.sort_by(|a, b| a.price.total_cmp(&b.price));
-    for s in [&mut bids, &mut asks] {
+    for (name, s) in [("bids", &mut bids), ("asks", &mut asks)] {
         let mut cum = 0.0;
         for l in s.iter_mut() {
             cum += l.size;
             l.cum = cum;
+        }
+        if !cum.is_finite() {
+            return Err(format!("the {name}' sizes add up past what a number holds"));
         }
     }
     Ok(Book { bids, asks, window: cfg.window })
@@ -1685,6 +1717,21 @@ mod tests {
         let data = json!([{"name": "a", "value": 0.1, "total": true}, {"name": "b", "value": 0.2}, {"name": "c", "value": 0.3, "total": true}]);
         let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
         assert_eq!((w.mismatch, w.steps[1].delta()), (None, 0.2));
+    }
+
+    #[test]
+    fn a_book_names_its_window_and_its_whole_and_refuses_depth_past_a_number() {
+        // Review 16: the header said bids 5 and asks 8 in the window; the JSON's totals were the book's 505 and 808.
+        let data = json!({"bids": [[99, 5], [50, 500]], "asks": [[101, 8], [150, 800]]});
+        let d = c2("kind = \"depth\"\nwindow = 2", data);
+        let j = d.json(&NumFmt::default());
+        assert_eq!((j["bids_total"].clone(), j["asks_total"].clone()), (json!(505.0), json!(808.0)));
+        assert_eq!((j["window"].clone(), j["bids_within"].clone(), j["asks_within"].clone()), (json!(2.0), json!(5.0), json!(8.0)));
+        let Data::Depth(b) = d else { panic!() };
+        assert_eq!(b.within(), (5.0, 8.0));
+        // Review 16: two bids of 1e308 printed ∞ and exported a null depth.
+        let e = eval("kind = \"depth\"", json!({"bids": [[99, 1e308], [98, 1e308]], "asks": [[101, 1]]})).unwrap_err();
+        assert!(e.contains("bids") && e.contains("past what a number holds"), "{e}");
     }
 
     #[test]

@@ -60,6 +60,8 @@ pub enum PanelData {
     },
     /// Timeline, uptime, map and flow.
     Plot(super::plots::Plot),
+    /// The charts2 kinds that need more than a series or a matrix.
+    Charts2(super::charts2_model::Data),
     /// Agents, tasks, log, kanban and the other collaboration panels.
     Collab(super::collab::Collab),
     /// Motion kinds: one item per row, or one for the whole result.
@@ -81,6 +83,7 @@ impl PanelData {
             | PanelData::Scorecard(_)
             | PanelData::Agenda { .. }
             | PanelData::Plot(_) => super::charts_model::len(self),
+            PanelData::Charts2(d) => d.len(),
             PanelData::Collab(c) => c.len(),
             PanelData::Motion(items) => items.len(),
             _ => 0,
@@ -114,6 +117,7 @@ impl PanelData {
             | PanelData::Scorecard(_)
             | PanelData::Agenda { .. }
             | PanelData::Plot(_) => super::charts_model::row(self, i),
+            PanelData::Charts2(d) => d.row(i),
             PanelData::Collab(c) => c.row(i),
             PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             _ => None,
@@ -151,6 +155,7 @@ impl PanelData {
             | PanelData::Image { .. }
             | PanelData::Agenda { .. }
             | PanelData::Plot(_) => super::charts_model::json(self, fmt),
+            PanelData::Charts2(d) => d.json(fmt),
             PanelData::Collab(c) => c.json(crate::views::now()),
             PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
                 "label": x.label,
@@ -198,6 +203,7 @@ impl PanelData {
             | PanelData::Scorecard(_)
             | PanelData::Agenda { .. }
             | PanelData::Plot(_) => super::charts_model::caption(self, i, fmt),
+            PanelData::Charts2(d) => d.caption(i, fmt),
             PanelData::Collab(c) => c.caption(i, crate::views::now()),
             PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             _ => None,
@@ -347,6 +353,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         }
         None => vec![&root],
     };
+    if panel.kind.is_charts2() {
+        return super::charts2_model::evaluate(panel, &root, &rows, skip);
+    }
     let limited = |n: usize| panel.limit.map_or(n, |l| l.min(n));
     let mut data = match panel.kind {
         Kind::Kpi => PanelData::Kpi(reduce(
@@ -486,6 +495,19 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Quota
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
+        Kind::ColumnChart
+        | Kind::DivergingBar
+        | Kind::Combo
+        | Kind::Waterfall
+        | Kind::Depth
+        | Kind::Sankey
+        | Kind::Radial
+        | Kind::ShareArea
+        | Kind::Radar
+        | Kind::RangeBar
+        | Kind::Bump
+        | Kind::Boxplot
+        | Kind::Icicle => unreachable!("charts2 kinds are evaluated above"),
     };
     let pie = panel.kind == Kind::Pie;
     // A pie keeps six slices by default and folds the rest into one "Other".

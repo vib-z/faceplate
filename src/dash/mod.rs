@@ -4,6 +4,7 @@
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
 pub mod charts_model;
+pub mod charts2_model;
 pub mod collab;
 pub mod command;
 mod follow;
@@ -917,7 +918,7 @@ pub fn json_view(d: &Dash) -> Value {
             json!({
                 "id": p.id,
                 "title": p.title,
-                "kind": format!("{:?}", p.kind).to_lowercase(),
+                "kind": p.kind.name(),
                 "data": data,
                 "previous": ps.prev_number,
                 "caption": d.caption_text(i),
@@ -1117,6 +1118,7 @@ fn check_to(name: &str, seeds: &[String], out: &mut dyn std::io::Write) -> Resul
             | model::PanelData::Image { .. }
             | model::PanelData::Agenda { .. }
             | model::PanelData::Plot(_)) => charts_model::summary(other, &p.fmt),
+            model::PanelData::Charts2(d) => d.summary(&p.fmt),
             model::PanelData::Collab(c) => c.summary(views::now()),
             model::PanelData::Motion(items) => format!(
                 "{} {}: {}",

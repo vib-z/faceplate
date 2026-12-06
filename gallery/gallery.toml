@@ -704,3 +704,27 @@ source = "motion"
 kind = "listening"
 value = "voice.level"
 elapsed = "voice.seconds"
+
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "column_chart · signups by plan, stacked"
+source = "charts2"
+kind = "column_chart"
+label = "months[].month"
+series = ["months[].free", "months[].pro", "months[].team"]
+stack = true
+format = "int"
+
+[[panel]]
+title = "column_chart · revenue by month"
+source = "charts2"
+kind = "column_chart"
+label = "months[].month"
+value = "months[].revenue"
+format = "compact"
+prefix = "$"
+size = "large"

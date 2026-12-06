@@ -378,7 +378,7 @@ impl Dash {
         (sel, hovered)
     }
 
-    fn label_style(&self, idx: usize, sel: Option<usize>, hovered: Option<usize>) -> Style {
+    pub(super) fn label_style(&self, idx: usize, sel: Option<usize>, hovered: Option<usize>) -> Style {
         let mut s = self.st(self.palette.text);
         if sel == Some(idx) {
             s = s.add_modifier(Modifier::REVERSED);
@@ -440,22 +440,22 @@ impl Dash {
         Some(format!("{c} · {} shown", fmt_num(m.total_of(l, &shown), &self.dash.panels[i].fmt)))
     }
 
-    fn shown(&self, i: usize, m: &Matrix) -> Vec<usize> {
+    pub(super) fn shown(&self, i: usize, m: &Matrix) -> Vec<usize> {
         (0..m.series.len())
             .filter(|s| !self.series_off(i, &m.series[*s]))
             .collect()
     }
 
     /// The glyph that names series `s` in the legend and in the chart.
-    fn series_mark(&self, i: usize, s: usize) -> &'static str {
-        if self.dash.panels[i].kind == Kind::Stacked {
+    pub(super) fn series_mark(&self, i: usize, s: usize) -> &'static str {
+        if matches!(self.dash.panels[i].kind, Kind::Stacked | Kind::ColumnChart | Kind::ShareArea) {
             FILLS[s % FILLS.len()]
         } else {
             MARKS[s % MARKS.len()]
         }
     }
 
-    fn series_color(&self, i: usize, m: &Matrix, s: usize) -> Color {
+    pub(super) fn series_color(&self, i: usize, m: &Matrix, s: usize) -> Color {
         if m.series.len() == 1 {
             self.panel_color(i)
         } else {
@@ -511,7 +511,7 @@ impl Dash {
     /// Legend entries left to right, wrapping onto at most `rows` rows:
     /// `● name 42` for shown series, `○ name off` for hidden ones. Returns
     /// the rows used.
-    fn legend(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, values: bool, rows: u16) -> u16 {
+    pub(super) fn legend(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, values: bool, rows: u16) -> u16 {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
         let (mut x, mut y) = (r.x, r.y);
@@ -637,6 +637,9 @@ impl Dash {
         let n = |v: f64| fmt_num(v, fmt);
         let color = self.panel_color(i);
         let strong = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        if let Some(line) = self.charts2_line(i, d, w) {
+            return Some(line);
+        }
         let (text, muted) = (self.st(pal.text), self.st(pal.muted));
         let spark = |vals: &[f64], room: usize| Span::styled(super::compact::spark(vals, room), self.st(color));
         // "a 1 · b 2 · +3": names and numbers while they fit, then the rest counted.
@@ -861,6 +864,7 @@ impl Dash {
             keys.push(("↑ ↓", "walk the events; the month follows"));
             keys.push(("click a day", "a day marked • picks its first event"));
         }
+        keys.extend(self.charts2_keys(i));
         keys
     }
 

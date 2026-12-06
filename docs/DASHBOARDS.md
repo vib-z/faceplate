@@ -414,6 +414,7 @@ Chart fields, on top of the panel fields above:
 | `bands` | gauge, bullet | the edges of the poor, fair and good ranges: rising, `bands = [70, 90]`, or falling when lower is better, `bands = [500, 300]` (the target then counts as met at or below it) |
 | `dial` | gauge | `true` draws a half-circle dial instead of a bar |
 | `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
+| `stack` | column_chart | `true` stacks the series in one column, with the total over it |
 
 A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
 
@@ -729,6 +730,31 @@ source = "ci"
 kind = "flow"
 items = "jobs"
 fields = { secs = "duration" }  # the default names already cover these rows
+```
+
+### column_chart
+
+Vertical columns for a value over labels such as months, days or versions. `bar` stays horizontal and ranked; this is the shape people expect for periods. Each column is one to six cells wide, as wide as the box allows, and ends in an eighth block, so heights differ by an eighth of a row. The y axis has three round ticks. X labels thin to every nth, counted from the newest, so none is cut, and the picked one always shows. A value is written over its column where it fits. `series` or `split_by` draws the series side by side, each in its own texture (`█ ▓ ▒ ░`) and colour; `stack = true` stacks them, with the total over each column, and a negative part is then a panel error. Otherwise a negative value hangs below a zero rule (`▔`), in half rows. Labels that are all times read in time order, whatever order the feed sent them in. When the columns do not all fit, the newest show, and the window follows the selection. The last line reads `12 columns · last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31k`. Under seven rows the panel is `▃▅▇█▆ Dec $48.2k · max Nov $52.1k`, then `Dec $48.2k`, with the rest of that line under it. Arrows walk the columns, and the bottom edge gives every series at the one picked. With `warn` or `bad`, the newest total says `warn` or `bad` when past the line.
+
+Motion: while the first data loads, a skeleton of columns in shades with the scan across it. Then the columns grow from the baseline in eighths, one after another left to right, within 600 ms. On a change each column settles to its new height in eighths within 300 ms, a new period grows in at the right, and a changed value over its column goes bold from its first changed digit, unless over a quarter of the values changed at once. The newest total crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest the columns, their values and the last line read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Revenue by month"
+source = "billing"
+kind = "column_chart"
+label = "months[].month"
+value = "months[].revenue"
+format = "compact"
+prefix = "$"
+
+[[panel]]
+title = "Signups by plan"
+source = "billing"
+kind = "column_chart"
+label = "months[].month"
+series = ["months[].free", "months[].pro", "months[].team"]
+stack = true
 ```
 
 ## Mapping language

@@ -25,6 +25,7 @@ use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
 pub mod charts;
+mod charts2;
 mod agents;
 mod body;
 mod commands;
@@ -1314,6 +1315,19 @@ impl Dash {
             | Kind::Uptime
             | Kind::Map
             | Kind::Flow => self.chart_height(i),
+            Kind::ColumnChart
+            | Kind::DivergingBar
+            | Kind::Combo
+            | Kind::Waterfall
+            | Kind::Depth
+            | Kind::Sankey
+            | Kind::Radial
+            | Kind::ShareArea
+            | Kind::Radar
+            | Kind::RangeBar
+            | Kind::Bump
+            | Kind::Boxplot
+            | Kind::Icicle => self.charts2_height(i),
             Kind::Agents
             | Kind::Tasks
             | Kind::JobProgress
@@ -1441,6 +1455,9 @@ impl Dash {
             return self.draw_compact_inner(f, i, inner);
         }
         let color = self.panel_color(i);
+        if p.kind.is_charts2() {
+            return self.draw_charts2(f, i, inner, data, hovered);
+        }
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
@@ -1481,6 +1498,7 @@ impl Dash {
             | PanelData::Plot(_)) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
+            PanelData::Charts2(_) => {}
         }
     }
 

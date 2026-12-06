@@ -61,10 +61,9 @@ group_by = "issues[].project ?? \"no project\""
 [[panel]]
 title = "Open by status"
 source = "created"
-kind = "bar"
-group_by = "issues[].status"
-sort = "desc"
-size = "medium"
+kind = "kanban"
+items = "issues"
+size = "full"
 
 [[panel]]
 title = "Created by assignee"

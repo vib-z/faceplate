@@ -790,7 +790,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Globe => geo(kind, cfg, root, &f).map(Data::Globe),
         Kind::Routes => geo(kind, cfg, root, &f).map(Data::Routes),
         Kind::Trades => tape(cfg, root, &f).map(Data::Tape),
-        Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f))),
+        Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f)?)),
         Kind::Carousel => Ok(Data::Deck(deck(cfg, root, &f))),
         Kind::Orbit => Ok(Data::Orbit(orbit(cfg, root, &f))),
         _ => Err(format!("{kind:?} is not one of these kinds")),
@@ -844,7 +844,7 @@ fn deck(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Ca
         .collect()
 }
 
-fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Beam {
+fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Beam, String> {
     let hub = match f("hub", root) {
         Value::Object(o) => o.get("name").map(text).unwrap_or_default(),
         v => text(&v),
@@ -855,21 +855,34 @@ fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Beam {
         .enumerate()
         .map(|(k, r)| {
             let dir = text(&f("dir", &r)).to_lowercase();
-            Edge {
-                name: Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("edge {}", k + 1)),
+            let name = Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("edge {}", k + 1));
+            let read = |role: &str| reading(&f(role, &r), role).map_err(|e| format!("{name}: {e}"));
+            Ok(Edge {
                 out: ["out", "sink", "to", "egress", "dest", "destination", "downstream", "output", "target"]
                     .iter()
                     .any(|w| dir.starts_with(w)),
-                rate: to_number(&f("rate", &r)).filter(|v| v.is_finite()),
-                count: to_number(&f("count", &r)).filter(|v| v.is_finite()),
+                rate: read("rate")?,
+                count: read("count")?,
+                name,
                 state: super::plots::state_of(&f("state", &r)),
                 error: text(&f("error", &r)),
                 at: super::collab::epoch(&f("at", &r)),
                 row: r.clone(),
-            }
+            })
         })
-        .collect();
-    Beam { hub: if hub.is_empty() { "hub".into() } else { hub }, edges }
+        .collect::<Result<_, String>>()?;
+    Ok(Beam { hub: if hub.is_empty() { "hub".into() } else { hub }, edges })
+}
+
+/// A rate or a running count: absent is None; present, it is a finite
+/// number at or above zero, or an error that says what it was.
+fn reading(v: &Value, role: &str) -> Result<Option<f64>, String> {
+    match (v, to_number(v)) {
+        (Value::Null, _) => Ok(None),
+        (_, Some(x)) if x.is_finite() && x >= 0.0 => Ok(Some(x)),
+        (_, Some(x)) if x < 0.0 => Err(format!("{role} {} is below zero", text(v))),
+        _ => Err(format!("{role} {} is not a finite number", text(v))),
+    }
 }
 
 fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Tape, String> {
@@ -987,8 +1000,8 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
         routes.push(Route {
             from,
             to,
-            rate: to_number(&f("rate", r)).filter(|v| v.is_finite()),
-            count: to_number(&f("count", r)).filter(|v| v.is_finite()),
+            rate: reading(&f("rate", r), "rate").map_err(|e| format!("routes row {}: {e}", k + 1))?,
+            count: reading(&f("count", r), "count").map_err(|e| format!("routes row {}: {e}", k + 1))?,
             state: super::plots::state_of(&f("state", r)),
             row: r.clone(),
         });

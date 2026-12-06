@@ -369,6 +369,25 @@ mod tests {
 
     const BEAM: &str = "kind = \"beam\"\nitems = \"edges\"\nsuffix = \"/min\"";
 
+    #[test]
+    fn an_impossible_rate_or_count_says_so() {
+        let mut d = board(BEAM);
+        d.hold_still();
+        for (edge, says) in [
+            (json!({"name": "api", "rate": -5, "count": 10}), "api: rate -5 is below zero"),
+            (json!({"name": "api", "rate": 5, "count": -10}), "api: count -10 is below zero"),
+            (json!({"name": "api", "rate": "Infinity", "count": 1}), "api: rate Infinity is not a finite number"),
+            (json!({"name": "api", "rate": 1, "count": "NaN"}), "api: count NaN is not a finite number"),
+        ] {
+            feed(&mut d, 0, json!({"edges": [edge]}));
+            let s = shot(&d, 0, 80, 10);
+            assert!(s.contains(says) && !s.contains("-5/min"), "{s}");
+        }
+        // Absent is not invalid.
+        feed(&mut d, 0, json!({"edges": [{"name": "api"}]}));
+        assert!(d.panels[0].data.is_ok());
+    }
+
     fn edge(name: &str, out: bool, count: i64, state: &str) -> Value {
         json!({"name": name, "dir": if out { "out" } else { "in" }, "rate": count / 10, "count": count, "status": state, "error": if state == "error" { "401 Unauthorized" } else { "" }})
     }

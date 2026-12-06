@@ -360,6 +360,20 @@ mod tests {
     }
 
     #[test]
+    fn an_impossible_rate_or_count_says_so() {
+        let mut d = board(ROUTES);
+        let p = |n: &str, lon: f64| json!({"name": n, "lat": 10.0, "lon": lon});
+        for (rt, says) in [
+            (json!({"from": "A", "to": "B", "rate": -3}), "routes row 1: rate -3 is below zero"),
+            (json!({"from": "A", "to": "B", "count": "NaN"}), "routes row 1: count NaN is not a finite number"),
+        ] {
+            feed(&mut d, 0, json!({"places": [p("A", 0.0), p("B", 40.0)], "routes": [rt]}));
+            let err = d.panels[0].data.as_ref().err().cloned().unwrap_or_default();
+            assert_eq!(err, says);
+        }
+    }
+
+    #[test]
     fn an_arc_takes_the_pointer_without_a_rate() {
         let mut d = board(ROUTES);
         let p = |n: &str, lat: f64, lon: f64| json!({"name": n, "lat": lat, "lon": lon});

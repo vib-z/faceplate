@@ -1097,6 +1097,13 @@ kind = "carousel"
 items = "cards"
 
 [[panel]]
+title = "orbit · the fleet by state (sim)"
+source = "fleet"
+kind = "orbit"
+items = "agents"
+fields = { centre = 'lead ?? "lead"', message = "last_line", at = "since" }
+
+[[panel]]
 title = "leaderboard · top accounts"
 source = "cards"
 kind = "bar"

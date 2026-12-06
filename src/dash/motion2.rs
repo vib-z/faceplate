@@ -12,6 +12,7 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use super::mapping::{Expr, NumFmt, fixed, fmt_num, to_number};
+use super::collab::State;
 use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
@@ -31,6 +32,7 @@ pub fn is_motion2(k: Kind) -> bool {
             | Kind::Trades
             | Kind::Beam
             | Kind::Carousel
+            | Kind::Orbit
     )
 }
 
@@ -60,6 +62,13 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("quote", "quote ?? testimonial ?? text ?? body"),
             ("author", "author ?? by ?? who ?? from"),
             ("detail", "detail ?? note ?? caption ?? description ?? subtitle"),
+        ],
+        Kind::Orbit => &[
+            ("centre", "centre ?? center ?? hub ?? lead ?? service"),
+            ("name", "name ?? label ?? id ?? agent ?? title"),
+            ("state", "state ?? status"),
+            ("message", "message ?? msg ?? task ?? doing ?? detail ?? note"),
+            ("at", "at ?? updated ?? since ?? time ?? last"),
         ],
         Kind::Trades => &[
             ("time", "time ?? ts ?? timestamp ?? at ?? t"),
@@ -179,6 +188,91 @@ pub enum Data {
     Beam(Beam),
     /// A carousel's cards, as given.
     Deck(Vec<Card>),
+    /// Satellites around a centre; the items are the satellites, as given.
+    Orbit(Orbit),
+}
+
+/// Satellites around a centre (a lead, a service), one ring per state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Orbit {
+    pub centre: String,
+    pub sats: Vec<Sat>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sat {
+    pub name: String,
+    pub state: State,
+    pub message: String,
+    pub at: Option<i64>,
+    pub row: Value,
+}
+
+/// An orbit's rings, inside out: working, then blocked (and failed), then
+/// idle (and done, to do, unknown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ring {
+    Working,
+    Blocked,
+    Idle,
+}
+
+impl Ring {
+    pub const ALL: [Ring; 3] = [Ring::Working, Ring::Blocked, Ring::Idle];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Ring::Working => "working",
+            Ring::Blocked => "blocked",
+            Ring::Idle => "idle",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Ring::Working => "◐",
+            Ring::Blocked => "▲",
+            Ring::Idle => "○",
+        }
+    }
+}
+
+impl Sat {
+    pub fn ring(&self) -> Ring {
+        match self.state {
+            State::Working => Ring::Working,
+            State::Blocked | State::Error => Ring::Blocked,
+            _ => Ring::Idle,
+        }
+    }
+}
+
+impl Orbit {
+    /// The satellites on ring `r`, in the data's order.
+    pub fn on(&self, r: Ring) -> Vec<usize> {
+        (0..self.sats.len()).filter(|&k| self.sats[k].ring() == r).collect()
+    }
+
+    /// Each ring that has satellites, and how many.
+    pub fn counts(&self) -> Vec<(Ring, usize)> {
+        Ring::ALL.iter().map(|&r| (r, self.on(r).len())).filter(|x| x.1 > 0).collect()
+    }
+
+    /// "working: core, charts · blocked: motion · idle: docs (done)".
+    pub fn rings_text(&self) -> String {
+        let ring = |r: Ring| {
+            let names: Vec<String> = self
+                .on(r)
+                .iter()
+                .map(|&k| match self.sats[k].state {
+                    s @ (State::Done | State::Error | State::Todo) => format!("{} ({})", self.sats[k].name, s.word()),
+                    _ => self.sats[k].name.clone(),
+                })
+                .collect();
+            format!("{}: {}", r.word(), names.join(", "))
+        };
+        self.counts().iter().map(|&(r, _)| ring(r)).collect::<Vec<_>>().join(" · ")
+    }
 }
 
 /// One card of a carousel: a value with its label and change, or a quote
@@ -648,8 +742,29 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Trades => tape(cfg, root, &f).map(Data::Tape),
         Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f))),
         Kind::Carousel => Ok(Data::Deck(deck(cfg, root, &f))),
+        Kind::Orbit => Ok(Data::Orbit(orbit(cfg, root, &f))),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
+}
+
+fn orbit(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Orbit {
+    let centre = match f("centre", root) {
+        Value::Object(o) => o.get("name").map(text).unwrap_or_default(),
+        v => text(&v),
+    };
+    let sats = super::plots::items(cfg.items.as_ref(), root)
+        .into_iter()
+        .filter(|r| r.is_object())
+        .enumerate()
+        .map(|(k, r)| Sat {
+            name: Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", k + 1)),
+            state: super::plots::state_of(&f("state", &r)).unwrap_or(State::Unknown),
+            message: text(&f("message", &r)),
+            at: super::collab::epoch(&f("at", &r)),
+            row: r.clone(),
+        })
+        .collect();
+    Orbit { centre, sats }
 }
 
 fn deck(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Card> {
@@ -1009,6 +1124,7 @@ impl Data {
             Data::Tape(t) => t.prints.len(),
             Data::Beam(b) => b.edges.len(),
             Data::Deck(d) => d.len(),
+            Data::Orbit(o) => o.sats.len(),
         }
     }
 
@@ -1025,6 +1141,7 @@ impl Data {
             Data::Tape(t) => t.prints.get(i).map(|p| p.row.clone()),
             Data::Beam(b) => b.edges.get(i).map(|e| e.row.clone()),
             Data::Deck(d) => d.get(i).map(|c| c.row.clone()),
+            Data::Orbit(o) => o.sats.get(i).map(|s| s.row.clone()),
         }
     }
 
@@ -1087,6 +1204,17 @@ impl Data {
                 }
                 s
             }),
+            // "motion · blocked · waiting on review · since 19:46:19".
+            Data::Orbit(o) => o.sats.get(i).map(|s| {
+                let mut out = format!("{} · {}", s.name, s.state.word());
+                if !s.message.is_empty() {
+                    out.push_str(&format!(" · {}", s.message));
+                }
+                if let Some(at) = s.at {
+                    out.push_str(&format!(" · since {}", stamp(at as f64, "%H:%M:%S")));
+                }
+                out
+            }),
             // "2/4 Revenue $48.2k ▲ 12% · since last month".
             Data::Deck(d) => d.get(i).map(|c| {
                 let detail = if c.detail.is_empty() { String::new() } else { format!(" · {}", c.detail) };
@@ -1128,6 +1256,18 @@ impl Data {
                 super::collab::count(t.lines(), "line", "lines"),
                 t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
+            // "lead · 4 working · 2 blocked · 1 idle · working: core, …".
+            Data::Orbit(o) => {
+                let counts: Vec<String> = o.counts().iter().map(|(r, n)| format!("{n} {}", r.word())).collect();
+                let mut out = vec![if o.centre.is_empty() { "centre".to_string() } else { o.centre.clone() }];
+                if counts.is_empty() {
+                    out.push("no satellites".into());
+                } else {
+                    out.push(counts.join(" · "));
+                    out.push(o.rings_text());
+                }
+                out.join(" · ")
+            }
             // "4 items · Revenue $48.2k ▲ 12%, Users 1,204 ▲ 3%, …".
             Data::Deck(d) => {
                 let head = super::collab::count(d.len(), "item", "items");
@@ -1233,6 +1373,17 @@ impl Data {
                     "error": Some(&e.error).filter(|x| !x.is_empty()),
                     "at": e.at,
                     "text": b.edge_text(e, fmt),
+                })).collect::<Vec<_>>(),
+            }),
+            Data::Orbit(o) => json!({
+                "centre": o.centre,
+                "rings": o.counts().iter().map(|(r, n)| (r.word().to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
+                "satellites": o.sats.iter().map(|s| json!({
+                    "name": s.name,
+                    "state": s.state.word(),
+                    "ring": s.ring().word(),
+                    "message": Some(&s.message).filter(|x| !x.is_empty()),
+                    "at": s.at,
                 })).collect::<Vec<_>>(),
             }),
             Data::Deck(d) => json!({
@@ -1418,6 +1569,31 @@ mod tests {
         let fmt = NumFmt { suffix: Some("/s".into()), ..NumFmt::default() };
         assert_eq!(d.caption(1, &fmt).unwrap(), "London → New York 1.2k/s · 5,000 so far");
         assert_eq!(d.summary(&fmt), "2 routes · top New York → London 4.5k/s · 1 failed");
+    }
+
+    #[test]
+    fn an_orbit_puts_each_satellite_on_its_state_ring() {
+        let body = json!({"lead": "lead", "agents": [
+            {"name": "core", "status": "working", "task": "rebuilding the index"},
+            {"name": "motion", "state": "blocked", "message": "waiting on review", "at": 1796499979},
+            {"name": "charts", "state": "running"},
+            {"name": "docs", "state": "done"},
+            {"name": "ci", "state": "failed"},
+            {"state": "idle"},
+            "not a row",
+        ]});
+        let Ok(d) = data("kind = \"orbit\"\nitems = \"agents\"", body) else { panic!() };
+        let Data::Orbit(o) = &d else { panic!() };
+        assert_eq!(o.centre, "lead");
+        assert_eq!(o.on(Ring::Working), [0, 2]);
+        assert_eq!(o.on(Ring::Blocked), [1, 4], "a failure waits on the blocked ring");
+        assert_eq!(o.on(Ring::Idle), [3, 5]);
+        assert_eq!(o.rings_text(), "working: core, charts · blocked: motion, ci (error) · idle: docs (done), #6");
+        let fmt = NumFmt::default();
+        assert_eq!(d.caption(1, &fmt).unwrap(), "motion · blocked · waiting on review · since 19:46:19");
+        assert!(d.summary(&fmt).starts_with("lead · 2 working · 2 blocked · 2 idle · working: core"));
+        let Ok(Data::Orbit(none)) = data("kind = \"orbit\"", json!(null)) else { panic!() };
+        assert!(none.sats.is_empty() && none.counts().is_empty());
     }
 
     #[test]

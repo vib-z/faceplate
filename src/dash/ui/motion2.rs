@@ -29,6 +29,7 @@ mod globe;
 mod marquee;
 mod notes;
 mod odometer;
+mod orbit;
 mod routes;
 mod stepper;
 mod thought;
@@ -84,6 +85,9 @@ impl Dash {
                 // the change, the detail, the dots and the border.
                 Data::Deck(d) if self.print => d.len().min(20) as u16 + 2,
                 Data::Deck(_) => 9,
+                // The counts and a row a ring; else rings that need the room.
+                Data::Orbit(o) if self.print => o.counts().len() as u16 + 3,
+                Data::Orbit(_) => 16,
             },
             _ => 8,
         }
@@ -108,6 +112,7 @@ impl Dash {
             Data::Tape(t) => self.draw_trades(f, i, r, t, hovered),
             Data::Beam(b) => self.draw_beam(f, i, r, b, color, hovered),
             Data::Deck(d) => self.draw_carousel(f, i, r, d, color),
+            Data::Orbit(o) => self.draw_orbit(f, i, r, o, color, hovered),
         }
         let _ = color;
     }
@@ -123,6 +128,7 @@ impl Dash {
             Data::Tape(t) => self.trades_line(i, t, w),
             Data::Beam(b) => self.beam_line(i, b, w),
             Data::Deck(d) => self.carousel_line(i, d, w),
+            Data::Orbit(o) => self.orbit_line(i, o, w),
         }
     }
 
@@ -137,7 +143,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) | Data::Beam(_) | Data::Deck(_) => return false,
+            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) | Data::Beam(_) | Data::Deck(_) | Data::Orbit(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -161,6 +167,7 @@ impl Dash {
             Some(Kind::Trades) => vec![("↑ ↓", "select a print"), ("Enter", "the print's row")],
             Some(Kind::Beam) => vec![("↑ ↓", "select an edge"), ("Enter", "the edge's row")],
             Some(Kind::Stepper) => vec![("↑ ↓", "select a step"), ("Enter", "the step's row")],
+            Some(Kind::Orbit) => vec![("↑ ↓", "select a satellite"), ("Enter", "the satellite's row")],
             Some(Kind::Carousel) => vec![("← →", "the item before or after"), ("wheel", "the same"), ("Enter", "the item's row")],
             Some(Kind::Marquee) => vec![("wheel", "move the row an item"), ("hover", "hold it still and show the item whole")],
             Some(Kind::Globe) => vec![
@@ -180,6 +187,7 @@ impl Dash {
         match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Notes(n))) => self.notes_mark(n),
             Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => self.trades_mark(i, t),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Orbit(o))) => self.orbit_mark(o),
             Ok(crate::dash::model::PanelData::Motion(items)) if self.dash.panels[i].kind == Kind::Stepper => {
                 self.stepper_mark(items)
             }
@@ -187,8 +195,6 @@ impl Dash {
         }
     }
 
-    /// Toasts for what just went wrong in panel `i` (a place down, a route
-    /// failed) or wants a look (a print over `alert`).
     /// The wheel on a kind that moves its own way.
     pub(super) fn motion2_wheel(&mut self, i: usize, d: i64) {
         match self.dash.panels[i].kind {
@@ -197,6 +203,8 @@ impl Dash {
         }
     }
 
+    /// Toasts for what just went wrong in panel `i` (a place down, a route
+    /// failed) or wants a look (a print over `alert`).
     pub(super) fn motion2_toasts(&mut self, i: usize) {
         use super::motion::State;
         if self.dash.panels[i].kind == Kind::Carousel {
@@ -207,6 +215,7 @@ impl Dash {
             Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) => (State::Error, self.routes_news(i, g), "went wrong"),
             Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => (State::Blocked, self.trades_news(i, t), "large prints"),
             Ok(crate::dash::model::PanelData::Motion2(Data::Beam(b))) => (State::Error, self.beam_news(i, b), "went wrong"),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Orbit(o))) => (State::Blocked, self.orbit_news(i, o), "blocked or failed"),
             _ => return,
         };
         let title = self.dash.panels[i].title.clone();

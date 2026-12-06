@@ -5906,4 +5906,101 @@ warn = 2
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### odometer
+
+```toml
+[[source]]
+id = "metrics"
+file = "data/metrics.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "odometer · requests per second"
+source = "metrics"
+kind = "odometer"
+value = "now.rps"
+format = "number"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ odometer · requests per sec╮
+│            150.1           │
+│                            │
+╰────────────────────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ odometer · requests per second ──────────────── just now ╮
+│                     ▀█  █▀▀ █▀█   ▀█                     │
+│                      █  ▀▀█ █ █    █                     │
+│                     ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                    │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ odometer · requests per second ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                                       ▀█  █▀▀ █▀█   ▀█                                                                       │
+│                                                                        █  ▀▀█ █ █    █                                                                       │
+│                                                                       ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                                                                      │
+│                                                                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

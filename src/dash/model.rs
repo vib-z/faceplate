@@ -358,7 +358,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     };
     let limited = |n: usize| panel.limit.map_or(n, |l| l.min(n));
     let mut data = match panel.kind {
-        Kind::Kpi => PanelData::Kpi(reduce(
+        Kind::Kpi | Kind::Odometer => PanelData::Kpi(reduce(
             panel,
             panel.value.as_ref().expect("validated"),
             &rows,

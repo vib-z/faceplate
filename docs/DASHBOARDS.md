@@ -760,6 +760,20 @@ warn = 2                        # bp
 
 Motion: in: the spread row first, then levels cascade out from it, asks up and bids down, each bar growing from the right edge, within 600 ms · update: a changed size goes bold from its first changed digit for 300 ms (none flash when over a quarter change); bars settle on their new totals; a new level grows its bar in; a level that left keeps its row for three frames, dimming through `▓ ▒ ░`, then the rows close · attention: a spread that crosses `warn` or `bad` pulses reversed twice, then holds bold beside its word · rest: the ladder with every number.
 
+### odometer
+
+A kpi whose digits roll. It takes the same keys as `kpi` (`value`, `agg`, `format`, `warn`, `bad`) and draws the same big digits, change line and crossing alarm. When the value changes, each digit that changed rolls through the digits between the old and the new one, up for a rise and down for a fall, while the digits left of the change hold still. The `▲ +12` line updates once the roll ends. Hovering the number gives the exact value and the one before: `1,284 · was 1,261`. The rest frame is the kpi's, so `--print` and `--json` never show a half-rolled digit.
+
+```toml
+[[panel]]
+title = "Requests per second"
+source = "metrics"
+kind = "odometer"
+value = "now.rps"
+```
+
+Motion: in: the digits roll up from zero in four steps · update: each changed digit rolls through the digits between, up for a rise and down for a fall, within 300 ms; digits left of the change hold, and the change line follows at the end · attention: a crossing of `warn` or `bad` pulses reversed twice, then bold, and posts a toast · rest: the number and its change line.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

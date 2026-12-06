@@ -718,3 +718,10 @@ source = "markets"
 kind = "orderbook"
 items = "book"
 warn = 2
+
+[[panel]]
+title = "odometer · requests per second"
+source = "metrics"
+kind = "odometer"
+value = "now.rps"
+format = "number"

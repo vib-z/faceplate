@@ -59,7 +59,7 @@ fn fit(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
 impl Dash {
     /// A number panel: in a tight pane it moves into the one-line strip.
     pub(super) fn is_number(&self, i: usize) -> bool {
-        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Gauge)
+        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Odometer | Kind::Gauge)
     }
 
     /// The fewest rows the panel's full form is comfortable in (the layout
@@ -67,7 +67,7 @@ impl Dash {
     pub(super) fn min_height(&self, i: usize) -> u16 {
         let p = &self.dash.panels[i];
         let min = match p.kind {
-            Kind::Kpi | Kind::Gauge => 3,
+            Kind::Kpi | Kind::Odometer | Kind::Gauge => 3,
             Kind::Sparkline => 4,
             Kind::Line => 8,
             Kind::Pie => 7,

@@ -21,6 +21,7 @@ use crate::dash::motion2::Data;
 use crate::dash::spec::Kind;
 
 mod book;
+mod odometer;
 
 impl Dash {
     pub(super) fn motion2_height(&self, i: usize) -> u16 {

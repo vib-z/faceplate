@@ -83,6 +83,74 @@ pub fn turn(from: f64, to: f64, steps: u64, s: Option<u64>) -> f64 {
     from + d * crate::motion::ease(u)
 }
 
+/// A big digit (`big_text`, three rows of half blocks) as six rows of
+/// pixels, three wide: the frames of an odometer wheel.
+fn digit_pixels(d: u8) -> [[bool; 3]; 6] {
+    let rows = crate::dash::ui::big_text(&char::from(b'0' + d % 10).to_string());
+    let mut px = [[false; 3]; 6];
+    for (r, row) in rows.iter().enumerate() {
+        for (x, c) in row.chars().take(3).enumerate() {
+            let (top, bottom) = match c {
+                '█' => (true, true),
+                '▀' => (true, false),
+                '▄' => (false, true),
+                _ => (false, false),
+            };
+            px[2 * r][x] = top;
+            px[2 * r + 1][x] = bottom;
+        }
+    }
+    px
+}
+
+/// The wheel of digits 0 to 9 at position `pos` (a fraction is between two
+/// digits, the next one below), as three rows of half blocks: the window
+/// slides down the wheel half a row at a time.
+fn wheel(pos: f64) -> [String; 3] {
+    let off = (pos.rem_euclid(10.0) * 6.0).round() as usize;
+    let lit = |p: usize, x: usize| {
+        let p = (off + p) % 60;
+        digit_pixels((p / 6) as u8)[p % 6][x]
+    };
+    std::array::from_fn(|r| {
+        (0..3)
+            .map(|x| match (lit(2 * r, x), lit(2 * r + 1, x)) {
+                (true, true) => '█',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (false, false) => ' ',
+            })
+            .collect()
+    })
+}
+
+/// `new` in big digits, `s` frames after it changed from `old`: each digit
+/// that differs rolls through the digits between (up for a rise, down for a
+/// fall) in four steps; the rest hold. The strings line up from the right,
+/// so a new leading digit rolls up from blank. Still, or done: `new` as it
+/// rests, exactly `big_text(new)`.
+pub fn rolled_big(old: &str, new: &str, up: bool, s: Option<u64>) -> [String; 3] {
+    if along(s, STEPS) >= 1.0 || old == new {
+        return crate::dash::ui::big_text(new);
+    }
+    let (o, n): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let mut rows = [String::new(), String::new(), String::new()];
+    for (k, c) in n.iter().enumerate() {
+        let was = (o.len() + k).checked_sub(n.len()).and_then(|j| o.get(j)).copied();
+        let glyph = match (was.and_then(|w| w.to_digit(10)), c.to_digit(10)) {
+            (from, Some(to)) if was != Some(*c) => wheel(roll(from.unwrap_or(0) as u8, to as u8, up, s)),
+            _ => crate::dash::ui::big_text(&c.to_string()),
+        };
+        for (row, g) in rows.iter_mut().zip(glyph) {
+            if k > 0 {
+                row.push(' ');
+            }
+            row.push_str(&g);
+        }
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +182,31 @@ mod tests {
         let shown: Vec<usize> = (0..6).map(|s| trace(10, 4, 1, Some(s))).collect();
         assert_eq!(shown, [0, 3, 5, 8, 10, 10]);
         assert_eq!(trace(10, 4, 1, None), 10);
+    }
+
+    #[test]
+    fn big_digits_roll_only_where_they_changed_and_rest_exactly() {
+        use crate::dash::ui::big_text;
+        // Done, or still: exactly the big digits.
+        assert_eq!(rolled_big("129", "131", true, Some(4)), big_text("131"));
+        assert_eq!(rolled_big("129", "131", true, None), big_text("131"));
+        // A whole digit on the wheel is the digit itself.
+        assert_eq!(wheel(7.0), big_text("7"));
+        let mid = rolled_big("129", "131", true, Some(1));
+        let head = big_text("1");
+        for r in 0..3 {
+            // The leading 1 held; the 2 is half way to 3, the 9 past 0.
+            assert!(mid[r].starts_with(&head[r]), "{mid:?}");
+            assert_eq!(mid[r].chars().count(), big_text("131")[r].chars().count());
+        }
+        assert_eq!(mid[0], [big_text("1")[0].as_str(), " ", &wheel(2.5)[0], " ", &wheel(0.0)[0]].concat());
+        // Each step of a one-digit rise is a different frame, ending on the digit.
+        let frames: Vec<[String; 3]> = (0..5).map(|s| rolled_big("2", "3", true, Some(s))).collect();
+        assert!(frames.windows(2).take(3).all(|w| w[0] != w[1]), "{frames:?}");
+        assert_eq!(frames[4], big_text("3"));
+        // A new leading digit rolls up from blank; separators appear at once.
+        let grown = rolled_big("999", "1,000", true, Some(0));
+        assert_eq!(grown[0].chars().count(), big_text("1,000")[0].chars().count());
     }
 
     #[test]

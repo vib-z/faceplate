@@ -516,7 +516,7 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
-        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi) {
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::Odometer) {
             return self.toast_crossings(i);
         }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
@@ -693,7 +693,7 @@ impl Dash {
         let frac = |k: usize| [0.92, 0.7, 0.84, 0.55, 0.76, 0.4, 0.64][k % 7];
         let shape: Vec<(usize, usize)> = match self.dash.panels[i].kind {
             // Big digits in the middle.
-            Kind::Kpi | Kind::Gauge => {
+            Kind::Kpi | Kind::Odometer | Kind::Gauge => {
                 let bw = (w * 2 / 5).max(3);
                 (0..rows.min(3)).map(|_| ((w - bw) / 2, bw)).collect()
             }

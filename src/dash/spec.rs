@@ -142,6 +142,8 @@ pub enum Kind {
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
+    /// A KPI whose changed digits roll to the new value.
+    Odometer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1053,6 +1055,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     };
     match p.kind {
         Kind::Kpi => need(value.is_some(), "a kpi needs value")?,
+        Kind::Odometer => need(value.is_some(), "an odometer needs value")?,
         Kind::Gauge => need(
             value.is_some() && max.is_some(),
             "a gauge needs value and max",
@@ -1139,6 +1142,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         && !matches!(
             p.kind,
             Kind::Kpi
+                | Kind::Odometer
                 | Kind::Gauge
                 | Kind::Bar
                 | Kind::Line
@@ -1194,7 +1198,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         bail!("{what}: priority is 1 (always shown), 2 (the default) or 3 (first to fold)");
     }
     let size = p.size.unwrap_or(match p.kind {
-        Kind::Kpi | Kind::Gauge => Size::Small,
+        Kind::Kpi | Kind::Odometer | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,

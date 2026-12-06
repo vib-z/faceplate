@@ -1284,7 +1284,7 @@ impl Dash {
         }
         let n = self.len(i) as u16;
         match p.kind {
-            Kind::Kpi => 6,
+            Kind::Kpi | Kind::Odometer => 6,
             Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
@@ -1444,6 +1444,8 @@ impl Dash {
         }
         let color = self.panel_color(i);
         match data {
+            // Its digits roll instead of the number settling.
+            PanelData::Kpi(v) if p.kind == Kind::Odometer => self.draw_odometer(f, i, inner, v, color),
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
                 self.draw_waffle_ratio(f, inner, *value, *max, color, &p.fmt)
@@ -1546,24 +1548,22 @@ impl Dash {
         }
         let fits = |t: &str| big_text(t)[0].chars().count() as u16 <= width;
         if fits(&exact) {
-            return (big_text(&exact).to_vec(), None);
+            return (self.big_rows(i, &exact, &|n| fmt_num(n, &p.fmt)), None);
         }
         if let Some(n) = to_number(v) {
             let money = p.fmt.format == super::mapping::Format::Money;
-            let whole = fmt_num(
-                n.round(),
-                &NumFmt {
-                    format: super::mapping::Format::Int,
-                    prefix: p
-                        .fmt
-                        .prefix
-                        .clone()
-                        .or_else(|| money.then(|| "$".to_string())),
-                    suffix: p.fmt.suffix.clone(),
-                },
-            );
+            let whole_fmt = NumFmt {
+                format: super::mapping::Format::Int,
+                prefix: p
+                    .fmt
+                    .prefix
+                    .clone()
+                    .or_else(|| money.then(|| "$".to_string())),
+                suffix: p.fmt.suffix.clone(),
+            };
+            let whole = fmt_num(n.round(), &whole_fmt);
             if whole != exact && fits(&whole) {
-                return (big_text(&whole).to_vec(), Some(exact));
+                return (self.big_rows(i, &whole, &|n| fmt_num(n.round(), &whole_fmt)), Some(exact));
             }
             let compact = NumFmt {
                 format: super::mapping::Format::Compact,
@@ -1576,7 +1576,7 @@ impl Dash {
             };
             let short = fmt_num(n, &compact);
             if fits(&short) {
-                return (big_text(&short).to_vec(), Some(exact));
+                return (self.big_rows(i, &short, &|n| fmt_num(n, &compact)), Some(exact));
             }
         }
         (vec![exact], None)
@@ -1647,7 +1647,8 @@ impl Dash {
         };
         // Big digits that fill the box go without the change line.
         if !big || usize::from(r.height) > rows.len() {
-            let mut change = self.change_line(i, to_number(v), r.width);
+            // An odometer's change line updates once its digits have rolled.
+            let mut change = if self.rolling(i) { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
             if let Some((c, word, m)) = alarm {
                 change.spans.push(Span::styled(
                     format!("  {word}"),

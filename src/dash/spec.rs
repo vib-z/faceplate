@@ -59,6 +59,19 @@ pub enum Kind {
     Text,
     Gauge,
     Pie,
+    Agents,
+    Tasks,
+    JobProgress,
+    Log,
+    Feed,
+    Kanban,
+    Approvals,
+    Alert,
+    Clock,
+    Checks,
+    Inspect,
+    DiffStat,
+    Thread,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -133,6 +146,23 @@ pub struct PanelSpec {
     pub size: Option<Size>,
     pub height: Option<u16>,
     pub color: Option<String>,
+    /// Collaboration panels: the rows (default: the first list in the result).
+    pub items: Option<String>,
+    /// Collaboration panels: a path per role (`{ state = "status" }`).
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
+    /// Kanban: lane order.
+    #[serde(default)]
+    pub lanes: Vec<String>,
+    /// Clock: time zones ("local", "UTC", "America/New_York").
+    #[serde(default)]
+    pub zones: Vec<String>,
+    /// Clock: count down to this time.
+    pub until: Option<String>,
+    /// Clock: count up from this time.
+    pub since: Option<String>,
+    /// Log: wrap long lines instead of cutting them.
+    pub wrap: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -217,6 +247,8 @@ pub struct Panel {
     pub color: Option<Color>,
     /// The rows every path of this panel walks (up to the first `[]`).
     pub rows: Option<Vec<Step>>,
+    /// Collaboration panels (agents, tasks, log...): rows, roles and options.
+    pub collab: Option<super::collab::Config>,
 }
 
 #[derive(Debug, Clone)]
@@ -514,6 +546,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
                 .ok_or_else(|| anyhow::anyhow!("{what}: no source {id:?}"))?,
         ),
         None if p.kind == Kind::Text && p.text.is_some() => None,
+        None if p.kind == Kind::Clock => None,
         None => bail!("{what}: needs a source"),
     };
     let value = expr(&p.value)?;
@@ -585,7 +618,25 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             p.text.is_some() || value.is_some(),
             "a text panel needs text or value",
         )?,
+        Kind::Agents
+        | Kind::Tasks
+        | Kind::JobProgress
+        | Kind::Log
+        | Kind::Feed
+        | Kind::Kanban
+        | Kind::Approvals
+        | Kind::Alert
+        | Kind::Clock
+        | Kind::Checks
+        | Kind::Inspect
+        | Kind::DiffStat
+        | Kind::Thread => {}
     }
+    let collab = if p.kind.is_collab() {
+        Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
+    } else {
+        None
+    };
     if p.agg.is_some()
         && !matches!(
             p.kind,
@@ -620,6 +671,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
+        k if k.is_collab() => super::collab::default_size(k),
         _ => Size::Large,
     });
     Ok(Panel {
@@ -642,6 +694,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         height: p.height,
         color,
         rows,
+        collab,
     })
 }
 

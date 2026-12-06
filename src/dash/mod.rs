@@ -3,6 +3,7 @@
 //! `model` turn results into panel data, `ui` is the screen; this module owns
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
+pub mod collab;
 pub mod library;
 pub mod mapping;
 pub mod model;
@@ -601,6 +602,7 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             }
             model::PanelData::List(items) => format!("{} items", items.len()),
             model::PanelData::Text(t) => format!("{} characters of text", t.chars().count()),
+            model::PanelData::Collab(c) => c.summary(views::now()),
         };
         let warnings = empty_paths(p, &now.result);
         println!(

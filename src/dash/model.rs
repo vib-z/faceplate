@@ -33,6 +33,8 @@ pub enum PanelData {
     },
     List(Vec<(String, String, Value)>),
     Text(String),
+    /// Agents, tasks, log, kanban and the other collaboration panels.
+    Collab(super::collab::Collab),
 }
 
 impl PanelData {
@@ -42,6 +44,7 @@ impl PanelData {
             PanelData::Series(p) => p.len(),
             PanelData::Table { rows, .. } => rows.len(),
             PanelData::List(items) => items.len(),
+            PanelData::Collab(c) => c.len(),
             _ => 0,
         }
     }
@@ -64,6 +67,7 @@ impl PanelData {
             }),
             PanelData::Table { rows, .. } => rows.get(i).cloned(),
             PanelData::List(items) => items.get(i).map(|x| x.2.clone()),
+            PanelData::Collab(c) => c.row(i),
             _ => None,
         }
     }
@@ -94,6 +98,7 @@ impl PanelData {
                     format!("{l} · {d}")
                 }
             }),
+            PanelData::Collab(c) => c.caption(i, crate::views::now()),
             _ => None,
         }
     }
@@ -212,6 +217,9 @@ fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
 
 /// Evaluate a panel against its source's latest result (None: not fetched).
 pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, String> {
+    if let (Some(cfg), None) = (&panel.collab, panel.source) {
+        return super::collab::evaluate(panel.kind, cfg, &Value::Null).map(PanelData::Collab);
+    }
     let Some(result) = result else {
         return match (&panel.text, panel.source) {
             (Some(t), None) => Ok(PanelData::Text(t.clone())),
@@ -222,6 +230,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         return Err(e);
     }
     let root = data_root(result);
+    if let Some(cfg) = &panel.collab {
+        return super::collab::evaluate(panel.kind, cfg, &root).map(PanelData::Collab);
+    }
     let skip = panel.rows.as_ref().map_or(0, Vec::len);
     let rows: Vec<&Value> = match &panel.rows {
         Some(prefix) => {
@@ -313,6 +324,19 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             (None, Some(t)) => t.clone(),
             (None, None) => String::new(),
         }),
+        Kind::Agents
+        | Kind::Tasks
+        | Kind::JobProgress
+        | Kind::Log
+        | Kind::Feed
+        | Kind::Kanban
+        | Kind::Approvals
+        | Kind::Alert
+        | Kind::Clock
+        | Kind::Checks
+        | Kind::Inspect
+        | Kind::DiffStat
+        | Kind::Thread => unreachable!("collaboration panels are evaluated above"),
     };
     let pie = panel.kind == Kind::Pie;
     // A pie keeps six slices by default and folds the rest into one "Other".

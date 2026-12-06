@@ -67,8 +67,9 @@ impl Surface {
         }
     }
 
-    /// The tree laid out at its natural height into `area` from its top,
-    /// with `focused` drawn focused; no modal overlays.
+    /// The tree laid out at its natural height (at most
+    /// `a2ui_tui::surface::MAX_SCRATCH_ROWS`) into `area` from its top, with
+    /// `focused` drawn focused; no modal overlays.
     pub fn draw(&self, frame: &mut Frame, area: Rect, focused: Option<&str>) {
         if let Some(r) = self.renderer() {
             r.render_scrolled(frame, area, 0, focused);

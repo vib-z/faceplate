@@ -10,6 +10,32 @@ use ratatui::{
 use a2ui_base::model::component_context::ComponentContext;
 use crate::component_impl::TuiComponent;
 
+thread_local! {
+    /// faceplate patch: the buttons drawn while `record_buttons` runs.
+    static DRAWN: std::cell::RefCell<Option<Vec<DrawnButton>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// faceplate patch: a button as drawn, so a caller can hit-test every button
+/// from one render instead of drawing each one focused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnButton {
+    pub id: String,
+    /// Its block, clipped to the frame.
+    pub area: Rect,
+    /// Its `checks` pass: it is not drawn dim.
+    pub enabled: bool,
+    /// Drawn as an item of a template.
+    pub templated: bool,
+}
+
+/// faceplate patch: run `f` and return, with its result, every button it drew.
+pub fn record_buttons<T>(f: impl FnOnce() -> T) -> (T, Vec<DrawnButton>) {
+    let before = DRAWN.with(|d| d.replace(Some(vec![])));
+    let out = f();
+    let drawn = DRAWN.with(|d| d.replace(before)).unwrap_or_default();
+    (out, drawn)
+}
+
 /// Button component implementation.
 ///
 /// Renders a bordered or styled block with optional child content inside.
@@ -85,6 +111,15 @@ impl TuiComponent for ButtonComponent {
         };
 
         let block = block.style(final_style);
+
+        let drawn = inner.intersection(frame.area());
+        if !drawn.is_empty() {
+            DRAWN.with(|d| {
+                if let Some(v) = d.borrow_mut().as_mut() {
+                    v.push(DrawnButton { id: ctx.component_id.clone(), area: drawn, enabled: checks_pass, templated: ctx.template_index.is_some() });
+                }
+            });
+        }
 
         // Compute the inner area for the child (inside the block's borders).
         let child_area = block.inner(inner);

@@ -12,5 +12,9 @@ Source changes, each marked `faceplate patch` in the code, because what a source
 - `src/components/image.rs`: an image is decoded only from a raster `data:` URI, with bounded
   dimensions and memory. A local path, a remote URL or SVG is never opened; it shows as the text
   placeholder.
+- `src/surface.rs`: `render_scrolled` lays out at most `MAX_SCRATCH_ROWS` rows off screen, so a
+  server's `minHeight` cannot make it allocate a `u16::MAX`-row buffer.
+- `src/components/button.rs`: `record_buttons` returns where each button was drawn, enabled or
+  not, so a caller hit-tests every button from one render.
 
 Drop this copy and depend on the published crate again once upstream makes chafa optional.

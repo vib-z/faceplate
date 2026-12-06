@@ -2,11 +2,13 @@
 //! width into a scratch buffer at its natural height, by a2ui-tui's own
 //! scrolled render; the rows that fit the box are copied in, in the
 //! terminal's colours with no painted background, and scroll like a text
-//! panel. Each button is found by drawing it focused once and seeing which
-//! cells change. A button with no `[[action]]` on its name is dim; pressing
-//! one only ever asks for the board's own action, behind its confirm.
+//! panel. The same render says where it drew each button. A button with no
+//! `[[action]]` on its name is dim; pressing one only ever asks for the
+//! board's own action, behind its confirm.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use a2ui_tui::components::button::record_buttons;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
@@ -33,7 +35,10 @@ const FLOW: u16 = 58;
 /// A surface laid out at one width: its rows and where each button is.
 pub struct Drawn {
     pub buf: Buffer,
+    /// Where each of the panel's buttons is, if it was drawn.
     pub buttons: Vec<Option<Rect>>,
+    /// Each button's checks pass: it can be pressed.
+    pub enabled: Vec<bool>,
 }
 
 type Cache = Vec<(u16, Vec<Value>, Rc<Drawn>)>;
@@ -65,40 +70,29 @@ pub fn drawn(u: &Ui, width: u16) -> Rc<Drawn> {
 
 fn lay_out(u: &Ui, width: u16) -> Drawn {
     let Ok(s) = crate::ui::Surface::new(&u.messages) else {
-        return Drawn { buf: Buffer::empty(Rect::new(0, 0, width, 1)), buttons: vec![] };
+        return Drawn { buf: Buffer::empty(Rect::new(0, 0, width, 1)), buttons: vec![], enabled: vec![] };
     };
     let rows = s.height(width).unwrap_or(1).clamp(1, MAX_ROWS);
     let area = Rect::new(0, 0, width, rows);
-    let paint = |focus: Option<&str>| {
-        let mut t = Terminal::new(TestBackend::new(width, rows)).expect("test backend");
-        t.draw(|f| s.draw(f, area, focus)).expect("draw");
-        t.backend().buffer().clone()
-    };
-    let buf = paint(None);
-    let buttons = u
-        .buttons
-        .iter()
-        .map(|b| {
-            let lit = paint(Some(&b.id));
-            let changed: Vec<(u16, u16)> =
-                (0..rows).flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| lit[(x, y)] != buf[(x, y)]).collect();
-            let (x0, y0) = changed.iter().fold((u16::MAX, u16::MAX), |(a, b), &(x, y)| (a.min(x), b.min(y)));
-            let (x1, y1) = changed.iter().fold((0, 0), |(a, b), &(x, y)| (a.max(x), b.max(y)));
-            (!changed.is_empty()).then(|| Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
-        })
-        .collect();
-    squeeze(buf, buttons)
+    // One render, which says where it drew each button.
+    let mut t = Terminal::new(TestBackend::new(width, rows)).expect("test backend");
+    let (_, drawn) = record_buttons(|| t.draw(|f| s.draw(f, area, None)).map(|_| ()));
+    let buf = t.backend().buffer().clone();
+    let spot = |id: &str| drawn.iter().find(|d| d.id == id && !d.templated);
+    let buttons = u.buttons.iter().map(|b| spot(&b.id).map(|d| d.area.intersection(area)).filter(|r| !r.is_empty())).collect();
+    let enabled = u.buttons.iter().map(|b| spot(&b.id).is_some_and(|d| d.enabled)).collect();
+    squeeze(buf, buttons, enabled)
 }
 
 /// a2ui-tui gives every component a margin of a cell on each side, made for
 /// a full screen. In a box that is mostly air: drop each row that holds only
 /// spaces and vertical borders, and move the buttons with their rows.
-fn squeeze(buf: Buffer, buttons: Vec<Option<Rect>>) -> Drawn {
+fn squeeze(buf: Buffer, buttons: Vec<Option<Rect>>, enabled: Vec<bool>) -> Drawn {
     let (w, h) = (buf.area.width, buf.area.height);
     let air = |y: u16| (0..w).all(|x| matches!(buf[(x, y)].symbol(), " " | "" | "│" | "┃" | "║"));
     let keep: Vec<u16> = (0..h).filter(|&y| !air(y)).collect();
     if keep.is_empty() {
-        return Drawn { buf: Buffer::empty(Rect::new(0, 0, w, 1)), buttons: vec![None; buttons.len()] };
+        return Drawn { buf: Buffer::empty(Rect::new(0, 0, w, 1)), buttons: vec![None; buttons.len()], enabled };
     }
     let mut out = Buffer::empty(Rect::new(0, 0, w, keep.len() as u16));
     for (ny, &y) in keep.iter().enumerate() {
@@ -116,7 +110,7 @@ fn squeeze(buf: Buffer, buttons: Vec<Option<Rect>>) -> Drawn {
             Some(Rect::new(b.x, first as u16, b.width, (last - first + 1) as u16))
         })
         .collect();
-    Drawn { buf: out, buttons }
+    Drawn { buf: out, buttons, enabled }
 }
 
 impl Dash {
@@ -499,6 +493,37 @@ mod tests {
         key(&mut d, KeyCode::Char('a'));
         assert!(d.popup.is_none());
         assert!(d.status.as_ref().unwrap().0.contains("no ack button on show"), "{:?}", d.status);
+    }
+
+    #[test]
+    fn a_huge_min_height_draws_fast_and_bounded() {
+        // Thirty buttons, each asking for 60,000 rows.
+        let mut c = card(0);
+        let comps = c["card"][1]["updateComponents"]["components"].as_array_mut().unwrap();
+        let ids: Vec<String> = (0..30).map(|k| format!("b{k}")).collect();
+        comps[0]["children"] = json!(ids);
+        for (k, id) in ids.iter().enumerate() {
+            comps.push(json!({"id": id, "component": "Button", "child": "ack_l", "minHeight": 60000, "action": {"event": {"name": format!("n{k}")}}}));
+        }
+        let start = std::time::Instant::now();
+        let d = fed(SPEC, c, 100);
+        let u = ui(&d);
+        assert!(u.messages[1].to_string().contains("\"minHeight\":100.0"), "clamped");
+        let drawn = super::drawn(&u, 200);
+        assert!(drawn.buf.area.height <= super::MAX_ROWS);
+        panel(&d, 200, 50);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        // Unsanitized, straight to the renderer: its scratch is capped too.
+        let raw = json!([
+            {"version": "v1.0", "createSurface": {"surfaceId": "main", "catalogId": crate::translate::BASIC_CATALOG}},
+            {"version": "v1.0", "updateComponents": {"surfaceId": "main", "components": [{"id": "root", "component": "Column", "children": ["t"], "minHeight": 65535}, {"id": "t", "component": "Text", "text": "x"}]}},
+        ]);
+        let s = crate::ui::Surface::new(raw.as_array().unwrap()).unwrap();
+        assert_eq!(s.height(300), Some(65535));
+        let start = std::time::Instant::now();
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(300, 10)).unwrap();
+        t.draw(|f| s.draw(f, f.area(), None)).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
     }
 
     #[test]

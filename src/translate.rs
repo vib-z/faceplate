@@ -19,6 +19,8 @@ const MAX_TREE: usize = 32;
 /// At most this many components drawn, shared children and templates counted
 /// each time they draw.
 const MAX_DRAWN: usize = 50_000;
+/// The most a server's `minHeight` or `weight` asks of a component.
+const MAX_SIZE: f64 = 100.0;
 /// A surface's data model holds at most this many values in all, nested at
 /// most `MODEL_DEPTH` deep, however its updates build it.
 const MODEL_VALUES: usize = 20_000;
@@ -848,6 +850,12 @@ fn sanitize_component(c: &mut Value) {
             *c = json!({"id": c["id"], "component": "Text", "text": lines.join("\n"), "variant": "caption"});
         }
         _ => {}
+    }
+    // Sizes a server sets are bounded: the renderer lays out every row.
+    for k in ["minHeight", "weight"] {
+        if let Some(n) = c.get(k).and_then(Value::as_f64) {
+            c[k] = json!(n.clamp(0.0, MAX_SIZE));
+        }
     }
     for (_, v) in c.as_object_mut().into_iter().flatten() {
         if let Value::String(s) = v {

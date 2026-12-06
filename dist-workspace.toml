@@ -1,0 +1,39 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist'
+[dist]
+# The preferred dist version to use in CI (Cargo.toml SemVer syntax)
+cargo-dist-version = "0.34.0"
+# CI backends to support
+ci = "github"
+# The installers to generate for each app
+installers = ["shell", "homebrew"]
+# Target platforms to build apps for (Rust target-triple syntax)
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
+# Path that installers should place binaries in
+install-path = ["$XDG_BIN_HOME/", "~/.local/bin"]
+# Where to host releases
+hosting = "github"
+# Whether to install an updater program
+install-updater = false
+# A custom GitHub repo to publish the Homebrew formula to
+tap = "vib-z/homebrew-tap"
+# The formula's name, so the install line is `brew install vib-z/tap/faceplate`
+formula = "faceplate"
+# Publish jobs to run in CI
+publish-jobs = ["homebrew"]
+# Release only on tag pushes. CI already tests pull requests, and a PR plan
+# would otherwise run with the workflow's contents: write token.
+pr-run-mode = "skip"
+
+# arm64 Linux builds natively on GitHub's arm runner, not cross-compiled.
+[dist.github-custom-runners]
+aarch64-unknown-linux-gnu = "ubuntu-22.04-arm"
+aarch64-unknown-linux-musl = "ubuntu-22.04-arm"
+
+# The gnu builds link against the runner's glibc (ubuntu-22.04: 2.35). Older
+# systems get the static musl build from the installer instead.
+[dist.min-glibc-version]
+aarch64-unknown-linux-gnu = "2.35"
+x86_64-unknown-linux-gnu = "2.35"

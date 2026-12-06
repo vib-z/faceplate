@@ -6,6 +6,7 @@ license = "MIT"
 rust-version = "1.90"
 description = "faceplate: live terminal dashboards that you and your agents both read. TOML boards over MCP tools, commands and files, with JSON output"
 repository = "https://github.com/vib-z/faceplate"
+homepage = "https://github.com/vib-z/faceplate"
 readme = "README.md"
 keywords = ["mcp", "tui", "dashboard", "ratatui", "agents"]
 categories = ["command-line-utilities", "visualization"]
@@ -28,14 +29,15 @@ libc = "0.2"
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 crossterm = "0.29"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
-rmcp = { version = "=3.12.1", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-native-tls"] }
+rmcp = { version = "=3.12.1", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-std", "time", "sync"] }
 # Image panels. All three are already built for a2ui-tui and rmcp, with these features.
 image = { version = "0.25", default-features = false }
 ratatui-image = { version = "11", default-features = false, features = ["crossterm", "image-defaults"] }
-reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+# rustls with the platform verifier: the OS certificate store, no system OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 rmcp = { version = "=3.12.1", default-features = false, features = ["client", "server", "transport-io", "transport-async-rw"] }
@@ -45,6 +47,11 @@ debug = false
 
 [profile.dev.package."*"]
 debug = false
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
 
 # a2ui-tui 0.3.1 with ratatui-image's chafa feature off: see vendor/a2ui-tui/VENDORED.md.
 [patch.crates-io]

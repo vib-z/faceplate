@@ -74,18 +74,29 @@ impl Dash {
         if self.out_of_sight(&plan, w) * 3 <= all.len() {
             return vec![];
         }
-        // In order, as many panels to a page as fit below the tab row.
+        // In order, as many panels to a page as fit below the tab row: the
+        // longest run that fits, found by doubling then halving, so a big
+        // board plans a few runs a page rather than one per panel.
         let mut tabs: Vec<Tab> = vec![];
-        let mut page: Vec<usize> = vec![];
-        for i in all {
-            page.push(i);
-            if page.len() > 1 && !fits(&page, h.saturating_sub(1)) {
-                page.pop();
-                tabs.push(self.auto_tab(std::mem::take(&mut page)));
-                page.push(i);
+        let mut rest = &all[..];
+        while !rest.is_empty() {
+            let fits_n = |n: usize| n == 1 || fits(&rest[..n], h.saturating_sub(1));
+            let (mut lo, mut hi) = (1, 2);
+            while hi <= rest.len() && fits_n(hi) {
+                (lo, hi) = (hi, hi * 2);
             }
+            let mut hi = hi.min(rest.len() + 1);
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if fits_n(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            tabs.push(self.auto_tab(rest[..lo].to_vec()));
+            rest = &rest[lo..];
         }
-        tabs.push(self.auto_tab(page));
         tabs
     }
 

@@ -1269,7 +1269,7 @@ Motion: in: the nodes and the hub draw, then the edges trace from the sources to
 
 Steps on one line, as a variant of `steps`: `✓ Cart ━━ ✓ Shipping ━━ ◑ Payment ╾─── ○ Confirm`. A finished step is `✓` and the connector after it is heavy. The current step shows how far it is as a moon (`○ ◔ ◑ ◕ ●`) and the connector after it fills by half cells to match; a step whose state is a word that means working shows `◉`. A blocked step breathes and the title counts it (`▓ 1 blocked`); a failed one is `✕`; the rest are `○`. The row under the line says `step 3 of 4 · Payment 40%`. When the names do not fit beside the dots they go under them, and when the slots are too narrow for that the steps stand one a row with their words, as `steps` draws them, around the current step. The one-line form drops words: `step 3 of 4 · Payment 40%`, `3/4 Payment 40%`, `3/4 Payment`, `3/4`. Hovering a step gives its caption, `Payment · 40%` or `Cart · done · took 20s`; a click selects it.
 
-It takes exactly the keys of `steps`: `label` (each step's name), `value` (its state: a word, or a fraction from 0 to 1) and `elapsed` (how long a finished step took).
+It takes exactly the keys of `steps`: `label` (each step's name), `value` (its state: a word, or a fraction from 0 to 1) and `elapsed` (how long a finished step took). A state that is a number outside 0 to 1 is a panel error that names the step, `step Cart: 1.2 is not a fraction from 0 to 1`, never a step drawn as done or pending.
 
 ```toml
 [[panel]]

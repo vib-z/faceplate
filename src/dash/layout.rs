@@ -244,6 +244,16 @@ pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
         }
         kept = kept.max(rank);
     }
+    // Rows left over: a one-line panel gets its box back if it fits, the
+    // most important first.
+    let mut lines: Vec<usize> = (0..n).filter(|&i| levels[i] == Level::Line).collect();
+    lines.sort_by_key(|&i| (needs[i].priority, i != focus, i));
+    for i in lines {
+        levels[i] = Level::Min;
+        if !fits(&levels) {
+            levels[i] = Level::Line;
+        }
+    }
 
     let mut plan = build(needs, &levels, mode);
     let total = plan.height();
@@ -264,7 +274,8 @@ pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
     plan
 }
 
-/// Give spare rows to the panels that can use them, a row at a time from the top.
+/// Give spare rows to the panels that can use them, a row at a time from
+/// the top; then one-line panels take a second row, for the whole title.
 fn grow(plan: &mut Plan, needs: &[Need], mut spare: u16) {
     let cap = |r: &Row| {
         r.panels
@@ -285,6 +296,13 @@ fn grow(plan: &mut Plan, needs: &[Need], mut spare: u16) {
         if !gave {
             break;
         }
+    }
+    for r in plan.rows.iter_mut().filter(|r| r.height == 1) {
+        if spare == 0 {
+            break;
+        }
+        r.height = 2;
+        spare -= 1;
     }
 }
 

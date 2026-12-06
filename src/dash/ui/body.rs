@@ -400,10 +400,9 @@ pub(super) mod tests {
         let s = screen(&d, 30, 6);
         let lines: Vec<&str> = s.lines().collect();
         assert!(lines[1].starts_with(" Deploys today 12"), "{s}");
-        assert!(
-            lines[2].contains("Visits per") && lines[2].contains("1,860"),
-            "{s}"
-        );
+        // A spare row gives the summary a second line and its whole title.
+        assert_eq!(lines[2], "  Visits per day", "{s}");
+        assert!(lines[3].contains("1,860"), "{s}");
         assert!(lines[4].starts_with(" ▾ 12 more"), "{s}");
         assert!(lines[5].ends_with("q quit"), "{s}");
     }
@@ -612,6 +611,10 @@ pub(super) mod tests {
             head(30)
         );
         assert!(head(30).starts_with(" ◆ Acme pulse"), "{}", head(30));
+        for w in 10..=20 {
+            let h = head(w);
+            assert!(h.ends_with("⟳ refresh") || h.ends_with(" ⟳"), "{w}: {h:?}");
+        }
     }
 
     /// The cells of the first panel box whose title holds `title`.

@@ -137,11 +137,29 @@ enum Cmd {
 }
 
 fn main() {
+    quiet_broken_pipe();
     let cli = Cli::parse();
     if let Err(e) = run(cli) {
         eprintln!("mcp-view: {e:#}");
         std::process::exit(1);
     }
+}
+
+/// `mcp-view ... | head` closes stdout early: stop quietly, as `cat` does,
+/// instead of the panic `println!` raises on a closed pipe.
+fn quiet_broken_pipe() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .unwrap_or_default();
+        if msg.starts_with("failed printing to stdout") && msg.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        previous(info);
+    }));
 }
 
 #[derive(Clone, Copy, PartialEq)]

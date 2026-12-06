@@ -487,7 +487,7 @@ When the panels do not fit, the board gives up room in this order, cheapest firs
 4. Priority 2 panels become one-line summaries, then fold.
 5. Priority 1 panels become one-line summaries. They never fold.
 
-A step that a later step made unneeded is undone, as long as nothing costlier stays. The focused panel never shrinks to one line; if it still does not fit, the pane scrolls. Spare rows go to panels that can use them.
+A step that a later step made unneeded is undone, as long as nothing costlier stays. The focused panel never shrinks to one line; if it still does not fit, the pane scrolls. Spare rows give a one-line summary its box back when the box fits (priority 1 first), then go to boxes that can grow, then give one-line summaries a second row: the whole title above, a longer summary below. A small pane never leaves blank rows below its panels.
 
 ```toml
 [[panel]]
@@ -512,7 +512,7 @@ A panel with 1 or 2 rows draws its title and this line without a border. A boxed
 
 The "more" line names the folded panels: `▾ 2 more  Branches · Meeting kinds  m opens`. Click a name, or press `m`, to open it zoomed; `m` again opens the next one. Tab skips folded panels.
 
-The header and footer give way too. The title shortens first (to 12 characters), then the age and live text shorten, and the ⟳ refresh button always stays. In the footer, action buttons shrink to their keys, then hints go in this order: `↕ wheel for more`, `: commands`, `m more`, and last `? help` and `q quit`.
+The header and footer give way too. The title shortens first (to 12 characters), then the age and live text shorten, and the ⟳ refresh button always stays. Under about 15 columns it is the `⟳` alone, never a cut word. In the footer, action buttons shrink to their keys, then hints go in this order: `↕ wheel for more`, `: commands`, `m more`, and last `? help` and `q quit`.
 
 Zoom: `z`, or a double-click on a panel's title, gives the focused panel the whole pane in its full form, with `zoom · Esc to go back` on its border. `z` or Esc goes back.
 

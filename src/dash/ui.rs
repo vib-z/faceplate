@@ -938,7 +938,11 @@ impl Dash {
         } else {
             "⟳ refresh"
         };
-        let button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
+        let mut button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
+        if button.width() as u16 + 4 > r.width {
+            // Too narrow for the word: the glyph alone, never a cut word.
+            button = self.button("⟳", self.hover == Some(Hit::Refresh), p.text);
+        }
         let bw = button.width() as u16;
         // A quiet pulse: the live dot lights for a second when live data lands.
         let live = self.live_every().map(|every| {

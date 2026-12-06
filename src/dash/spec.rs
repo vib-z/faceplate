@@ -78,6 +78,10 @@ pub struct SourceSpec {
     pub file: Option<String>,
     /// A command run without a shell, from the spec's folder; stdout is the data.
     pub exec: Option<Vec<String>>,
+    /// `builtin = "agents"`: faceplate's own reader of local agent sessions.
+    pub builtin: Option<String>,
+    /// With `builtin = "agents"`: how far back a session may have changed.
+    pub since: Option<String>,
     pub refresh_every: Option<String>,
 }
 
@@ -521,6 +525,9 @@ pub enum Fetch {
     File(PathBuf),
     /// A command run without a shell; its stdout is read like a file.
     Exec(Vec<String>),
+    /// Claude Code and Codex sessions on this machine, read in-process from
+    /// their own folders. It takes no path, so a spec cannot aim it elsewhere.
+    Agents(crate::agents::Reader),
 }
 
 impl Fetch {
@@ -529,6 +536,7 @@ impl Fetch {
             Fetch::Tool { via, tool, args } => format!("{} {args}", via.describe(tool)),
             Fetch::File(p) => format!("file {}", p.display()),
             Fetch::Exec(argv) => format!("exec {}", argv.join(" ")),
+            Fetch::Agents(r) => r.describe(),
         }
     }
 }
@@ -1256,6 +1264,21 @@ fn expand_home(p: &str) -> PathBuf {
 }
 
 fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
+    if let Some(b) = &s.builtin {
+        let other = s.connector.is_some() || s.command.is_some() || s.url.is_some() || s.tool.is_some()
+            || s.args.is_some() || s.file.is_some() || s.exec.is_some();
+        if b != "agents" {
+            bail!("{what}: the builtin source is \"agents\"");
+        }
+        if other {
+            bail!("{what}: a builtin source takes since and refresh_every and nothing else");
+        }
+        let since = s.since.as_deref().map(views::parse_duration).transpose()?;
+        return Ok(Fetch::Agents(crate::agents::Reader::new(since)));
+    }
+    if s.since.is_some() {
+        bail!("{what}: since belongs to builtin = \"agents\"");
+    }
     let mcp = s.connector.is_some() || s.command.is_some() || s.url.is_some();
     let tool_parts = mcp || s.tool.is_some() || s.args.is_some();
     match (&s.file, &s.exec) {
@@ -1344,6 +1367,7 @@ pub(crate) fn check_fetch(what: &str, fetch: &Fetch) -> Result<()> {
             }
             no_secrets(what, via, args)?;
         }
+        Fetch::Agents(_) => {}
     }
     Ok(())
 }

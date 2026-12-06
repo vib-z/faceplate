@@ -124,6 +124,7 @@ exec = ["gh", "pr", "list", "--json", "number,title,author"]
 - A file or a command's output is read up to 8 MB. Past that the panel says so, and a command is stopped.
 - `exec` only reads. A command that looks like it writes is refused when the spec loads: programs such as `rm`, `mv`, `cp`, `tee`, `kill` or `sudo`, and any word such as `push`, `delete`, `create`, `apply`, `post` or `run` (`--method=POST`, `-XPOST` and a group such as `-sXPOST` count too). The spec file is yours: anything it runs, you wrote.
 - A file or command source takes no `connector`, `command`, `url`, `tool` or `args`, and an `[[action]]` cannot reuse it.
+- `builtin = "agents"` is faceplate's own reader of the Claude Code and Codex sessions on this machine. It takes no path. `faceplate agents` is the board built on it: see [AGENTS-BOARD.md](AGENTS-BOARD.md).
 - `dash check` reads files and runs confirmed commands fresh, so a spec of local sources checks with no `--seed`. A command you have not confirmed is not run (see Safety).
 - `dash save` copies the spec into the library folder, and relative paths then start there. Give `~/...` or absolute paths for files kept elsewhere.
 

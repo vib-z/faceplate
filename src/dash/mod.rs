@@ -152,11 +152,21 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
             };
             json!({ "tool": tool, "via": via, "args": args })
         }
+        Fetch::Agents(r) => json!({ "builtin": r.describe() }),
     };
     v.to_string()
 }
 
+/// A board fed only by the agent sessions keeps no cache file: it neither
+/// writes one nor reads one (nor resolves the cache folder).
+fn uncached(dash: &Dashboard) -> bool {
+    !dash.sources.is_empty() && dash.sources.iter().all(|s| matches!(s.fetch, Fetch::Agents(_)))
+}
+
 fn read_cache(name: &str, dash: &Dashboard) -> CacheFile {
+    if uncached(dash) {
+        return CacheFile::default();
+    }
     std::fs::read_to_string(cache_file(name, dash))
         .ok()
         .and_then(|t| serde_json::from_str::<CacheFile>(&t).ok())
@@ -173,6 +183,8 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
                 .sources
                 .remove(&s.id)
                 .filter(|c| c.call == source_key(s, &dash.dir))
+                // Session titles and prompts are never read back from a cache.
+                .filter(|_| !matches!(s.fetch, Fetch::Agents(_)))
                 .unwrap_or_default();
             SourceState {
                 now: c.now,
@@ -183,13 +195,36 @@ pub(super) fn cached_states(name: &str, dash: &Dashboard) -> Vec<SourceState> {
         .collect()
 }
 
+/// The cache is a convenience: failing to write it never fails a read, but
+/// the owner hears of it once, since saved filters live there too. In the
+/// terminal board it is a toast (and in `@`); elsewhere one stderr line.
+fn save_cache(name: &str, d: &mut Dash, in_board: bool) {
+    let Err(e) = write_cache(name, &d.dash, &d.sources) else {
+        return;
+    };
+    if std::mem::replace(&mut d.cache_told, true) {
+        return;
+    }
+    let line = format!("cache not saved: {e:#}; saved filters may be lost");
+    if in_board {
+        d.tell(line);
+    } else {
+        eprintln!("{line}");
+    }
+}
+
 fn write_cache(name: &str, dash: &Dashboard, states: &[SourceState]) -> Result<()> {
+    if uncached(dash) {
+        return Ok(());
+    }
     let file = CacheFile {
         spec: dash.spec.to_string_lossy().into_owned(),
         sources: dash
             .sources
             .iter()
             .zip(states)
+            // Session titles and prompts stay in memory, never in the cache.
+            .filter(|(s, _)| !matches!(s.fetch, Fetch::Agents(_)))
             .map(|(s, st)| {
                 (
                     s.id.clone(),
@@ -244,12 +279,57 @@ fn connector_label(s: &spec::Source) -> Option<String> {
 /// a prepared command by its program's path, its folder and every argument,
 /// so a changed command asks again. A command that cannot run asks nothing:
 /// it fails with its reason.
-fn trust_label(s: &spec::Source, dir: &Path) -> Option<String> {
+/// A board of one's own that reads the agent sessions is confirmed by its
+/// spec file; the board built into the binary (`faceplate agents`) asks nothing.
+fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<Approval> {
     match &s.fetch {
         Fetch::Exec(_) => {
-            matches!(s.run, Some(Ok(_))).then(|| format!("exec {}", source_key(s, dir)))
+            matches!(s.run, Some(Ok(_))).then(|| Approval::Exec(source_key(s, &dash.dir)))
         }
-        _ => connector_label(s),
+        Fetch::Agents(_) => (!crate::agents::stock(dash)).then(|| agents_label(dash)),
+        _ => connector_label(s).map(Approval::Connector),
+    }
+}
+
+fn agents_label(dash: &Dashboard) -> Approval {
+    Approval::Agents(dash.spec.to_string_lossy().into_owned())
+}
+
+/// One yes the owner gave, typed by what it lets run, so no answer for one
+/// kind of source can ever stand for another: a connector named `agents` or
+/// `exec` is still only a connector. Saved as `{"connector": "Gmail
+/// search_threads"}`, `{"exec": "<command>"}` or `{"agents": "<board path>"}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Approval {
+    Connector(String),
+    Exec(String),
+    Agents(String),
+}
+
+/// An entry of the answers file: typed, or a bare string from before types,
+/// read as it always was: `exec <command>` a command when the rest is a
+/// command key (a JSON object), anything else a connector tool, so a saved
+/// `exec list_items` still lets the connector `exec` run `list_items`. (Board approvals never shipped untyped, so a bare
+/// `agents …` is a connector's, as it was.)
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Typed(Approval),
+    Bare(String),
+}
+
+impl From<Saved> for Approval {
+    fn from(s: Saved) -> Self {
+        match s {
+            Saved::Typed(a) => a,
+            Saved::Bare(l) => match l.strip_prefix("exec ") {
+                Some(c) if serde_json::from_str::<serde_json::Map<String, Value>>(c).is_ok() => {
+                    Approval::Exec(c.to_string())
+                }
+                _ => Approval::Connector(l),
+            },
+        }
     }
 }
 
@@ -263,11 +343,14 @@ fn command_lines(s: &spec::Source) -> Option<Vec<String>> {
     }
 }
 
-fn confirmed() -> Vec<String> {
-    let all: Vec<String> = std::fs::read_to_string(read_only_file())
+fn confirmed() -> Vec<Approval> {
+    let all: Vec<Approval> = std::fs::read_to_string(read_only_file())
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+        .and_then(|t| serde_json::from_str::<Vec<Saved>>(&t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(Approval::from)
+        .collect();
     match views::moved_config() {
         Some((old, new)) => carry_over(all, &old, &new),
         None => all,
@@ -277,24 +360,29 @@ fn confirmed() -> Vec<String> {
 /// A command confirmed before the rename names its folder under the old
 /// config path. The move left that path as a link to the new folder, so the
 /// same program, arguments and folder keep their yes under the new path.
-fn carry_over(mut all: Vec<String>, old: &str, new: &str) -> Vec<String> {
+fn carry_over(mut all: Vec<Approval>, old: &str, new: &str) -> Vec<Approval> {
     let (old_in, new_in) = (format!("{old}/"), format!("{new}/"));
     let (old_at, new_at) = (format!("\"{old}\""), format!("\"{new}\""));
-    let carried: Vec<String> = all
+    let carried: Vec<Approval> = all
         .iter()
-        .filter(|l| l.starts_with("exec ") && (l.contains(&old_in) || l.contains(&old_at)))
-        .map(|l| l.replace(&old_in, &new_in).replace(&old_at, &new_at))
-        .filter(|l| !all.contains(l))
+        .filter_map(|a| match a {
+            Approval::Exec(c) if c.contains(&old_in) || c.contains(&old_at) => {
+                Some(Approval::Exec(c.replace(&old_in, &new_in).replace(&old_at, &new_at)))
+            }
+            _ => None,
+        })
+        .filter(|a| !all.contains(a))
         .collect();
     all.extend(carried);
     all
 }
 
-fn remember_read_only(tools: &[String]) -> Result<()> {
+/// Saves every answer typed, so a file written once is all typed after.
+fn remember_read_only(yes: &[Approval]) -> Result<()> {
     let mut all = confirmed();
-    for t in tools {
-        if !all.contains(t) {
-            all.push(t.clone());
+    for a in yes {
+        if !all.contains(a) {
+            all.push(a.clone());
         }
     }
     views::write_json(&read_only_file(), &all)
@@ -305,7 +393,7 @@ fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
     let yes = confirmed();
     ids.iter()
         .copied()
-        .filter(|i| trust_label(&dash.sources[*i], &dash.dir).is_some_and(|l| !yes.contains(&l)))
+        .filter(|i| trust_label(&dash.sources[*i], dash).is_some_and(|l| !yes.contains(&l)))
         .collect()
 }
 
@@ -351,6 +439,12 @@ async fn fetch_local(s: &spec::Source, dir: &Path) -> Result<Value> {
             Some(Err(e)) => bail!("running {}: {e}", argv[0]),
             None => bail!("running {}: the command was never prepared", argv[0]),
         },
+        Fetch::Agents(r) => {
+            let r = r.clone();
+            tokio::task::spawn_blocking(move || r.result())
+                .await
+                .context("the session read stopped")?
+        }
         Fetch::Tool { .. } => bail!("not a file or command source"),
     }
 }
@@ -512,7 +606,7 @@ fn spawn_refresh(rt: &tokio::runtime::Runtime, dash: &Dashboard, ids: &[usize], 
                     args: args.clone(),
                 },
             )),
-            Fetch::File(_) | Fetch::Exec(_) | Fetch::Tool { via: Via::Exec, .. } => {
+            Fetch::File(_) | Fetch::Exec(_) | Fetch::Agents(_) | Fetch::Tool { via: Via::Exec, .. } => {
                 let (s, dir, tx) = (s.clone(), dash.dir.clone(), tx.clone());
                 rt.spawn(async move {
                     let msg = match fetch_local(&s, &dir).await {
@@ -706,6 +800,9 @@ fn start_refresh(
                 commands.push(c);
             }
         }
+        let sessions = ask
+            .iter()
+            .any(|i| matches!(d.dash.sources[*i].fetch, Fetch::Agents(_)));
         *pending = ids;
         for i in ask {
             if !pending.contains(&i) {
@@ -715,6 +812,7 @@ fn start_refresh(
         d.popup = Some(Popup::ReadOnly {
             tools,
             commands,
+            sessions,
             scroll: 0,
             review: Default::default(),
         });
@@ -737,9 +835,9 @@ fn resume(
     yes: bool,
 ) -> Result<()> {
     if yes {
-        let labels: Vec<String> = unconfirmed(&d.dash, &ids)
+        let labels: Vec<Approval> = unconfirmed(&d.dash, &ids)
             .iter()
-            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash.dir))
+            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash))
             .collect();
         remember_read_only(&labels)?;
     }
@@ -805,7 +903,7 @@ impl Options {
     /// board's own `chrome =`, then settings.toml, then minimal. Reveal:
     /// `--reveal`, then settings.toml, then click. A printed board (`--print`,
     /// `--json`, `--follow`) keeps its frames unless one of them asks.
-    fn board(&self, mut dash: Dashboard, s: crate::settings::Settings) -> (Dashboard, spec::Reveal) {
+    pub(crate) fn board(&self, mut dash: Dashboard, s: crate::settings::Settings) -> (Dashboard, spec::Reveal) {
         dash.chrome = if self.minimal {
             spec::Chrome::Minimal
         } else if dash.chrome_given {
@@ -820,6 +918,12 @@ impl Options {
 
 pub fn open(name: &str, o: &Options) -> Result<()> {
     let (name, dash) = load(name)?;
+    open_board(&name, dash, o)
+}
+
+/// A board already loaded: a spec file's, or one built into the binary.
+pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
+    let name = name.to_string();
     let palette = Palette::resolve(
         o.theme,
         &[&crate::theme::user_config()?, &dash.theme],
@@ -848,7 +952,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                 Err(_) => break,
             }
         }
-        write_cache(&name, &d.dash, &d.sources)?;
+        save_cache(&name, &mut d, false);
         images::prefetch(&d, false);
         images::settle(Duration::from_secs(20));
         if o.json {
@@ -881,7 +985,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                 apply(&mut d, m);
             }
             if fetched {
-                write_cache(&name, &d.dash, &d.sources)?;
+                save_cache(&name, &mut d, true);
                 images::prefetch(&d, false);
             }
             start_live(&mut d, &rt, &tx);
@@ -967,7 +1071,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     crate::ui::restore_terminal();
     crate::rex::report("idle", None, None);
     title.restore();
-    write_cache(&name, &d.dash, &d.sources)?;
+    save_cache(&name, &mut d, false);
     result
 }
 
@@ -1036,7 +1140,13 @@ pub fn json_view(d: &Dash) -> Value {
             })
         })
         .collect();
-    json!({
+    // The agents source's own document: each session and the summary.
+    let agents = d.dash.sources.iter().zip(&d.sources).find(|(s, _)| matches!(s.fetch, Fetch::Agents(_)));
+    let agents = agents
+        .and_then(|(_, st)| st.now.as_ref())
+        .and_then(|f| f.result["content"][0]["text"].as_str())
+        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let mut out = json!({
         "title": d.dash.title,
         "updated": d.oldest(),
         "age": d.oldest().map(|t| views::ago(views::now() - t)),
@@ -1044,7 +1154,11 @@ pub fn json_view(d: &Dash) -> Value {
         "panels": panels,
         "sources": sources,
         "filters": d.filters_json(),
-    })
+    });
+    if let Some(a) = agents {
+        out["agents"] = a;
+    }
+    out
 }
 
 /// Draw once as plain text, as tall as the dashboard needs.
@@ -1311,14 +1425,44 @@ mod tests {
     fn a_command_confirmed_before_the_rename_keeps_its_yes_after_the_move() {
         let old = "/h/.config/rex-mcp-view";
         let new = "/h/.config/faceplate";
-        let before = r#"exec {"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/rex-mcp-view/dashboards","args":["../feeds/u.py"]}}"#;
-        let after = r#"exec {"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/faceplate/dashboards","args":["../feeds/u.py"]}}"#;
-        let all = carry_over(vec!["Gmail search_threads".into(), before.into()], old, new);
-        assert!(all.contains(&after.to_string()) && all.contains(&before.to_string()));
+        let before = r#"{"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/rex-mcp-view/dashboards","args":["../feeds/u.py"]}}"#;
+        let after = r#"{"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/faceplate/dashboards","args":["../feeds/u.py"]}}"#;
+        let (before, after) = (Approval::Exec(before.into()), Approval::Exec(after.into()));
+        let gmail = Approval::Connector("Gmail search_threads".into());
+        let all = carry_over(vec![gmail, before.clone()], old, new);
+        assert!(all.contains(&after) && all.contains(&before));
         assert_eq!(all.len(), 3, "a connector answer is left as it is");
         // A neighbour whose name only starts the same is not the moved folder.
-        let other = r#"exec {"exec":{"program":"/bin/x","cwd":"/h/.config/rex-mcp-view-old/b","args":[]}}"#;
-        assert_eq!(carry_over(vec![other.into()], old, new).len(), 1);
+        let other = r#"{"exec":{"program":"/bin/x","cwd":"/h/.config/rex-mcp-view-old/b","args":[]}}"#;
+        assert_eq!(carry_over(vec![Approval::Exec(other.into())], old, new).len(), 1);
+    }
+
+    #[test]
+    fn answers_saved_before_types_keep_their_meaning() {
+        let file = r#"["Gmail search_threads", "exec {\"exec\":1}", "agents /b.toml",
+            {"agents": "/b.toml"}]"#;
+        let all: Vec<Approval> = serde_json::from_str::<Vec<Saved>>(file)
+            .unwrap()
+            .into_iter()
+            .map(Approval::from)
+            .collect();
+        assert_eq!(
+            all,
+            [
+                Approval::Connector("Gmail search_threads".into()),
+                Approval::Exec(r#"{"exec":1}"#.into()),
+                Approval::Connector("agents /b.toml".into()),
+                Approval::Agents("/b.toml".into()),
+            ]
+        );
+        // Written back typed, each reads as the same answer.
+        let typed = serde_json::to_string(&all).unwrap();
+        let again: Vec<Approval> = serde_json::from_str::<Vec<Saved>>(&typed)
+            .unwrap()
+            .into_iter()
+            .map(Approval::from)
+            .collect();
+        assert_eq!(again, all);
     }
 
     #[test]
@@ -1658,6 +1802,169 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_board_keeps_no_cache_file() {
+        use crate::dash::ui::Fetched;
+        let secret = json!({"content": [{"type": "text", "text": "{\"title\": \"a session title\"}"}]});
+        for (name, demo) in [("agents-nocache", false), ("agents-nocache-demo", true)] {
+            let board = crate::agents::board(None, demo).unwrap();
+            let path = cache_file(name, &board);
+            let _ = std::fs::remove_file(&path);
+            let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+            d.set_fetched(0, Fetched { at: views::now(), result: secret.clone() });
+            save_cache(name, &mut d, true);
+            assert!(!path.exists(), "{name} wrote {}", path.display());
+            assert!(d.toasts.is_empty() && !d.cache_told);
+        }
+        // On a board that mixes it with other sources, its results are neither kept nor read back.
+        let mut mixed = Dashboard::parse(
+            "title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n[[source]]\nid = \"f\"\nfile = \"f.json\"\n",
+        )
+        .unwrap();
+        mixed.spec = scratch("agents-mixed").join("mixed.toml");
+        let mut d = Dash::new(mixed.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched { at: views::now(), result: secret.clone() });
+        d.set_fetched(1, Fetched { at: views::now(), result: json!({"n": 1}) });
+        write_cache("agents-mixed", &d.dash, &d.sources).unwrap();
+        let path = cache_file("agents-mixed", &mixed);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("a session title"), "{text}");
+        let states = cached_states("agents-mixed", &mixed);
+        assert!(states[0].now.is_none() && states[1].now.is_some());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cache_that_cannot_be_saved_is_told_once_and_the_data_stays() {
+        use crate::dash::ui::Fetched;
+        let mut board = Dashboard::parse("title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"f.json\"\n").unwrap();
+        board.spec = scratch("cache-blocked").join("b.toml");
+        // A folder where the cache file goes: the save fails.
+        let path = cache_file("cache-blocked", &board);
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched { at: views::now(), result: json!({"n": 1}) });
+        for _ in 0..3 {
+            save_cache("cache-blocked", &mut d, true);
+        }
+        let told: Vec<&str> = d.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("cache not saved: ") && told[0].ends_with("; saved filters may be lost"), "{told:?}");
+        assert_eq!(d.sources[0].now.as_ref().map(|n| n.result["n"].clone()), Some(json!(1)));
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn a_board_approval_and_a_connector_approval_never_stand_for_each_other() {
+        let dir = scratch("agents-collide");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        std::fs::write(
+            dir.join("mine.toml"),
+            "title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"a\"\nkind = \"kpi\"\nvalue = \"summary.sessions\"\n",
+        )
+        .unwrap();
+        let (_, board) = load(&dir.join("mine.toml").to_string_lossy()).unwrap();
+        // A connector named `agents` whose tool is the board's canonical path.
+        let canon = board.spec.to_string_lossy().into_owned();
+        std::fs::write(
+            dir.join("conn.toml"),
+            format!(
+                "title = \"t\"\n[[source]]\nid = \"c\"\nconnector = \"agents\"\ntool = {canon:?}\n\
+                 [[panel]]\ntitle = \"N\"\nsource = \"c\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            ),
+        )
+        .unwrap();
+        let (_, conn) = load(&dir.join("conn.toml").to_string_lossy()).unwrap();
+        assert_eq!(connector_label(&conn.sources[0]), Some(format!("agents {canon}")));
+        // The board's yes does not let the connector run.
+        remember_read_only(&[agents_label(&board)]).unwrap();
+        assert!(unconfirmed(&board, &[0]).is_empty());
+        assert_eq!(unconfirmed(&conn, &[0]), [0]);
+        // The connector's yes, typed or saved bare, does not open the board.
+        for saved in [
+            serde_json::to_string(&[trust_label(&conn.sources[0], &conn).unwrap()]).unwrap(),
+            serde_json::to_string(&[format!("agents {canon}")]).unwrap(),
+        ] {
+            std::fs::write(dir.join("read-only.json"), saved).unwrap();
+            assert!(unconfirmed(&conn, &[0]).is_empty());
+            assert_eq!(unconfirmed(&board, &[0]), [0]);
+        }
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bare_exec_entry_that_is_no_command_key_is_still_a_connector_approval() {
+        let dir = scratch("legacy-exec-connector");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        std::fs::write(
+            dir.join("b.toml"),
+            "title = \"t\"\n[[source]]\nid = \"c\"\nconnector = \"exec\"\ntool = \"list_items\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"c\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+        )
+        .unwrap();
+        let (_, board) = load(&dir.join("b.toml").to_string_lossy()).unwrap();
+        assert_eq!(unconfirmed(&board, &[0]), [0]);
+        std::fs::write(dir.join("read-only.json"), r#"["exec list_items"]"#).unwrap();
+        assert!(unconfirmed(&board, &[0]).is_empty());
+        // A bare `exec {…}` is still a command's yes.
+        let key = r#"{"exec":{"program":"/bin/echo","cwd":"/","args":[]}}"#;
+        let saved: Saved = serde_json::from_value(json!(format!("exec {key}"))).unwrap();
+        assert_eq!(Approval::from(saved), Approval::Exec(key.to_string()));
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_stock_agents_board_reads_sessions_without_asking() {
+        let dir = scratch("agents-trust");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        // `faceplate agents` and its demo never ask.
+        for demo in [false, true] {
+            let stock = crate::agents::board(None, demo).unwrap();
+            assert!(unconfirmed(&stock, &[0]).is_empty());
+        }
+        // A board of one's own with the same source asks once.
+        std::fs::write(
+            dir.join("mine.toml"),
+            "title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"a\"\nkind = \"kpi\"\nvalue = \"summary.sessions\"\n",
+        )
+        .unwrap();
+        let path = dir.join("mine.toml").to_string_lossy().into_owned();
+        let (_, dash) = load(&path).unwrap();
+        assert_eq!(unconfirmed(&dash, &[0]), [0]);
+        // dash check and --print / --json refuse it until confirmed.
+        let mut out = vec![];
+        check_to(&path, &[], &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(NOT_OPENED), "{out}");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        // In a terminal it asks, saying what it reads.
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert!(matches!(d.popup, Some(Popup::ReadOnly { sessions: true, .. })));
+        let t = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        let mut t = t;
+        t.draw(|f| d.draw(f)).unwrap();
+        let screen: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(screen.contains("This board reads your Claude Code and Codex sessions."), "{screen}");
+        // A yes is kept, keyed on the board.
+        remember_read_only(&[agents_label(&dash)]).unwrap();
+        assert!(unconfirmed(&dash, &[0]).is_empty());
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn text_output_writes_control_characters_out() {
         let dir = scratch("controls");
         std::fs::write(
@@ -1762,7 +2069,10 @@ kind = "text"
             "ran another program"
         );
         let keys = confirmed();
-        assert!(keys.len() == 1 && keys[0].contains(&one), "{keys:?}");
+        assert!(
+            keys.len() == 1 && matches!(&keys[0], Approval::Exec(c) if c.contains(&one)),
+            "{keys:?}"
+        );
         // Reopened, the yes holds for that program, folder and argv only.
         assert_eq!(
             unconfirmed(&load(&path).unwrap().1, &[0]),

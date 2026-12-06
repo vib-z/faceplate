@@ -2900,7 +2900,7 @@ fields = { at = "start", what = "title" }
             Popup::Detail { title: "row".into(), lines: vec!["a: 1".into(); 30], scroll: 3, panel: Some(1) },
             Popup::Detail { title: "toasts".into(), lines: vec!["toast".into(); 30], scroll: 0, panel: None },
             Popup::Result { title: "ran".into(), lines: vec!["ok".into(); 30], error: false, scroll: 2 },
-            Popup::ReadOnly { tools: vec!["gmail.search".into()], commands: vec![], scroll: 0, review: Default::default() },
+            Popup::ReadOnly { tools: vec!["gmail.search".into()], commands: vec![], sessions: false, scroll: 0, review: Default::default() },
             Popup::Help,
             Popup::Commands { query: "re".into(), selected: 0 },
         ]);

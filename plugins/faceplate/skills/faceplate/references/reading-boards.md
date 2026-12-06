@@ -6,6 +6,7 @@
 
 ```sh
 faceplate --json dash NAME      # NAME is a saved board, or a path to a .toml
+faceplate --json agents         # the board of local coding agents
 ```
 
 Stale sources refresh first. The result has the board's title, when the data was fetched, and each panel's `id`, `title`, `kind`, `data`, `summary`, `caption`, `error` and `source_error`. Each source has its `fetched_at`, `age`, `refresh_every` and `error`.

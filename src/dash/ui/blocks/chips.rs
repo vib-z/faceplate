@@ -744,7 +744,7 @@ panels = ["B"]
         d.click(Some(Hit::FilterOption(0, 2)));
         // Saved only once its data has landed.
         let saved = |d: &Dash| {
-            crate::dash::write_cache(&name, &d.dash, &d.sources).unwrap();
+            crate::dash::write_cache(&name, &d.dash, &d.sources);
             crate::dash::load(path.to_str().unwrap()).unwrap().1
         };
         assert_eq!(saved(&d).filters.list[0].value(), "all");

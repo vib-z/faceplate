@@ -1,0 +1,74 @@
+# `faceplate agents`: your Claude Code and Codex sessions, built into the
+# binary. The source reads local session files only; see docs/AGENTS-BOARD.md.
+title = "Agents"
+stale_after = "2s"
+
+[[source]]
+id = "agents"
+builtin = "agents"
+refresh_every = "2s"
+
+[[panel]]
+title = "Needs you"
+source = "agents"
+kind = "kpi"
+value = "summary.needs_you"
+warn = 1
+size = "small"
+
+[[panel]]
+title = "Working"
+source = "agents"
+kind = "kpi"
+value = "summary.working"
+size = "small"
+
+[[panel]]
+title = "Waiting for you"
+source = "agents"
+kind = "kpi"
+value = "summary.waiting"
+size = "small"
+
+[[panel]]
+title = "Cost today"
+source = "agents"
+kind = "kpi"
+value = "summary.cost_today_usd"
+format = "money"
+size = "small"
+
+[[panel]]
+id = "sessions"
+title = "Sessions"
+source = "agents"
+kind = "table"
+size = "full"
+key = "id"
+columns = [
+  { path = "sessions[].shown", title = "State" },
+  { path = "sessions[].project", title = "Project" },
+  { path = "sessions[].age", title = "Active", priority = 2 },
+  { path = "sessions[].title", title = "Title", priority = 4 },
+  { path = "sessions[].tool", title = "Agent", priority = 5 },
+  { path = "sessions[].last_tool", title = "Last tool", priority = 6 },
+  { path = "sessions[].branch", title = "Branch", priority = 8 },
+  { path = "sessions[].model", title = "Model", priority = 9 },
+  { path = "sessions[].context", title = "Context", priority = 7 },
+]
+
+[[panel]]
+title = "Recent tool calls"
+source = "agents"
+kind = "log"
+items = "calls"
+size = "full"
+
+[[panel]]
+title = "Where this comes from"
+source = "agents"
+kind = "text"
+value = "note"
+size = "full"
+height = 3
+priority = 3

@@ -59,6 +59,7 @@ pub fn entries() -> Vec<Entry> {
                         } => url.clone(),
                         Fetch::File(p) => p.display().to_string(),
                         Fetch::Exec(argv) => argv[0].clone(),
+                        Fetch::Agents(_) => "agent sessions".into(),
                         // Only actions run Via::Exec; a source never does.
                         Fetch::Tool { via: Via::Exec, .. } => continue,
                     };

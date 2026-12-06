@@ -1075,6 +1075,21 @@ fn decimals(v: f64) -> usize {
     s.split_once('.').map_or(0, |(_, frac)| frac.len())
 }
 
+/// A number as the data wrote it, in whole units of its last decimal
+/// place: `0.25` is (25, 2). None past what an i128 holds.
+fn decimal(v: f64) -> Option<(i128, u32)> {
+    let s = format!("{v}");
+    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
+    Some((format!("{int}{frac}").parse().ok()?, frac.len() as u32))
+}
+
+/// Two decimals at the finer of their places, for exact sums and
+/// comparisons; None past what an i128 holds.
+fn aligned((a, da): (i128, u32), (b, db): (i128, u32)) -> Option<(i128, i128, u32)> {
+    let d = da.max(db);
+    Some((a.checked_mul(10i128.checked_pow(d - da)?)?, b.checked_mul(10i128.checked_pow(d - db)?)?, d))
+}
+
 /// What a matrix kind's rows give that it cannot draw, said before the
 /// shared aggregate leaves it as a gap: a value there but not a finite
 /// number, or a cell whose rows add up past what a number holds.
@@ -1177,6 +1192,10 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
     // than that are the same number to the data, farther apart they differ.
     let mut half = 0.5f64;
     let mut peak = 0.0f64;
+    // The running total in the data's own decimals, so a close is checked
+    // exactly at any size; None once its digits pass an i128, and the float
+    // check with its slack for binary rounding takes over.
+    let mut exact: Option<(i128, u32)> = Some((0, 0));
     for (k, r) in rows.into_iter().enumerate() {
         let label = match text(&role(cfg, "label").at(&r, 0)) {
             s if s.is_empty() => (k + 1).to_string(),
@@ -1192,10 +1211,16 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
         let tol = half.max(f64::EPSILON * (steps.len() + 1) as f64 * peak.max(running.abs()));
         if is_total(&role(cfg, "total").at(&r, 0)) {
             if let Some(v) = v {
-                if !steps.is_empty() && (v - running).abs() > tol && mismatch.is_none() {
+                let given = decimal(v);
+                let differs = match exact.zip(given).and_then(|(a, b)| aligned(a, b)) {
+                    Some((a, b, _)) => a != b,
+                    None => (v - running).abs() > tol,
+                };
+                if !steps.is_empty() && differs && mismatch.is_none() {
                     mismatch = Some((steps.len(), running, v));
                 }
                 running = v;
+                exact = given;
             }
             steps.push(Step { label, from: 0.0, to: running, change: running, total: true, computed: false, row: r });
         } else {
@@ -1211,6 +1236,7 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
             }
             steps.push(Step { label, from: running, to, change: v, total: false, computed: false, row: r });
             running = to;
+            exact = exact.zip(decimal(v)).and_then(|(a, b)| aligned(a, b)).and_then(|(a, b, d)| Some((a.checked_add(b)?, d)));
             peak = peak.max(running.abs());
         }
         if !running.is_finite() {
@@ -1746,6 +1772,14 @@ mod tests {
         let data = json!([{"name": "a", "value": 0.1, "total": true}, {"name": "b", "value": 0.2}, {"name": "c", "value": 0.3, "total": true}]);
         let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
         assert_eq!((w.mismatch, w.steps[1].delta()), (None, 0.2));
+        // Verify 2: at 1e16 the float slack was 6.7, so a close missing a +2 passed.
+        let data = json!([{"name": "open", "value": 1e16, "total": true}, {"name": "two", "value": 2}, {"name": "close", "value": 1e16, "total": true}]);
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
+        assert_eq!(w.mismatch, Some((2, 10_000_000_000_000_002.0, 1e16)));
+        // Many decimals at a large size still close when they add up in decimal.
+        let data = json!([{"name": "a", "value": 1234.5678901234, "total": true}, {"name": "b", "value": 0.0000000001}, {"name": "c", "value": 1234.5678901235, "total": true}]);
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
+        assert_eq!(w.mismatch, None);
     }
 
     #[test]

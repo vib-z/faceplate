@@ -791,3 +791,12 @@ value = "activity[].done"
 max = "activity[].goal"
 format = "number"
 size = "large"
+
+[[panel]]
+title = "share_area · visits by channel, share"
+source = "charts2"
+kind = "share_area"
+label = "channels[].week"
+series = ["channels[].organic", "channels[].paid", "channels[].social", "channels[].referral"]
+format = "int"
+size = "large"

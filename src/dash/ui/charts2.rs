@@ -26,6 +26,7 @@ use crate::motion::EIGHTHS_V as VB;
 
 mod radial;
 mod sankey;
+mod share_area;
 
 /// One texture per series, so columns read without colour.
 const FILLS: [&str; 4] = ["█", "▓", "▒", "░"];
@@ -72,6 +73,7 @@ impl Dash {
             Kind::Depth => 14,
             Kind::Sankey => 14,
             Kind::Radial => 12,
+            Kind::ShareArea => 12,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -87,6 +89,7 @@ impl Dash {
         match d {
             PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => self.nothing(f, r),
             PanelData::Matrix(m) if kind == Kind::ColumnChart => self.draw_columns(f, i, r, m, hovered),
+            PanelData::Matrix(m) if kind == Kind::ShareArea => self.draw_share_area(f, i, r, m, hovered),
             PanelData::Series(pts) if kind == Kind::DivergingBar => self.draw_diverging(f, i, r, pts, hovered),
             PanelData::Charts2(Data::Combo(c)) => self.draw_combo(f, i, r, c, hovered),
             PanelData::Charts2(Data::Waterfall(w)) => self.draw_waterfall(f, i, r, w, hovered),
@@ -235,6 +238,10 @@ impl Dash {
                 }
                 ladder(forms)
             }
+            PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
+                let first = self.share_legend(i, m, false, true).into_iter().take(4).collect();
+                ladder(vec![self.share_legend(i, m, false, true), self.share_legend(i, m, false, false), first])
+            }
             PanelData::Charts2(Data::Rings(rings)) => {
                 let colour = |k: usize| if rings.len() == 1 { self.panel_color(i) } else { pal.series(k) };
                 let full = |x: &c2::Ring| if x.max > 0.0 && x.value >= x.max { " ✓" } else { "" };
@@ -315,6 +322,13 @@ impl Dash {
                 let rank = pts.iter().filter(|o| o.value > x.value).count() + 1;
                 Some(format!("{} {} {} · {} of {} by change", x.label, updown(x.value).0, c2::signed(x.value, &p.fmt), ordinal(rank), pts.len()))
             }
+            PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
+                let label = m.labels.get(item)?;
+                let shown = self.shown(i, m);
+                let total: f64 = shown.iter().filter_map(|s| m.values[item][*s]).sum();
+                let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], cm::share_text(m.values[item][*s].unwrap_or(0.0), total))).collect();
+                Some(format!("{label} · {} · of {}", parts.join(" · "), fmt_num(total, &p.fmt)))
+            }
             _ => None,
         }
     }
@@ -327,6 +341,7 @@ impl Dash {
             Some(Kind::Combo) => vec![("← →", "walk the columns; the edge gives both series at the one picked")],
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
+            Some(Kind::ShareArea) => vec![("← →", "walk the points; the edge gives every series' share there and the whole")],
             Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
             Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
             _ => vec![],
@@ -1985,6 +2000,60 @@ pub(crate) mod tests {
         let still = one(spec, json!({"v": 75}));
         still.hold_still();
         assert_eq!(body(&draw(&still, 50, 14)), body(&rest));
+    }
+
+    #[test]
+    fn a_share_area_fills_every_column_to_the_whole_with_shares_in_text() {
+        let d = gallery("share_area · visits by channel, share");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("37%"), "{w}x{h}:\n{s}");
+        }
+        let s = draw(&d, 80, 14);
+        for needle in ["█ organic 37% ▼", "▓ paid 30% ▲", "░ referral 8% ▼", "100%┤", "W1", "W12", "organic ▼ −15 pts since W1"] {
+            assert!(s.contains(needle), "{needle}:\n{s}");
+        }
+        // Every column is full: no blank cell inside the plot.
+        let plot: Vec<&str> = s.lines().skip(3).take(8).collect();
+        assert!(plot.iter().all(|l| !l.chars().skip(6).take(70).any(|c| c == ' ')), "{s}");
+        assert!(draw(&d, 80, 3).contains("organic 37% ▼ · paid 30% ▲ · social 25% ▲ · referral 8% ▼"), "{}", draw(&d, 80, 3));
+        // Odd data: a negative part, a point with nothing, one point, empty.
+        let spec = "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]";
+        assert!(draw(&one(spec, json!({"r": [{"k": "x", "a": -1, "b": 2}]})), 60, 10).contains("✕"));
+        let gap = one(spec, json!({"r": [{"k": "x", "a": 1, "b": 3}, {"k": "y", "a": 0, "b": 0}, {"k": "z", "a": 1, "b": 0}]}));
+        gap.hold_still();
+        let s = draw(&gap, 60, 12);
+        assert!(s.contains("a 100%") && s.contains("b 0%"), "{s}");
+        assert!(draw(&one(spec, json!({"r": [{"k": "x", "a": 1, "b": 199}]})), 60, 12).contains("a <1%"));
+        assert!(draw(&one(spec, json!({"r": []})), 40, 8).contains("nothing to show"));
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            let s = draw(&gap, w, h);
+            assert!(!s.contains("NaN"), "{s}");
+        }
+    }
+
+    #[test]
+    fn share_bands_trace_in_together_and_settle_to_a_change() {
+        let spec = "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]";
+        let data = |a: f64| json!({"r": [{"k": "x", "a": 1, "b": 1}, {"k": "y", "a": a, "b": 1}]});
+        let mut d = one(spec, data(1.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 14);
+        let ink: Vec<usize> = (100..=104).map(|f| { at(&d, f); count(&draw(&d, 60, 14), "█▓") }).collect();
+        assert!(ink.windows(2).all(|w| w[0] < w[1]), "left to right, every frame: {ink:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 60, 14), rest);
+        at(&d, 200);
+        feed(&mut d, data(3.0));
+        at(&d, 1200);
+        let after = draw(&d, 60, 14);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 14)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 14)), body(&after));
+        let still = one(spec, data(1.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 14)), body(&rest));
     }
 
     #[test]

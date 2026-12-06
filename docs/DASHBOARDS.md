@@ -863,6 +863,21 @@ value = "activity[].done"
 max = "activity[].goal"
 ```
 
+### share_area
+
+How a whole splits over time: traffic by channel, revenue by plan, a team's time by kind of work. It is the `area` kind's 100% variant: every column is filled to the full height, each series a band in its own texture and colour (`█ ▓ ▒ ░`), stacked in the series' order from the bottom, so a band's thickness is its share and textures keep the bands apart without colour. The axis reads `100%`, `50%` and `0%`. The legend over the plot gives each series' latest share and which way it moved since the first point: `█ organic 37% ▼ · ▓ paid 30% ▲ · ▒ social 25% ▲ · ░ referral 8% ▼` (`=` when it held). Shares are whole percents, a part above nothing reads `<1%`, and a share short of the whole never reads `100%`. The first and last labels sit under the plot. The last line reads `largest organic 37% · organic ▼ −15 pts since W1 · 12 points`. It reads data as `column_chart` does: `label` with `series`, or `split_by`. A negative part is a panel error; a point where every part is zero is left blank. In one row: the legend without textures, then without arrows, then the first two series. Arrows walk the points; hovering a column or picking a point gives `W5 · organic 47% · paid 23% · social 20% · referral 10% · of 1,000` and marks its label. Clicking a legend entry, or its number from 1 to 9, hides that series and the rest fill the whole; the number brings it back.
+
+Motion: while the first data loads, a skeleton of bands in shades with the scan. Then all the bands trace in together, left to right, on the board's entrance clock, within 500 ms. On a change each point's shares settle to their new split in eighths within 300 ms, and a legend share that changed goes bold from its first changed digit, unless most changed at once. At rest the bands and legend read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Visits by channel"
+source = "analytics"
+kind = "share_area"
+label = "weeks[].week"
+series = ["weeks[].organic", "weeks[].paid", "weeks[].social", "weeks[].referral"]
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

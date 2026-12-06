@@ -433,5 +433,91 @@
       "done": 12,
       "goal": 12
     }
+  ],
+  "channels": [
+    {
+      "week": "W1",
+      "organic": 520,
+      "paid": 200,
+      "social": 180,
+      "referral": 100
+    },
+    {
+      "week": "W2",
+      "organic": 505,
+      "paid": 214,
+      "social": 186,
+      "referral": 98
+    },
+    {
+      "week": "W3",
+      "organic": 498,
+      "paid": 222,
+      "social": 190,
+      "referral": 101
+    },
+    {
+      "week": "W4",
+      "organic": 486,
+      "paid": 236,
+      "social": 198,
+      "referral": 96
+    },
+    {
+      "week": "W5",
+      "organic": 470,
+      "paid": 248,
+      "social": 205,
+      "referral": 94
+    },
+    {
+      "week": "W6",
+      "organic": 462,
+      "paid": 255,
+      "social": 214,
+      "referral": 95
+    },
+    {
+      "week": "W7",
+      "organic": 451,
+      "paid": 268,
+      "social": 220,
+      "referral": 92
+    },
+    {
+      "week": "W8",
+      "organic": 440,
+      "paid": 281,
+      "social": 231,
+      "referral": 90
+    },
+    {
+      "week": "W9",
+      "organic": 428,
+      "paid": 290,
+      "social": 236,
+      "referral": 88
+    },
+    {
+      "week": "W10",
+      "organic": 415,
+      "paid": 301,
+      "social": 244,
+      "referral": 86
+    },
+    {
+      "week": "W11",
+      "organic": 402,
+      "paid": 312,
+      "social": 251,
+      "referral": 85
+    },
+    {
+      "week": "W12",
+      "organic": 388,
+      "paid": 318,
+      "social": 262,
+      "referral": 83
+    }
   ]
 }

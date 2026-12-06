@@ -90,7 +90,7 @@ fn mark(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
 }
 
 /// A horizontal bar `cells` long in eighth blocks.
-fn hbar(cells: f64) -> String {
+pub(super) fn hbar(cells: f64) -> String {
     let cells = cells.max(0.0);
     let full = cells.floor() as usize;
     let rem = ((cells - full as f64) * 8.0).round() as usize;
@@ -228,7 +228,7 @@ impl Dash {
         match p.kind {
             Kind::Histogram => 11,
             Kind::Stacked => (n + 3).clamp(5, 14),
-            Kind::Grouped => {
+            Kind::Grouped | Kind::Bar => {
                 let k = match data {
                     Some(PanelData::Matrix(m)) => self.shown(i, m).len().max(1) as u16,
                     _ => 1,
@@ -438,7 +438,7 @@ impl Dash {
             PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => self.nothing(f, r),
             PanelData::Matrix(m) => match kind {
                 Kind::Stacked => self.draw_stacked(f, i, r, m, hovered),
-                Kind::Grouped => self.draw_grouped(f, i, r, m, hovered),
+                Kind::Grouped | Kind::Bar => self.draw_grouped(f, i, r, m, hovered),
                 Kind::Area => self.draw_area(f, i, r, m, hovered),
                 Kind::Heatmap => self.draw_heatmap(f, i, r, m, color, hovered),
                 Kind::Multiples => self.draw_multiples(f, i, r, m, color, hovered),
@@ -2111,6 +2111,23 @@ mod tests {
         assert_eq!(d.panels[1].selected, ns + 1, "down is the next weekday");
         let cap = d.caption_text(1).unwrap();
         assert!(cap.starts_with("1 · Tue · "), "{cap}");
+    }
+
+    #[test]
+    fn bars_end_in_eighths_and_take_several_series() {
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n\
+            [[panel]]\ntitle = \"plain\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"r[].day\"\nvalue = \"r[].a\"\n\
+            [[panel]]\ntitle = \"two\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"r[].day\"\nseries = [\"r[].a\", \"r[].b\"]\n";
+        let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let data = serde_json::json!({"r": [{"day": "Mon", "a": 8, "b": 3}, {"day": "Tue", "a": 3, "b": 5}]});
+        let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        // 3 of 8 across 23 cells is 8⅝: eight full cells and a five-eighths end.
+        let s = text(&panel(&d, 0, 40, 6));
+        assert!(s.contains("Tue          ████████▋"), "{s}");
+        let s = text(&panel(&d, 1, 40, 10));
+        assert!(matches!(d.panels[1].data, Ok(PanelData::Matrix(_))), "several series draw grouped");
+        assert!(s.contains("■ a") && s.contains("● b") && s.contains("Mon"), "{s}");
     }
 
     #[test]

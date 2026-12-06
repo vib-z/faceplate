@@ -114,8 +114,8 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
         )
     };
     use Kind::*;
-    let multi = [Line, Stacked, Grouped, Area, Heatmap, Multiples];
-    let multi_names = "line, stacked, grouped, area, heatmap and multiples";
+    let multi = [Line, Bar, Stacked, Grouped, Area, Heatmap, Multiples];
+    let multi_names = "line, bar, stacked, grouped, area, heatmap and multiples";
     only(!chart.series.is_empty(), "series", &multi, multi_names)?;
     only(chart.split_by.is_some(), "split_by", &multi, multi_names)?;
     only(chart.bins.is_some(), "bins", &[Histogram], "histogram")?;
@@ -319,7 +319,7 @@ pub struct Scorecard {
 pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
     Ok(match panel.kind {
         Kind::Histogram => histogram(panel, rows, skip),
-        Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line => {
+        Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line | Kind::Bar => {
             PanelData::Matrix(matrix(panel, rows, skip, Pick::Label))
         }
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),

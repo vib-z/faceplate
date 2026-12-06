@@ -268,7 +268,7 @@ Chart fields, on top of the panel fields above:
 
 | Field | For | Meaning |
 |---|---|---|
-| `series` | line, area, stacked, grouped, heatmap, multiples | several numbers per row: paths, or `{ path, title }` |
+| `series` | line, bar, area, stacked, grouped, heatmap, multiples | several numbers per row: paths, or `{ path, title }`. A bar with several series draws as grouped |
 | `split_by` | the same | long data: one series per distinct value of this path; needs `group_by` or `label` for the other axis |
 | `bins` | histogram | how many bins; without it the bins are picked on round edges |
 | `x`, `y` | scatter | the two numbers per point (`value` sizes the dot, `label` names it) |

@@ -337,7 +337,7 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 _ => return Err("the value or max is not a number".into()),
             }
         }
-        Kind::Line if super::charts_model::is_multi(panel) => {
+        Kind::Bar | Kind::Line if super::charts_model::is_multi(panel) => {
             super::charts_model::evaluate(panel, &rows, skip)?
         }
         Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => {

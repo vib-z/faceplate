@@ -11,7 +11,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{
         canvas::{Canvas, Points},
-        Axis, Bar, BarChart, BarGroup, Block, BorderType, Chart, Clear, Dataset, GraphType,
+        Axis, Block, BorderType, Chart, Clear, Dataset, GraphType,
         LineGauge, Paragraph, Sparkline, SparklineBar, Wrap,
     },
 };
@@ -901,6 +901,7 @@ impl Dash {
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
             Kind::Line => 12,
+            Kind::Bar if super::charts_model::is_multi(p) => self.chart_height(i),
             Kind::Bar => (n + 2).clamp(5, 14),
             Kind::Pie => (n + 2).clamp(9, 12),
             Kind::Table => (n + 3).clamp(6, 16),
@@ -1350,42 +1351,31 @@ impl Dash {
         let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1) as u16;
         let label_w = (r.width / 3).clamp(4, 24) as usize;
         let max = pts.iter().map(|x| x.value).fold(0.0_f64, f64::max);
-        let scale = |v: f64| (v.max(0.0) * 100.0).round() as u64;
         let focused = i == self.focus;
-        let bars: Vec<Bar> = shown
-            .iter()
-            .enumerate()
-            .map(|(j, x)| {
-                let idx = offset + j;
-                let mut ls = self.st(pal.text);
-                if focused && idx == ps.selected {
-                    ls = ls.add_modifier(Modifier::REVERSED);
-                }
-                if hovered == Some(idx) {
-                    ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-                }
-                let label: String = x.label.chars().take(label_w).collect();
-                Bar::default()
-                    .value(scale(x.value))
-                    .text_value(String::new())
-                    .label(Line::from(Span::styled(format!("{label:<label_w$}"), ls)))
-                    .style(
-                        self.st(if hovered == Some(idx) || (focused && idx == ps.selected) {
-                            pal.accent
-                        } else {
-                            color
-                        }),
-                    )
-            })
-            .collect();
         let chart_w = r.width.saturating_sub(vw + 1);
-        let chart = BarChart::default()
-            .direction(ratatui::layout::Direction::Horizontal)
-            .bar_width(1)
-            .bar_gap(0)
-            .max(scale(max).max(1))
-            .data(BarGroup::default().bars(&bars));
-        f.render_widget(chart, Rect::new(r.x, r.y, chart_w, shown.len() as u16));
+        // Bars in eighths of a cell; a value above zero always shows a sliver.
+        let bar_w = chart_w.saturating_sub(label_w as u16 + 1);
+        for (j, x) in shown.iter().enumerate() {
+            let idx = offset + j;
+            let y = r.y + j as u16;
+            let mut ls = self.st(pal.text);
+            if focused && idx == ps.selected {
+                ls = ls.add_modifier(Modifier::REVERSED);
+            }
+            if hovered == Some(idx) {
+                ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            }
+            let label: String = x.label.chars().take(label_w).collect();
+            let picked = hovered == Some(idx) || (focused && idx == ps.selected);
+            let cells = if max > 0.0 { x.value.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
+            let mut bar = charts::hbar(cells);
+            if bar.is_empty() && x.value > 0.0 && bar_w > 0 {
+                bar.push('▏');
+            }
+            let buf = f.buffer_mut();
+            buf.set_stringn(r.x, y, format!("{label:<label_w$}"), chart_w as usize, ls);
+            buf.set_stringn(r.x + label_w as u16 + 1, y, bar, bar_w as usize, self.st(if picked { pal.accent } else { color }));
+        }
         for (j, _) in shown.iter().enumerate() {
             let idx = offset + j;
             let y = r.y + j as u16;

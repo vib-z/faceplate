@@ -258,20 +258,24 @@ impl Orbit {
         Ring::ALL.iter().map(|&r| (r, self.on(r).len())).filter(|x| x.1 > 0).collect()
     }
 
-    /// "working: core, charts · blocked: motion · idle: docs (done)".
-    pub fn rings_text(&self) -> String {
-        let ring = |r: Ring| {
-            let names: Vec<String> = self
-                .on(r)
+    /// Each ring that has satellites, with their names: `docs (done)` when
+    /// a state is not the ring's own.
+    pub fn roster(&self) -> Vec<(Ring, Vec<String>)> {
+        let names = |r: Ring| {
+            self.on(r)
                 .iter()
                 .map(|&k| match self.sats[k].state {
                     s @ (State::Done | State::Error | State::Todo) => format!("{} ({})", self.sats[k].name, s.word()),
                     _ => self.sats[k].name.clone(),
                 })
-                .collect();
-            format!("{}: {}", r.word(), names.join(", "))
+                .collect()
         };
-        self.counts().iter().map(|&(r, _)| ring(r)).collect::<Vec<_>>().join(" · ")
+        self.counts().iter().map(|&(r, _)| (r, names(r))).collect()
+    }
+
+    /// "working: core, charts · blocked: motion · idle: docs (done)".
+    pub fn rings_text(&self) -> String {
+        self.roster().iter().map(|(r, names)| format!("{}: {}", r.word(), names.join(", "))).collect::<Vec<_>>().join(" · ")
     }
 }
 

@@ -35,6 +35,11 @@ mod stepper;
 mod thought;
 mod trades;
 
+/// A printed panel's height comes before its width: rows that wrap are
+/// counted as if it were this many cells across. A narrower panel ends in
+/// `+3 more`.
+const PRINT_COLS: usize = 56;
+
 /// What a motion2 panel remembers between frames.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Memory {
@@ -85,8 +90,9 @@ impl Dash {
                 // the change, the detail, the dots and the border.
                 Data::Deck(d) if self.print => d.len().min(20) as u16 + 2,
                 Data::Deck(_) => 9,
-                // The counts and a row a ring; else rings that need the room.
-                Data::Orbit(o) if self.print => o.counts().len() as u16 + 3,
+                // The counts and each ring's names, wrapped as a panel
+                // `PRINT_COLS` wide would; else rings that need the room.
+                Data::Orbit(o) if self.print => return ((orbit::roster(o, PRINT_COLS).len() + 3) as u16).max(7),
                 Data::Orbit(_) => 16,
             },
             _ => 8,

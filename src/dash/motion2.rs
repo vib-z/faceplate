@@ -817,7 +817,8 @@ fn decimals(v: &Value, cap: usize) -> usize {
     let frac = |s: &str| {
         let (m, e) = s.split_once(['e', 'E']).unwrap_or((s, "0"));
         let digits = m.split_once('.').map_or(0, |(_, f)| f.chars().take_while(char::is_ascii_digit).count());
-        (digits as i64 - e.parse::<i64>().unwrap_or(0)).max(0) as usize
+        // Saturating: an exponent may be as large as an i64 holds.
+        (digits as i64).saturating_sub(e.parse::<i64>().unwrap_or(0)).clamp(0, 400) as usize
     };
     match v {
         Value::String(s) => frac(s.trim()).min(cap),

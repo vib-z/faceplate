@@ -309,9 +309,25 @@ impl Dash {
             vec![Span::styled(" · longest ", self.st(pal.muted)), Span::styled(format!("{}{t}", names.join(" → ")), self.st(pal.text))]
         });
         let head = if states.is_empty() { count.clone() } else { states };
+        // Then every state as a glyph and its number, the worst named while
+        // it fits: "✕ 1 error  ◐ 1  ✓ 6", "✕ 1  ◐ 1  ✓ 6".
+        let counts = crate::dash::plots::state_counts(fl.nodes.iter().map(|n| n.state));
+        let glyphs = |named: bool| -> Vec<Span<'static>> {
+            let mut out = vec![];
+            for (k, (s, n)) in counts.iter().enumerate() {
+                let (g, c) = self.collab_glyph(*s);
+                out.push(Span::styled(format!("{}{g} ", if k > 0 { "  " } else { "" }), self.st(c)));
+                let words = if named && k == 0 { format!("{n} {}", s.word()) } else { n.to_string() };
+                out.push(Span::styled(words, self.st(pal.text)));
+            }
+            out
+        };
+        let mut forms = vec![[head.clone(), longest.unwrap_or_default()].concat(), head.clone()];
+        if counts.len() > 1 {
+            forms.extend([glyphs(true), glyphs(false)]);
+        }
         // Fewer states, worst kept, then the count. A state is a glyph and its
         // words, after a separator from the second on: k states, 3k - 1 spans.
-        let mut forms = vec![[head.clone(), longest.unwrap_or_default()].concat(), head.clone()];
         let groups = (head.len() + 1) / 3;
         for keep in (1..groups).rev() {
             let mut f = head[..keep * 3 - 1].to_vec();

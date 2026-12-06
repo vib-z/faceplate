@@ -2951,7 +2951,7 @@ mod tests {
         let s = text(&panel(&d, 3, 60, 20));
         assert!(s.contains("✓ checkout─┼─▸✓ build") && s.contains("✓ lint──╯") && !s.contains("4m 12s"), "{s}");
         let s = text(&panel(&d, 3, 40, 12));
-        assert!(s.contains("✕ e2e 4m 12s ← build, lint") && s.contains("✕ 1 error · ◐ 1 working · 9 steps"), "{s}");
+        assert!(s.contains("✕ e2e 4m 12s ← build, lint") && s.contains("✕ 1 error  ◐ 1  ○ 2  ✓ 5"), "{s}");
         // Swimlanes: a row a lane on a clock axis, failures named, now marked.
         let s = text(&panel(&d, 0, 100, 12));
         assert!(s.contains("10:00") && s.contains("✕ rollback") && s.contains('┊'), "{s}");
@@ -3477,6 +3477,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_flow_line_names_its_states_worst_first() {
+        let status = ["success", "success", "failure", "success", "in_progress", "success", "queued", "success"];
+        let jobs: Vec<serde_json::Value> =
+            status.iter().enumerate().map(|(k, s)| serde_json::json!({"name": format!("job{k}"), "status": s})).collect();
+        let d = adhoc("[[panel]]\ntitle = \"ci\"\nsource = \"s\"\nkind = \"flow\"\n", serde_json::json!({ "jobs": jobs }));
+        let line = |w: u16| d.compact_line(0, w).to_string();
+        assert_eq!(line(60), "✕ 1 error · ◐ 1 working · ○ 1 todo · ✓ 5 done");
+        assert_eq!(line(30), "✕ 1 error  ◐ 1  ○ 1  ✓ 5");
+        assert_eq!(line(20), "✕ 1  ◐ 1  ○ 1  ✓ 5");
+        assert_eq!(line(10), "8 steps");
     }
 
     #[test]

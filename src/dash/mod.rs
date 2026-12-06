@@ -264,18 +264,53 @@ fn connector_label(s: &spec::Source) -> Option<String> {
 /// it fails with its reason.
 /// A board of one's own that reads the agent sessions is confirmed by its
 /// spec file; the board built into the binary (`faceplate agents`) asks nothing.
-fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<String> {
+fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<Approval> {
     match &s.fetch {
         Fetch::Exec(_) => {
-            matches!(s.run, Some(Ok(_))).then(|| format!("exec {}", source_key(s, &dash.dir)))
+            matches!(s.run, Some(Ok(_))).then(|| Approval::Exec(source_key(s, &dash.dir)))
         }
         Fetch::Agents(_) => (!crate::agents::stock(dash)).then(|| agents_label(dash)),
-        _ => connector_label(s),
+        _ => connector_label(s).map(Approval::Connector),
     }
 }
 
-fn agents_label(dash: &Dashboard) -> String {
-    format!("agents {}", dash.spec.to_string_lossy())
+fn agents_label(dash: &Dashboard) -> Approval {
+    Approval::Agents(dash.spec.to_string_lossy().into_owned())
+}
+
+/// One yes the owner gave, typed by what it lets run, so no answer for one
+/// kind of source can ever stand for another: a connector named `agents` or
+/// `exec` is still only a connector. Saved as `{"connector": "Gmail
+/// search_threads"}`, `{"exec": "<command>"}` or `{"agents": "<board path>"}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Approval {
+    Connector(String),
+    Exec(String),
+    Agents(String),
+}
+
+/// An entry of the answers file: typed, or a bare string from before types,
+/// read as it always was: `exec <command>` a command, anything else a
+/// connector tool. (Board approvals never shipped untyped, so a bare
+/// `agents …` is a connector's, as it was.)
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Typed(Approval),
+    Bare(String),
+}
+
+impl From<Saved> for Approval {
+    fn from(s: Saved) -> Self {
+        match s {
+            Saved::Typed(a) => a,
+            Saved::Bare(l) => match l.strip_prefix("exec ") {
+                Some(c) => Approval::Exec(c.to_string()),
+                None => Approval::Connector(l),
+            },
+        }
+    }
 }
 
 /// A prepared command as the question shows it, one value a line, as an
@@ -288,11 +323,14 @@ fn command_lines(s: &spec::Source) -> Option<Vec<String>> {
     }
 }
 
-fn confirmed() -> Vec<String> {
-    let all: Vec<String> = std::fs::read_to_string(read_only_file())
+fn confirmed() -> Vec<Approval> {
+    let all: Vec<Approval> = std::fs::read_to_string(read_only_file())
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+        .and_then(|t| serde_json::from_str::<Vec<Saved>>(&t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(Approval::from)
+        .collect();
     match views::moved_config() {
         Some((old, new)) => carry_over(all, &old, &new),
         None => all,
@@ -302,24 +340,29 @@ fn confirmed() -> Vec<String> {
 /// A command confirmed before the rename names its folder under the old
 /// config path. The move left that path as a link to the new folder, so the
 /// same program, arguments and folder keep their yes under the new path.
-fn carry_over(mut all: Vec<String>, old: &str, new: &str) -> Vec<String> {
+fn carry_over(mut all: Vec<Approval>, old: &str, new: &str) -> Vec<Approval> {
     let (old_in, new_in) = (format!("{old}/"), format!("{new}/"));
     let (old_at, new_at) = (format!("\"{old}\""), format!("\"{new}\""));
-    let carried: Vec<String> = all
+    let carried: Vec<Approval> = all
         .iter()
-        .filter(|l| l.starts_with("exec ") && (l.contains(&old_in) || l.contains(&old_at)))
-        .map(|l| l.replace(&old_in, &new_in).replace(&old_at, &new_at))
-        .filter(|l| !all.contains(l))
+        .filter_map(|a| match a {
+            Approval::Exec(c) if c.contains(&old_in) || c.contains(&old_at) => {
+                Some(Approval::Exec(c.replace(&old_in, &new_in).replace(&old_at, &new_at)))
+            }
+            _ => None,
+        })
+        .filter(|a| !all.contains(a))
         .collect();
     all.extend(carried);
     all
 }
 
-fn remember_read_only(tools: &[String]) -> Result<()> {
+/// Saves every answer typed, so a file written once is all typed after.
+fn remember_read_only(yes: &[Approval]) -> Result<()> {
     let mut all = confirmed();
-    for t in tools {
-        if !all.contains(t) {
-            all.push(t.clone());
+    for a in yes {
+        if !all.contains(a) {
+            all.push(a.clone());
         }
     }
     views::write_json(&read_only_file(), &all)
@@ -772,7 +815,7 @@ fn resume(
     yes: bool,
 ) -> Result<()> {
     if yes {
-        let labels: Vec<String> = unconfirmed(&d.dash, &ids)
+        let labels: Vec<Approval> = unconfirmed(&d.dash, &ids)
             .iter()
             .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash))
             .collect();
@@ -1362,14 +1405,44 @@ mod tests {
     fn a_command_confirmed_before_the_rename_keeps_its_yes_after_the_move() {
         let old = "/h/.config/rex-mcp-view";
         let new = "/h/.config/faceplate";
-        let before = r#"exec {"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/rex-mcp-view/dashboards","args":["../feeds/u.py"]}}"#;
-        let after = r#"exec {"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/faceplate/dashboards","args":["../feeds/u.py"]}}"#;
-        let all = carry_over(vec!["Gmail search_threads".into(), before.into()], old, new);
-        assert!(all.contains(&after.to_string()) && all.contains(&before.to_string()));
+        let before = r#"{"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/rex-mcp-view/dashboards","args":["../feeds/u.py"]}}"#;
+        let after = r#"{"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/faceplate/dashboards","args":["../feeds/u.py"]}}"#;
+        let (before, after) = (Approval::Exec(before.into()), Approval::Exec(after.into()));
+        let gmail = Approval::Connector("Gmail search_threads".into());
+        let all = carry_over(vec![gmail, before.clone()], old, new);
+        assert!(all.contains(&after) && all.contains(&before));
         assert_eq!(all.len(), 3, "a connector answer is left as it is");
         // A neighbour whose name only starts the same is not the moved folder.
-        let other = r#"exec {"exec":{"program":"/bin/x","cwd":"/h/.config/rex-mcp-view-old/b","args":[]}}"#;
-        assert_eq!(carry_over(vec![other.into()], old, new).len(), 1);
+        let other = r#"{"exec":{"program":"/bin/x","cwd":"/h/.config/rex-mcp-view-old/b","args":[]}}"#;
+        assert_eq!(carry_over(vec![Approval::Exec(other.into())], old, new).len(), 1);
+    }
+
+    #[test]
+    fn answers_saved_before_types_keep_their_meaning() {
+        let file = r#"["Gmail search_threads", "exec {\"exec\":1}", "agents /b.toml",
+            {"agents": "/b.toml"}]"#;
+        let all: Vec<Approval> = serde_json::from_str::<Vec<Saved>>(file)
+            .unwrap()
+            .into_iter()
+            .map(Approval::from)
+            .collect();
+        assert_eq!(
+            all,
+            [
+                Approval::Connector("Gmail search_threads".into()),
+                Approval::Exec(r#"{"exec":1}"#.into()),
+                Approval::Connector("agents /b.toml".into()),
+                Approval::Agents("/b.toml".into()),
+            ]
+        );
+        // Written back typed, each reads as the same answer.
+        let typed = serde_json::to_string(&all).unwrap();
+        let again: Vec<Approval> = serde_json::from_str::<Vec<Saved>>(&typed)
+            .unwrap()
+            .into_iter()
+            .map(Approval::from)
+            .collect();
+        assert_eq!(again, all);
     }
 
     #[test]
@@ -1740,6 +1813,46 @@ mod tests {
     }
 
     #[test]
+    fn a_board_approval_and_a_connector_approval_never_stand_for_each_other() {
+        let dir = scratch("agents-collide");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        std::fs::write(
+            dir.join("mine.toml"),
+            "title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"a\"\nkind = \"kpi\"\nvalue = \"summary.sessions\"\n",
+        )
+        .unwrap();
+        let (_, board) = load(&dir.join("mine.toml").to_string_lossy()).unwrap();
+        // A connector named `agents` whose tool is the board's canonical path.
+        let canon = board.spec.to_string_lossy().into_owned();
+        std::fs::write(
+            dir.join("conn.toml"),
+            format!(
+                "title = \"t\"\n[[source]]\nid = \"c\"\nconnector = \"agents\"\ntool = {canon:?}\n\
+                 [[panel]]\ntitle = \"N\"\nsource = \"c\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            ),
+        )
+        .unwrap();
+        let (_, conn) = load(&dir.join("conn.toml").to_string_lossy()).unwrap();
+        assert_eq!(connector_label(&conn.sources[0]), Some(format!("agents {canon}")));
+        // The board's yes does not let the connector run.
+        remember_read_only(&[agents_label(&board)]).unwrap();
+        assert!(unconfirmed(&board, &[0]).is_empty());
+        assert_eq!(unconfirmed(&conn, &[0]), [0]);
+        // The connector's yes, typed or saved bare, does not open the board.
+        for saved in [
+            serde_json::to_string(&[trust_label(&conn.sources[0], &conn).unwrap()]).unwrap(),
+            serde_json::to_string(&[format!("agents {canon}")]).unwrap(),
+        ] {
+            std::fs::write(dir.join("read-only.json"), saved).unwrap();
+            assert!(unconfirmed(&conn, &[0]).is_empty());
+            assert_eq!(unconfirmed(&board, &[0]), [0]);
+        }
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn only_the_stock_agents_board_reads_sessions_without_asking() {
         let dir = scratch("agents-trust");
         ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
@@ -1892,7 +2005,10 @@ kind = "text"
             "ran another program"
         );
         let keys = confirmed();
-        assert!(keys.len() == 1 && keys[0].contains(&one), "{keys:?}");
+        assert!(
+            keys.len() == 1 && matches!(&keys[0], Approval::Exec(c) if c.contains(&one)),
+            "{keys:?}"
+        );
         // Reopened, the yes holds for that program, folder and argv only.
         assert_eq!(
             unconfirmed(&load(&path).unwrap().1, &[0]),

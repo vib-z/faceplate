@@ -193,9 +193,13 @@ fn width(spans: &[Span]) -> usize {
     spans.iter().map(Span::width).sum()
 }
 
+/// `s` in exactly `w` cells: padded, or cut with a `…`.
 fn pad(s: &str, w: usize) -> String {
-    let t: String = s.chars().take(w).collect();
-    format!("{t:<w$}")
+    if s.chars().count() <= w {
+        return format!("{s:<w$}");
+    }
+    let t: String = s.chars().take(w.saturating_sub(1)).collect();
+    if w == 0 { t } else { format!("{t}…") }
 }
 
 impl Dash {
@@ -239,9 +243,12 @@ impl Dash {
         }
     }
 
-    /// The one-shot ping on a panel whose data just changed.
+    /// The one-shot ping on a panel whose data just changed after a quiet
+    /// spell.
     pub(super) fn ping(&self, i: usize) -> Option<&'static str> {
-        self.since(i, self.tick()).and_then(m::ping_glyph)
+        let tick = self.tick();
+        let at = self.panels[i].pinged.filter(|_| !tick.still)?;
+        m::ping_glyph(tick.frame.saturating_sub(at))
     }
 
     /// A shade breathing at 0.4 Hz: something waits for the owner.
@@ -498,7 +505,7 @@ impl Dash {
                 .collect()
         };
         self.popup = Some(super::Popup::Detail {
-            title: format!("notifications ({})", self.toasts.len()),
+            title: format!("notifications · {} · times UTC", self.toasts.len()),
             lines,
             scroll: 0,
         });
@@ -1663,6 +1670,13 @@ mod tests {
         d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('n')));
         let log = screen(&d, 160, 120);
         assert!(log.contains("10:04:05  ✓ Build jobs: build done"), "kept in the log:\n{log}");
+        // The same panel changing again soon after is a feed, not news.
+        let mut again = d.sources[s].now.clone().unwrap();
+        again.result["structuredContent"]["jobs"][3]["done"] = json!(1);
+        d.clock.set(Clock { pinned: Some(150), ..d.clock.get() });
+        d.set_fetched(s, again);
+        assert_eq!((d.panels[i].changed, d.panels[i].pinged), (Some(150), Some(100)));
+        assert_eq!(d.ping(i), None);
         d.hold_still();
         assert_eq!(d.ping(i), None, "still: no ping");
     }

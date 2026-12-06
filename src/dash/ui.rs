@@ -54,6 +54,9 @@ pub struct PanelState {
     pub changed: Option<u64>,
     /// The data shown before that change: what a number settles from.
     pub before: Option<PanelData>,
+    /// The frame of the last change that came after ten quiet seconds: the
+    /// ping marks only news, not a feed that changes every refresh.
+    pub pinged: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +169,7 @@ impl Dash {
                     offset: 0,
                     changed: None,
                     before: None,
+                    pinged: None,
                 })
                 .collect(),
             dash,
@@ -209,6 +213,9 @@ impl Dash {
             let old = std::mem::replace(&mut ps.data, evaluate(p, now));
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
+                if ps.changed.is_none_or(|c| frame.saturating_sub(c) >= 100) {
+                    ps.pinged = Some(frame);
+                }
                 ps.changed = Some(frame);
                 ps.before = old.ok();
                 news.push(i);

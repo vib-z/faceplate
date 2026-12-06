@@ -1008,11 +1008,15 @@ fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<Candle>, S
     let e = &panel.chart.ohlc;
     let mut out: Vec<(Option<f64>, Candle)> = vec![];
     for (i, r) in rows.iter().enumerate() {
-        let n = |k: usize| to_number(&e[k].at(r, skip));
-        let (Some(open), Some(high), Some(low), Some(close)) = (n(0), n(1), n(2), n(3)) else {
-            continue;
-        };
         let row = i + 1;
+        let mut prices = [0.0; 4];
+        for (k, name) in ["open", "high", "low", "close"].into_iter().enumerate() {
+            prices[k] = match e[k].at(r, skip) {
+                Value::Null => return Err(format!("row {row}: {name} is missing")),
+                v => to_number(&v).ok_or_else(|| format!("row {row}: {name} {} is not a number", display(&v, &NumFmt::default())))?,
+            };
+        }
+        let [open, high, low, close] = prices;
         if ![open, high, low, close].iter().all(|v| v.is_finite()) {
             return Err(format!("row {row}: open {open}, high {high}, low {low}, close {close} is not a finite price"));
         }
@@ -1686,6 +1690,14 @@ mod tests {
         assert_eq!(c[0].label, "2026-12-03", "newest-first prices are drawn oldest first");
         assert!(!c[0].up() && c[1].up());
         assert_eq!(caption(&d, 1, &NumFmt::default()).unwrap(), "2026-12-04 · O 10 H 12 L 9 C 11 (+10.00%)");
+        // A bar short of a price, or with one that is not a number, is an
+        // error like an impossible price, never a bar left out.
+        let ohlc = "kind = \"candles\"\nopen = \"q[].o\"\nhigh = \"q[].h\"\nlow = \"q[].l\"\nclose = \"q[].c\"";
+        for (second, word) in [(json!({"o": 11, "h": 12, "l": 10}), "missing"), (json!({"o": 11, "h": 12, "l": 10, "c": "n/a"}), "n/a")] {
+            let q = json!({"q": [{"o": 10, "h": 12, "l": 9, "c": 11}, second]});
+            let e = evaluate(&panel(ohlc), Some(&json!({ "structuredContent": q }))).unwrap_err().to_string();
+            assert!(e.contains("row 2") && e.contains("close") && e.contains(word), "{e}");
+        }
 
         let d = eval(
             "kind = \"bullet\"\nlabel = \"r[].name\"\nvalue = \"r[].v\"\ntarget = \"r[].t\"\nbands = [50, 80]",

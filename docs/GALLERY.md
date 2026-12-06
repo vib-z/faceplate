@@ -7990,4 +7990,102 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### stepper
+
+```toml
+[[source]]
+id = "checkout"
+file = "data/checkout.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "stepper · an order checking out (sim)"
+source = "checkout"
+kind = "stepper"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ stepper · an order checking╮
+│   ✓ ━━━━ ✓ ━━━━ ◑ ━╾── ○   │
+│ Cart  Shipp… Payme… Confi… │
+╰ Cart · 100% · took 20s ────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ stepper · an order checking out (sim) ───────── just now ╮
+│✓ Cart ━━━━━━ ✓ Shipping ━━━━━━ ◑ Payment ━━╾─── ○ Confirm│
+│step 3 of 4 · Payment 40%                                 │
+╰ Cart · 100% · took 20s ──────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ stepper · an order checking out (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│✓ Cart ━━━━━━━━━━ ✓ Shipping ━━━━━━━━━━ ◑ Payment ━━━━────── ○ Confirm                                                                                        │
+│step 3 of 4 · Payment 40%                                                                                                                                     │
+╰ Cart · 100% · took 20s ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

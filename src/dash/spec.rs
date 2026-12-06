@@ -195,6 +195,8 @@ pub enum Kind {
     Trades,
     /// Sources into a hub and the hub out to sinks, with a pulse per event.
     Beam,
+    /// Steps on one line, joined by connectors that fill as a step goes.
+    Stepper,
 }
 
 impl Kind {
@@ -1240,6 +1242,10 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             value.is_some() && label.is_some(),
             "steps need label (each step's name) and value (its state or 0-1 progress)",
         )?,
+        Kind::Stepper => need(
+            value.is_some() && label.is_some(),
+            "a stepper needs label (each step's name) and value (its state or 0-1 progress)",
+        )?,
         Kind::Transfer => need(
             up.is_some() && down.is_some(),
             "a transfer needs up and down",
@@ -1307,7 +1313,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     if (group_by.is_some()
         || matches!(
             p.kind,
-            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape
+            Kind::Table | Kind::List | Kind::Steps | Kind::Level | Kind::Tape | Kind::Stepper
         ))
         && rows.is_none()
     {
@@ -1332,7 +1338,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam => Size::Medium,
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam | Kind::Stepper => Size::Medium,
         Kind::Globe | Kind::Routes => Size::Large,
         k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),

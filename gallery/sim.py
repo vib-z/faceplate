@@ -748,9 +748,22 @@ def connectors():
     return {"updated": iso(NOW), "hub": "agent", "edges": edges}
 
 
+def checkout():
+    """For stepper: an order going through four steps over 80 seconds, each
+    step's state its fraction done; payment waits on the bank for a while."""
+    t = (NOW + 48) % 80
+    names = ["Cart", "Shipping", "Payment", "Confirm"]
+    steps = []
+    for k, name in enumerate(names):
+        frac = min(1.0, max(0.0, (t - 20 * k) / 20))
+        state = "blocked" if name == "Payment" and 50 <= t < 56 else round(frac, 2)
+        steps.append({"name": name, "state": state, "seconds": round(20 * frac, 1) if frac >= 1 else None})
+    return {"updated": iso(NOW), "order": 1000 + int((NOW + 48) // 80) % 9000, "steps": steps}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, cards, markets, inbox, thinking, edges, connectors]}
+                                  fleet, motion, cards, markets, inbox, thinking, edges, connectors, checkout]}
 
 
 def write_all(folder):

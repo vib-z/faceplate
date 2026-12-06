@@ -466,6 +466,8 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => motion::evaluate(panel, &rows, skip),
+        // A stepper reads its rows exactly as steps do.
+        Kind::Stepper => motion::evaluate(&Panel { kind: Kind::Steps, ..panel.clone() }, &rows, skip),
         Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {
             (Some(e), _) => match e.at(rows[0], skip) {
                 Value::String(s) => s,

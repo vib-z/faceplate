@@ -1312,6 +1312,8 @@ impl Dash {
         let n = self.len(i) as u16;
         match p.kind {
             Kind::Kpi | Kind::Odometer => 6,
+            // The line of steps and the current step's detail.
+            Kind::Stepper => 4,
             Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
@@ -1480,6 +1482,7 @@ impl Dash {
         match data {
             // Its digits roll instead of the number settling.
             PanelData::Kpi(v) if p.kind == Kind::Odometer => self.draw_odometer(f, i, inner, v, color),
+            PanelData::Motion(items) if p.kind == Kind::Stepper => self.draw_stepper(f, i, inner, items, color, hovered),
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
             PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
                 self.draw_waffle_ratio(f, i, inner, *value, *max, color)

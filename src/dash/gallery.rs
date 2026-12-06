@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 37] = [
+const DATA: [(&str, &str); 38] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -45,6 +45,7 @@ const DATA: [(&str, &str); 37] = [
     ("thinking", include_str!("../../gallery/data/thinking.json")),
     ("edges", include_str!("../../gallery/data/edges.json")),
     ("connectors", include_str!("../../gallery/data/connectors.json")),
+    ("checkout", include_str!("../../gallery/data/checkout.json")),
     ("charts2", include_str!("../../gallery/data/charts2.json")),
 ];
 

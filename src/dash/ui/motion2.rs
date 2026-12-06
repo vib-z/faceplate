@@ -28,6 +28,7 @@ mod globe;
 mod notes;
 mod odometer;
 mod routes;
+mod stepper;
 mod thought;
 mod trades;
 
@@ -144,6 +145,7 @@ impl Dash {
             Some(Kind::Routes) => vec![("↑ ↓", "select a route"), ("Enter", "the route's row")],
             Some(Kind::Trades) => vec![("↑ ↓", "select a print"), ("Enter", "the print's row")],
             Some(Kind::Beam) => vec![("↑ ↓", "select an edge"), ("Enter", "the edge's row")],
+            Some(Kind::Stepper) => vec![("↑ ↓", "select a step"), ("Enter", "the step's row")],
             Some(Kind::Globe) => vec![
                 ("↑ ↓", "select a place; the globe turns to it"),
                 ("Enter", "the place's row"),
@@ -161,6 +163,9 @@ impl Dash {
         match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Notes(n))) => self.notes_mark(n),
             Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => self.trades_mark(i, t),
+            Ok(crate::dash::model::PanelData::Motion(items)) if self.dash.panels[i].kind == Kind::Stepper => {
+                self.stepper_mark(items)
+            }
             _ => None,
         }
     }

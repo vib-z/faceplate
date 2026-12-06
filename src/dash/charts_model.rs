@@ -1274,9 +1274,12 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
             } else {
                 format!("{} · ", d.label)
             };
-            s.push_str(&format!("x {} · y {}", n(d.x), n(d.y)));
+            // The panel's format is for y, the value; x and the size are
+            // in units of their own.
+            let plain = |v: f64| fmt_num(v, &NumFmt::default());
+            s.push_str(&format!("x {} · y {}", plain(d.x), n(d.y)));
             if let Some(z) = d.size {
-                s.push_str(&format!(" · size {}", n(z)));
+                s.push_str(&format!(" · size {}", plain(z)));
             }
             s
         }),

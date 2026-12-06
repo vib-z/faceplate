@@ -1659,6 +1659,8 @@ impl Dash {
     fn draw_scatter(&self, f: &mut Frame, i: usize, r: Rect, dots: &[Dot], color: Color, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
+        // The panel's format is for y, the value; x is in units of its own.
+        let plain = NumFmt::default();
         if dots.is_empty() {
             return self.nothing(f, r);
         }
@@ -1668,8 +1670,8 @@ impl Dash {
         let stats = format!(
             "{} points · x {}–{} · y {}–{}{corr}",
             dots.len(),
-            axis(dots.iter().map(|d| d.x).fold(f64::MAX, f64::min), fmt),
-            axis(dots.iter().map(|d| d.x).fold(f64::MIN, f64::max), fmt),
+            axis(dots.iter().map(|d| d.x).fold(f64::MAX, f64::min), &plain),
+            axis(dots.iter().map(|d| d.x).fold(f64::MIN, f64::max), &plain),
             axis(dots.iter().map(|d| d.y).fold(f64::MAX, f64::min), fmt),
             axis(dots.iter().map(|d| d.y).fold(f64::MIN, f64::max), fmt),
         );
@@ -1694,7 +1696,7 @@ impl Dash {
         }
         // Both ends of the x axis under the plot, or neither: the first line
         // gives the range either way.
-        let (xl, xh) = (axis(xlo, fmt), axis(xhi, fmt));
+        let (xl, xh) = (axis(xlo, &plain), axis(xhi, &plain));
         if width(&xl) + 1 + width(&xh) <= g.width {
             put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
             put(buf, g.right() - width(&xh), g.bottom(), &xh, width(&xh), self.st(pal.muted));
@@ -3469,6 +3471,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_scatter_formats_only_its_value_axis() {
+        let deals: Vec<serde_json::Value> = [(6.0, 1200.0, 3.0), (21.0, 5400.0, 8.0), (57.0, 9800.0, 12.0)]
+            .iter()
+            .enumerate()
+            .map(|(k, (days, amount, seats))| serde_json::json!({"name": format!("d{k}"), "days": days, "amount": amount, "seats": seats}))
+            .collect();
+        let mut d = adhoc(
+            "[[panel]]\ntitle = \"deals\"\nsource = \"s\"\nkind = \"scatter\"\nx = \"deals[].days\"\ny = \"deals[].amount\"\nvalue = \"deals[].seats\"\nlabel = \"deals[].name\"\nprefix = \"$\"\n",
+            serde_json::json!({ "deals": deals }),
+        );
+        let t = text(&panel(&d, 0, 70, 12));
+        assert!(t.contains("x 6–57 · y $1,200–$9,800"), "{t}");
+        assert!(!t.lines().any(|l| l.contains("$6") || l.contains("$57") || l.contains("$60")), "days are not money:\n{t}");
+        let line = d.compact_line(0, 70).to_string();
+        assert!(!line.contains("$6") && !line.contains("$57"), "{line}");
+        d.panels[0].selected = 0;
+        let c = d.caption_text(0).unwrap();
+        assert!(c.contains("x 6 · y $1,200 · size 3"), "{c}");
     }
 
     #[test]

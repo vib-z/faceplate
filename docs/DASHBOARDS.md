@@ -487,7 +487,7 @@ size = "full"
 
 ### scatter
 
-Points on two axes, with the correlation written out. `value` sizes each dot. From three rows the plot draws; under that, the line of counts and ranges stands alone.
+Points on two axes, with the correlation written out. `value` sizes each dot. `format`, `prefix` and `suffix` are for y, the value: x and the dot size are plain numbers, since they are usually other units (days to close beside dollars). From three rows the plot draws; under that, the line of counts and ranges stands alone.
 
 ```toml
 [[panel]]

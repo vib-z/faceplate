@@ -1,0 +1,366 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "budget_usd": 25,
+ "spent_usd": 4.07,
+ "agents": [
+  {
+   "block": "block:sim-00",
+   "label": "research",
+   "window": "night",
+   "state": "blocked",
+   "shown": "\u25b2 blocked",
+   "since": "2026-12-05T19:46:08Z",
+   "for_secs": 32,
+   "last_line": "needs a merge from main",
+   "tokens": 66186,
+   "cost_usd": 0.6,
+   "task": "Write REPORT.md"
+  },
+  {
+   "block": "block:sim-01",
+   "label": "core",
+   "window": "night",
+   "state": "working",
+   "shown": "\u25d0 working",
+   "since": "2026-12-05T19:45:44Z",
+   "for_secs": 56,
+   "last_line": "writing docs/GALLERY.md",
+   "tokens": 59171,
+   "cost_usd": 0.53,
+   "task": "Draw at three sizes"
+  },
+  {
+   "block": "block:sim-02",
+   "label": "motion",
+   "window": "night",
+   "state": "blocked",
+   "shown": "\u25b2 blocked",
+   "since": "2026-12-05T19:45:52Z",
+   "for_secs": 48,
+   "last_line": "QUESTION.md: which colour for warn?",
+   "tokens": 83356,
+   "cost_usd": 0.75,
+   "task": "Docs entry"
+  },
+  {
+   "block": "block:sim-03",
+   "label": "charts",
+   "window": "night",
+   "state": "working",
+   "shown": "\u25d0 working",
+   "since": "2026-12-05T19:46:18Z",
+   "for_secs": 22,
+   "last_line": "rendering at 60x20",
+   "tokens": 67737,
+   "cost_usd": 0.61,
+   "task": "Write the render tests"
+  },
+  {
+   "block": "block:sim-04",
+   "label": "agents",
+   "window": "night",
+   "state": "working",
+   "shown": "\u25d0 working",
+   "since": "2026-12-05T19:45:36Z",
+   "for_secs": 64,
+   "last_line": "reading the brief",
+   "tokens": 48756,
+   "cost_usd": 0.44,
+   "task": "Port the generators"
+  },
+  {
+   "block": "block:sim-05",
+   "label": "recipes",
+   "window": "night",
+   "state": "working",
+   "shown": "\u25d0 working",
+   "since": "2026-12-05T19:45:36Z",
+   "for_secs": 64,
+   "last_line": "running cargo test",
+   "tokens": 62507,
+   "cost_usd": 0.56,
+   "task": "Merge main"
+  },
+  {
+   "block": "block:sim-06",
+   "label": "review",
+   "window": "review",
+   "state": "idle",
+   "shown": "\u25cb idle",
+   "since": "2026-12-05T19:45:36Z",
+   "for_secs": 64,
+   "last_line": "waiting for input",
+   "tokens": 64660,
+   "cost_usd": 0.58,
+   "task": "Write REPORT.md"
+  }
+ ],
+ "counts": {
+  "working": 4,
+  "idle": 1,
+  "blocked": 2,
+  "done": 0,
+  "error": 0
+ },
+ "approvals": [
+  {
+   "id": "req-2222",
+   "what": "Raise ad budget to $300/day",
+   "who": "agent:ads",
+   "risk": "high",
+   "asked": "2026-12-05T19:46:30Z"
+  },
+  {
+   "id": "req-2221",
+   "what": "Delete 14 stale preview deploys",
+   "who": "deploy-bot",
+   "risk": "medium",
+   "asked": "2026-12-05T19:45:45Z"
+  },
+  {
+   "id": "req-2217",
+   "what": "Add label to 30 Linear issues",
+   "who": "agent:agents",
+   "risk": "low",
+   "asked": "2026-12-05T19:42:45Z"
+  }
+ ],
+ "tasks": [
+  {
+   "title": "Read the brief",
+   "done": true,
+   "status": "done",
+   "owner": "recipes"
+  },
+  {
+   "title": "Port the generators",
+   "done": true,
+   "status": "done",
+   "owner": "core"
+  },
+  {
+   "title": "Add the kinds to spec.rs",
+   "done": true,
+   "status": "done",
+   "owner": "agents"
+  },
+  {
+   "title": "Draw at three sizes",
+   "done": true,
+   "status": "done",
+   "owner": "agents"
+  },
+  {
+   "title": "Write the render tests",
+   "done": true,
+   "status": "done",
+   "owner": "agents"
+  },
+  {
+   "title": "Gallery spec",
+   "done": true,
+   "status": "done",
+   "owner": "core"
+  },
+  {
+   "title": "Docs entry",
+   "done": true,
+   "status": "done",
+   "owner": "charts"
+  },
+  {
+   "title": "Merge main",
+   "done": false,
+   "status": "doing",
+   "owner": "motion"
+  },
+  {
+   "title": "Review on another model",
+   "done": false,
+   "status": "todo",
+   "owner": "charts"
+  },
+  {
+   "title": "Write REPORT.md",
+   "done": false,
+   "status": "todo",
+   "owner": "motion"
+  }
+ ],
+ "log": [
+  {
+   "time": "2026-12-05T19:45:10Z",
+   "who": "recipes",
+   "level": "info",
+   "message": "GET /api/items 200 in 209ms"
+  },
+  {
+   "time": "2026-12-05T19:45:23Z",
+   "who": "charts",
+   "level": "warn",
+   "message": "slow query took 20ms"
+  },
+  {
+   "time": "2026-12-05T19:45:27Z",
+   "who": "review",
+   "level": "warn",
+   "message": "slow query took 62ms"
+  },
+  {
+   "time": "2026-12-05T19:45:29Z",
+   "who": "agents",
+   "level": "warn",
+   "message": "slow query took 506ms"
+  },
+  {
+   "time": "2026-12-05T19:45:31Z",
+   "who": "agents",
+   "level": "info",
+   "message": "cache warmed: 66 keys"
+  },
+  {
+   "time": "2026-12-05T19:45:33Z",
+   "who": "agents",
+   "level": "info",
+   "message": "GET /api/items 200 in 272ms"
+  },
+  {
+   "time": "2026-12-05T19:45:34Z",
+   "who": "agents",
+   "level": "info",
+   "message": "cache warmed: 8 keys"
+  },
+  {
+   "time": "2026-12-05T19:45:35Z",
+   "who": "research",
+   "level": "info",
+   "message": "cache warmed: 716 keys"
+  },
+  {
+   "time": "2026-12-05T19:45:36Z",
+   "who": "recipes",
+   "level": "info",
+   "message": "job 5549 finished"
+  },
+  {
+   "time": "2026-12-05T19:45:37Z",
+   "who": "motion",
+   "level": "info",
+   "message": "user 8270 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:38Z",
+   "who": "recipes",
+   "level": "info",
+   "message": "user 5515 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:39Z",
+   "who": "core",
+   "level": "info",
+   "message": "GET /api/items 200 in 167ms"
+  },
+  {
+   "time": "2026-12-05T19:45:40Z",
+   "who": "agents",
+   "level": "info",
+   "message": "GET /api/items 200 in 6ms"
+  },
+  {
+   "time": "2026-12-05T19:45:44Z",
+   "who": "research",
+   "level": "debug",
+   "message": "retrying job 6280"
+  },
+  {
+   "time": "2026-12-05T19:45:46Z",
+   "who": "recipes",
+   "level": "debug",
+   "message": "pool size 404"
+  },
+  {
+   "time": "2026-12-05T19:45:48Z",
+   "who": "agents",
+   "level": "info",
+   "message": "user 9197 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:51Z",
+   "who": "core",
+   "level": "debug",
+   "message": "retrying job 6726"
+  },
+  {
+   "time": "2026-12-05T19:45:52Z",
+   "who": "research",
+   "level": "info",
+   "message": "GET /api/items 200 in 420ms"
+  },
+  {
+   "time": "2026-12-05T19:45:53Z",
+   "who": "agents",
+   "level": "info",
+   "message": "user 5911 signed in"
+  },
+  {
+   "time": "2026-12-05T19:45:56Z",
+   "who": "review",
+   "level": "warn",
+   "message": "rate limit at 80% for key 1908"
+  },
+  {
+   "time": "2026-12-05T19:45:58Z",
+   "who": "charts",
+   "level": "info",
+   "message": "user 3094 signed in"
+  },
+  {
+   "time": "2026-12-05T19:46:00Z",
+   "who": "motion",
+   "level": "error",
+   "message": "job 1286 failed: connection reset"
+  },
+  {
+   "time": "2026-12-05T19:46:10Z",
+   "who": "agents",
+   "level": "info",
+   "message": "cache warmed: 52 keys"
+  },
+  {
+   "time": "2026-12-05T19:46:11Z",
+   "who": "research",
+   "level": "error",
+   "message": "timeout calling payments after 656ms"
+  },
+  {
+   "time": "2026-12-05T19:46:18Z",
+   "who": "recipes",
+   "level": "debug",
+   "message": "retrying job 2486"
+  },
+  {
+   "time": "2026-12-05T19:46:25Z",
+   "who": "charts",
+   "level": "info",
+   "message": "user 5359 signed in"
+  },
+  {
+   "time": "2026-12-05T19:46:28Z",
+   "who": "motion",
+   "level": "info",
+   "message": "user 9018 signed in"
+  },
+  {
+   "time": "2026-12-05T19:46:32Z",
+   "who": "agents",
+   "level": "info",
+   "message": "GET /api/items 200 in 705ms"
+  },
+  {
+   "time": "2026-12-05T19:46:39Z",
+   "who": "agents",
+   "level": "info",
+   "message": "GET /api/items 200 in 467ms"
+  }
+ ]
+}

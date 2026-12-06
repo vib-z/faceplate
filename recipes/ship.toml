@@ -1,0 +1,127 @@
+# Ship status: Vercel deploys, production runtime errors, GitHub Actions
+# runs and open pull requests on one screen. Read-only.
+# Replace <team-slug> (Vercel team), <project-id> (prj_...) and
+# <owner>/<repo>. The GitHub sources run gh (signed in) every minute; the
+# Vercel ones refresh through claude -p when stale.
+title = "Ship status"
+stale_after = "15m"
+
+[[source]]
+id = "deploys"
+connector = "Vercel"
+tool = "list_deployments"
+args = { slug = "<team-slug>", limit = 100 }
+
+[[source]]
+id = "failed"
+connector = "Vercel"
+tool = "list_deployments"
+args = { slug = "<team-slug>", limit = 20, state = "ERROR" }
+
+[[source]]
+id = "errors"
+connector = "Vercel"
+tool = "get_runtime_errors"
+args = { projectId = "<project-id>", teamId = "<team-slug>", since = "24h" }
+
+[[source]]
+id = "runs"
+exec = ["gh", "api", "repos/<owner>/<repo>/actions/runs?per_page=50", "--jq", "{total_count, workflow_runs: [.workflow_runs[] | {name, display_title, status, conclusion, head_branch, event, created_at, run_number}]}"]
+refresh_every = "60s"
+
+[[source]]
+id = "prs"
+exec = ["gh", "pr", "list", "--repo", "<owner>/<repo>", "--limit", "30", "--json", "number,title,author,createdAt,isDraft,reviewDecision,headRefName"]
+refresh_every = "120s"
+
+# Row 1: the latest of everything
+
+[[panel]]
+title = "Latest deploy"
+source = "deploys"
+kind = "kpi"
+value = "result.deployments.deployments[0].state"
+
+[[panel]]
+title = "Latest CI run"
+source = "runs"
+kind = "kpi"
+value = "workflow_runs[0].conclusion ?? workflow_runs[0].status"
+
+[[panel]]
+title = "Failed deploys · last 20"
+source = "failed"
+kind = "kpi"
+value = "result.deployments.deployments[]"
+
+[[panel]]
+title = "Open PRs (up to 30)"
+source = "prs"
+kind = "kpi"
+value = "[]"
+
+# Row 2: outcomes
+
+[[panel]]
+title = "Deploy outcome · last 100"
+source = "deploys"
+kind = "pie"
+group_by = "result.deployments.deployments[].state"
+
+[[panel]]
+title = "CI outcome · last 50 runs"
+source = "runs"
+kind = "pie"
+group_by = "workflow_runs[].conclusion ?? workflow_runs[].status"
+
+[[panel]]
+title = "Deploys per day"
+source = "deploys"
+kind = "bar"
+group_by = "result.deployments.deployments[].created | date"
+sort = "label"
+limit = 10
+size = "medium"
+
+# Row 3: what broke
+
+[[panel]]
+title = "Failed deploys"
+source = "failed"
+kind = "table"
+columns = [
+  { path = "result.deployments.deployments[].name", title = "Project" },
+  { path = "result.deployments.deployments[].meta.githubCommitRef ?? \"-\"", title = "Branch" },
+  { path = "result.deployments.deployments[].created | day", title = "Day" },
+  { path = "result.deployments.deployments[].meta.githubCommitMessage ?? \"-\"", title = "Commit" },
+]
+
+[[panel]]
+title = "Runtime errors · 24h"
+source = "errors"
+kind = "text"
+
+# Row 4: what is moving
+
+[[panel]]
+title = "CI runs"
+source = "runs"
+kind = "table"
+limit = 15
+columns = [
+  { path = "workflow_runs[].name", title = "Workflow" },
+  { path = "workflow_runs[].head_branch", title = "Branch" },
+  { path = "workflow_runs[].conclusion ?? workflow_runs[].status", title = "Result" },
+  { path = "workflow_runs[].created_at | day", title = "Day" },
+]
+
+[[panel]]
+title = "Pull requests"
+source = "prs"
+kind = "table"
+columns = [
+  { path = "[].number", title = "#" },
+  { path = "[].title", title = "Title" },
+  { path = "[].author.login", title = "Author" },
+  { path = "[].reviewDecision ?? \"-\"", title = "Review" },
+]

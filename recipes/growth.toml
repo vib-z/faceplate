@@ -1,0 +1,95 @@
+# Growth: traffic, visitors, signups and where they come from, last 30 days.
+# PostHog, read-only (HogQL through exec). signup_started is an example
+# event: swap in yours after checking read-data-schema.
+title = "Growth · 30 days"
+stale_after = "1h"
+
+[[source]]
+id = "daily"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT toDate(timestamp) AS day, countIf(event = '$pageview') AS pageviews, uniqIf(person_id, event = '$pageview') AS visitors, countIf(event = 'signup_started') AS signups FROM events WHERE timestamp > now() - INTERVAL 30 DAY GROUP BY day ORDER BY day"}''', context = "daily growth series for a read-only terminal dashboard" }
+
+[[source]]
+id = "sources"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT coalesce(nullIf(properties.$referring_domain, ''), '$direct') AS source, uniq(person_id) AS visitors, countIf(event = 'signup_started') AS signups FROM events WHERE timestamp > now() - INTERVAL 30 DAY AND event IN ('$pageview', 'signup_started') GROUP BY source ORDER BY visitors DESC LIMIT 8"}''', context = "traffic sources for a read-only terminal dashboard" }
+
+[[source]]
+id = "pages"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT properties.$pathname AS page, count() AS views, uniq(person_id) AS visitors FROM events WHERE event = '$pageview' AND timestamp > now() - INTERVAL 30 DAY GROUP BY page ORDER BY views DESC LIMIT 10"}''', context = "top pages for a read-only terminal dashboard" }
+
+[[panel]]
+title = "Pageviews · 30d"
+source = "daily"
+kind = "kpi"
+value = "results[].pageviews"
+format = "int"
+
+[[panel]]
+title = "Visitor-days · 30d"
+source = "daily"
+kind = "kpi"
+value = "results[].visitors"
+format = "int"
+
+[[panel]]
+title = "Signups started · 30d"
+source = "daily"
+kind = "kpi"
+value = "results[].signups"
+format = "int"
+
+[[panel]]
+title = "Pageviews today"
+source = "daily"
+kind = "kpi"
+value = "results[].pageviews"
+agg = "last"
+format = "int"
+
+[[panel]]
+title = "Visitors per day"
+source = "daily"
+kind = "line"
+value = "results[].visitors"
+label = "results[].day | day"
+size = "full"
+
+[[panel]]
+title = "Signups per day"
+source = "daily"
+kind = "sparkline"
+value = "results[].signups"
+label = "results[].day | day"
+size = "large"
+
+[[panel]]
+title = "Visitors by source"
+source = "sources"
+kind = "pie"
+value = "results[].visitors"
+label = "results[].source"
+size = "large"
+
+[[panel]]
+title = "Top pages"
+source = "pages"
+kind = "table"
+size = "large"
+columns = [
+  { path = "results[].page", title = "Page" },
+  { path = "results[].views", title = "Views", format = "int" },
+  { path = "results[].visitors", title = "Visitors", format = "int" },
+]
+
+[[panel]]
+title = "Signups by source"
+source = "sources"
+kind = "bar"
+value = "results[].signups"
+label = "results[].source"
+sort = "desc"

@@ -1,0 +1,164 @@
+{
+ "deployments": [
+  {
+   "name": "web",
+   "state": "ERROR",
+   "target": "production",
+   "branch": "main",
+   "created": 1796499000000,
+   "duration_s": 228
+  },
+  {
+   "name": "web",
+   "state": "READY",
+   "target": null,
+   "branch": "fix/login",
+   "created": 1796497200000,
+   "duration_s": 121
+  },
+  {
+   "name": "docs",
+   "state": "READY",
+   "target": null,
+   "branch": "night/recipes",
+   "created": 1796496300000,
+   "duration_s": 160
+  },
+  {
+   "name": "web",
+   "state": "READY",
+   "target": "production",
+   "branch": "night/recipes",
+   "created": 1796495400000,
+   "duration_s": 225
+  },
+  {
+   "name": "admin",
+   "state": "READY",
+   "target": null,
+   "branch": "main",
+   "created": 1796493600000,
+   "duration_s": 236
+  },
+  {
+   "name": "api",
+   "state": "READY",
+   "target": "production",
+   "branch": "feat/charts",
+   "created": 1796492700000,
+   "duration_s": 62
+  },
+  {
+   "name": "docs",
+   "state": "READY",
+   "target": "production",
+   "branch": "feat/charts",
+   "created": 1796491800000,
+   "duration_s": 230
+  },
+  {
+   "name": "admin",
+   "state": "READY",
+   "target": null,
+   "branch": "night/recipes",
+   "created": 1796489100000,
+   "duration_s": 85
+  },
+  {
+   "name": "admin",
+   "state": "READY",
+   "target": "production",
+   "branch": "feat/charts",
+   "created": 1796487300000,
+   "duration_s": 140
+  },
+  {
+   "name": "web",
+   "state": "READY",
+   "target": "production",
+   "branch": "main",
+   "created": 1796486400000,
+   "duration_s": 107
+  },
+  {
+   "name": "api",
+   "state": "READY",
+   "target": null,
+   "branch": "fix/login",
+   "created": 1796485500000,
+   "duration_s": 40
+  },
+  {
+   "name": "docs",
+   "state": "READY",
+   "target": null,
+   "branch": "main",
+   "created": 1796484600000,
+   "duration_s": 180
+  },
+  {
+   "name": "web",
+   "state": "READY",
+   "target": null,
+   "branch": "fix/login",
+   "created": 1796483700000,
+   "duration_s": 228
+  },
+  {
+   "name": "admin",
+   "state": "READY",
+   "target": "production",
+   "branch": "fix/login",
+   "created": 1796481900000,
+   "duration_s": 53
+  },
+  {
+   "name": "web",
+   "state": "READY",
+   "target": null,
+   "branch": "main",
+   "created": 1796481000000,
+   "duration_s": 214
+  },
+  {
+   "name": "web",
+   "state": "CANCELED",
+   "target": "production",
+   "branch": "night/recipes",
+   "created": 1796480100000,
+   "duration_s": 221
+  },
+  {
+   "name": "admin",
+   "state": "READY",
+   "target": "production",
+   "branch": "main",
+   "created": 1796479200000,
+   "duration_s": 127
+  },
+  {
+   "name": "web",
+   "state": "READY",
+   "target": "production",
+   "branch": "fix/login",
+   "created": 1796478300000,
+   "duration_s": 48
+  },
+  {
+   "name": "docs",
+   "state": "READY",
+   "target": null,
+   "branch": "main",
+   "created": 1796477400000,
+   "duration_s": 62
+  },
+  {
+   "name": "web",
+   "state": "CANCELED",
+   "target": null,
+   "branch": "feat/charts",
+   "created": 1796476500000,
+   "duration_s": 130
+  }
+ ]
+}

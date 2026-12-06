@@ -1,0 +1,124 @@
+# Inbox zero: triage unread mail from the terminal. Counts, who sends the
+# most, and the newest unread with actions: a archives, m marks read, d drafts
+# a reply. Every action shows the exact Gmail call and waits for y; a draft
+# is saved, never sent. Sources only read.
+#
+# Counts are Gmail's estimates. The summary view gives sender and subject
+# (no date), and the sender chart reads the newest 50 unread threads.
+title = "Inbox zero"
+stale_after = "15m"
+
+[[source]]
+id = "unread"
+connector = "Gmail"
+tool = "search_threads"
+args = { query = "is:unread in:inbox", pageSize = 50, view = "THREAD_VIEW_SUMMARY" }
+
+[[source]]
+id = "primary"
+connector = "Gmail"
+tool = "search_threads"
+args = { query = "is:unread in:inbox category:primary", pageSize = 20, view = "THREAD_VIEW_SUMMARY" }
+
+[[source]]
+id = "old"
+connector = "Gmail"
+tool = "search_threads"
+args = { query = "is:unread in:inbox older_than:30d", pageSize = 1, view = "THREAD_VIEW_IDS_ONLY" }
+
+[[source]]
+id = "starred"
+connector = "Gmail"
+tool = "search_threads"
+args = { query = "is:starred in:inbox", pageSize = 20, view = "THREAD_VIEW_SUMMARY" }
+
+[[panel]]
+title = "Unread"
+source = "unread"
+kind = "kpi"
+value = "resultCountEstimate ?? 0"   # Gmail sends {} when nothing matches
+format = "int"
+
+[[panel]]
+title = "Unread · Primary"
+source = "primary"
+kind = "kpi"
+value = "resultCountEstimate ?? 0"
+format = "int"
+
+[[panel]]
+title = "Unread over 30 days"
+source = "old"
+kind = "kpi"
+value = "resultCountEstimate ?? 0"
+format = "int"
+
+[[panel]]
+title = "Starred in inbox"
+source = "starred"
+kind = "kpi"
+value = "resultCountEstimate ?? 0"
+format = "int"
+
+[[panel]]
+title = "Unread by sender · newest 50"
+source = "unread"
+kind = "bar"
+group_by = "threads[].messages[0].sender"
+sort = "desc"
+limit = 12
+
+[[panel]]
+title = "Threads by length"
+source = "unread"
+kind = "pie"
+group_by = "threads[].messageCount"
+size = "large"
+
+[[panel]]
+id = "triage"
+title = "Unread, newest first · a archive · m mark read · d draft reply"
+source = "unread"
+kind = "table"
+size = "full"
+height = 16
+columns = [
+  { path = "threads[].messages[0].sender", title = "From" },
+  { path = "threads[].messages[0].subject ?? \"(no subject)\"", title = "Subject" },
+  { path = "threads[].messageCount", title = "Msgs", format = "int" },
+]
+
+[[panel]]
+title = "Starred"
+source = "starred"
+kind = "list"
+label = "threads[].messages[0].subject ?? \"(no subject)\""
+value = "threads[].messages[0].sender"
+size = "full"
+
+[[action]]
+key = "a"
+label = "Archive"
+connector = "Gmail"
+tool = "unlabel_thread"
+panel = "triage"
+args = { threadId = "{id}", labelIds = ["INBOX"] }
+confirm = "Archive this thread? It leaves the inbox and stays in All Mail."
+
+[[action]]
+key = "m"
+label = "Mark read"
+connector = "Gmail"
+tool = "unlabel_thread"
+panel = "triage"
+args = { threadId = "{id}", labelIds = ["UNREAD"] }
+confirm = "Mark this thread read?"
+
+[[action]]
+key = "d"
+label = "Draft reply"
+connector = "Gmail"
+tool = "create_draft"
+panel = "triage"
+args = { replyToMessageId = "{messages[0].id}", to = ["{messages[0].sender}"], body = "Thanks, I will get back to you shortly." }
+confirm = "Create a draft reply? It is saved in Drafts, not sent."

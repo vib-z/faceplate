@@ -1,0 +1,97 @@
+# Week in review: what got done, shipped, met and measured in the last seven
+# days. Linear, Vercel, Wispr Flow and PostHog, read-only.
+# Replace <team-slug> with your Vercel team.
+title = "Week in review"
+stale_after = "2h"
+
+[[source]]
+id = "done"
+connector = "Linear"
+tool = "list_issues"
+args = { completedAt = "-P7D", limit = 250, fields = ["title", "status", "statusType", "completedAt", "createdAt", "project", "labels"] }
+
+[[source]]
+id = "deploys"
+connector = "Vercel"
+tool = "list_deployments"
+args = { slug = "<team-slug>", limit = 100 }
+
+[[source]]
+id = "meetings"
+connector = "Wispr Flow"
+tool = "search_meetings"
+args = { sort = "start", limit = 50 }
+
+[[source]]
+id = "traffic"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT toDate(timestamp) AS day, countIf(event = '$pageview') AS pageviews, uniqIf(person_id, event = '$pageview') AS visitors, countIf(event = 'signup_started') AS signups FROM events WHERE timestamp > now() - INTERVAL 7 DAY GROUP BY day ORDER BY day"}''', context = "weekly review for a read-only terminal dashboard" }
+
+[[panel]]
+title = "Issues done"
+source = "done"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "Deploys · latest 100"
+source = "deploys"
+kind = "kpi"
+value = "result.deployments.deployments[]"
+
+[[panel]]
+title = "Pageviews · 7d"
+source = "traffic"
+kind = "kpi"
+value = "results[].pageviews"
+format = "int"
+
+[[panel]]
+title = "Signups · 7d"
+source = "traffic"
+kind = "kpi"
+value = "results[].signups"
+format = "int"
+
+[[panel]]
+title = "Done per day"
+source = "done"
+kind = "bar"
+group_by = "issues[].completedAt | date"
+sort = "label"
+size = "medium"
+
+[[panel]]
+title = "Meetings per day"
+source = "meetings"
+kind = "bar"
+group_by = "meetings[].start | date"
+sort = "label"
+limit = 7
+size = "medium"
+
+[[panel]]
+title = "Visitors per day"
+source = "traffic"
+kind = "sparkline"
+value = "results[].visitors"
+label = "results[].day | day"
+
+[[panel]]
+title = "Done"
+source = "done"
+kind = "table"
+size = "large"
+columns = [
+  { path = "issues[].id", title = "Issue" },
+  { path = "issues[].title", title = "Title" },
+  { path = "issues[].project ?? \"-\"", title = "Project" },
+]
+
+[[panel]]
+title = "Deploy outcome"
+source = "deploys"
+kind = "pie"
+group_by = "result.deployments.deployments[].state"
+size = "large"

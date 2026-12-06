@@ -1,0 +1,59 @@
+# Voice: what you captured by voice. Letterly notes and Wispr Flow recorded
+# meetings, read-only, no IDs needed.
+#
+# Letterly's list_notes answers in prose ("Note #123: title / Created: ..."),
+# not JSON rows, so its panel shows the text; counts per day or tag need a
+# JSON answer from Letterly. Wispr Flow answers with JSON rows.
+title = "Voice · notes and meetings"
+stale_after = "1h"
+
+[[source]]
+id = "notes"
+connector = "Letterly"
+tool = "list_notes"
+args = { page_size = 15 }
+
+[[source]]
+id = "meetings"
+connector = "Wispr Flow"
+tool = "search_meetings"
+args = { sort = "start", limit = 50 }   # the latest 50 that have started
+
+[[panel]]
+title = "Meetings recorded · latest 50"
+source = "meetings"
+kind = "kpi"
+value = "meetings[]"
+
+[[panel]]
+title = "Has a transcript"
+source = "meetings"
+kind = "pie"
+group_by = "meetings[].has_transcript"
+
+[[panel]]
+title = "Meetings per day"
+source = "meetings"
+kind = "bar"
+group_by = "meetings[].start | date"
+sort = "label"
+limit = 14
+size = "large"
+
+[[panel]]
+title = "Latest meetings"
+source = "meetings"
+kind = "table"
+size = "large"
+columns = [
+  { path = "meetings[].start | day", title = "Day" },
+  { path = "meetings[].title", title = "Title" },
+  { path = "meetings[].attendees | len", title = "People", format = "int" },
+]
+
+[[panel]]
+title = "Letterly notes, newest first"
+source = "notes"
+kind = "text"
+size = "large"
+height = 16

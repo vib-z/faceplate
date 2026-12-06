@@ -4,6 +4,7 @@
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
 pub mod collab;
+pub mod gallery;
 pub mod library;
 pub mod mapping;
 pub mod model;

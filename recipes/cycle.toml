@@ -1,0 +1,86 @@
+# Engineering cycle: what Linear issues came in and what got done, over the
+# last two weeks. Read-only. Set <team> to a team name or key; drop it to
+# see every team you can read.
+#
+# list_cycles returned [] for a team without cycles when this was checked,
+# so the cycle view here is "created vs done" rather than cycle scope.
+title = "Cycle · created vs done"
+stale_after = "30m"
+
+[[source]]
+id = "created"
+connector = "Linear"
+tool = "list_issues"
+args = { team = "<team>", createdAt = "-P14D", limit = 250, fields = ["title", "status", "statusType", "priority", "createdAt", "completedAt", "assignee", "project", "url"] }
+
+[[source]]
+id = "done"
+connector = "Linear"
+tool = "list_issues"
+args = { team = "<team>", completedAt = "-P14D", limit = 250, fields = ["title", "status", "statusType", "createdAt", "completedAt", "assignee", "project", "labels"] }
+
+[[panel]]
+title = "Created · 14d"
+source = "created"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "Done · 14d"
+source = "done"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "Created issues by state"
+source = "created"
+kind = "pie"
+group_by = "issues[].statusType"
+size = "large"
+
+[[panel]]
+title = "Created per day"
+source = "created"
+kind = "bar"
+group_by = "issues[].createdAt | date"
+sort = "label"
+
+[[panel]]
+title = "Done per day"
+source = "done"
+kind = "bar"
+group_by = "issues[].completedAt | date"
+sort = "label"
+
+[[panel]]
+title = "Done by project"
+source = "done"
+kind = "pie"
+group_by = "issues[].project ?? \"no project\""
+
+[[panel]]
+title = "Open by status"
+source = "created"
+kind = "bar"
+group_by = "issues[].status"
+sort = "desc"
+size = "medium"
+
+[[panel]]
+title = "Created by assignee"
+source = "created"
+kind = "pie"
+group_by = "issues[].assignee ?? \"unassigned\""
+
+[[panel]]
+title = "Recently done"
+source = "done"
+kind = "table"
+size = "full"
+limit = 12
+columns = [
+  { path = "issues[].id", title = "Issue" },
+  { path = "issues[].title", title = "Title" },
+  { path = "issues[].completedAt | day", title = "Done" },
+  { path = "issues[].project ?? \"-\"", title = "Project" },
+]

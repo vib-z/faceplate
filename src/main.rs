@@ -246,6 +246,13 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
             (Some("check"), None) => bail!("dash check NAME"),
+            (Some("gallery"), None) => dash::gallery::open(&dash::Options {
+                theme: cli.theme,
+                float: cli.float,
+                print: mode == Mode::Print,
+                json: cli.json,
+                width: cli.width,
+            }),
             (Some(n), None) => dash::open(
                 n,
                 &dash::Options {

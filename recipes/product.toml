@@ -1,0 +1,91 @@
+# Product: where people drop off and whether they come back. PostHog,
+# read-only, through its one tool (exec) and HogQL. Event names here are
+# examples: check yours with `read-data-schema` and swap them in.
+# The funnel counts people who did each step in 30 days, in any order.
+title = "Product · funnel and retention"
+stale_after = "1h"
+
+[[source]]
+id = "funnel"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT tupleElement(s, 1) AS step, tupleElement(s, 2) AS people FROM (SELECT arrayJoin([('1 visited', uniqIf(person_id, event = '$pageview')), ('2 pricing', uniqIf(person_id, event = 'pricing_viewed')), ('3 signup', uniqIf(person_id, event = 'signup_started')), ('4 onboarding', uniqIf(person_id, event = 'onboarding_wizard_started'))]) AS s FROM events WHERE timestamp > now() - INTERVAL 30 DAY) ORDER BY step"}''', context = "funnel step reach for a read-only terminal dashboard" }
+
+[[source]]
+id = "retention"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT toStartOfWeek(first_seen) AS cohort, dateDiff('week', first_seen, timestamp) AS week, uniq(person_id) AS people FROM (SELECT person_id, timestamp, min(timestamp) OVER (PARTITION BY person_id) AS first_seen FROM events WHERE event = '$pageview' AND timestamp > now() - INTERVAL 42 DAY) GROUP BY cohort, week ORDER BY cohort, week"}''', context = "weekly retention cohorts for a read-only terminal dashboard" }
+
+[[source]]
+id = "events"
+connector = "PostHog"
+tool = "exec"
+args = { command = '''call --json execute-sql {"query": "SELECT event, count() AS n, uniq(person_id) AS people FROM events WHERE timestamp > now() - INTERVAL 30 DAY AND event != '$identify' GROUP BY event ORDER BY n DESC LIMIT 15"}''', context = "event mix for a read-only terminal dashboard" }
+
+[[panel]]
+title = "Visitors · 30d"
+source = "funnel"
+kind = "kpi"
+value = "results[0].people"
+format = "int"
+
+[[panel]]
+title = "Reached the last step"
+source = "funnel"
+kind = "kpi"
+value = "results[].people"
+agg = "last"
+format = "int"
+
+[[panel]]
+title = "New this week"
+source = "retention"
+kind = "kpi"
+value = "results[].people"
+agg = "last"
+format = "int"
+
+[[panel]]
+title = "Started signup · 30d"
+source = "funnel"
+kind = "kpi"
+value = "results[2].people"
+format = "int"
+
+[[panel]]
+title = "Funnel · people per step, 30d"
+source = "funnel"
+kind = "bar"
+value = "results[].people"
+label = "results[].step"
+format = "int"
+
+[[panel]]
+title = "Events by people · 30d"
+source = "events"
+kind = "bar"
+value = "results[].people"
+label = "results[].event"
+sort = "desc"
+limit = 12
+
+[[panel]]
+title = "Retention: people active N weeks after their first visit"
+source = "retention"
+kind = "table"
+size = "large"
+height = 16
+columns = [
+  { path = "results[].cohort", title = "Cohort (week of)" },
+  { path = "results[].week", title = "Week", format = "int" },
+  { path = "results[].people", title = "People", format = "int" },
+]
+
+[[panel]]
+title = "Event mix · 30d"
+source = "events"
+kind = "pie"
+value = "results[].n"
+label = "results[].event"
+size = "large"

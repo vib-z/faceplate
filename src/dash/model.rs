@@ -545,7 +545,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
         Kind::StatCard | Kind::TokenMeter => unreachable!("cards are evaluated above"),
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => unreachable!("motion2 kinds are evaluated above"),
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar
         | Kind::Combo

@@ -24,6 +24,7 @@ use crate::dash::spec::Kind;
 
 mod beam;
 mod book;
+mod carousel;
 mod globe;
 mod marquee;
 mod notes;
@@ -47,6 +48,8 @@ pub(super) struct Memory {
     pub land: Option<((u16, u16, (f64, f64), f64), globe::Dots)>,
     /// A marquee's place in its row.
     pub reel: marquee::Reel,
+    /// The item a carousel showed last and its move.
+    pub shown: carousel::Shown,
 }
 
 /// A turn from one facing (longitude, latitude) to another, from a frame.
@@ -77,6 +80,10 @@ impl Dash {
                 Data::Tape(t) => t.prints.len().min(14) as u16 + 2,
                 // A node every other row on the busier side, and the border.
                 Data::Beam(b) => (2 * b.ins().max(b.edges.len() - b.ins())).max(6) as u16 + 1,
+                // `--print` lists every item; else the label, big digits,
+                // the change, the detail, the dots and the border.
+                Data::Deck(d) if self.print => d.len().min(20) as u16 + 2,
+                Data::Deck(_) => 9,
             },
             _ => 8,
         }
@@ -100,6 +107,7 @@ impl Dash {
             Data::Routes(g) => self.draw_routes(f, i, r, g, color, hovered),
             Data::Tape(t) => self.draw_trades(f, i, r, t, hovered),
             Data::Beam(b) => self.draw_beam(f, i, r, b, color, hovered),
+            Data::Deck(d) => self.draw_carousel(f, i, r, d, color),
         }
         let _ = color;
     }
@@ -114,6 +122,7 @@ impl Dash {
             Data::Routes(g) => self.routes_line(i, g, w),
             Data::Tape(t) => self.trades_line(i, t, w),
             Data::Beam(b) => self.beam_line(i, b, w),
+            Data::Deck(d) => self.carousel_line(i, d, w),
         }
     }
 
@@ -128,7 +137,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) | Data::Beam(_) => return false,
+            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) | Data::Beam(_) | Data::Deck(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -152,6 +161,7 @@ impl Dash {
             Some(Kind::Trades) => vec![("↑ ↓", "select a print"), ("Enter", "the print's row")],
             Some(Kind::Beam) => vec![("↑ ↓", "select an edge"), ("Enter", "the edge's row")],
             Some(Kind::Stepper) => vec![("↑ ↓", "select a step"), ("Enter", "the step's row")],
+            Some(Kind::Carousel) => vec![("← →", "the item before or after"), ("wheel", "the same"), ("Enter", "the item's row")],
             Some(Kind::Marquee) => vec![("wheel", "move the row an item"), ("hover", "hold it still and show the item whole")],
             Some(Kind::Globe) => vec![
                 ("↑ ↓", "select a place; the globe turns to it"),
@@ -179,8 +189,19 @@ impl Dash {
 
     /// Toasts for what just went wrong in panel `i` (a place down, a route
     /// failed) or wants a look (a print over `alert`).
+    /// The wheel on a kind that moves its own way.
+    pub(super) fn motion2_wheel(&mut self, i: usize, d: i64) {
+        match self.dash.panels[i].kind {
+            Kind::Carousel => self.carousel_wheel(i, d),
+            _ => self.marquee_wheel(i, d),
+        }
+    }
+
     pub(super) fn motion2_toasts(&mut self, i: usize) {
         use super::motion::State;
+        if self.dash.panels[i].kind == Kind::Carousel {
+            return self.carousel_news(i);
+        }
         let (state, news, many) = match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) => (State::Error, self.globe_news(i, g), "went wrong"),
             Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) => (State::Error, self.routes_news(i, g), "went wrong"),

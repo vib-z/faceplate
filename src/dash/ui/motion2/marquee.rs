@@ -116,7 +116,7 @@ impl Dash {
     }
 
     /// The wheel: move the row an item forward or back, sliding.
-    pub(in crate::dash::ui) fn motion2_wheel(&mut self, i: usize, d: i64) {
+    pub(in crate::dash::ui) fn marquee_wheel(&mut self, i: usize, d: i64) {
         let n = self.len(i);
         if n == 0 {
             return;
@@ -355,9 +355,9 @@ mod tests {
         feed(&mut d, 1, news(&LONG));
         assert!(row(&d, 1, 60).starts_with("Acme"), "held while hovered");
         d.hover = None;
-        d.motion2_wheel(0, 1);
+        d.marquee_wheel(0, 1);
         assert!(row(&d, 2, 60).starts_with("Rates"), "{}", row(&d, 2, 60));
-        d.motion2_wheel(0, -2);
+        d.marquee_wheel(0, -2);
         assert!(row(&d, 3, 60).starts_with("Retail"), "back past the first wraps:\n{}", row(&d, 3, 60));
     }
 

@@ -1121,6 +1121,33 @@ value = "news[].title"
 
 Motion: in: items arrive left to right on the board's entrance clock · update: when the row overflows it slides by one item in four steps, only on a refresh or a turn of the wheel; items new with the refresh are bold until the next · attention: none · rest: the items that fit and `+3`.
 
+### carousel
+
+One item at a time, with dots under it for the rest: `● ○ ○ ○`. An item is a value or a quote. A value shows its label, the value in big digits when there is room, its change (`▲ 12%` or `▼ 0.4%`) and a line of detail. A quote shows its words in italics and `— its author` under them. `←` and `→`, the wheel, a click on a dot, or a click on `‹` and `›` at the ends move to another item. It never moves on a timer. When a refresh changes an item, the carousel moves to it once and its number rolls to the new value; it stays put while the pointer is on it. Hovering gives the item's caption on the bottom edge: `1/4 Revenue $48.2k ▲ 12% · this month so far`. When the dots do not fit they become `3/12`, and with only one row the item reads `Revenue $48.2k ▲ 12%`. The one-line form drops words: `1/4 Revenue $48.2k ▲ 12%`, `1/4 $48.2k ▲ 12%`, `1/4 $48.2k`, `1/4`. `--print` lists every item one under another, `1/4 Revenue $48.2k ▲ 12%`, and `--json` gives each item's numbers.
+
+It reads `items` (the list of items) and these roles from each, with the paths tried when `fields` leaves one out:
+
+| Role | Tried in order |
+|---|---|
+| `label` | `label`, `name`, `title`, `metric`, `key` |
+| `value` | `value`, `amount`, `total`, `count`, `v` |
+| `delta` | `delta`, `change`, `diff`, `trend` |
+| `quote` | `quote`, `testimonial`, `text`, `body` |
+| `author` | `author`, `by`, `who`, `from` |
+| `detail` | `detail`, `note`, `caption`, `description`, `subtitle` |
+
+A value or change that comes as text is shown as written, so `"$48.2k"` and `"+12%"` keep their signs and units; a number takes the panel's `format`. An item with a quote is a quote.
+
+```toml
+[[panel]]
+title = "Highlights"
+source = "summary"
+kind = "carousel"
+items = "cards"
+```
+
+Motion: in: the first item's digits roll up from zero and the dots arrive left to right, on the board's entrance clock · update: a move slides in two steps, half way then there; a refresh that changes an item moves to it once and its changed digits roll to the new value · attention: none · rest: one item and the dots.
+
 ### routes
 
 Routes between places on a world map, as a variant of `map`. Each route is an arc in braille raised above the straight line from its origin to its end, with its rate at its midpoint (`1.2k/s`, short, in the panel's suffix) and a marker and a name at each end. A failed route is dashed and its rate says `✕`. `dots = true` draws the land as a lattice of dots instead of a coastline. On a tall box the routes are listed under the map, highest rate first; the last row says `8 routes · top London → New York 1.2k/s · ✕ 1 failed`. Under 30 columns or 8 rows it is that list alone. Hovering an arc or its rate gives `London → New York 1.2k/s · 5,000 so far`.

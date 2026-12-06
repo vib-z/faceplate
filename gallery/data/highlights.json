@@ -1,0 +1,27 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "cards": [
+  {
+   "label": "Revenue",
+   "value": "$48.6k",
+   "delta": "+13%",
+   "detail": "this month so far"
+  },
+  {
+   "label": "Active users",
+   "value": 1184,
+   "delta": 11,
+   "detail": "in the last hour"
+  },
+  {
+   "label": "Churn",
+   "value": "2.1%",
+   "delta": "-0.4%",
+   "detail": "trailing 30 days"
+  },
+  {
+   "quote": "We see a failing deploy before anyone asks about it.",
+   "author": "A platform lead"
+  }
+ ]
+}

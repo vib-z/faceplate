@@ -204,6 +204,8 @@ pub enum Kind {
     Stepper,
     /// One row of items that advances an item a refresh when they overflow.
     Marquee,
+    /// One item at a time, a big value or a quote, with dots for the rest.
+    Carousel,
 }
 
 impl Kind {
@@ -1300,7 +1302,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
         Kind::TokenMeter => {}
         // Checked by motion2::compile.
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => {}
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel => {}
     }
     let cards = super::cards::compile(p).map_err(|e| e.context(what.clone()))?;
     let facets = super::cards::facets(p, &columns).map_err(|e| e.context(what.clone()))?;
@@ -1377,7 +1379,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam | Kind::Stepper => Size::Medium,
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Trades | Kind::Beam | Kind::Stepper | Kind::Carousel => Size::Medium,
         Kind::Globe | Kind::Routes => Size::Large,
         k if k.is_charts2() => super::charts2_model::default_size(k),
         k if k.is_collab() => super::collab::default_size(k),

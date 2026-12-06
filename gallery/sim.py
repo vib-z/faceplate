@@ -795,10 +795,30 @@ def headlines(n=8):
                                           for k in range(n)]}
 
 
+QUOTES = [("Setup took minutes and the team never looked back.", "A head of support"),
+          ("We see a failing deploy before anyone asks about it.", "A platform lead"),
+          ("It is the one screen we keep open all day.", "An operations manager")]
+
+
+def highlights():
+    """For carousel: three numbers and a quote. Revenue moves every 20
+    seconds, users every minute; the quote changes each hour."""
+    i, m = int(NOW // 20), int(NOW // 60)
+    rev = 48000 + int(900 * noise("rev", i))
+    users = 1180 + int(60 * noise("users", m))
+    quote, by = QUOTES[int(NOW // 3600) % len(QUOTES)]
+    return {"updated": iso(NOW), "cards": [
+        {"label": "Revenue", "value": f"${rev / 1000:.1f}k", "delta": f"+{rev / 430 - 100:.0f}%", "detail": "this month so far"},
+        {"label": "Active users", "value": users, "delta": users - 1173, "detail": "in the last hour"},
+        {"label": "Churn", "value": "2.1%", "delta": "-0.4%", "detail": "trailing 30 days"},
+        {"quote": quote, "author": by},
+    ]}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
                                   fleet, motion, cards, markets, inbox, thinking, edges, connectors, checkout,
-                                  headlines]}
+                                  headlines, highlights]}
 
 
 # --- blocks lane: dashboard blocks and recipes --------------------------------

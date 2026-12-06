@@ -8387,6 +8387,102 @@ value = "news[].title"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### carousel
+
+```toml
+[[source]]
+id = "highlights"
+file = "data/highlights.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "carousel · this month's highlights (sim)"
+source = "highlights"
+kind = "carousel"
+items = "cards"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ carousel · this month's hig╮
+│    Revenue $48.6k ▲ 13%    │
+│          ● ○ ○ ○          ›│
+╰ 1/4 Revenue $48.6k ▲… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ carousel · this month's highlights (sim) ────── just now ╮
+│                          Revenue                         │
+│                       █ █ █▀█   █▀▀                      │
+│                     $ ▀▀█ █▀█   █▀█ k                    │
+│                         ▀ ▀▀▀ ▀ ▀▀▀                      │
+│                           ▲ 13%                          │
+│                     this month so far                    │
+│                         ● ○ ○ ○                         ›│
+╰ 1/4 Revenue $48.6k ▲ 13% · this month so far ────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ carousel · this month's highlights (sim) ────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                                            Revenue                                                                           │
+│                                                                         █ █ █▀█   █▀▀                                                                        │
+│                                                                       $ ▀▀█ █▀█   █▀█ k                                                                      │
+│                                                                           ▀ ▀▀▀ ▀ ▀▀▀                                                                        │
+│                                                                             ▲ 13%                                                                            │
+│                                                                       this month so far                                                                      │
+│                                                                           ● ○ ○ ○                                                                           ›│
+╰ 1/4 Revenue $48.6k ▲ 13% · this month so far ────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### leaderboard
 
 ```toml

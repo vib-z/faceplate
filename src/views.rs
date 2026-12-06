@@ -217,21 +217,24 @@ pub fn connector_tool_name(server: &str, tool: &str) -> String {
 
 pub const CLAUDE_MODEL: &str = "haiku";
 
-/// Arguments for a headless Claude that may use exactly one tool.
+/// Arguments for a headless Claude that may use exactly one connector tool.
+/// ToolSearch stays on (and allowed): with hundreds of connector tools, Claude
+/// Code defers their definitions, and without it the prompt overflows.
 pub fn claude_args(full_tool: &str, args: &Value) -> Vec<String> {
     let prompt = format!(
-        "Call the MCP tool {full_tool} exactly once, with exactly these arguments: {args}. \
-         Do not call any other tool. After the call, reply with the single word: done."
+        "Load the tool with ToolSearch (query \"select:{full_tool}\"), then call {full_tool} exactly once, \
+         with exactly these arguments: {args}. Do not call any other tool. After the call, reply with the single word: done."
     );
+    let allowed = format!("ToolSearch,{full_tool}");
     [
         "-p",
         &prompt,
         "--model",
         CLAUDE_MODEL,
         "--tools",
-        "",
+        "ToolSearch",
         "--allowedTools",
-        full_tool,
+        &allowed,
         "--output-format",
         "stream-json",
         "--verbose",
@@ -449,9 +452,8 @@ mod tests {
                 .is_err()
         );
         let a = claude_args(&full, &args);
-        assert_eq!(
-            a[a.iter().position(|x| x == "--allowedTools").unwrap() + 1],
-            full
-        );
+        let after = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
+        assert_eq!(after("--allowedTools"), format!("ToolSearch,{full}"));
+        assert_eq!(after("--tools"), "ToolSearch");
     }
 }

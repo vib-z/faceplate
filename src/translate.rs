@@ -294,7 +294,7 @@ impl Builder {
                 let mut rest = o.clone();
                 if let Some((k, t)) = &title {
                     kids.push(self.text(t, "h3"));
-                    rest.remove(*k);
+                    rest.shift_remove(*k);
                 }
                 kids.extend(self.object_children(&rest, depth));
                 self.card(kids)

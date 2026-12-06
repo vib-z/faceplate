@@ -1898,7 +1898,7 @@ Motion. In: as its chart. Update: on a switch the bracket slides to the new rang
 
 ### metric_tabs
 
-A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). A `column_chart` shows one series at a time anyway: the tabs set which, and the columns retrace on a switch; it names its `series` rather than splitting by a field. The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
+A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others, with a card or not, show as `○ mobile off` in its legend), so the chart's total, the card's sum and the tabs panel's `--json` range total agree. A `column_chart` shows one series at a time anyway: the tabs set which, and the columns retrace on a switch; it names its `series` rather than splitting by a field. The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
 
 ```toml
 [[panel]]

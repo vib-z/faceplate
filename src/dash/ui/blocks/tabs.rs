@@ -40,7 +40,7 @@ fn short(v: f64, fmt: &NumFmt) -> String {
 
 impl Dash {
     /// The panel metric tabs panel `i` drives, when it is on this board.
-    fn driven(&self, i: usize) -> Option<usize> {
+    pub(super) fn driven(&self, i: usize) -> Option<usize> {
         let t = self.dash.panels[i].blocks.tabs.as_ref()?;
         (t.drives < self.dash.panels.len() && t.drives != i && self.dash.panels[t.drives].title == t.driven)
             .then_some(t.drives)
@@ -83,7 +83,9 @@ impl Dash {
             }
             return;
         }
-        let hide = metrics.iter().filter(|c| c.series != card.series).map(|c| c.series.clone()).collect();
+        // Every series the chart has but the card's, with a card or not.
+        let Ok(crate::dash::model::PanelData::Matrix(m)) = &self.panels[d].data else { return };
+        let hide = m.series.iter().filter(|s| **s != card.series).cloned().collect();
         self.charts.hidden.insert(d, hide);
     }
 
@@ -403,6 +405,44 @@ range = "30d"
         let mut h: Vec<String> = d.charts.hidden.get(&1).into_iter().flatten().cloned().collect();
         h.sort();
         h
+    }
+
+    /// Review finding 8: the chosen card's series is the only one its chart
+    /// shows, a series without a card included, and the chart, the card and
+    /// the tabs panel give one total.
+    #[test]
+    fn a_series_without_a_card_hides_too_and_the_totals_agree() {
+        let spec = r#"
+[[panel]]
+title = "Tabs"
+kind = "metric_tabs"
+drives = "chart"
+cards = [{ series = "alpha", title = "ALPHA" }, { series = "beta", title = "BETA" }]
+
+[[panel]]
+id = "chart"
+title = "Chart"
+source = "s"
+kind = "line"
+label = "rows[].day"
+series = ["rows[].alpha", "rows[].beta", "rows[].gamma"]
+ranges = ["7d", "all"]
+range_by = "rows[].date"
+"#;
+        let rows = json!({"rows": [
+            {"day": "a", "date": "2026-02-04", "alpha": 2, "beta": 10, "gamma": 90},
+            {"day": "b", "date": "2026-02-05", "alpha": 3, "beta": 20, "gamma": 100},
+        ]});
+        let mut d = fed(spec, rows, 100);
+        assert_eq!(hidden(&d), ["beta", "gamma"]);
+        let totals = |d: &Dash| {
+            let o = crate::dash::json_view(d);
+            (d.metrics_of(0)[d.card_of(0)].value, o["panels"][0]["range"]["total"].clone(), o["panels"][1]["range"]["total"].clone())
+        };
+        assert_eq!(totals(&d), (Some(5.0), json!(5.0), json!(5.0)));
+        d.choose_tab(0, 1);
+        assert_eq!(hidden(&d), ["alpha", "gamma"]);
+        assert_eq!(totals(&d), (Some(30.0), json!(30.0), json!(30.0)));
     }
 
     #[test]

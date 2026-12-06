@@ -33,8 +33,9 @@ impl Dash {
     }
 
     /// The sum a range shows: every point of the series on show.
+    /// A metric tabs panel totals what its chart shows.
     fn total_of(&self, i: usize, d: &PanelData) -> Option<f64> {
-        let hidden = self.charts.hidden.get(&i);
+        let hidden = self.charts.hidden.get(&self.driven(i).unwrap_or(i));
         b::total(d, &|name| hidden.is_some_and(|h| h.contains(name)))
     }
 

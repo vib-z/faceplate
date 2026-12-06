@@ -21,6 +21,9 @@ impl Dash {
     }
 
     pub(super) fn need(&self, i: usize) -> Need {
+        if let Some(need) = self.group_need(i) {
+            return need;
+        }
         let natural = self.natural_height(i);
         Need {
             size: self.dash.panels[i].size,
@@ -65,15 +68,15 @@ impl Dash {
         let body = self.draw_chips(f, body);
         if self.zoom {
             self.more_below.set(false);
-            self.draw_panel(f, self.focus, body);
-            self.after_panel(f, self.focus, body);
+            self.draw_panel(f, self.slot(self.focus), body);
+            self.after_panel(f, self.slot(self.focus), body);
             return;
         }
         let mode = self.mode(body.width, body.height);
         let tabs = self.tabs_for(body.width, body.height, mode);
         let mut body = body;
         let ids: Vec<usize> = if tabs.is_empty() || body.height < 2 {
-            (0..self.dash.panels.len()).collect()
+            self.places(0..self.dash.panels.len())
         } else {
             let t = self.current_tab(&tabs);
             self.draw_tabs(f, &tabs, t, Rect::new(body.x, body.y, body.width, 1));
@@ -269,7 +272,7 @@ impl Dash {
         let focus_row = plan
             .rows
             .iter()
-            .position(|r| r.panels.iter().any(|(i, _)| *i == self.focus));
+            .position(|r| r.panels.iter().any(|(i, _)| *i == self.slot(self.focus)));
         let mut page = self.page.get().min(plan.rows.len().saturating_sub(1));
         if self.follow_focus.replace(false)
             && let Some(fr) = focus_row

@@ -3061,6 +3061,97 @@ cards = [
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### tab_group
+
+```toml
+[[panel]]
+title = "tab_group · a proposal's outline, past work and people"
+kind = "tab_group"
+panels = ["proposal_outline", "proposal_past", "proposal_people"]
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭‹[Outline 16]› +2─ just now ╮
+│Cover page                  │
+│Table of contents           │
+╰ Header: Cover page… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭‹[Outline 16]› +2─────────────────────────────── just now ╮
+│Header              Status       Pages  Target  Reviewer  │
+│Cover page          In progress      1       1  ana       │
+│Table of contents   Not started      0       2  tom       │
+│Executive summary   Not started      0       4  raj       │
+│Technical approach  Not started      0      12  raj       │
+│Design              Not started      0       8  ana       │
+│Capabilities        Done             6       6  ana       │
+│Integration with …  Done             7       7  ana       │
+│What sets us apart  Done             3       3  mei       │
+│Services we offer   Done             9       9  raj       │
+│Rollout plan        In progress      2       5  tom       │
+│Risks and how we …  Not started      0       4  tom       │
+│Pricing             In progress      2       3  ana       │
+│Team and staffing   Not started      0       4  tom       │
+│Timeline            Done             2       2  tom       │
+│Support after lau…  Not started      0       3  unassigned│
+╰ Header: Cover page · Status: In progress · Pages: 1… ────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭[Outline 16]· Past performance 3 · Key personnel 2 ───────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│Header                                                                                Status                         Pages  Target  Reviewer                  │
+│Cover page                                                                            In progress                        1       1  ana                       │
+│Table of contents                                                                     Not started                        0       2  tom                       │
+│Executive summary                                                                     Not started                        0       4  raj                       │
+│Technical approach                                                                    Not started                        0      12  raj                       │
+│Design                                                                                Not started                        0       8  ana                       │
+│Capabilities                                                                          Done                               6       6  ana                       │
+│Integration with current systems                                                      Done                               7       7  ana                       │
+│What sets us apart                                                                    Done                               3       3  mei                       │
+│Services we offer                                                                     Done                               9       9  raj                       │
+│Rollout plan                                                                          In progress                        2       5  tom                       │
+│Risks and how we handle them                                                          Not started                        0       4  tom                       │
+│Pricing                                                                               In progress                        2       3  ana                       │
+│Team and staffing                                                                     Not started                        0       4  tom                       │
+│Timeline                                                                              Done                               2       2  tom                       │
+│Support after launch                                                                  Not started                        0       3  unassigned                │
+│Appendix                                                                              Not started                        0      10  mei                       │
+╰ Header: Cover page · Status: In progress · Pages: 1 · Target: 1 · Reviewer: ana ─────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### heatmap
 
 ```toml

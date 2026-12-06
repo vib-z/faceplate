@@ -91,9 +91,15 @@ pub fn record_ids(rows: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// A cell's facet value: its text without a leading glyph.
+/// A cell's facet text: its text without the glyph the renderer puts
+/// before a state word (`✓ done` is done). A sign stays: −5 is not 5.
 pub fn facet_value(cell: &str) -> String {
-    cell.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string()
+    let t = cell.trim();
+    let mut cs = t.chars();
+    match (cs.next(), cs.next()) {
+        (Some(g), Some(' ')) if !g.is_ascii() && !g.is_alphanumeric() => cs.as_str().trim().to_string(),
+        _ => t.to_string(),
+    }
 }
 
 /// A number to sort by: an integer exactly (9007199254740993 is not
@@ -227,27 +233,46 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
             let mut both: Vec<(Vec<String>, Value, String)> =
                 cells.into_iter().zip(rows).zip(ids).map(|((c, r), id)| (c, r, id)).filter(|(c, _, _)| c.iter().any(|s| hit(s))).collect();
             a.was = std::mem::take(&mut a.counts);
-            a.counts = p
+            // Each facet column's values as typed, each with its chip's
+            // text from its cell; where two values read the same (1 and
+            // "1"), each chip shows its value as written.
+            let raw = |j: usize, r: &Value| p.columns.get(j).map_or(Value::Null, |c| c.expr.at(r, skip));
+            let named: Vec<(usize, Vec<(Value, String, usize)>)> = p
                 .facets
                 .iter()
                 .map(|&j| {
-                    let mut n: Vec<(String, usize)> = vec![];
-                    for (c, _, _) in &both {
-                        let v = facet_value(c.get(j).map_or("", String::as_str));
-                        if v.is_empty() {
+                    let mut n: Vec<(Value, String, usize)> = vec![];
+                    for (c, r, _) in &both {
+                        let t = facet_value(c.get(j).map_or("", String::as_str));
+                        if t.is_empty() {
                             continue;
                         }
+                        let v = raw(j, r);
                         match n.iter_mut().find(|x| x.0 == v) {
-                            Some(x) => x.1 += 1,
-                            None => n.push((v, 1)),
+                            Some(x) => x.2 += 1,
+                            None => n.push((v, t, 1)),
                         }
                     }
-                    n.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| natural(&x.0, &y.0)));
+                    let texts: Vec<String> = n.iter().map(|x| x.1.clone()).collect();
+                    for x in n.iter_mut() {
+                        if texts.iter().filter(|t| **t == x.1).count() > 1 {
+                            x.1 = x.0.to_string();
+                        }
+                    }
                     (j, n)
                 })
                 .collect();
+            a.counts = named
+                .iter()
+                .map(|(j, n)| {
+                    let mut n: Vec<(String, usize)> = n.iter().map(|x| (x.1.clone(), x.2)).collect();
+                    n.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| natural(&x.0, &y.0)));
+                    (*j, n)
+                })
+                .collect();
             if let Some((j, v)) = &a.facet {
-                both.retain(|(c, _, _)| c.get(*j).is_some_and(|s| facet_value(s) == *v));
+                let want: Vec<&Value> = named.iter().filter(|x| x.0 == *j).flat_map(|x| &x.1).filter(|x| x.1 == *v).map(|x| &x.0).collect();
+                both.retain(|(_, r, _)| want.contains(&&raw(*j, r)));
             }
             if let Some((j, desc)) = a.sort.filter(|(j, _)| *j < headers.len()) {
                 let keys: Vec<_> = both.iter().map(|(c, r, _)| key(p, j, skip, r, &c[j])).collect();

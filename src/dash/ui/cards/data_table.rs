@@ -406,6 +406,23 @@ select = true
         assert!(panel(&d, 60, 12).contains("0 of 3 selected"), "{}", panel(&d, 60, 12));
     }
 
+    /// Review finding 14: amounts −5, 5 and 10 with a facet on them, and
+    /// 1 beside "1".
+    #[test]
+    fn facet_chips_keep_signs_and_types_apart() {
+        let spec = "[[panel]]\ntitle = \"Pay\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].amount\", title = \"Amount\" }]\nfacets = [\"Amount\"]\n";
+        let mut d = fed(spec, json!({"r": [{"name": "neg", "amount": -5}, {"name": "pos", "amount": 5}, {"name": "ten", "amount": 10}]}), 100);
+        d.hold_still();
+        let counts = d.charts.arrange[&0].counts[0].1.clone();
+        assert_eq!(counts, [("-5".to_string(), 1), ("5".into(), 1), ("10".into(), 1)]);
+        press(&mut d, KeyCode::Char('f'));
+        let p = panel(&d, 60, 10);
+        assert!(p.contains("neg") && !p.contains("pos"), "the -5 chip keeps -5 alone:\n{p}");
+        let d = fed(spec, json!({"r": [{"name": "num", "amount": 1}, {"name": "text", "amount": "1"}]}), 100);
+        let counts = d.charts.arrange[&0].counts[0].1.clone();
+        assert_eq!(counts, [("\"1\"".to_string(), 1), ("1".into(), 1)]);
+    }
+
     #[test]
     fn a_data_table_footer_fits_its_page_range_or_drops_it() {
         let d = fed(SPEC, tasks(0), 100);

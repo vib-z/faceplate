@@ -245,7 +245,8 @@ fn hostile_board(h: Hostile, off: &[&str]) -> (Dash, Vec<String>) {
     (d, titles)
 }
 
-/// Draws each panel zoomed at every size, then prints the board at every
+/// Draws each panel zoomed at every size, as on screen and as print lays it
+/// out, then prints the board at every
 /// width. A panic leaves the board as it was mid-draw, so
 /// the board is made again after one.
 fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) -> Vec<Failure> {
@@ -255,24 +256,31 @@ fn sweep(h: Hostile, only: Option<&str>, off: &[&str], tx: &mpsc::Sender<Word>) 
         if off.contains(&title.as_str()) || only.is_some_and(|o| o != title) {
             continue;
         }
-        for (w, ht, frame) in every_size(p) {
-            let _ = tx.send(Word::Starts(format!(
-                "{h:?} {title} {w}x{ht} frame {frame}"
-            )));
-            d.focus = p;
-            d.set_zoom(true);
-            if let Some(what) = guarded(|| shot(&d, frame, w, ht)) {
-                fails.push(Failure {
-                    title: title.clone(),
-                    hostile: h,
-                    at: format!("{w}x{ht} frame {frame}"),
-                    what,
-                });
-                d = hostile_board(h, off).0;
+        // Print lays some kinds out differently (a row per flow, say), so
+        // every size is drawn both ways.
+        for print in [false, true] {
+            let how = if print { " print" } else { "" };
+            for (w, ht, frame) in every_size(p) {
+                let _ = tx.send(Word::Starts(format!(
+                    "{h:?} {title} {w}x{ht} frame {frame}{how}"
+                )));
+                d.focus = p;
+                d.set_zoom(true);
+                d.print = print;
+                if let Some(what) = guarded(|| shot(&d, frame, w, ht)) {
+                    fails.push(Failure {
+                        title: title.clone(),
+                        hostile: h,
+                        at: format!("{w}x{ht} frame {frame}{how}"),
+                        what,
+                    });
+                    d = hostile_board(h, off).0;
+                }
             }
         }
     }
     d.set_zoom(false);
+    d.print = false;
     for w in WIDTHS {
         let _ = tx.send(Word::Starts(format!("{h:?} print {w}")));
         if let Some(what) = guarded(|| {

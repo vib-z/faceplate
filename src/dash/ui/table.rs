@@ -506,7 +506,7 @@ impl Dash {
                 })
                 .collect();
             let tops: Vec<f64> = values.iter().map(|vs| vs.iter().flatten().fold(0.0f64, |m, v| m.max(*v))).collect();
-            let sparks: Vec<Vec<Vec<f64>>> = (0..n)
+            let sparks: Vec<Vec<Vec<Option<f64>>>> = (0..n)
                 .map(|j| match col(j).and_then(|c| c.spark.as_ref()) {
                     Some(e) => rows.iter().map(|row| crate::dash::cards::series(&e.at(row, skip))).collect(),
                     None => vec![],
@@ -527,15 +527,16 @@ impl Dash {
                     (0..rows.len())
                         .map(|k| {
                             let v = values[j][k]?;
-                            Some(match sparks[j].get(k).filter(|s| !s.is_empty()) {
-                                Some(s) => span(&s[s.len().saturating_sub(SPARK)..], v),
+                            let s: Vec<f64> = sparks[j].get(k).map_or(vec![], |s| s[s.len().saturating_sub(SPARK)..].iter().flatten().copied().collect());
+                            Some(match Some(s).filter(|s| !s.is_empty()) {
+                                Some(s) => span(&s, v),
                                 None => span(&all, v),
                             })
                         })
                         .collect()
                 })
                 .collect();
-            let spark_text: Vec<Vec<String>> = sparks.iter().map(|rs| rs.iter().map(|s| super::compact::spark(s, SPARK)).collect()).collect();
+            let spark_text: Vec<Vec<String>> = sparks.iter().map(|rs| rs.iter().map(|s| super::compact::spark_gaps(s, SPARK)).collect()).collect();
             let text_w: Vec<usize> = (0..n)
                 .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
                 .collect();
@@ -818,8 +819,8 @@ impl Dash {
             .iter()
             .filter_map(|c| c.spark.as_ref())
             .map(|e| crate::dash::cards::series(&e.at(row, skip)))
-            .filter(|s| !s.is_empty())
-            .map(|s| Span::styled(format!(" {}", super::compact::spark(&s, SPARK)), self.st(self.palette.muted)))
+            .filter(|s| s.iter().any(Option::is_some))
+            .map(|s| Span::styled(format!(" {}", super::compact::spark_gaps(&s, SPARK)), self.st(self.palette.muted)))
             .collect()
     }
 
@@ -832,12 +833,19 @@ impl Dash {
             .columns
             .iter()
             .filter_map(|c| {
-                let s = crate::dash::cards::series(&c.spark.as_ref()?.at(rows.get(item)?, skip));
+                let all = crate::dash::cards::series(&c.spark.as_ref()?.at(rows.get(item)?, skip));
+                let s: Vec<f64> = all.iter().flatten().copied().collect();
                 let (first, last) = (*s.first()?, *s.last()?);
                 let lo = s.iter().copied().fold(f64::INFINITY, f64::min);
                 let hi = s.iter().copied().fold(f64::NEG_INFINITY, f64::max);
                 let f = |v: f64| crate::dash::mapping::fmt_num(v, &c.fmt);
-                Some(format!("{} trend first {} · low {} · high {} · last {}", c.title, f(first), f(lo), f(hi), f(last)))
+                let gaps = all.len() - s.len();
+                let gaps = match gaps {
+                    0 => String::new(),
+                    1 => " · 1 gap".into(),
+                    n => format!(" · {n} gaps"),
+                };
+                Some(format!("{} trend first {} · low {} · high {} · last {}{gaps}", c.title, f(first), f(lo), f(hi), f(last)))
             })
             .collect();
         (!parts.is_empty()).then(|| parts.join(" · "))

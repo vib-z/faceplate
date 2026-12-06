@@ -874,20 +874,34 @@ pub fn facets(p: &PanelSpec, columns: &[super::spec::Column]) -> Result<Vec<usiz
         .collect()
 }
 
-/// A change as a table cell: "▲ +2.4%", "▼ −1.2%", "■ 0.0%"; text as it is.
+/// A change as a table cell: "▲ +2.4%", "▼ −1.2%", "■ 0.0%"; text as it
+/// is. A change its format would show as zero reads "▲ <1%": the arrow
+/// says which way, and the number never says none.
 pub fn delta_text(v: &Value, fmt: &NumFmt) -> String {
+    let some = |sign: &str, n: f64| above_zero(&fmt_num(n, fmt)).unwrap_or_else(|| format!("{sign}{}", fmt_num(n, fmt)));
     match to_number(v).filter(|n| n.is_finite()) {
-        Some(n) if n > 0.0 => format!("▲ +{}", fmt_num(n, fmt)),
-        Some(n) if n < 0.0 => format!("▼ −{}", fmt_num(-n, fmt)),
+        Some(n) if n > 0.0 => format!("▲ {}", some("+", n)),
+        Some(n) if n < 0.0 => format!("▼ {}", some("−", -n)),
         Some(n) => format!("■ {}", fmt_num(n, fmt)),
         None => display(v, fmt),
     }
 }
 
-/// A series' numbers, in order; anything else in it is a gap, skipped.
-pub fn series(v: &Value) -> Vec<f64> {
+/// A nonzero amount whose text has no digit above 0 ("0%", "$0.00"), as
+/// the least its format shows: "<1%", "<$0.01". None when it reads fine.
+fn above_zero(t: &str) -> Option<String> {
+    if t.chars().any(|c| c.is_ascii_digit() && c != '0') {
+        return None;
+    }
+    let k = t.rfind('0')?;
+    Some(format!("<{}1{}", &t[..k], &t[k + 1..]))
+}
+
+/// A series in place: each sample a number, or None where it has none
+/// (null, a word), so a gap keeps its place.
+pub fn series(v: &Value) -> Vec<Option<f64>> {
     match v {
-        Value::Array(xs) => xs.iter().filter_map(to_number).filter(|n| n.is_finite()).collect(),
+        Value::Array(xs) => xs.iter().map(|x| to_number(x).filter(|n| n.is_finite())).collect(),
         _ => vec![],
     }
 }

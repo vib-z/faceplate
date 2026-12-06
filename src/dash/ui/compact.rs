@@ -37,6 +37,23 @@ pub fn spark(values: &[f64], width: usize) -> String {
         .collect()
 }
 
+/// As `spark`, with a gap drawn blank where a sample is missing, so each
+/// sample keeps its place.
+pub fn spark_gaps(values: &[Option<f64>], width: usize) -> String {
+    let shown = &values[values.len().saturating_sub(width)..];
+    let (lo, hi) = shown.iter().flatten().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    shown
+        .iter()
+        .map(|v| match v {
+            Some(v) => {
+                let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+                SPARKS[((t * 7.0).round() as usize).min(7)]
+            }
+            None => ' ',
+        })
+        .collect()
+}
+
 /// Spans cut to `width` characters, the last one ending in `…` when cut.
 fn fit(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
     let mut out = vec![];

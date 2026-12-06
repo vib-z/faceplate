@@ -736,9 +736,9 @@ mod tests {
         assert!(btc.contains("▲ +6.6%"), "{s}");
         assert!(s.lines().any(|l| l.contains("ACME") && l.contains("▼ −1.4%")), "{s}");
         assert!(s.lines().any(|l| l.contains("FLAT") && l.contains("■ 0%") && l.contains("▅▅▅")), "a flat series sits mid-height:\n{s}");
-        // Odd data: a gap in a series is skipped, an empty one draws nothing,
-        // a word stays a word.
-        assert!(s.lines().any(|l| l.contains("ODD") && l.contains("n/a") && l.contains("▁█")), "{s}");
+        // Odd data: a gap in a series keeps its place, blank; an empty one
+        // draws nothing; a word stays a word.
+        assert!(s.lines().any(|l| l.contains("ODD") && l.contains("n/a") && l.contains("▁  █")), "{s}");
         // Tone: up good, down bad (the selected row reads reversed instead).
         let t = styled(&d, 60, 9);
         assert_eq!(style_at(&t, "▲ +1.0e300%").unwrap().fg, Some(d.palette.good));
@@ -756,6 +756,27 @@ mod tests {
         // Hover: the trend's first, low, high and last.
         let cap = d.data_caption(0, d.panels[0].data.as_ref().unwrap(), 0).unwrap();
         assert!(cap.ends_with("Last trend first 58,000 · low 58,000 · high 62,874.87 · last 62,874.87"), "{cap}");
+    }
+
+    /// Review finding 17: a change of 0.0001%, and a series with gaps.
+    #[test]
+    fn a_tiny_change_is_not_zero_and_a_gap_keeps_its_place() {
+        // A percent too small for its places reads in full (fmt_num, since
+        // 83c2ca3); an integer format rounds, so a delta says "<1".
+        let fmt = NumFmt { format: crate::dash::mapping::Format::Percent, ..Default::default() };
+        assert_eq!(crate::dash::cards::delta_text(&json!(0.0001), &fmt), "▲ +1.0e-4%");
+        let int = NumFmt { format: crate::dash::mapping::Format::Int, ..Default::default() };
+        assert_eq!(crate::dash::cards::delta_text(&json!(0.4), &int), "▲ <1");
+        assert_eq!(crate::dash::cards::delta_text(&json!(-0.4), &int), "▼ <1");
+        assert_eq!(crate::dash::cards::delta_text(&json!(-2.4), &int), "▼ −2");
+        let d = fed(SPARKS, json!({"r": [{"sym": "GAP", "last": 2, "chg": 0.0001, "h": [1, null, 3, "4", null, 2]}]}), 100);
+        d.hold_still();
+        let s = panel(&d, 60, 6);
+        assert!(s.lines().any(|l| l.contains("GAP") && l.contains("▁ ▆█ ▃") && l.contains("▲ +1.0e-4%")), "{s}");
+        let j = crate::dash::cards::table_json(&d.dash.panels[0], d.panels[0].data.as_ref().unwrap());
+        assert_eq!(j["series"]["Last"][0], json!([1.0, null, 3.0, 4.0, null, 2.0]));
+        let cap = d.data_caption(0, d.panels[0].data.as_ref().unwrap(), 0).unwrap();
+        assert!(cap.ends_with("first 1 · low 1 · high 4 · last 2 · 2 gaps"), "{cap}");
     }
 
     #[test]

@@ -377,6 +377,7 @@ impl Dash {
     }
 
     pub fn set_fetched(&mut self, s: usize, f: Fetched) {
+        let Some(f) = self.choice_landed(s, f) else { return };
         let st = &mut self.sources[s];
         // The same data again (a live refetch) keeps the previous result, so
         // a KPI's change line holds until the data changes.
@@ -393,6 +394,9 @@ impl Dash {
     }
 
     pub fn set_failed(&mut self, s: usize, error: String) {
+        if self.choice_failed(s, &error) {
+            return;
+        }
         let st = &mut self.sources[s];
         st.refreshing = false;
         st.live = false;

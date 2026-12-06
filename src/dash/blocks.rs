@@ -598,12 +598,21 @@ pub struct Filter {
     pub id: String,
     pub title: String,
     pub options: Vec<String>,
+    /// The choice the board shows: the last one whose data landed.
     pub active: usize,
+    /// A choice whose data is still on its way.
+    pub choosing: Option<usize>,
 }
 
 impl Filter {
+    /// The value the board shows and saves.
     pub fn value(&self) -> &str {
         &self.options[self.active]
+    }
+
+    /// The value its sources are filled with: a choice on its way, else the value.
+    fn wanted(&self) -> &str {
+        &self.options[self.choosing.unwrap_or(self.active)]
     }
 }
 
@@ -690,7 +699,7 @@ fn strings(fetch: &Fetch) -> Vec<String> {
 }
 
 fn fill_str(s: &str, list: &[Filter]) -> String {
-    list.iter().fold(s.to_string(), |s, f| s.replace(&format!("{{filter.{}}}", f.id), f.value()))
+    list.iter().fold(s.to_string(), |s, f| s.replace(&format!("{{filter.{}}}", f.id), f.wanted()))
 }
 
 fn fill_value(v: &Value, list: &[Filter]) -> Value {
@@ -746,7 +755,7 @@ pub fn filters(specs: &[FilterSpec], sources: &mut [Source], note: &mut impl FnM
                 let mut c = f.id.chars();
                 c.next().map(|h| h.to_uppercase().chain(c).collect()).unwrap_or_default()
             });
-            list.push(Filter { id: f.id.clone(), title, options: f.options.clone(), active });
+            list.push(Filter { id: f.id.clone(), title, options: f.options.clone(), active, choosing: None });
             Ok(())
         })();
         note(r);
@@ -879,8 +888,8 @@ mod tests {
     #[test]
     fn filters_fill_tool_arguments_deep_and_leave_other_braces_alone() {
         let list = vec![
-            Filter { id: "range".into(), title: "Range".into(), options: vec!["7d".into(), "30d".into()], active: 1 },
-            Filter { id: "region".into(), title: "Region".into(), options: vec!["eu".into()], active: 0 },
+            Filter { id: "range".into(), title: "Range".into(), options: vec!["7d".into(), "30d".into()], active: 1, choosing: None },
+            Filter { id: "region".into(), title: "Region".into(), options: vec!["eu".into()], active: 0, choosing: None },
         ];
         let tool = Fetch::Tool {
             via: super::super::spec::Via::Exec,

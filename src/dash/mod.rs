@@ -293,7 +293,7 @@ fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
         .collect()
 }
 
-const NOT_CONFIRMED: &str = "not confirmed read-only: press r to be asked again";
+pub(crate) const NOT_CONFIRMED: &str = "not confirmed read-only: press r to be asked again";
 /// Without a terminal (`--print`, `--json`, follow, `dash check`) nothing asks.
 const NOT_OPENED: &str = "not confirmed: open it once and press y";
 

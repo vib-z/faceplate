@@ -54,6 +54,10 @@ pub struct State {
     drawer: std::cell::Cell<Option<drawer::Open>>,
     /// The board is on its bento grid this frame.
     bento: std::cell::Cell<bool>,
+    /// Data that landed for a filter choice still waiting on another source.
+    staged: HashMap<usize, crate::dash::ui::Fetched>,
+    /// Sources whose fetch in flight is for a choice given up.
+    dropped: std::collections::HashSet<usize>,
 }
 
 /// Cells a string takes.

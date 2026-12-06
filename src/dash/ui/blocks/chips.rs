@@ -2,7 +2,9 @@
 //! [all]`, folded into the header word `filters 2` under 80 columns. A
 //! click on a chip or `f` opens its options; choosing one fills the
 //! sources that take it and refetches only those, with the refresh needle
-//! on the panels they feed until their data lands.
+//! on the panels they feed. The chip, the saved choice and the data change
+//! together when the last of them lands; if one fails or its command is
+//! not confirmed, nothing changes and the footer says why.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
@@ -16,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::{cells, fit_parts};
 use crate::dash::blocks as b;
-use crate::dash::ui::{Dash, Effect, Hit};
+use crate::dash::ui::{Dash, Effect, Fetched, Hit};
 use crate::motion as m;
 
 /// Narrower than this, the chip row folds into the header word.
@@ -78,13 +80,17 @@ impl Dash {
                 _ => self.st(pal.muted),
             };
             let bold = if self.chip_changed(k) || open { Modifier::BOLD } else { Modifier::empty() };
-            let chip = vec![
+            let mut chip = vec![
                 Span::styled(filt.title.clone(), title),
                 Span::raw(" "),
                 Span::styled("[", self.st(pal.accent)),
                 Span::styled(filt.value().to_string(), self.st(pal.text).add_modifier(bold)),
-                Span::styled("]", self.st(pal.accent)),
             ];
+            // A choice on its way follows the value until its data lands.
+            if let Some(next) = filt.choosing {
+                chip.push(Span::styled(format!(" → {}", filt.options[next]), self.st(pal.muted)));
+            }
+            chip.push(Span::styled("]", self.st(pal.accent)));
             let gap = if k > 0 { 3 } else { 0 };
             let cw: u16 = chip.iter().map(|s| s.width() as u16).sum();
             let more = list.len() - k;
@@ -231,9 +237,8 @@ impl Dash {
 
     /// Choose option `k` of filter `fi`: fill the sources that take it,
     /// resolve their commands again (a new command asks once, as any new
-    /// command does) and refetch only them. What they held answered the
-    /// old value: it shows under the needle until the new data lands, but
-    /// it is no longer cached and no change line compares across values.
+    /// command does) and refetch only them. The old choice and its data
+    /// stay until every one of them lands (`choice_landed`).
     fn choose_filter(&mut self, fi: usize, k: usize) -> Option<Effect> {
         self.blocks.menu = None;
         let filt = self.dash.filters.list.get(fi)?;
@@ -253,14 +258,79 @@ impl Dash {
             self.status = Some((format!("{} {:?} not chosen: {e:#}", list[fi].title, list[fi].value()), true));
             return None;
         }
-        self.dash.filters.list[fi].active = k;
+        self.dash.filters.list[fi].choosing = Some(k);
         for s in b::apply(&mut self.dash, Some(fi)) {
             crate::dash::prepare(&mut self.dash.sources[s], &self.dash.dir);
-            self.sources[s].now = None;
-            self.sources[s].prev = None;
         }
-        self.blocks.chip_at.insert(fi, self.tick().frame);
         Some(Effect::Refresh(takers))
+    }
+
+    /// The filters whose choice on its way waits on source `s`.
+    fn choosing_by(&self, s: usize) -> Vec<usize> {
+        let filters = &self.dash.filters;
+        (0..filters.list.len()).filter(|&fi| filters.list[fi].choosing.is_some() && filters.takers_of(fi).contains(&s)).collect()
+    }
+
+    /// Source `s`'s data landed. Data for a choice waits, under the needle,
+    /// for every source the choice fills; then the chip, the saved choice
+    /// and the data change at once, and no change line compares across
+    /// choices. Data for a choice given up is dropped. Any other data comes
+    /// back to be shown.
+    pub(in crate::dash::ui) fn choice_landed(&mut self, s: usize, f: Fetched) -> Option<Fetched> {
+        if self.blocks.dropped.remove(&s) {
+            self.sources[s].refreshing = false;
+            return None;
+        }
+        let waiting = self.choosing_by(s);
+        if waiting.is_empty() {
+            return Some(f);
+        }
+        self.blocks.staged.insert(s, f);
+        for fi in waiting {
+            let takers = self.dash.filters.takers_of(fi);
+            if !takers.iter().all(|t| self.blocks.staged.contains_key(t)) {
+                continue;
+            }
+            let filt = &mut self.dash.filters.list[fi];
+            filt.active = filt.choosing.take().unwrap_or(filt.active);
+            self.blocks.chip_at.insert(fi, self.tick().frame);
+            for t in takers {
+                if let Some(f) = self.blocks.staged.remove(&t) {
+                    self.sources[t].now = None;
+                    self.set_fetched(t, f);
+                }
+            }
+        }
+        None
+    }
+
+    /// Source `s` failed, or its command was not confirmed. A choice that
+    /// waits on it is not made: the filter keeps its value, its sources
+    /// their command and data, and the footer says why. True when `s`
+    /// answered a choice.
+    pub(in crate::dash::ui) fn choice_failed(&mut self, s: usize, error: &str) -> bool {
+        if self.blocks.dropped.remove(&s) {
+            self.sources[s].refreshing = false;
+            return true;
+        }
+        let waiting = self.choosing_by(s);
+        for &fi in &waiting {
+            let filt = &mut self.dash.filters.list[fi];
+            let Some(k) = filt.choosing.take() else { continue };
+            let why = if error == crate::dash::NOT_CONFIRMED { "its command was not confirmed read-only" } else { error };
+            self.status = Some((format!("{} {:?} not chosen: {why}", filt.title, filt.options[k]), true));
+            for t in b::apply(&mut self.dash, Some(fi)) {
+                crate::dash::prepare(&mut self.dash.sources[t], &self.dash.dir);
+                let st = &mut self.sources[t];
+                if self.blocks.staged.remove(&t).is_some() || t == s {
+                    st.refreshing = false;
+                    st.live = false;
+                } else if st.refreshing {
+                    self.blocks.dropped.insert(t);
+                }
+            }
+        }
+        !waiting.is_empty()
     }
 
     pub(in crate::dash) fn filters_json(&self) -> Value {
@@ -283,6 +353,7 @@ mod tests {
     use crate::dash::ui::motion::Clock;
     use crate::theme::{Palette, Preset};
     use ratatui::{Terminal, backend::TestBackend};
+    use std::collections::BTreeMap;
 
     const BOARD: &str = r#"title = "Revenue"
 [[filter]]
@@ -364,6 +435,80 @@ value = "n"
         assert_eq!(dash.filters.saved(), [("a".to_string(), "x".to_string()), ("b".to_string(), "y".to_string())].into(), "a saved pair that writes is not restored");
     }
 
+    /// The review's board: an echo of the choice in a text panel, and a
+    /// second source that takes it when `two`.
+    fn echo_board(two: bool) -> Dash {
+        let mut spec = "title = \"t\"\n[[filter]]\nid = \"choice\"\noptions = [\"Plain choice\", \"Second \\\"choice\\\"\"]\n[[source]]\nid = \"s\"\nexec = [\"/bin/echo\", \"{filter.choice}\"]\n[[panel]]\ntitle = \"Echo\"\nsource = \"s\"\nkind = \"text\"\n".to_string();
+        if two {
+            spec += "[[source]]\nid = \"t\"\nexec = [\"/bin/echo\", \"also {filter.choice}\"]\n[[panel]]\ntitle = \"Also\"\nsource = \"t\"\nkind = \"text\"\n";
+        }
+        let mut d = Dash::new(Dashboard::parse(&spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        d.clock.set(Clock { pinned: Some(100), ..Clock::default() });
+        for s in 0..d.dash.sources.len() {
+            d.set_fetched(s, echo(if s == 0 { "Plain choice" } else { "also Plain choice" }));
+        }
+        d
+    }
+
+    fn echo(text: &str) -> Fetched {
+        Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": text}]}) }
+    }
+
+    fn choose_second(d: &mut Dash) -> Option<Effect> {
+        key(d, KeyCode::Char('f'));
+        key(d, KeyCode::Down);
+        d.key(KeyEvent::from(KeyCode::Enter))
+    }
+
+    /// Review finding 2: the chip, the saved choice and the data change
+    /// together, once the new choice's data has landed.
+    #[test]
+    fn a_declined_or_failed_choice_keeps_the_chip_the_saved_choice_and_the_data() {
+        let plain = BTreeMap::from([("choice".to_string(), "Plain choice".to_string())]);
+        let kept = |d: &Dash, why: &str| {
+            let shown = screen(d, 100, 12);
+            assert!(shown.lines().nth(1).unwrap().contains("Choice [Plain choice]"), "{shown}");
+            let panels: Vec<&str> = shown.lines().skip(2).take(9).collect();
+            assert!(panels[1].contains("Plain choice") && !panels.concat().contains("Second"), "{shown}");
+            assert_eq!(d.dash.filters.saved(), plain);
+            assert!(matches!(&d.dash.sources[0].fetch, Fetch::Exec(a) if a[1] == "Plain choice"), "{:?}", d.dash.sources[0].fetch);
+            assert!(d.sources.iter().all(|s| !s.refreshing && s.error.is_none()));
+            let (msg, bad) = d.status.clone().unwrap();
+            assert!(bad && msg == format!("Choice \"Second \\\"choice\\\"\" not chosen: {why}"), "{msg}");
+        };
+        // f, Down, Enter, then n at the question: the command is not run.
+        let mut d = echo_board(false);
+        assert_eq!(choose_second(&mut d), Some(Effect::Refresh(vec![0])));
+        d.set_failed(0, crate::dash::NOT_CONFIRMED.into());
+        kept(&d, "its command was not confirmed read-only");
+        // Confirmed, but the command fails.
+        assert_eq!(choose_second(&mut d), Some(Effect::Refresh(vec![0])));
+        d.start_refresh(&[0]);
+        let waiting = screen(&d, 100, 12);
+        assert!(waiting.lines().nth(1).unwrap().contains("Choice [Plain choice → Second \"choice\"]"), "{waiting}");
+        d.set_failed(0, "exit 1".into());
+        kept(&d, "exit 1");
+        // Two sources: one lands and waits; the other fails, and the first
+        // one's data is dropped too.
+        let mut d = echo_board(true);
+        assert_eq!(choose_second(&mut d), Some(Effect::Refresh(vec![0, 1])));
+        d.start_refresh(&[0, 1]);
+        d.set_fetched(0, echo("Second \"choice\""));
+        assert!(screen(&d, 100, 12).lines().nth(1).unwrap().contains("Choice [Plain choice →"), "the chip waits for both");
+        d.set_failed(1, "exit 1".into());
+        kept(&d, "exit 1");
+        // Both land: all three change at once, with no change line across choices.
+        assert_eq!(choose_second(&mut d), Some(Effect::Refresh(vec![0, 1])));
+        d.start_refresh(&[0, 1]);
+        d.set_fetched(1, echo("also Second \"choice\""));
+        assert!(!screen(&d, 100, 12).contains("also Second"), "the first to land waits");
+        d.set_fetched(0, echo("Second \"choice\""));
+        let shown = screen(&d, 100, 12);
+        assert!(shown.lines().nth(1).unwrap().contains("Choice [Second \"choice\"]") && shown.contains("also Second"), "{shown}");
+        assert_eq!(d.dash.filters.saved()["choice"], "Second \"choice\"");
+        assert!(d.sources.iter().all(|s| s.prev.is_none() && !s.refreshing));
+    }
+
     fn line(d: &Dash, w: u16, h: u16, y: usize) -> String {
         screen(d, w, h).lines().nth(y).unwrap_or_default().trim_end().to_string()
     }
@@ -418,22 +563,24 @@ value = "n"
         assert_eq!(effect, Some(Effect::Refresh(vec![0])), "only the source that takes it");
         assert!(matches!(&d.dash.sources[0].fetch, Fetch::File(p) if p.to_str() == Some("north.json")));
         assert!(matches!(&d.dash.sources[2].fetch, Fetch::File(p) if p.to_str() == Some("fixed.json")));
-        assert!(d.sources[0].now.is_none() && d.sources[0].prev.is_none(), "the old value's data is no longer cached");
-        assert!(d.panels[0].data.is_ok(), "it still shows until the new data lands");
+        assert!(d.sources[0].now.is_some() && d.panels[0].data.is_ok(), "the old choice's data shows until the new lands");
         d.start_refresh(&[0]);
         let shown = screen(&d, 160, 40);
-        assert!(shown.lines().nth(1).unwrap().contains("Region [north]"), "{shown}");
+        assert!(shown.lines().nth(1).unwrap().contains("Region [all → north]"), "{shown}");
         let corners: Vec<&str> = shown.lines().nth(2).unwrap().split('╮').collect();
         assert!(corners[0].contains("refreshing") && !corners[1].contains("refreshing"), "{shown}");
-        // The changed chip is bold for 300 ms, then rests.
-        assert!(bold(&d, 1, "north"));
-        at(&d, 100 + m::SETTLE);
-        assert!(!bold(&d, 1, "north"));
         // Another choice waits for the refresh to land.
         key(&mut d, KeyCode::Char('f'));
         key(&mut d, KeyCode::Down);
         assert_eq!(d.key(KeyEvent::from(KeyCode::Enter)), None);
         assert!(d.status.as_ref().is_some_and(|s| s.0.contains("a refresh is running")));
+        // It lands: the chip changes, bold for 300 ms, then rests.
+        d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": "{\"n\": 5}"}]}) });
+        assert!(line(&d, 160, 40, 1).starts_with(" Region [north] ·"));
+        assert!(bold(&d, 1, "north"));
+        at(&d, 100 + m::SETTLE);
+        assert!(!bold(&d, 1, "north"));
+        assert!(d.sources[0].prev.is_none(), "no change line compares across choices");
         // Reduced motion: the rest frame at once.
         let mut still = board(BOARD);
         still.hold_still();
@@ -456,6 +603,7 @@ value = "n"
         assert!(screen(&d, 160, 40).contains("│ ● Pro"));
         assert_eq!(d.click(Some(Hit::FilterOption(1, 2))), Some(Effect::Refresh(vec![1])));
         assert!(matches!(&d.dash.sources[1].run, Some(Ok(c)) if c.args == ["--plan=Team"]), "{:?}", d.dash.sources[1].run);
+        d.set_fetched(1, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": "{\"n\": 5}"}]}) });
         // Choosing what is already chosen closes and fetches nothing.
         d.click(Some(Hit::Filter(1)));
         assert_eq!(d.click(Some(Hit::FilterOption(1, 2))), None);
@@ -512,8 +660,14 @@ value = "n"
         let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
         d.click(Some(Hit::Filter(0)));
         d.click(Some(Hit::FilterOption(0, 2)));
-        crate::dash::write_cache(&name, &d.dash, &d.sources).unwrap();
-        let (_, again) = crate::dash::load(path.to_str().unwrap()).unwrap();
+        // Saved only once its data has landed.
+        let saved = |d: &Dash| {
+            crate::dash::write_cache(&name, &d.dash, &d.sources).unwrap();
+            crate::dash::load(path.to_str().unwrap()).unwrap().1
+        };
+        assert_eq!(saved(&d).filters.list[0].value(), "all");
+        d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": "{\"n\": 2}"}]}) });
+        let again = saved(&d);
         assert_eq!(again.filters.list[0].value(), "south");
         assert!(matches!(&again.sources[0].fetch, Fetch::File(p) if p.to_str() == Some("south.json")));
         assert_eq!(again.filters.list[1].value(), "Pro", "untouched filters keep their default");

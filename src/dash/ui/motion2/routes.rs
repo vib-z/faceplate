@@ -144,7 +144,9 @@ impl Dash {
             let glyph = match (self.old_routes(i).is_none(), since, lands[k]) {
                 (true, Some(s), Some(at)) => match s.checked_sub(at) {
                     None => continue,
-                    Some(d) => m::ping_glyph(d).unwrap_or("●"),
+                    // Two quick rings, `∘` then `○`, so the way in rests
+                    // within 600 ms.
+                    Some(d) => m::PING.get(d as usize + 1).filter(|_| d < 2).copied().unwrap_or("●"),
                 },
                 _ => "●",
             };
@@ -401,6 +403,15 @@ mod tests {
         let s = shot(&d, 140, 100, 30);
         assert!(s.contains("✕ 300/s") && s.contains("✕ 1 failed"), "{s}");
         assert!(d.toasts.iter().any(|t| t.text.contains("Tokyo → London failed")));
+    }
+
+    #[test]
+    fn the_entrance_rests_within_600_ms() {
+        let mut d = board(ROUTES);
+        feed(&mut d, 0, net(5000, false));
+        let rest = shot(&d, 40, 100, 30);
+        let settled = (0..14).find(|&f| shot(&d, f, 100, 30) == rest).unwrap();
+        assert!(settled <= 6, "at rest by frame {settled}, over 600 ms");
     }
 
     #[test]

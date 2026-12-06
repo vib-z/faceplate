@@ -1567,5 +1567,33 @@
    "status": "monitoring",
    "body": "Search takes up to 8 s for some workspaces.\n\n- Updates follow here"
   }
+ ],
+ "prs": [
+  {
+   "label": "open",
+   "count": 13
+  },
+  {
+   "label": "blocked",
+   "count": 2,
+   "waiting": true
+  },
+  {
+   "label": "failing",
+   "count": 1,
+   "state": "failed"
+  },
+  {
+   "label": "merged",
+   "count": 31
+  },
+  {
+   "label": "drafts",
+   "count": 0
+  },
+  {
+   "label": "vs last week",
+   "count": "+12%"
+  }
  ]
 }

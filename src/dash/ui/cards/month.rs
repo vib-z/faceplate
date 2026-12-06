@@ -86,7 +86,7 @@ impl Dash {
         let ps = &self.panels[i];
         let (w, h) = (r.width as usize, r.height as usize);
         if mo.len() == 0 || h == 0 || w < 7 {
-            return self.quiet(f, r, "nothing yet");
+            return self.quiet(f, r, &mo.invalid().unwrap_or_else(|| "nothing yet".into()));
         }
         let s = mo.signed();
         let weeks = mo.weeks();
@@ -235,12 +235,18 @@ impl Dash {
         while parts.len() > 1 && width(&parts.join(" · ")) > w {
             parts.pop();
         }
+        let bad = mo.invalid();
         let mut out = vec![];
         for (k, p) in parts.into_iter().enumerate() {
             if k > 0 {
                 out.push(Span::styled(" · ", self.st(pal.line)));
             }
-            out.push(Span::styled(p, if k == 0 { self.st(pal.text).add_modifier(Modifier::BOLD) } else { self.st(pal.muted) }));
+            let st = match k {
+                _ if bad.as_ref() == Some(&p) => self.st(pal.warn),
+                0 => self.st(pal.text).add_modifier(Modifier::BOLD),
+                _ => self.st(pal.muted),
+            };
+            out.push(Span::styled(p, st));
         }
         out
     }
@@ -305,6 +311,28 @@ bad = -100
             .filter(|l| l.starts_with('│'))
             .map(|l| l.chars().skip(1).collect::<String>().strip_suffix('│').unwrap_or_default().trim_end().to_string())
             .collect()
+    }
+
+    /// Review finding 9: a day that is none, and readings around midnight
+    /// written with different offsets.
+    #[test]
+    fn a_month_grid_takes_real_dates_and_instants_on_the_boards_day() {
+        let int = SPEC.replace("money", "int");
+        let d = fed(&int, json!({"d": [{"date": "2025-02-10", "net": 7}, {"date": "2025-02-31", "net": 5}]}), 100);
+        let m = month(&d);
+        assert_eq!((m.name(), m.total()), ("Feb", 7.0), "2025-02-31 is no day in March");
+        let p = &d.dash.panels[0];
+        assert_eq!(m.summary(&p.fmt), "Feb 7 · 2025-02-31 is no date, left out · 1 day · best 10 Feb 7");
+        assert_eq!(d.panels[0].data.as_ref().unwrap().json(&p.fmt)["invalid_dates"], json!(["2025-02-31"]));
+        assert!(panel(&d, 60, 14).contains("2025-02-31 is no date"), "{}", panel(&d, 60, 14));
+        // The board's zone is UTC here: 5 and 9 fall on 1 Feb, 3 on 31 Jan.
+        let d = fed(&int, json!({"d": [
+            {"date": "2025-01-31T23:30:00-02:00", "net": 5},
+            {"date": "2025-02-01T01:30:00Z", "net": 9},
+            {"date": "2025-02-01T00:30:00+02:00", "net": 3},
+        ]}), 100);
+        let m = month(&d);
+        assert_eq!((m.name(), m.total(), m.values[0]), ("Feb", 14.0, Some(14.0)));
     }
 
     #[test]

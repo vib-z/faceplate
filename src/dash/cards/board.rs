@@ -11,6 +11,10 @@ use super::text;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub label: String,
+    /// Who it is across a fetch: the row's `id` (or `key`, `uuid`) as typed,
+    /// else its label and detail as written; a repeat counts on, so two of
+    /// one name stay two.
+    pub key: String,
     pub detail: Option<String>,
     pub value: f64,
     /// 1 for the top row.
@@ -54,12 +58,20 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize, detail: Option<&Exp
     if let Some(l) = panel.limit {
         pts.truncate(l);
     }
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     pts.into_iter()
         .enumerate()
         .map(|(k, p)| {
             let row = p.rows.first().cloned().unwrap_or(Value::Null);
             let detail = detail.map(|d| text(&d.at(&row, skip))).filter(|s| !s.is_empty());
-            Entry { label: p.label, detail, value: p.value, rank: k + 1, was: None, new: false, row }
+            let base = match ["id", "key", "uuid"].iter().find_map(|f| row.get(*f).filter(|v| !v.is_null())) {
+                Some(id) => format!("id {id}"),
+                None => format!("{} {}", json!(p.label), json!(detail)),
+            };
+            let n = seen.entry(base.clone()).or_default();
+            *n += 1;
+            let key = if *n == 1 { base } else { format!("{base} #{n}") };
+            Entry { label: p.label, key, detail, value: p.value, rank: k + 1, was: None, new: false, row }
         })
         .collect()
 }
@@ -68,9 +80,9 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize, detail: Option<&Exp
 /// while the order holds, so `▲2` stays until the next reorder.
 pub fn carry(now: &mut [Entry], shown: Option<&[Entry]>) {
     let Some(old) = shown else { return };
-    let same = old.len() == now.len() && old.iter().zip(now.iter()).all(|(a, b)| a.label == b.label);
+    let same = old.len() == now.len() && old.iter().zip(now.iter()).all(|(a, b)| a.key == b.key);
     for e in now.iter_mut() {
-        match old.iter().find(|o| o.label == e.label) {
+        match old.iter().find(|o| o.key == e.key) {
             Some(o) if same => (e.was, e.new) = (o.was, o.new),
             Some(o) => (e.was, e.new) = (Some(o.rank), false),
             None => (e.was, e.new) = (None, true),

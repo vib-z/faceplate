@@ -12,6 +12,7 @@ pub mod cohort;
 pub mod month;
 pub mod compare;
 pub mod changelog;
+pub mod badges;
 pub mod groups;
 pub use board::Entry;
 
@@ -24,7 +25,7 @@ use super::spec::{Kind, Max, Panel, PanelSpec, Size};
 impl Kind {
     /// The kinds this module evaluates and `ui::cards` draws.
     pub fn is_card(self) -> bool {
-        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog)
+        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges)
     }
 }
 
@@ -32,6 +33,7 @@ pub fn default_size(kind: Kind) -> Size {
     match kind {
         Kind::StatCard => Size::Small,
         Kind::TokenMeter | Kind::Tree | Kind::Changelog => Size::Medium,
+        Kind::Badges => Size::Small,
         _ => Size::Large,
     }
 }
@@ -59,6 +61,12 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("title", "title ?? name ?? summary"),
             ("body", "body ?? notes ?? text ?? description"),
             ("status", "status ?? state"),
+        ],
+        Kind::Badges => &[
+            ("label", "label ?? name ?? word ?? title"),
+            ("value", "count ?? value ?? n ?? total"),
+            ("state", "state ?? status ?? tone"),
+            ("waiting", "waiting ?? needs_owner ?? attention"),
         ],
         _ => &[],
     }
@@ -242,6 +250,7 @@ pub enum Card {
     /// A compare table: a table with `versus = true`.
     Compare(compare::Compare),
     Changelog(Vec<changelog::Entry>),
+    Badges(Vec<badges::Badge>),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -270,18 +279,49 @@ impl Tokens {
         self.max.filter(|m| *m > 0.0).map(|m| self.used() / m)
     }
 
-    /// "62% used", never 100% short of full.
+    /// More used than the window holds: past 100%, or any use of a 0 window.
+    pub fn over(&self) -> bool {
+        self.max.is_some_and(|m| self.used() > m)
+    }
+
+    /// The share alone: "62%", never 100% short of full; past the window
+    /// its real size, "120%" (">100%" just past); "0 limit" for a window
+    /// of nothing.
+    pub fn pct(&self) -> String {
+        match self.max {
+            None => "—".into(),
+            Some(m) if m == 0.0 => "0 limit".into(),
+            Some(m) if self.used() > m => match self.used() / m * 100.0 {
+                p if p.round() <= 100.0 => ">100%".into(),
+                p => format!("{}%", super::collab::amount(p.round(), "")),
+            },
+            Some(m) => super::charts_model::share_text(self.used(), m),
+        }
+    }
+
+    /// "62% used", "120% used", "over a 0 limit".
     pub fn share(&self) -> String {
-        self.max.map_or("—".into(), |m| format!("{} used", super::charts_model::share_text(self.used(), m)))
+        match self.max {
+            None => "—".into(),
+            Some(m) if m == 0.0 => if self.used() > 0.0 { "over a 0 limit" } else { "a 0 limit" }.into(),
+            Some(_) => format!("{} used", self.pct()),
+        }
     }
 
-    /// "high" from 80%, "full" from 100%.
+    /// "high" from 80%, "full" at 100%, "over limit" past it.
     pub fn word(&self) -> &'static str {
-        self.ratio().map_or("", super::collab::meter_word)
+        match self.max {
+            Some(m) if m == 0.0 => "",
+            _ if self.over() => "over limit",
+            _ => self.ratio().map_or("", super::collab::meter_word),
+        }
     }
 
-    /// 0 fine, 1 high, 2 full: what a crossing is measured in.
+    /// 0 fine, 1 high, 2 full or over: what a crossing is measured in.
     pub fn level(&self) -> u8 {
+        if self.over() {
+            return 2;
+        }
         match self.word() {
             "full" => 2,
             "high" => 1,
@@ -327,8 +367,8 @@ pub enum Move {
     Up(f64),
     Down(f64),
     Flat,
-    /// From zero: no percent to give.
-    New,
+    /// From zero: no percent to give, but a direction: the change.
+    New(f64),
 }
 
 impl Stat {
@@ -340,12 +380,15 @@ impl Stat {
     pub fn delta(&self) -> Option<(f64, Move)> {
         let (now, was) = (self.number()?, self.compare.filter(|c| c.is_finite())?);
         let d = now - was;
-        let mv = if d.abs() <= f64::EPSILON * now.abs().max(was.abs()).max(1.0) {
+        // Flat at the values' own scale: 1e-16 to 2e-16 is a doubling.
+        let mv = if d.abs() <= 4.0 * f64::EPSILON * now.abs().max(was.abs()) {
             Move::Flat
-        } else if was.abs() <= f64::EPSILON {
-            Move::New
+        } else if was == 0.0 {
+            Move::New(d)
         } else {
-            let pct = d / was.abs() * 100.0;
+            // As a ratio when the difference overflows: −1e308 to 1e308
+            // is +200%, though the amount itself is too large to hold.
+            let pct = if d.is_finite() { d / was.abs() * 100.0 } else { (now / was.abs() - was.signum()) * 100.0 };
             if d > 0.0 { Move::Up(pct) } else { Move::Down(pct) }
         };
         Some((if mv == Move::Flat { 0.0 } else { d }, mv))
@@ -354,7 +397,8 @@ impl Stat {
     /// Whether the move is the good kind: up, unless lower is better.
     pub fn better(&self, mv: Move) -> Option<bool> {
         match mv {
-            Move::Up(_) | Move::New => Some(!self.good_down),
+            Move::Up(_) => Some(!self.good_down),
+            Move::New(d) => Some((d > 0.0) != self.good_down),
             Move::Down(_) => Some(self.good_down),
             Move::Flat => None,
         }
@@ -375,7 +419,9 @@ pub fn badge(mv: Option<Move>) -> String {
     match mv {
         None => "—".into(),
         Some(Move::Flat) => "■ 0.0% flat".into(),
-        Some(Move::New) => "▲ new".into(),
+        Some(Move::New(d)) => if d > 0.0 { "▲ new" } else { "▼ new" }.into(),
+        Some(Move::Up(p)) if !p.is_finite() => "▲ too large to show".into(),
+        Some(Move::Down(p)) if !p.is_finite() => "▼ too large to show".into(),
         // "<0.1%" carries no sign: the arrow already says which way.
         Some(Move::Up(p)) => format!("▲ {}{}", if p.abs() < 0.05 { "" } else { "+" }, pct(p)),
         Some(Move::Down(p)) => format!("▼ {}{}", if p.abs() < 0.05 { "" } else { "−" }, pct(p)),
@@ -439,9 +485,13 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         }
         Kind::TokenMeter => {
             let f = |role: &str, r: &Value| cfg.fields.get(role).map_or(Value::Null, |e| e.at(r, 0));
+            // A field that is there but no number ("n/a") is the panel's
+            // error, not a zero.
             let num = |role: &str, r: &Value| -> Result<Option<f64>, String> {
-                match to_number(&f(role, r)) {
-                    None => Ok(None),
+                let v = f(role, r);
+                match to_number(&v) {
+                    None if v.is_null() || v == "" => Ok(None),
+                    None => Err(format!("{role} is not a number: {v}")),
                     Some(n) if !n.is_finite() => Err(format!("{role} is not a number: {n}")),
                     Some(n) if n < 0.0 => Err(format!("{role} is {n}: a count of tokens is not negative")),
                     Some(n) => Ok(Some(n)),
@@ -464,13 +514,23 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
                 if !any {
                     continue;
                 }
+                if !parts.iter().sum::<f64>().is_finite() {
+                    return Err("the token counts add up past what a number holds".into());
+                }
                 let mut costs = [None; 4];
                 for (k, role) in ["input_cost", "output_cost", "reasoning_cost", "cache_cost"].iter().enumerate() {
                     costs[k] = num(role, &r)?;
                 }
-                // Added in tenths of a micro-dollar: a sum has no float noise.
-                let sum = || (costs.iter().flatten().sum::<f64>() * 1e7).round() / 1e7;
+                // Added to twelve significant digits: a sum has no float
+                // noise, and a cost of 0.00000004 stays above nothing.
+                let sum = || {
+                    let s = costs.iter().flatten().sum::<f64>();
+                    format!("{s:.11e}").parse::<f64>().unwrap_or(s)
+                };
                 let cost = num("cost", &r)?.or_else(|| costs.iter().any(Option::is_some).then(sum));
+                if cost.is_some_and(|c| !c.is_finite()) {
+                    return Err("the costs add up past what a number holds".into());
+                }
                 let label = Some(text(&f("label", &r))).filter(|s| !s.is_empty());
                 out.push(Tokens { label, parts, max: num("max", &r)?.or(window), costs, cost, row: r });
             }
@@ -487,8 +547,9 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
         Kind::Tree => Ok(Card::Tree(tree::evaluate(panel, rows, skip, &cfg.fields))),
         Kind::Changelog => Ok(Card::Changelog(changelog::evaluate(items(cfg.items.as_ref(), root), &cfg.fields))),
+        Kind::Badges => Ok(Card::Badges(badges::evaluate(items(cfg.items.as_ref(), root), &cfg.fields, &panel.fmt))),
         Kind::Calendar if cfg.month => Ok(Card::Month(month::evaluate(panel, rows, skip))),
-        Kind::Table if cfg.versus => Ok(Card::Compare(compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()))),
+        Kind::Table if cfg.versus => compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()).map(Card::Compare),
         k => Err(format!("{} is not a card", k.name())),
     }
 }
@@ -546,6 +607,7 @@ impl Card {
             Card::Month(m) => m.len(),
             Card::Compare(c) => c.len(),
             Card::Changelog(e) => e.len(),
+            Card::Badges(b) => b.len(),
         }
     }
 
@@ -560,6 +622,7 @@ impl Card {
             Card::Month(m) => Some(m.total()).filter(|_| m.len() > 0),
             Card::Compare(_) => None,
             Card::Changelog(_) => None,
+            Card::Badges(_) => None,
         }
     }
 
@@ -590,6 +653,7 @@ impl Card {
                 Some(json!({"option": c.options.get(o)?, "feature": ft.name, "value": ft.cells.get(o)?.text(), "best": ft.best.contains(&o), "note": ft.notes.get(o)?}))
             }
             Card::Changelog(e) => e.get(i).map(|x| x.row.clone()),
+            Card::Badges(b) => b.get(i).map(|x| x.row.clone()),
         }
     }
 
@@ -598,18 +662,19 @@ impl Card {
         match self {
             Card::Stat(_) => None,
             Card::Tokens(t) => t.get(k).map(|t| t.label.clone().unwrap_or_default()),
-            Card::Board(b) => b.get(k).map(|e| e.label.clone()),
+            Card::Board(b) => b.get(k).map(|e| e.key.clone()),
             Card::Cohort(c) => {
                 let (r, p) = c.at(k);
                 Some(format!("{} {}", c.cohorts.get(r)?, c.periods.get(p)?))
             }
-            Card::Tree(t) => t.get(k).map(|n| n.path.clone()),
+            Card::Tree(t) => t.get(k).map(|n| n.key.clone()),
             Card::Month(m) => (k < m.len()).then(|| m.iso(k)),
             Card::Compare(c) => {
                 let (f, o) = c.at(k);
                 Some(format!("{} {}", c.features.get(f)?.name, c.options.get(o)?))
             }
             Card::Changelog(e) => e.get(k).map(changelog::Entry::key),
+            Card::Badges(b) => b.get(k).map(badges::Badge::key),
         }
     }
 
@@ -639,7 +704,7 @@ impl Card {
                     })
                     .collect();
                 let head = match (&t.label, t.max) {
-                    (l, Some(m)) => format!("{}{} of {} tokens ({})", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), ""), super::collab::amount(m, ""), super::charts_model::share_text(t.used(), m)),
+                    (l, Some(m)) => format!("{}{} of {} tokens ({})", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), ""), super::collab::amount(m, ""), if m == 0.0 { t.share() } else { [t.pct(), t.word().to_string()].join(" ").trim_end().to_string() }),
                     (l, None) => format!("{}{} tokens", l.as_ref().map_or(String::new(), |l| format!("{l} · ")), super::collab::amount(t.used(), "")),
                 };
                 let cost = t.cost.map(|c| format!(" · {} in all", money(c))).unwrap_or_default();
@@ -651,6 +716,7 @@ impl Card {
             Card::Month(m) => m.caption(i, fmt),
             Card::Compare(c) => c.caption(i),
             Card::Changelog(e) => changelog::caption(e, i),
+            Card::Badges(b) => badges::caption(b, i),
         }
     }
 
@@ -674,6 +740,7 @@ impl Card {
             Card::Month(m) => m.summary(fmt),
             Card::Compare(c) => c.parts().join(" · "),
             Card::Changelog(e) => changelog::summary(e),
+            Card::Badges(b) => badges::summary(b),
         }
     }
 
@@ -681,17 +748,20 @@ impl Card {
         match self {
             Card::Stat(s) => {
                 let d = s.delta();
-                // Nine decimals: the float noise of a subtraction is not data.
-                let r9 = |x: f64| (x * 1e9).round() / 1e9;
+                // Nine significant digits: the float noise of a subtraction
+                // is not data, but 1e-16 is.
+                let r9 = |x: f64| format!("{x:.8e}").parse::<f64>().unwrap_or(x);
                 json!({
                     "value": s.value,
                     "text": stat_text(s, fmt),
                     "compare": s.compare,
-                    "delta": d.map(|x| r9(x.0)),
+                    "delta": d.map(|x| x.0).filter(|x| x.is_finite()).map(r9),
+                    // A change too large for a number: said, not null alone.
+                    "delta_overflow": d.is_some_and(|x| !x.0.is_finite()),
                     "delta_pct": d.and_then(|x| match x.1 {
-                        Move::Up(p) | Move::Down(p) => Some(r9(p)),
+                        Move::Up(p) | Move::Down(p) => Some(r9(p)).filter(|p| p.is_finite()),
                         Move::Flat => Some(0.0),
-                        Move::New => None,
+                        Move::New(_) => None,
                     }),
                     "badge": badge(d.map(|x| x.1)),
                     "better": d.and_then(|x| s.better(x.1)),
@@ -709,6 +779,7 @@ impl Card {
             Card::Month(m) => m.json(),
             Card::Compare(c) => c.json(),
             Card::Changelog(e) => changelog::json(e),
+            Card::Badges(b) => badges::json(b),
         }
     }
 }
@@ -723,6 +794,7 @@ fn tokens_json(t: &Tokens) -> Value {
         "used": t.used(),
         "max": t.max,
         "share": t.ratio(),
+        "over": t.over(),
         "word": t.word(),
         "parts": by(t.parts.map(Some)),
         "costs": by(t.costs),
@@ -802,20 +874,34 @@ pub fn facets(p: &PanelSpec, columns: &[super::spec::Column]) -> Result<Vec<usiz
         .collect()
 }
 
-/// A change as a table cell: "▲ +2.4%", "▼ −1.2%", "■ 0.0%"; text as it is.
+/// A change as a table cell: "▲ +2.4%", "▼ −1.2%", "■ 0.0%"; text as it
+/// is. A change its format would show as zero reads "▲ <1%": the arrow
+/// says which way, and the number never says none.
 pub fn delta_text(v: &Value, fmt: &NumFmt) -> String {
+    let some = |sign: &str, n: f64| above_zero(&fmt_num(n, fmt)).unwrap_or_else(|| format!("{sign}{}", fmt_num(n, fmt)));
     match to_number(v).filter(|n| n.is_finite()) {
-        Some(n) if n > 0.0 => format!("▲ +{}", fmt_num(n, fmt)),
-        Some(n) if n < 0.0 => format!("▼ −{}", fmt_num(-n, fmt)),
+        Some(n) if n > 0.0 => format!("▲ {}", some("+", n)),
+        Some(n) if n < 0.0 => format!("▼ {}", some("−", -n)),
         Some(n) => format!("■ {}", fmt_num(n, fmt)),
         None => display(v, fmt),
     }
 }
 
-/// A series' numbers, in order; anything else in it is a gap, skipped.
-pub fn series(v: &Value) -> Vec<f64> {
+/// A nonzero amount whose text has no digit above 0 ("0%", "$0.00"), as
+/// the least its format shows: "<1%", "<$0.01". None when it reads fine.
+fn above_zero(t: &str) -> Option<String> {
+    if t.chars().any(|c| c.is_ascii_digit() && c != '0') {
+        return None;
+    }
+    let k = t.rfind('0')?;
+    Some(format!("<{}1{}", &t[..k], &t[k + 1..]))
+}
+
+/// A series in place: each sample a number, or None where it has none
+/// (null, a word), so a gap keeps its place.
+pub fn series(v: &Value) -> Vec<Option<f64>> {
     match v {
-        Value::Array(xs) => xs.iter().filter_map(to_number).filter(|n| n.is_finite()).collect(),
+        Value::Array(xs) => xs.iter().map(|x| to_number(x).filter(|n| n.is_finite())).collect(),
         _ => vec![],
     }
 }

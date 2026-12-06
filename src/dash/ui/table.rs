@@ -53,8 +53,13 @@ pub struct Arrange {
     /// The counts before the last arrange: a chip whose count changed on
     /// an update goes bold for a moment.
     pub was: Vec<(usize, Vec<(String, usize)>)>,
-    /// Ticked rows, by their cells.
+    /// Ticked rows, by their record ids (`record_ids`).
     pub ticked: std::collections::BTreeSet<String>,
+    /// A table that selects: each record the filters keep, folded ones
+    /// included, as its id and cells; and each shown row's record id,
+    /// None for a group's header.
+    pub records: Vec<(String, Vec<String>)>,
+    pub ids: Vec<Option<String>>,
     /// Columns the owner hid with the checklist.
     pub hidden: std::collections::BTreeSet<usize>,
     /// The column checklist's cursor while it is open.
@@ -65,28 +70,114 @@ pub struct Arrange {
     pub opened: Option<(String, u64)>,
 }
 
-/// A row's identity for ticks: its cells.
-pub fn row_id(cells: &[String]) -> String {
-    cells.join("\u{1f}")
+/// Each row's identity for ticks: its `id` (or `key`, `uuid`) as typed, so
+/// 1 and "1" differ, else the whole row; with how many rows before it share
+/// that, so equal rows stay apart. Rows that draw the same are still two.
+/// A row with an id keeps its tick when its other fields change; one
+/// without is known by all of them, so a change makes it a new row and
+/// its tick goes.
+pub fn record_ids(rows: &[Value]) -> Vec<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    rows.iter()
+        .map(|r| {
+            let base = match ["id", "key", "uuid"].iter().find_map(|f| r.get(*f).filter(|v| !v.is_null())) {
+                Some(id) => format!("id {id}"),
+                None => format!("row {r}"),
+            };
+            let n = seen.entry(base.clone()).or_default();
+            *n += 1;
+            format!("{base} #{n}")
+        })
+        .collect()
 }
 
-/// A cell's facet value: its text without a leading glyph.
+/// Each row's key for an update's flash: its `id` (or `key`, `uuid`) as
+/// typed, else its first cell, with how many rows before it share that,
+/// so two rows of one name each find their own old row.
+fn flash_keys(cells: &[Vec<String>], rows: &[Value]) -> Vec<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    cells
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            let r = rows.get(k).unwrap_or(&Value::Null);
+            let base = match ["id", "key", "uuid"].iter().find_map(|f| r.get(*f).filter(|v| !v.is_null())) {
+                Some(id) => format!("id {id}"),
+                None => format!("cell {}", c.first().map_or("", |s| s.trim())),
+            };
+            let n = seen.entry(base.clone()).or_default();
+            *n += 1;
+            format!("{base} #{n}")
+        })
+        .collect()
+}
+
+/// A cell's facet text: its text without the glyph the renderer puts
+/// before a state word (`✓ done` is done). A sign stays: −5 is not 5.
 pub fn facet_value(cell: &str) -> String {
-    cell.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string()
+    let t = cell.trim();
+    let mut cs = t.chars();
+    match (cs.next(), cs.next()) {
+        (Some(g), Some(' ')) if !g.is_ascii() && !g.is_alphanumeric() => cs.as_str().trim().to_string(),
+        _ => t.to_string(),
+    }
+}
+
+/// A number to sort by: an integer exactly (9007199254740993 is not
+/// 9007199254740992), else a finite float.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Num {
+    Int(i128),
+    Float(f64),
+}
+
+impl Num {
+    fn of(v: &Value) -> Option<Num> {
+        match v {
+            Value::Number(n) => n.as_i64().map(|i| Num::Int(i.into())).or_else(|| n.as_u64().map(|u| Num::Int(u.into()))).or_else(|| n.as_f64().map(Num::Float)),
+            Value::String(s) => {
+                let f = to_number(v).filter(|f| f.is_finite())?;
+                let t = super::super::mapping::number_text(s)?;
+                Some(t.parse::<i128>().map_or(Num::Float(f), Num::Int))
+            }
+            _ => None,
+        }
+    }
+
+    fn cmp(self, other: Num) -> Ordering {
+        // An integer against a float: by the float's whole part, then its
+        // fraction, so neither is rounded to the other.
+        let mixed = |i: i128, f: f64| {
+            let w = f.floor();
+            if w >= 1.7e38 {
+                return Ordering::Less;
+            }
+            if w < -1.7e38 {
+                return Ordering::Greater;
+            }
+            i.cmp(&(w as i128)).then(if f > w { Ordering::Less } else { Ordering::Equal })
+        };
+        match (self, other) {
+            (Num::Int(x), Num::Int(y)) => x.cmp(&y),
+            (Num::Float(x), Num::Float(y)) => x.total_cmp(&y),
+            (Num::Int(x), Num::Float(y)) => mixed(x, y),
+            (Num::Float(x), Num::Int(y)) => mixed(y, x).reverse(),
+        }
+    }
 }
 
 /// A cell's sort key: a number, else its text without a leading glyph
 /// (`▲ blocked` sorts as blocked); an empty cell sorts last whichever way
-/// the column runs.
-fn key(p: &Panel, j: usize, skip: usize, row: &Value, cell: &str) -> Option<Result<f64, String>> {
+/// the column runs. Text that only looks numeric ("2,5", "NaN") is text.
+fn key(p: &Panel, j: usize, skip: usize, row: &Value, cell: &str) -> Option<Result<Num, String>> {
     let v = p.columns.get(j).map_or(Value::Null, |c| c.expr.at(row, skip));
     if v.is_null() || cell.is_empty() {
         return None;
     }
-    Some(to_number(&v).ok_or_else(|| cell.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase()))
+    Some(Num::of(&v).ok_or_else(|| cell.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase()))
 }
 
-fn compare(a: &Option<Result<f64, String>>, b: &Option<Result<f64, String>>, desc: bool) -> Ordering {
+fn compare(a: &Option<Result<Num, String>>, b: &Option<Result<Num, String>>, desc: bool) -> Ordering {
     let o = match (a, b) {
         (None, None) => return Ordering::Equal,
         (None, _) => return Ordering::Greater,
@@ -95,7 +186,7 @@ fn compare(a: &Option<Result<f64, String>>, b: &Option<Result<f64, String>>, des
         // the numbers whichever way the column runs.
         (Some(Ok(_)), Some(Err(_))) => return Ordering::Less,
         (Some(Err(_)), Some(Ok(_))) => return Ordering::Greater,
-        (Some(Ok(x)), Some(Ok(y))) => x.total_cmp(y),
+        (Some(Ok(x)), Some(Ok(y))) => x.cmp(*y),
         (Some(Err(x)), Some(Err(y))) => natural(x, y),
     };
     if desc { o.reverse() } else { o }
@@ -150,6 +241,8 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
     match data {
         PanelData::Table { headers, right, cells, rows } => {
             a.total = rows.len();
+            // Ids before the filter, so a row's id never depends on it.
+            let ids = if p.select { record_ids(&rows) } else { vec![String::new(); rows.len()] };
             let skip = p.rows.as_ref().map_or(0, Vec::len);
             a.tops = p
                 .columns
@@ -158,40 +251,70 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
                     c.meter.then(|| rows.iter().filter_map(|r| to_number(&c.expr.at(r, skip))).fold(0.0, f64::max))
                 })
                 .collect();
-            let mut both: Vec<(Vec<String>, Value)> =
-                cells.into_iter().zip(rows).filter(|(c, _)| c.iter().any(|s| hit(s))).collect();
+            let mut both: Vec<(Vec<String>, Value, String)> =
+                cells.into_iter().zip(rows).zip(ids).map(|((c, r), id)| (c, r, id)).filter(|(c, _, _)| c.iter().any(|s| hit(s))).collect();
             a.was = std::mem::take(&mut a.counts);
-            a.counts = p
+            // Each facet column's values as typed, each with its chip's
+            // text from its cell; where two values read the same (1 and
+            // "1"), each chip shows its value as written.
+            let raw = |j: usize, r: &Value| p.columns.get(j).map_or(Value::Null, |c| c.expr.at(r, skip));
+            let named: Vec<(usize, Vec<(Value, String, usize)>)> = p
                 .facets
                 .iter()
                 .map(|&j| {
-                    let mut n: Vec<(String, usize)> = vec![];
-                    for (c, _) in &both {
-                        let v = facet_value(c.get(j).map_or("", String::as_str));
-                        if v.is_empty() {
+                    // Indexed by the value's JSON text: one pass, however
+                    // many values.
+                    let mut n: Vec<(Value, String, usize)> = vec![];
+                    let mut at: HashMap<String, usize> = HashMap::new();
+                    for (c, r, _) in &both {
+                        let t = facet_value(c.get(j).map_or("", String::as_str));
+                        if t.is_empty() {
                             continue;
                         }
-                        match n.iter_mut().find(|x| x.0 == v) {
-                            Some(x) => x.1 += 1,
-                            None => n.push((v, 1)),
+                        let v = raw(j, r);
+                        match at.get(&v.to_string()) {
+                            Some(&x) => n[x].2 += 1,
+                            None => {
+                                at.insert(v.to_string(), n.len());
+                                n.push((v, t, 1));
+                            }
                         }
                     }
-                    n.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| natural(&x.0, &y.0)));
+                    let mut reads: HashMap<String, usize> = HashMap::new();
+                    for x in &n {
+                        *reads.entry(x.1.clone()).or_default() += 1;
+                    }
+                    for x in n.iter_mut() {
+                        if reads[&x.1] > 1 {
+                            x.1 = x.0.to_string();
+                        }
+                    }
                     (j, n)
                 })
                 .collect();
+            a.counts = named
+                .iter()
+                .map(|(j, n)| {
+                    let mut n: Vec<(String, usize)> = n.iter().map(|x| (x.1.clone(), x.2)).collect();
+                    n.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| natural(&x.0, &y.0)));
+                    (*j, n)
+                })
+                .collect();
             if let Some((j, v)) = &a.facet {
-                both.retain(|(c, _)| c.get(*j).is_some_and(|s| facet_value(s) == *v));
+                let want: Vec<&Value> = named.iter().filter(|x| x.0 == *j).flat_map(|x| &x.1).filter(|x| x.1 == *v).map(|x| &x.0).collect();
+                both.retain(|(_, r, _)| want.contains(&&raw(*j, r)));
             }
             if let Some((j, desc)) = a.sort.filter(|(j, _)| *j < headers.len()) {
-                let keys: Vec<_> = both.iter().map(|(c, r)| key(p, j, skip, r, &c[j])).collect();
+                let keys: Vec<_> = both.iter().map(|(c, r, _)| key(p, j, skip, r, &c[j])).collect();
                 let mut order: Vec<usize> = (0..both.len()).collect();
                 order.sort_by(|&x, &y| compare(&keys[x], &keys[y], desc));
-                let mut slots: Vec<Option<(Vec<String>, Value)>> = both.into_iter().map(Some).collect();
+                let mut slots: Vec<Option<(Vec<String>, Value, String)>> = both.into_iter().map(Some).collect();
                 both = order.into_iter().filter_map(|k| slots[k].take()).collect();
             }
-            let (cells, rows) = both.into_iter().unzip();
-            let (cells, rows) = groups::group(p, &right, cells, rows, &a.folded, a.sort);
+            a.records = if p.select { both.iter().map(|(c, _, id)| (id.clone(), c.clone())).collect() } else { vec![] };
+            let (cells, rows): (Vec<_>, Vec<_>) = both.into_iter().map(|(c, r, _)| (c, r)).unzip();
+            let (cells, rows, from) = groups::group(p, &right, cells, rows, &a.folded, a.sort);
+            a.ids = from.into_iter().map(|k| k.and_then(|k| a.records.get(k)).map(|r| r.0.clone())).collect();
             PanelData::Table { headers, right, cells, rows }
         }
         PanelData::List(items) => {
@@ -413,7 +536,7 @@ impl Dash {
                 })
                 .collect();
             let tops: Vec<f64> = values.iter().map(|vs| vs.iter().flatten().fold(0.0f64, |m, v| m.max(*v))).collect();
-            let sparks: Vec<Vec<Vec<f64>>> = (0..n)
+            let sparks: Vec<Vec<Vec<Option<f64>>>> = (0..n)
                 .map(|j| match col(j).and_then(|c| c.spark.as_ref()) {
                     Some(e) => rows.iter().map(|row| crate::dash::cards::series(&e.at(row, skip))).collect(),
                     None => vec![],
@@ -425,30 +548,47 @@ impl Dash {
                     if !col(j).is_some_and(|c| c.range) {
                         return vec![];
                     }
-                    let all: Vec<f64> = values[j].iter().flatten().copied().collect();
+                    // The column's low and high once, not once a row.
+                    let (alo, ahi) = values[j].iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
                     let span = |xs: &[f64], v: f64| {
                         let lo = xs.iter().copied().fold(v, f64::min);
                         let hi = xs.iter().copied().fold(v, f64::max);
                         if hi > lo { (v - lo) / (hi - lo) } else { 0.5 }
                     };
+                    let on_all = |v: f64| if ahi > alo { (v - alo) / (ahi - alo) } else { 0.5 };
                     (0..rows.len())
                         .map(|k| {
                             let v = values[j][k]?;
-                            Some(match sparks[j].get(k).filter(|s| !s.is_empty()) {
-                                Some(s) => span(&s[s.len().saturating_sub(SPARK)..], v),
-                                None => span(&all, v),
+                            let s: Vec<f64> = sparks[j].get(k).map_or(vec![], |s| s[s.len().saturating_sub(SPARK)..].iter().flatten().copied().collect());
+                            Some(match Some(s).filter(|s| !s.is_empty()) {
+                                Some(s) => span(&s, v),
+                                None => on_all(v),
                             })
                         })
                         .collect()
                 })
                 .collect();
-            let spark_text: Vec<Vec<String>> = sparks.iter().map(|rs| rs.iter().map(|s| super::compact::spark(s, SPARK)).collect()).collect();
+            let spark_text: Vec<Vec<String>> = sparks.iter().map(|rs| rs.iter().map(|s| super::compact::spark_gaps(s, SPARK)).collect()).collect();
             let text_w: Vec<usize> = (0..n)
                 .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
                 .collect();
-            (values, tops, text_w, ranges, spark_text)
+            // Each row's old row for an update's flash, and each group's
+            // header row: per revision, so a frame looks up, never scans.
+            let was_at: Vec<Option<usize>> = match &ps.before {
+                Some(PanelData::Table { cells: was, rows: was_rows, .. }) => {
+                    let old: HashMap<String, usize> = flash_keys(was, was_rows).into_iter().enumerate().map(|(k, s)| (s, k)).collect();
+                    flash_keys(cells, rows).iter().map(|s| old.get(s).copied()).collect()
+                }
+                _ => vec![],
+            };
+            let heads: HashMap<String, usize> = match grouped {
+                true => (0..cells.len()).filter(|&k| groups::is_head(&cells[k])).map(|k| (groups::key(rows.get(k)), k)).collect(),
+                false => HashMap::new(),
+            };
+            (values, tops, text_w, ranges, spark_text, was_at, heads)
         });
         let (values, tops, text_w, ranges, spark_text) = (&prep.0, &prep.1, &prep.2, &prep.3, &prep.4);
+        let (was_at, heads) = (&prep.5, &prep.6);
         // A spark or a range is extra: it shows when the column has room for
         // it, and a narrow table drops it before it drops the column.
         let plain = |j: usize| if meter(j) { text_w[j] + 1 + METER } else if right[j] { text_w[j] } else { text_w[j].min(40) };
@@ -566,35 +706,32 @@ impl Dash {
         };
         // A group just opened: its rows cascade in, one a frame.
         let tick = self.tick();
-        let mut unopened = vec![false; cells.len()];
-        if let Some((g, t0)) = self.charts.arrange.get(&i).and_then(|a| a.opened.clone()).filter(|_| grouped && !tick.still) {
-            let s = tick.frame.saturating_sub(t0) as usize;
-            let mut pos = None;
-            for (k, c) in cells.iter().enumerate() {
-                if head(k) {
-                    pos = (groups::name(c) == g).then_some(0);
-                } else if let Some(n) = pos.as_mut() {
-                    unopened[k] = *n >= s;
-                    *n += 1;
-                }
-            }
-            if unopened.contains(&true) {
-                self.moving();
-            }
+        // The opened group's header, its row count and the frames since.
+        let opened = self
+            .charts
+            .arrange
+            .get(&i)
+            .and_then(|a| a.opened.clone())
+            .filter(|_| grouped && !tick.still)
+            .and_then(|(g, t0)| {
+                let h = *heads.get(&g)?;
+                Some((h, groups::counts(rows.get(h)).0, tick.frame.saturating_sub(t0) as usize))
+            });
+        let unopened = |k: usize| opened.is_some_and(|(h, n, s)| k > h && k <= h + n && k - h - 1 >= s);
+        if opened.is_some_and(|(_, n, s)| s < n) {
+            self.moving();
         }
         // An update: a changed cell goes bold from its first changed character.
-        let old: HashMap<&str, &Vec<String>> = match (&ps.before, self.updating(i, self.tick())) {
-            (Some(PanelData::Table { cells: was, .. }), Some(_)) => {
-                was.iter().filter_map(|c| Some((c.first()?.as_str(), c))).collect()
-            }
-            _ => HashMap::new(),
+        let was_cells: &[Vec<String>] = match (&ps.before, self.updating(i, self.tick())) {
+            (Some(PanelData::Table { cells: was, .. }), Some(_)) => was,
+            _ => &[],
         };
         for (k, c) in cells.iter().enumerate().skip(offset).take(view) {
-            if arriving.get(k) == Some(&true) || order(k) >= landed || unopened[k] {
+            if arriving.get(k) == Some(&true) || order(k) >= landed || unopened(k) {
                 continue;
             }
             let y = top + (k - offset) as u16;
-            if ticks && let Some(b) = self.tick_box(i, c) {
+            if ticks && let Some(b) = self.tick_box(i, k) {
                 let on = b.starts_with('☑');
                 buf.set_stringn(gutter.x, y, b, 2, self.st(if on { pal.text } else { pal.muted }));
                 self.hit(Rect::new(gutter.x, y, 2, 1), Hit::Item(i, k));
@@ -668,7 +805,7 @@ impl Dash {
                 // Numbers go through the shared gate, which counts them and
                 // holds them all still when most changed at once. Words, and
                 // a group's subtotals (the news), flash as they change.
-                let was = old.get(c[0].as_str()).and_then(|o| o.get(j));
+                let was = was_at.get(k).copied().flatten().and_then(|o| was_cells.get(o)).and_then(|o| o.get(j));
                 let text = super::charts::trunc(&c[j], num_w);
                 let same = match was {
                     Some(was) if right[j] && !is_head => self.flash_from(i, Some(was.as_str()), &c[j]),
@@ -725,8 +862,8 @@ impl Dash {
             .iter()
             .filter_map(|c| c.spark.as_ref())
             .map(|e| crate::dash::cards::series(&e.at(row, skip)))
-            .filter(|s| !s.is_empty())
-            .map(|s| Span::styled(format!(" {}", super::compact::spark(&s, SPARK)), self.st(self.palette.muted)))
+            .filter(|s| s.iter().any(Option::is_some))
+            .map(|s| Span::styled(format!(" {}", super::compact::spark_gaps(&s, SPARK)), self.st(self.palette.muted)))
             .collect()
     }
 
@@ -739,12 +876,19 @@ impl Dash {
             .columns
             .iter()
             .filter_map(|c| {
-                let s = crate::dash::cards::series(&c.spark.as_ref()?.at(rows.get(item)?, skip));
+                let all = crate::dash::cards::series(&c.spark.as_ref()?.at(rows.get(item)?, skip));
+                let s: Vec<f64> = all.iter().flatten().copied().collect();
                 let (first, last) = (*s.first()?, *s.last()?);
                 let lo = s.iter().copied().fold(f64::INFINITY, f64::min);
                 let hi = s.iter().copied().fold(f64::NEG_INFINITY, f64::max);
                 let f = |v: f64| crate::dash::mapping::fmt_num(v, &c.fmt);
-                Some(format!("{} trend first {} · low {} · high {} · last {}", c.title, f(first), f(lo), f(hi), f(last)))
+                let gaps = all.len() - s.len();
+                let gaps = match gaps {
+                    0 => String::new(),
+                    1 => " · 1 gap".into(),
+                    n => format!(" · {n} gaps"),
+                };
+                Some(format!("{} trend first {} · low {} · high {} · last {}{gaps}", c.title, f(first), f(lo), f(hi), f(last)))
             })
             .collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
@@ -825,8 +969,27 @@ columns = [
         let skip = p.rows.as_ref().map_or(0, Vec::len);
         let Ok(PanelData::Table { rows, .. }) = &d.panels[0].data else { panic!() };
         assert_eq!(key(p, 0, skip, &rows[0], "▲ Api-1"), Some(Err("api-1".into())), "a leading glyph is not sorted on");
-        assert_eq!(key(p, 1, skip, &rows[0], "40%"), Some(Ok(40.0)));
+        assert_eq!(key(p, 1, skip, &rows[0], "40%"), Some(Ok(Num::Int(40))));
         assert_eq!(key(p, 1, skip, &rows[3], ""), None);
+    }
+
+    /// Review finding 13: a decimal comma, NaN and integers past 2^53.
+    #[test]
+    fn numbers_sort_exactly_and_malformed_ones_sort_as_text() {
+        let spec = "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"Pay\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].amount\", title = \"Amount\" }]\n";
+        let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let data = r#"{"r": [{"name": "big3", "amount": 9007199254740993}, {"name": "big2", "amount": 9007199254740992},
+            {"name": "ten", "amount": 10}, {"name": "comma", "amount": "2,5"}, {"name": "nan", "amount": "NaN"},
+            {"name": "thousands", "amount": "1,204.5"}]}"#;
+        let result = serde_json::json!({"content": [{"type": "text", "text": data}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d.hold_still();
+        d.sort_column(0, 1);
+        assert_eq!(first_cells(&d), ["big3", "big2", "thousands", "ten", "nan", "comma"], "high to low, words after");
+        d.sort_column(0, 1);
+        assert_eq!(first_cells(&d), ["ten", "thousands", "big2", "big3", "comma", "nan"], "low to high, words after");
+        assert_eq!(crate::dash::mapping::to_number(&serde_json::json!("2,5")), None);
+        assert_eq!(crate::dash::mapping::to_number(&serde_json::json!("1,234,567.5")), Some(1234567.5));
     }
 
     #[test]

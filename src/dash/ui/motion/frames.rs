@@ -194,6 +194,111 @@ mod tests {
         each[each.len() / 2]
     }
 
+    /// Review finding 17: a large linked board, 24 sidebar pages each with
+    /// a metric strip driving a ranged chart, two ranged numbers and a
+    /// status list over 90 days. A refresh parses its result once and reads
+    /// no time it has read before (it parsed the result 624 times and each
+    /// date once a window: 377 ms in a debug build, 87 now, about 14 in
+    /// release). Its frames, settling and at rest, keep the frame budget.
+    /// `--nocapture` prints the times.
+    #[test]
+    fn a_large_linked_board_refreshes_once_and_draws_in_under_20_ms() {
+        use crate::dash::ui::Fetched;
+        let mut spec = String::from("title = \"big\"\nnav = \"sidebar\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n");
+        let mut pages = String::new();
+        for k in 0..24 {
+            spec += &format!(
+                r#"
+[[panel]]
+title = "Traffic {k}"
+kind = "metric_tabs"
+drives = "v{k}"
+cards = [{{ series = "desktop", title = "Desktop" }}, {{ series = "mobile", title = "Mobile" }}, {{ series = "desktop", title = "Busiest", agg = "max" }}]
+[[panel]]
+id = "v{k}"
+title = "Visitors {k}"
+source = "s"
+kind = "area"
+label = "days[].date | day"
+series = ["days[].desktop", "days[].mobile"]
+ranges = ["7d", "30d", "90d"]
+range_by = "days[].date"
+range = "30d"
+[[panel]]
+title = "Desktop {k}"
+source = "s"
+kind = "kpi"
+value = "days[].desktop"
+agg = "sum"
+ranges = ["7d", "30d", "all"]
+range_by = "days[].date"
+range = "7d"
+[[panel]]
+title = "Mobile {k}"
+source = "s"
+kind = "kpi"
+value = "days[].mobile"
+agg = "sum"
+ranges = ["7d", "30d", "all"]
+range_by = "days[].date"
+range = "30d"
+[[panel]]
+title = "Jobs {k}"
+source = "s"
+kind = "status"
+label = "jobs[].name"
+value = "jobs[].state"
+"#
+            );
+            pages += &format!("[[page]]\ntitle = \"Page {k}\"\npanels = [\"Traffic {k}\", \"Visitors {k}\", \"Desktop {k}\", \"Mobile {k}\", \"Jobs {k}\"]\n");
+        }
+        let spec = crate::dash::spec::Dashboard::parse(&(spec + &pages)).unwrap();
+        let mut d = Dash::new(spec, crate::theme::Palette::preset(crate::theme::Preset::Terminal), vec![]);
+        d.clock.set(Clock { pinned: Some(100), ..Clock::default() });
+        let mut data = crate::dash::ui::blocks::tests::visitors();
+        data["jobs"] = serde_json::json!((0..12).map(|j| serde_json::json!({"name": format!("job {j}"), "state": if j % 5 == 0 { "blocked" } else { "running" }})).collect::<Vec<_>>());
+        let feed = |d: &mut Dash, data: &serde_json::Value| {
+            let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
+            let start = std::time::Instant::now();
+            d.set_fetched(0, Fetched { at: crate::views::now(), result });
+            start.elapsed()
+        };
+        feed(&mut d, &data);
+        let (mut f, mut t) = (Frames::default(), term(200, 60));
+        f.draw(&mut t.0, &d).unwrap();
+        // A refresh with a new last sample: every panel changes and settles.
+        data["days"][90]["desktop"] = serde_json::json!(999);
+        let count = || (crate::dash::mapping::PARSED.with(|n| n.get()), crate::dash::collab::READ_TIMES.with(|n| n.get()));
+        let was = count();
+        let refresh = feed(&mut d, &data);
+        let (parsed, read) = (count().0 - was.0, count().1 - was.1);
+        // Each settling frame, the fastest of five draws, so a busy machine
+        // running other tests does not move it.
+        let after = (101..104)
+            .map(|frame| {
+                d.clock.set(Clock { pinned: Some(frame), ..Clock::default() });
+                (0..5)
+                    .map(|_| {
+                        f.touch();
+                        f.shown = None;
+                        let start = std::time::Instant::now();
+                        f.draw(&mut t.0, &d).unwrap();
+                        start.elapsed()
+                    })
+                    .min()
+                    .unwrap()
+            })
+            .max()
+            .unwrap();
+        let rest = median_frame(&d, 200, 60, false);
+        println!("large linked board ({} panels): refresh {refresh:?}, slowest settling frame {after:?}, frame at rest {rest:?}", d.dash.panels.len());
+        assert!(d.panels[0].before.is_some(), "the refresh changed what the strip shows");
+        assert_eq!((parsed, read), (1, 0), "results parsed, times read afresh");
+        for (what, took) in [("settling frame", after), ("frame at rest", rest)] {
+            assert!(took < Duration::from_millis(20), "{what}: {took:?}");
+        }
+    }
+
     /// The panels the last frame drew, by the hits it left: not folded and
     /// not on another page.
     fn on_screen(d: &Dash) -> Vec<usize> {

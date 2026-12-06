@@ -17,20 +17,34 @@ pub struct Month {
     pub values: Vec<Option<f64>>,
     /// The rows behind each day.
     pub events: Vec<usize>,
+    /// Labels written as dates that are none, such as 2025-02-31: left
+    /// out, and said so.
+    pub bad: Vec<String>,
 }
 
-/// The month of the latest dated row. Rows on the same day add up.
+/// Written as YYYY-MM-DD, whether or not it is a real date.
+fn date_shaped(s: &str) -> bool {
+    s.len() >= 10 && s.bytes().take(10).enumerate().all(|(k, b)| if k == 4 || k == 7 { b == b'-' } else { b.is_ascii_digit() })
+}
+
+/// The month of the latest dated row, by the day each falls on in the
+/// board's zone. Rows on the same day add up.
 pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Month {
     let mut by_day: BTreeMap<i64, (f64, usize)> = BTreeMap::new();
+    let mut bad = vec![];
     for p in crate::dash::model::series(panel, rows, skip) {
-        if let Some(d) = parse_day(&p.label).filter(|_| p.value.is_finite()) {
-            let e = by_day.entry(d).or_default();
-            e.0 += p.value;
-            e.1 += p.rows.len().max(1);
+        match parse_day(&p.label) {
+            Some(d) if p.value.is_finite() => {
+                let e = by_day.entry(d).or_default();
+                e.0 += p.value;
+                e.1 += p.rows.len().max(1);
+            }
+            None if date_shaped(&p.label) => bad.push(p.label),
+            _ => {}
         }
     }
     let Some(&last) = by_day.keys().next_back() else {
-        return Month { first: 0, values: vec![], events: vec![] };
+        return Month { first: 0, values: vec![], events: vec![], bad };
     };
     let (y, m, _) = civil_from_days(last);
     let first = days_from_civil(y, m, 1);
@@ -40,6 +54,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Month {
         first,
         values: (first..next).map(|d| day(d).map(|e| e.0)).collect(),
         events: (first..next).map(|d| day(d).map_or(0, |e| e.1)).collect(),
+        bad,
     }
 }
 
@@ -148,10 +163,11 @@ impl Month {
     /// `Dec +$4.2k · 14 up · 6 down · best 9 Dec +$1.1k`.
     pub fn parts(&self, fmt: &NumFmt) -> Vec<String> {
         if self.len() == 0 {
-            return vec![];
+            return self.invalid().into_iter().collect();
         }
         let s = self.signed();
         let mut out = vec![format!("{} {}", self.name(), short(self.total(), fmt, s))];
+        out.extend(self.invalid());
         if s {
             out.push(format!("{} up", self.up()));
             out.push(format!("{} down", self.down()));
@@ -163,6 +179,15 @@ impl Month {
             out.push(format!("best {} {} {}", b + 1, self.name(), short(self.values[b].unwrap_or(0.0), fmt, s)));
         }
         out
+    }
+
+    /// `2025-02-31 is no date, left out`, or how many.
+    pub fn invalid(&self) -> Option<String> {
+        match self.bad.as_slice() {
+            [] => None,
+            [one] => Some(format!("{} is no date, left out", one.get(..10).unwrap_or(one))),
+            many => Some(format!("{} invalid dates left out", many.len())),
+        }
     }
 
     pub fn summary(&self, fmt: &NumFmt) -> String {
@@ -185,6 +210,7 @@ impl Month {
             "up": self.up(),
             "down": self.down(),
             "best": self.best().map(|b| json!({"date": self.iso(b), "value": self.values[b]})),
+            "invalid_dates": self.bad,
         })
     }
 }

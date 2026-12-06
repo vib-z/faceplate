@@ -82,6 +82,7 @@ size = "full"
 # last four days, and the key person who reviews it.
 history = "outline[].history"
 related = "personnel"
+related_by = ["outline[].reviewer", "people[].name"]
 columns = [
   { path = "outline[].header", title = "Header" },
   { path = "outline[].type", title = "Section type", priority = 3 },

@@ -1002,7 +1002,11 @@ pub fn weekday(days: i64) -> usize {
     (days + 3).rem_euclid(7) as usize
 }
 
-/// The day of a label that starts with YYYY-MM-DD.
+/// The day of a label that starts with YYYY-MM-DD, a real date only
+/// (2025-02-31 is none). A time with an offset or `Z` is an instant: its
+/// day is the one it falls on in the board's zone, so
+/// 2025-01-31T23:30:00-02:00 is 1 Feb in UTC. A time without one is
+/// already the board's own.
 pub fn parse_day(s: &str) -> Option<i64> {
     let d = s.get(..10)?;
     let b = d.as_bytes();
@@ -1014,7 +1018,17 @@ pub fn parse_day(s: &str) -> Option<i64> {
         d[5..7].parse().ok()?,
         d[8..10].parse().ok()?,
     );
-    ((1..=12).contains(&m) && (1..=31).contains(&dd)).then(|| days_from_civil(y, m, dd))
+    let day = days_from_civil(y, m, dd);
+    if civil_from_days(day) != (y, m, dd) {
+        return None;
+    }
+    if s.len() > 10
+        && let Ok(t) = s.trim().parse::<jiff::Timestamp>()
+    {
+        let z = t.to_zoned_datetime(crate::dash::collab::local()).date();
+        return Some(days_from_civil(i64::from(z.year()), z.month() as u32, z.day() as u32));
+    }
+    Some(day)
 }
 
 pub const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

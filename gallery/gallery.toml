@@ -894,6 +894,12 @@ columns = [
 ]
 
 [[panel]]
+title = "badges · pull requests"
+source = "cards"
+kind = "badges"
+items = "prs"
+
+[[panel]]
 title = "changelog · releases and incidents"
 source = "cards"
 kind = "changelog"

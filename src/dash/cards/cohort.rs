@@ -91,7 +91,14 @@ impl Cohort {
         let (r, c) = self.at(k);
         let head = format!("{} · {}", self.cohorts.get(r)?, self.periods.get(c)?);
         Some(match (self.share(r, c), self.cells[r].get(c).copied().flatten(), self.size(r)) {
-            (Some(s), Some(v), Some(n)) => format!("{head} · {} · {} of {}", pct(s), fmt_num(v, fmt), fmt_num(n, fmt)),
+            (Some(s), Some(v), Some(n)) => {
+                let odd = match s {
+                    s if s < 0.0 => " · below zero",
+                    s if s > 100.0 => " · more than the cohort started with",
+                    _ => "",
+                };
+                format!("{head} · {} · {} of {}{odd}", pct(s), fmt_num(v, fmt), fmt_num(n, fmt))
+            }
             // No baseline count: the share is unknown, not zero.
             (_, Some(v), None) => format!("{head} · {} · no {} count to compare with", fmt_num(v, fmt), self.periods[0]),
             _ => format!("{head} · not reached yet"),
@@ -109,21 +116,29 @@ impl Cohort {
         if parts.is_empty() { format!("{} cohorts", self.cohorts.len()) } else { format!("{} avg", parts.join(" · ")) }
     }
 
+    /// Shares as computed, unrounded: 9,999 of 10,000 is 99.99.
     pub fn json(&self) -> Value {
-        let round = |v: Option<f64>| v.map(|v| (v * 10.0).round() / 10.0);
         json!({
             "cohorts": (0..self.cohorts.len()).map(|r| json!({"cohort": self.cohorts[r], "size": self.size(r)})).collect::<Vec<_>>(),
             "periods": self.periods,
-            "cells": (0..self.cohorts.len()).map(|r| (0..self.periods.len()).map(|c| round(self.share(r, c))).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "cells": (0..self.cohorts.len()).map(|r| (0..self.periods.len()).map(|c| self.share(r, c)).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "values": self.cells,
-            "average": (0..self.periods.len()).map(|c| round(self.average(c))).collect::<Vec<_>>(),
+            "average": (0..self.periods.len()).map(|c| self.average(c)).collect::<Vec<_>>(),
         })
     }
 }
 
-/// A share as a whole percent: `62%`.
+/// A share as a whole percent, `62%`, that reads 0% or 100% only when it
+/// is: 0.01% is `<1%`, 99.99% `>99%`, 100.2% `>100%`, −0.2% `<0%`.
 pub fn pct(v: f64) -> String {
-    format!("{}%", v.round() as i64)
+    let r = v.round();
+    match v {
+        v if r == 0.0 && v > 0.0 => "<1%".into(),
+        v if r == 0.0 && v < 0.0 => "<0%".into(),
+        v if r == 100.0 && v < 100.0 => ">99%".into(),
+        v if r == 100.0 && v > 100.0 => ">100%".into(),
+        _ => format!("{}%", r as i64),
+    }
 }
 
 /// The shade for a share: █ from 80%, ▓ from 50%, ▒ from 25%, ░ above 0.

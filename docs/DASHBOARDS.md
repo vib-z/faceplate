@@ -112,7 +112,7 @@ exec = ["gh", "pr", "list", "--json", "number,title,author"]
 
 ## Live refresh
 
-`refresh_every = "5s"` on the dashboard refetches every source on that interval while the dashboard is open; a source's own `refresh_every` wins. Live fetches run in the background: keys, the mouse, drawing and actions carry on, and a fetch of one source never starts while the last is still running. The header shows `● live · 5s`; the dot lights for a second when live data lands. A failed fetch keeps the last good data, shows the error in the panel's caption, and tries again on the next interval.
+`refresh_every = "5s"` on the dashboard refetches every source on that interval while the dashboard is open; a source's own `refresh_every` wins. Live fetches run in the background: keys, the mouse, drawing and actions carry on, and a fetch of one source never starts while the last is still running. The header shows `○ live · 5s`; for a second after live data lands, the dot fills: `● live · 5s`. A failed fetch never fills it. A failed fetch keeps the last good data, shows the error in the panel's caption, and tries again on the next interval.
 
 Every panel with a source says how fresh it is in its top-right corner: `just now`, `20s ago`, `3m ago`. From twice its source's interval (or the dashboard's `stale_after`, for a source that is not live) it says `stale 3m` in the warn role and its values dim. From five times it says `✕ stale 12m` in the bad role. While a refresh you asked for runs, the needle and `refreshing` sit there; after a failed fetch, `✕ failed · R retries`. The data stays on screen through all of it. A one-line summary ends with the short word: `stale`, `✕ stale` or `✕ failed`. A panel with no data and a failed source says why, and that `R` retries.
 

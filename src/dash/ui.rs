@@ -54,8 +54,10 @@ pub struct SourceState {
     pub refreshing: bool,
     /// The fetch in flight is a live one: quiet, and it blocks nothing.
     pub live: bool,
-    /// When the last fetch ended, for the live schedule and the header's pulse.
+    /// When the last fetch ended, for the live schedule.
     pub done_at: Option<Instant>,
+    /// When the last fetch that worked ended, for the header's live dot.
+    pub ok_at: Option<Instant>,
     pub error: Option<String>,
 }
 
@@ -335,6 +337,7 @@ impl Dash {
         st.refreshing = false;
         st.live = false;
         st.done_at = Some(Instant::now());
+        st.ok_at = st.done_at;
         st.error = None;
         self.recompute(Some(s));
     }
@@ -1080,11 +1083,19 @@ impl Dash {
             button = self.button("⟳", self.hover == Some(Hit::Refresh), p.text);
         }
         let bw = button.width() as u16;
-        // A quiet pulse: the live dot lights for a second when live data lands.
+        // A quiet pulse: for a second after live data lands, the dot fills
+        // (● in the good role, else ○). A failed fetch never fills it.
         let live = self.live_every().map(|every| {
-            let landed = self.sources.iter().filter_map(|s| s.done_at).max();
+            let landed = self.sources.iter().filter_map(|s| s.ok_at).max();
             let lit = landed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-            (every, self.st(if lit { p.good } else { p.muted }))
+            (
+                every,
+                if lit {
+                    ("● ", self.st(p.good))
+                } else {
+                    ("○ ", self.st(p.muted))
+                },
+            )
         });
         let muted = |t: String| Span::styled(t, self.st(p.muted));
         // Richest first. The title shortens before the age does, and the
@@ -1099,8 +1110,8 @@ impl Dash {
             (false, ago.clone().unwrap_or_else(|| "never".into())),
         ] {
             let mut c = vec![];
-            if let Some((every, dot)) = live {
-                c.push(Span::styled("● ", dot));
+            if let Some((every, (dot, style))) = live {
+                c.push(Span::styled(dot, style));
                 if long {
                     c.push(muted(format!("live · {}  ", fmt_every(every))));
                 }

@@ -721,6 +721,21 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_live_dot_fills_only_after_a_fetch_that_worked() {
+        let head = |d: &Dash| screen(d, 120, 40).lines().next().unwrap().to_string();
+        let mut d = board();
+        assert!(
+            head(&d).contains(" ● live · "),
+            "data just landed: {}",
+            head(&d)
+        );
+        // Seconds later a fetch fails: the dot stays hollow.
+        d.sources[0].ok_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+        d.set_failed(0, "timed out".into());
+        assert!(head(&d).contains(" ○ live · "), "{}", head(&d));
+    }
+
+    #[test]
     fn a_failed_or_running_fetch_keeps_the_data_on_screen() {
         let mut d = board();
         d.set_failed(0, "board.json: gone".into());

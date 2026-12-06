@@ -167,6 +167,9 @@ impl Dash {
                 return fit(vec![Span::styled(t, self.st(c))], w);
             }
         };
+        if let Some(spans) = self.block_line(i, data, w) {
+            return fit(spans, w);
+        }
         if let Some(spans) = self.chart_line(i, data, w) {
             return fit(spans, w);
         }
@@ -547,6 +550,8 @@ mod tests {
                 result,
             },
         );
+        // At rest, past the first data's entrance.
+        d.panels.iter_mut().for_each(|p| p.changed = None);
         d
     }
 

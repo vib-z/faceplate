@@ -680,5 +680,42 @@
     "subject": "Weekly digest"
    }
   }
+ ],
+ "leaders": [
+  {
+   "name": "Acme Ltd",
+   "domain": "acme.example",
+   "revenue": 12430
+  },
+  {
+   "name": "Blue Finch",
+   "domain": "bluefinch.example",
+   "revenue": 9130
+  },
+  {
+   "name": "Cobalt & Co",
+   "domain": "cobalt.example",
+   "revenue": 8730
+  },
+  {
+   "name": "Dune Labs",
+   "domain": "dunelabs.example",
+   "revenue": 8380
+  },
+  {
+   "name": "Ember Works",
+   "domain": "ember.example",
+   "revenue": 6230
+  },
+  {
+   "name": "Fern Hollow",
+   "domain": "fernhollow.example",
+   "revenue": 4130
+  },
+  {
+   "name": "Granite Bay",
+   "domain": "granite.example",
+   "revenue": 2930
+  }
  ]
 }

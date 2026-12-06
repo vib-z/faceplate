@@ -15,10 +15,17 @@ use ratatui::{
 use super::{Dash, Hit};
 use crate::dash::layout::{self, Mode, Plan};
 
-/// The automatic pages of the last box, kept while the box, the focus and
-/// every panel's need and strip widths stay the same: planning them is a
-/// layout per panel.
-pub(super) type TabsMemo = Option<((u16, u16, Mode, usize, Vec<(layout::Need, usize, usize)>), Vec<Tab>)>;
+/// Everything an automatic split into pages is made from.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct TabsKey {
+    w: u16,
+    h: u16,
+    mode: Mode,
+    focus: usize,
+    needs: Vec<layout::Need>,
+    /// Each number's label and the width of its value, for the strip.
+    strip: Vec<(String, usize)>,
+}
 
 /// A page as drawn: its name and its panels in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,32 +77,35 @@ impl Dash {
         if mode == Mode::Tiny {
             return vec![];
         }
-        let all: Vec<usize> = (0..self.dash.panels.len()).collect();
-        let key = (
+        // The split below plans every growing page: on a big board that
+        // costs more than the frame, so the last split stands while what it
+        // was made from holds.
+        let key = TabsKey {
             w,
             h,
             mode,
-            self.focus,
-            all.iter()
-                .map(|&i| {
+            focus: self.focus,
+            needs: self.needs(),
+            strip: (0..self.dash.panels.len())
+                .filter(|&i| self.is_number(i))
+                .map(|i| {
                     let (label, value) = self.strip_pair(i);
-                    (self.need(i), label.chars().count(), value.iter().map(|s| s.width()).sum())
+                    (label, value.iter().map(Span::width).sum())
                 })
                 .collect(),
-        );
-        if let Some((k, tabs)) = self.tabs_memo.borrow().as_ref()
+        };
+        if let Some((k, tabs)) = &*self.tabs_memo.borrow()
             && *k == key
         {
             return tabs.clone();
         }
-        let tabs = self.plan_tabs(all, w, h, mode);
+        let tabs = self.split_tabs(w, h, mode);
         *self.tabs_memo.borrow_mut() = Some((key, tabs.clone()));
         tabs
     }
 
-    /// In order, as many panels to a page as fit below the tab row; none
-    /// when nearly every panel fits.
-    fn plan_tabs(&self, all: Vec<usize>, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
+    fn split_tabs(&self, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
+        let all: Vec<usize> = (0..self.dash.panels.len()).collect();
         let fits = |ids: &[usize], h: u16| {
             let plan = self.plan_of(ids, h, mode);
             plan.height() <= h && self.out_of_sight(&plan, w) == 0
@@ -104,18 +114,29 @@ impl Dash {
         if self.out_of_sight(&plan, w) * 3 <= all.len() {
             return vec![];
         }
-        // In order, as many panels to a page as fit below the tab row.
+        // In order, as many panels to a page as fit below the tab row: the
+        // longest run that fits, found by doubling then halving, so a big
+        // board plans a few runs a page rather than one per panel.
         let mut tabs: Vec<Tab> = vec![];
-        let mut page: Vec<usize> = vec![];
-        for i in all {
-            page.push(i);
-            if page.len() > 1 && !fits(&page, h.saturating_sub(1)) {
-                page.pop();
-                tabs.push(self.auto_tab(std::mem::take(&mut page)));
-                page.push(i);
+        let mut rest = &all[..];
+        while !rest.is_empty() {
+            let fits_n = |n: usize| n == 1 || fits(&rest[..n], h.saturating_sub(1));
+            let (mut lo, mut hi) = (1, 2);
+            while hi <= rest.len() && fits_n(hi) {
+                (lo, hi) = (hi, hi * 2);
             }
+            let mut hi = hi.min(rest.len() + 1);
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if fits_n(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            tabs.push(self.auto_tab(rest[..lo].to_vec()));
+            rest = &rest[lo..];
         }
-        tabs.push(self.auto_tab(page));
         tabs
     }
 

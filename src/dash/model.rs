@@ -337,6 +337,15 @@ pub(super) fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> 
 
 /// Evaluate a panel against its source's latest result (None: not fetched).
 pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, String> {
+    evaluate_at(panel, result, super::blocks::At::default())
+}
+
+/// Evaluate a panel with a range toggle in another window than the one on
+/// show (blocks.rs): another range, or the window before.
+pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At) -> Result<PanelData, String> {
+    if let Some(chart) = super::blocks::as_driven(panel) {
+        return evaluate_at(&chart, result, at);
+    }
     if let (Some(cfg), None) = (&panel.collab, panel.source) {
         return super::collab::evaluate(panel.kind, cfg, &Value::Null).map(PanelData::Collab);
     }
@@ -369,7 +378,8 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         }
         None => vec![&root],
     };
-    if panel.kind.is_card() {
+    let rows = super::blocks::window(&panel.blocks, rows, skip, at);
+    if panel.kind.is_card() || super::cards::is_board(panel) {
         return super::cards::evaluate(panel, &root, &rows, skip).map(PanelData::Card);
     }
     if panel.kind.is_charts2() {
@@ -466,6 +476,8 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => motion::evaluate(panel, &rows, skip),
+        // Evaluated as the chart it drives (blocks::as_driven).
+        Kind::MetricTabs => return Err("metric tabs drive no chart".into()),
         Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {
             (Some(e), _) => match e.at(rows[0], skip) {
                 Value::String(s) => s,

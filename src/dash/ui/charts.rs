@@ -1471,7 +1471,7 @@ impl Dash {
                     let (g, c) = match totals[l] {
                         None => (NO_DATA, pal.line),
                         Some(t) => {
-                            let lv = shade(t, tlo, thi);
+                            let lv = shade(t, tlo, thi).min(self.shade_cap(i));
                             (SHADES[lv], if lv == 0 { pal.line } else { color })
                         }
                     };
@@ -1536,7 +1536,8 @@ impl Dash {
                 let (g, c) = match cell(l, s) {
                     None => (NO_DATA, pal.line),
                     Some(v) => {
-                        let lv = shade(v, lo, hi);
+                        // First data: the cells develop a shade a frame.
+                        let lv = shade(v, lo, hi).min(self.shade_cap(i));
                         (SHADES[lv], if lv == 0 { pal.line } else { color })
                     }
                 };
@@ -1618,7 +1619,9 @@ impl Dash {
         );
         let (sel, hov) = self.picks(i, hovered);
         let picked = hov.or(sel);
-        let glyph = |k: usize| SHADES[level(pts[k].value, max)];
+        // First data: the days develop a shade a frame, light ones first.
+        let cap = self.shade_cap(i);
+        let glyph = |k: usize| SHADES[level(pts[k].value, max).min(cap)];
         let style = |k: usize| {
             self.st(if picked == Some(k) {
                 pal.accent

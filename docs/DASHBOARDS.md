@@ -271,8 +271,8 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 
 - The dashboard draws only when something changed: data, a key or the pointer, a resize, a running animation, or a second that moves an age or a countdown. A frame that matches the screen is not written, so an idle dashboard writes nothing. Each frame it does write is one synchronized update, so it appears whole.
 - A refresh shows the needle `⠒⠤` in the header and the panel title.
-- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. Every word and number is final from the first frame.
-- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive; a table, log and feed draw their first data at once.
+- A chart draws in once, in 500 ms, when its first data arrives and when the board opens on data it already had. Lines, sparklines, scatter dots, candles, small multiples, timelines and uptime cells trace in left to right; the axes, their numbers and a threshold stand from the first frame. A scorecard's bars and a gauge grow from their baseline, a gauge's dial sweeps up from its left end, a pie sweeps clockwise from twelve o'clock in 24 steps, and waffle cells fill in reading order. Histogram, stacked and grouped bars grow from their baseline, funnel stages widen from their centre, treemap tiles arrive one a step, largest first, and a flow draws in left to right. A bar chart's bars grow from their baseline one after another, top first; an area traces in left to right on standing axes; a bullet's bars grow on standing bands, and each target lands once its bar is whole. A heatmap and a calendar develop: every cell is there from the first frame and its shade deepens a step a frame, so light cells finish first and the darkest last. Every word and number is final from the first frame.
+- New rows in a list, table, log, feed, thread or motion panel arrive one a frame, top down, within eight frames. Rows already there keep their place. On first data, and when the board opens on data it already had, a list and the people and agents kinds (agents, tasks, approvals, alert, checks, needs, kanban, thread, diff stat, job progress, inspect, diff) cascade every row in the same way. So do the rows of progress, meter, heartbeat, status, queue, transfer, countdown and toggle, while progress, meter and transfer bars grow from their baseline. An agenda's events arrive the same way beside a month grid that stands from the first frame, and a text panel's lines appear top down in 500 ms. A kanban's cards arrive a row at a time across its lanes, and a job's progress bar grows from its baseline as its steps arrive. The rows of a log, a feed, steps, calls and quota cascade in the same way.
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
 - A recording's bars rise and fall three times a second, as tall as its level.
@@ -764,6 +764,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
@@ -796,6 +797,38 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### leaderboard
+
+After shadcn's leaderboard blocks and Tremor's bar lists. A `bar` panel with `rank = true` ranks its rows high to low (ties by name; `limit` keeps the top) and draws each as:
+
+```text
+1  ═   AL  Acme Ltd     acme.example        ████████████████████ $12,430.00
+2  ▲2  DL  Dune Labs    dunelabs.example    ███████████████████▌  $9,250.00
+3  ▼1  BF  Blue Finch   bluefinch.example   ██████████████████▎   $9,130.00
+```
+
+The rank; how the row moved when the order last changed (`▲2`, `▼1`, `═` for the same place, `new` for a newcomer), in the good, bad, muted or accent role, kept until the order changes again; two letters for the avatar, from two words or the first two letters of one; the name in bold; a muted second field from `fields = { detail = "rows[].domain" }`, written from the root as `label` is; a bar in eighths; the value. Narrow, the second field goes first, then the initials, then the bar (the value says it), then the moves, so names stay whole. `label`, `value`, `group_by` and `agg` work as on any bar panel.
+
+It is a bar panel option rather than a kind of its own: it reads its rows the way a bar does.
+
+- One line: `#1 Acme $12,430.00 · #2 Dune $9,250.00 ▲2`, as many as fit, moves only where there are some.
+- Hover a row: `#2 Dune Labs · dunelabs.example · $9,250.00 · ▲2, was #4`.
+- `--json`: each row's `rank`, `prev_rank`, `new`, `moved`, `label`, `detail` and `value`.
+- **Motion**: in, the rows arrive top down while their bars grow in eighths. Update: a row whose rank changed slides from its old place one row a frame, passing over the others, and its move appears and stays; values settle on their new numbers. Attention: none. Rest: ranks, moves and values.
+
+```toml
+[[panel]]
+title = "Top accounts"
+source = "crm"
+kind = "bar"
+label = "accounts[].name"
+value = "accounts[].revenue"
+rank = true
+fields = { detail = "accounts[].domain" }
+format = "money"
+limit = 10
 ```
 
 ### tool_calls
@@ -1459,6 +1492,81 @@ Without pages of its own, a dashboard pages itself when over a third of its pane
 A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
 
 `tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
+
+## Blocks
+
+Blocks are whole pieces of a dashboard, after shadcn's blocks: a range toggle on a chart, cards that drive a chart, tabs that hold panels, filters for the whole board, a sidebar, the inspector's history and a bento grid. `recipes/` puts them together into whole boards on made-up data.
+
+### range toggle
+
+`ranges` puts a range toggle in a chart's top border: ` 7d · 30d ·[90d]`. `range_by` is the time of each row (any date or time `dash` reads), and `range` the range shown first (the last listed by default). Rows outside the window drop before anything is summed, so the chart, the legend and every number on the panel cover the same days. A window ends at the newest row, so a feed that stopped yesterday still shows its last 30 days. Ranges are written as a number and a unit (`90s`, `12h`, `7d`, `4w`, `3mo`, `1y`) or `all`. They work on any panel that reads rows: line, area, bar, column and the rest of the charts, tables and KPIs.
+
+```toml
+[[panel]]
+title = "Visitors"
+source = "visitors"
+kind = "area"
+label = "days[].date | day"
+series = ["days[].desktop", "days[].mobile"]
+ranges = ["7d", "30d", "90d"]
+range_by = "days[].date"
+range = "30d"
+```
+
+The bottom border gives the window, its total, its change against the window before, and each other range's total: `last 30 days · total 13,910 · ▲ +9.6% vs prior 30d · 7d 3,255 · 90d 38,531`, whole parts only. Hidden series leave the totals too. A window before with fewer rows than the window on show is partial (the data starts inside it), so no change is given rather than one against part of a window; `all` has nothing before it. Once the owner moves the selection, the bottom border shows the selected point instead, as on any chart.
+
+`<` and `>` switch the focused panel's range (a spec action on the key wins), and a click on a range switches to it. Hovering a range gives its window and total: `90d · last 90 days · total 38,531 · click to show`. Where the toggle does not fit it shortens to `‹[30d]›`, whose arrows click to the range before and after. The one-line form is `30d · 13,910 · ▲ +9.6% · ▁▃▅█`. `--print` draws the range shown first with every range's total in the bottom border; `--json` adds `range` (the range on show, its window, total, the total before and the change) and `ranges` (each name, window and total).
+
+Motion. In: as its chart. Update: on a switch the bracket slides to the new range a tab a frame, its last place dim for a frame (four steps at most), the chart retraces from the left within 300 ms with a two-column dim edge, and the window total settles in eighths. New data from a refresh moves as the chart does, with no retrace. Attention: none of its own. Rest: the range on show bracketed and the bottom border reading `last 30 days · total …`; `--print`, `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` switch at once.
+
+### metric_tabs
+
+A strip of cards that are tabs for one chart, after shadcn's interactive bar chart: each card is a series of the chart it `drives`, with its number over the chart's window and its change against the window before. The chosen card is bracketed and underlined, and its chart shows only that series (the others show as `○ mobile off` in its legend). The cards take the chart's source, series and range, so they always cover the days the chart shows, and its range toggle moves them too.
+
+```toml
+[[panel]]
+title = "Traffic"
+kind = "metric_tabs"
+drives = "visitors"            # the id or title of a line, area, bar, stacked or grouped chart
+cards = [                      # optional: one card per series, summed
+  { series = "desktop", title = "Desktop" },
+  { series = "mobile", title = "Mobile" },
+  { series = "mobile", title = "Busiest mobile day", agg = "max", format = "int" },
+]
+```
+
+A card names a series by its legend name and may set `title`, `agg` (`sum` by default, or `avg`, `min`, `max`, `first`, `last`, `count`) and `format`, `prefix`, `suffix`. Cards narrower than 14 columns stack as rows, `▌[Desktop]  7,455 ▲ +9.9%`, and a one-row box reads `● Desktop 7,455 ▲ · Mobile 6,455 ▲`, whole cards only. With no rows in the window a card says `—`.
+
+`←` and `→` choose the card before or after on the focused strip, and a click chooses one. Hovering a card gives its exact number and the window before: `Mobile · 6,455 · ▲ +9.2% vs prior 30d (5,909) · last 30 days · click to show`; the bottom border says the same of the chosen card. `--print` draws the chosen card bracketed and its chart with that series alone; `--json` adds `cards` (each title, series, value, prior and change), `selected` and `drives`.
+
+Motion. In: the numbers settle up in eighths, then the underline draws in under the chosen card from the left. Update: a new choice slides the underline in four steps with its last place dim for a frame, the chart retraces from the left within 300 ms, and the others go muted in its legend at once; new data settles each number and bolds it from the first changed digit for 300 ms, and its `▲` or `▼` stays. Attention: none of its own. Rest: the chosen card bracketed and underlined; `--print`, `motion = false` and `MCP_VIEW_REDUCED_MOTION=1` switch at once.
+
+### board filters
+
+Choices the whole board takes, after the date range picker in shadcn's dashboard example and Tremor's filter bars. Each `[[filter]]` is a list of options; a source takes one by naming it as `{filter.<id>}` in its `exec` arguments, its tool `args` or its `file` path. The chips sit in a row under the header: `Region [all] · Plan [Pro]`.
+
+```toml
+[[filter]]
+id = "range"
+options = ["7d", "30d", "90d"]
+default = "30d"                # optional: the first option
+
+[[filter]]
+id = "region"
+title = "Region"               # optional: the id, capitalised
+options = ["all", "eu", "us"]
+
+[[source]]
+id = "revenue"
+exec = ["./revenue.sh", "--since", "{filter.range}", "--region={filter.region}"]
+refresh_every = "5m"
+```
+
+Choosing an option fills the sources that take that filter and refetches only those; every other source keeps its data. A filled command is a new command, so the first time each one runs it asks to be confirmed like any other. The panels those sources feed keep their numbers under the refresh needle until the new data lands; what they held is not cached under the new choice, and no change line compares one choice with another. The choice persists per board, in the board's cache. A filter no source takes, a source that names a filter the board lacks, a default that is not an option and a program made of a filter are all spec errors.
+
+Under 80 columns the chip row folds into one header word, `filters 2`. `f` opens the first filter's options under its chip (or the word): `↑` `↓` move, `←` `→` go to the filter before or after, `Enter` chooses, `Esc` closes. A click on a chip opens it and a click on an option chooses it; a click anywhere else closes the options. Hovering a chip lists its options at the row's right end. An action on `f`, or a focused conversation panel (whose `f` follows), keeps the key; the chips still take clicks. `--print` writes `filters: Range 30d · Region all` under the header at any width, and `--json` adds `filters`, each with its id, title, value and options.
+
+Motion. In: the chips draw with the header. Update: a changed chip's value goes bold for 300 ms and the panels it feeds show the refresh needle until their data lands. Attention: none. Rest: the chips with their values; reduced motion and `--print` show it at once.
 
 ## Keys and mouse
 

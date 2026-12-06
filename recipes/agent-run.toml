@@ -1,0 +1,80 @@
+# One agent's run, after AI Elements: what it was asked, what it thinks,
+# the commands it ran, its plan and queue, what it changed, its tests and
+# the tokens it has spent. What it waits on and the token meter come first
+# when the pane is small. Made-up data from gallery/sim.py; point the
+# source at a file your agent writes with the same fields.
+title = "Agent run"
+stale_after = "5m"
+
+[[source]]
+id = "run"
+exec = ["python3", "../gallery/sim.py", "agent_run"]
+refresh_every = "5s"
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "run"
+kind = "needs"
+items = "needs"
+size = "large"
+height = 7
+priority = 1
+
+[[panel]]
+title = "Context"
+source = "run"
+kind = "token_meter"
+items = "usage"
+size = "medium"
+priority = 2
+
+[[panel]]
+title = "Thinking"
+source = "run"
+kind = "reasoning"
+items = "thought"
+size = "large"
+
+[[panel]]
+title = "Conversation"
+source = "run"
+kind = "thread"
+items = "thread"
+size = "large"
+
+[[panel]]
+title = "Tool calls"
+source = "run"
+kind = "calls"
+items = "calls"
+size = "full"
+
+[[panel]]
+title = "Plan"
+source = "run"
+kind = "tasks"
+items = "plan"
+size = "medium"
+
+[[panel]]
+title = "Queue"
+source = "run"
+kind = "tasks"
+items = "queue"
+size = "medium"
+priority = 3
+
+[[panel]]
+title = "Commit"
+source = "run"
+kind = "diffstat"
+items = "files"
+size = "medium"
+
+[[panel]]
+title = "Tests"
+source = "run"
+kind = "checks"
+items = "checks"
+size = "medium"

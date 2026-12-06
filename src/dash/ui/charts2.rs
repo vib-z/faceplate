@@ -250,7 +250,7 @@ impl Dash {
                 ladder(forms)
             }
             PanelData::Matrix(m) if p.kind == Kind::Radar => self.radar_line(i, m, w),
-            PanelData::Charts2(Data::Ranges(rows)) => self.range_line(i, rows, w),
+            PanelData::Charts2(Data::Ranges(rows)) => self.range_bar_line(i, rows, w),
             PanelData::Charts2(Data::Bump(b)) => self.bump_line(b, w),
             PanelData::Charts2(Data::Boxes(b)) => self.box_line(i, b, w),
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {

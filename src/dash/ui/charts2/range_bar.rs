@@ -59,7 +59,7 @@ fn track(w: usize, a: usize, b: usize, bands: &[usize], mark: Option<usize>, val
 
 impl Dash {
     /// `ACME 176.8 ├──●───┤ 61% of range`, a row's one-line form.
-    pub(super) fn range_line(&self, i: usize, rows: &[c2::Range], w: usize) -> Vec<Span<'static>> {
+    pub(super) fn range_bar_line(&self, i: usize, rows: &[c2::Range], w: usize) -> Vec<Span<'static>> {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
         let x = &rows[0];

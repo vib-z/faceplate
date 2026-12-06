@@ -148,6 +148,8 @@ pub enum Kind {
     Notifications,
     /// A model's reasoning: thinking while it streams, folded when done.
     Reasoning,
+    /// Places on a turning globe, with arcs between them.
+    Globe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1135,7 +1137,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
         // Checked by motion2::compile.
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning => {}
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe => {}
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
@@ -1207,6 +1209,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning => Size::Medium,
+        Kind::Globe => Size::Large,
         k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,

@@ -519,6 +519,9 @@ impl Dash {
         if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi | Kind::Odometer) {
             return self.toast_crossings(i);
         }
+        if crate::dash::motion2::is_motion2(kind) {
+            return self.motion2_toasts(i);
+        }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
             return;
         }

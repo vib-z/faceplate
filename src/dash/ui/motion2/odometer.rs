@@ -55,6 +55,7 @@ impl Dash {
         let p = &self.dash.panels[i];
         match d {
             PanelData::Motion2(crate::dash::motion2::Data::Thought(t)) if item == 0 => Some(self.thought_caption(t)),
+            PanelData::Motion2(crate::dash::motion2::Data::Globe(g)) => self.globe_caption(i, g, item),
             // Only under the pointer: the focused number already shows itself.
             PanelData::Kpi(_) if p.kind == Kind::Odometer && !matches!(self.hover, Some(Hit::Item(h, _)) if h == i) => {
                 None

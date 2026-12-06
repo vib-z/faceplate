@@ -583,6 +583,30 @@ def inbox():
     return {"updated": iso(NOW), "notifications": cards}
 
 
+ROUTES = [("London", "Virginia"), ("Frankfurt", "Singapore"), ("Virginia", "Oregon"), ("Tokyo", "Sydney"),
+          ("London", "Mumbai"), ("São Paulo", "Virginia"), ("Singapore", "Tokyo"), ("Frankfurt", "London")]
+
+
+def edges():
+    """For globe and routes: the edge regions, one of them with the newest
+    request every six seconds, and the routes between them with a rate and
+    a running count that rises on its own beat."""
+    step, n = 6, len(REGIONS)
+    turn = int(NOW // step)
+    places = [{"name": name, "lat": lat, "lon": lon,
+               "value": int(base * 10 * (0.8 + 0.4 * noise("rpm", name, int(NOW // 10)))),
+               "last_seen": iso((turn - (turn - k) % n) * step),
+               "status": "down" if noise("edge", name, int(NOW // 60)) > 0.97 else "up"}
+              for k, (name, lat, lon, base) in enumerate(REGIONS)]
+    beat = int(NOW // 2)
+    routes = [{"from": a, "to": b,
+               "rate": int(200 + 1800 * noise("route", a, b) * (0.9 + 0.2 * noise("rr", a, b, int(NOW // 10)))),
+               "count": 1000 * (k + 1) + beat // (3 + k),
+               "status": "failed" if noise("rfail", a, b, int(NOW // 60)) > 0.93 else "ok"}
+              for k, (a, b) in enumerate(ROUTES)]
+    return {"updated": iso(NOW), "places": places, "routes": routes}
+
+
 THOUGHT = [
     "The test fails only on the merge commit, so start from the merge base.",
     "The base passes, so the conflict resolution changed something.",
@@ -618,7 +642,7 @@ def thinking():
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion, markets, inbox, thinking]}
+                                  fleet, motion, markets, inbox, thinking, edges]}
 
 
 def write_all(folder):

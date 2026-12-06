@@ -747,3 +747,15 @@ title = "reasoning · debugging a merge (sim)"
 source = "thinking"
 kind = "reasoning"
 items = "thought"
+
+[[source]]
+id = "edges"
+file = "data/edges.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "globe · requests by edge region (sim)"
+source = "edges"
+kind = "globe"
+items = "places"
+suffix = "/min"

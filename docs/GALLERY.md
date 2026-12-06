@@ -6195,4 +6195,101 @@ items = "thought"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### globe
+
+```toml
+[[source]]
+id = "edges"
+file = "data/edges.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "globe · requests by edge region (sim)"
+source = "edges"
+kind = "globe"
+items = "places"
+suffix = "/min"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ globe · requests by edge re╮
+│● Sydney 1,350/min          │
+│● São Paulo 1,314/min       │
+╰ Sydney · 1,350/min… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ globe · requests by edge region (sim) ───────── just now ╮
+│        ⢀⣠⣤⠶⠶⠒⠒⠒⠒⠒⠲⠤⣄⡀          ○ Sydney 1,350/min        │
+│     ⢀⣴⣺●⢯Virginia 418/min      ● São Paulo 1,314/min     │
+│   ⢀⣴⣿⠽⠿⢷⡚⣧⡀         ⣻  ⠙⢦⡀     ○ Mumbai 947/min          │
+│  ⡰⠯⠿⠿⣷⡞⠙⠉⠉⢿⠒⢲⣀      ⠈⢳⡀  ⠉⢆    ○ Singapore 792/min       │
+│ ⢰⠁   ⢸⠁   ⠈⢧ ⠁⠉⠑⣤     ⠈⠑⠒⣄⠈⡆   ○ Tokyo 690/min           │
+│⢠⠇   São Paulo 1,314/min  ⠸⡀⠸⡄  ○ Oregon 536/min          │
+│⢸      ⠈⠑⠆   ⠈●⠴⠃          ⡇ ⡇  ● Virginia 418/min        │
+│⢨        ⡇   ⡰⠃           ⢸  ⡧  ○ London 387/min          │
+│⢸        ⢘ ⢠⠝⠁            ⡏ ⣀⡇  ○ Frankfurt 382/min       │
+│⠘⡆       ⢸⡆⣏             ⢰⣃⡰⣿⠃                            │
+│ ⠸⡀       ⠣⢷⠞⠁            ⠉⢀⠇                             │
+│  ⠱⣀        ⢠⡤            ⣀⠎                              │
+│   ⠈⠢⡀     ⣠⡼⣿⢀⣀⡠⠴⢤⣄    ⢀⠔⠁                               │
+│     ⠈⠣⢄⡀ ⠘⣏⣀⣉⠙⠉   ⣘⡷⢀⡠⠞⠁                                 │
+│        ⠈⠉⠒⠦⠶⠾⠥⡤⠤⠤⠶⠛⠉⠁                                    │
+│9 places · newest São Paulo just now                      │
+╰ Sydney · 1,350/min · 34s ago · 33.9°S 151.2°E ───────────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ globe · requests by edge region (sim) ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│            ⣀⣤⣴⠶⠶⠖⠒⠒⠒⠒⠒⠦⠤⣀⡀             ○ Sydney 1,350/min  34s ago                                                                                           │
+│        ⣠⠴⣞●⠋Virginia 418/min⣀          ● São Paulo 1,314/min  just now                                                                                       │
+│      ⣤⡮⢷⣾⣂⣈⣣              ⡖⠋⠉⠳⢦        ○ Mumbai 947/min  52s ago                                                                                             │
+│    ⡠⡻⣫⣖⠉⢛⣉⣍⣀⢧⡄            ⢷⡀   ⠙⣄      ○ Singapore 792/min  46s ago                                                                                          │
+│  ⢀⠼⠧⠟⠚⢿⡶⡞⠈⠁  ⢻⡉⠙⣆⡀         ⠳⣄   ⠈⠣⡀    ○ Tokyo 690/min  40s ago                                                                                              │
+│  ⡎     ⡴⠁     ⢣⡀⠈ ⠋⠒⠦⡄      ⠈⠑⠲⠦⡀ ⢱    ○ Oregon 536/min  10s ago                                                                                             │
+│ ⡜      ⢧       ⢳⡀  ⢀⡴⠁          ⢙⡆ ⢣   ● Virginia 418/min  16s ago                                                                                           │
+│⢰⠁       São Paulo 1,314/min      ⣇ ⠈⡆  ○ London 387/min  22s ago                                                                                             │
+│⢸          ⢘     ⢀●⠒⠁             ⡾  ⡇  ○ Frankfurt 382/min  28s ago                                                                                          │
+│⢨          ⢨     ⡜⠁              ⢸⠁  ⡧                                                                                                                        │
+│⢸          ⠈⡆  ⢳⠊                ⡸  ⢀⡇                                                                                                                        │
+│⠸⡀          ⣇ ⡾⠁                 ⡇ ⢠⢾⠇                                                                                                                        │
+│ ⢣          ⢹ ⡷ ⡀               ⠘⠦⠔⢫⡟                                                                                                                         │
+│  ⢇          ⠳⠿⠎⠁                  ⡸                                                                                                                          │
+│  ⠈⢢⡀           ⣠⡄               ⢀⡔⠁                                                                                                                          │
+│    ⠑⣄          ⣿⣆   ⢀⣀⡀        ⣠⠊                                                                                                                            │
+│      ⠓⢄⡀    ⢀⣿⠍⠱⢯⣴⡶⠛⠉ ⠉⠻⣤⡀  ⢀⡤⠚                                                                                                                              │
+│        ⠉⠢⢄⣀ ⠈⠳⢤⠤⣤      ⣤⠴⣋⡠⠔⠉                                                                                                                                │
+│            ⠉⠒⠢⠴⠾⠭⠤⡤⠤⠤⠶⠞⠛⠉                                                                                                                                    │
+│9 places · newest São Paulo just now                                                                                                                          │
+╰ Sydney · 1,350/min · 34s ago · 33.9°S 151.2°E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

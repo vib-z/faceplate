@@ -820,6 +820,28 @@ items = "thought"
 
 Motion: in: the header, then the text types in · update: new text types on; the shimmer brightens one letter of `Thinking…` at a time at 3 Hz, only while streaming, as the panel's one loop; done draws the check and folds the text away in two steps · attention: none · rest: `✓ Thought for 14s · 38 lines`, or the header and the last lines while it streams.
 
+### globe
+
+Places on a globe that turns to what just happened. It is an orthographic globe in braille, drawn from Ratatui's coastline, with the far side hidden. Each place on the near side is a marker, `●`, or `✕` when its state means down, with its name and value beside it where there is room. The globe faces the newest event (the place with the latest `at`), a place that just went down, or the place you select, and rests there. Routes between places draw as great circles (dashed when failed). With room beside it, the places are listed with their ages, `○` for one on the far side; the last row says `12 places · newest Tokyo 2s ago · ✕ 1 down`. Under 30 columns or 8 rows it is the map's list. Hovering a marker gives `Tokyo 120 · 2s ago · 35.7°N 139.7°E`.
+
+| Role | Names it looks for |
+|---|---|
+| `label`, `lat`, `lon` | as `map`: `name`, `label`, `city`...; `lat`, `latitude`; `lon`, `lng`, `long`, `longitude` |
+| `value`, `state`, `at` | `value`, `count`, `total`; `state`, `status`; `at`, `time`, `ts`, `last`, `last_seen`, `updated` |
+| `routes` | `routes`, `arcs`, `links`, `flows`: a list beside the places, each with `from` and `to` (a place's name, or an object with `lat` and `lon`), `rate`, `count` and `state` |
+
+A place without a latitude and longitude on Earth is left out, as the map does. A route to a name that is not a place is a panel error (`routes row 2: no place called Paris`).
+
+```toml
+[[panel]]
+title = "Requests by region"
+source = "edge"
+kind = "globe"
+items = "places"
+```
+
+Motion: in: the outline traces from 12 o'clock, the land sweeps in, the markers ping in one by one (`· ∘ ○ ◌`), then the routes trace · update: the globe turns to the newest event over six frames on 24 angles and its marker pings; a new route traces from its start · attention: a place that goes down turns to the front, shows `✕`, pulses reversed twice and posts a toast · rest: a still globe facing the newest event or the selection.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

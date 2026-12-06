@@ -21,11 +21,36 @@ use crate::dash::motion2::Data;
 use crate::dash::spec::Kind;
 
 mod book;
+mod globe;
 mod notes;
 mod odometer;
 mod thought;
 
+/// What a motion2 panel remembers between frames.
+#[derive(Debug, Default, Clone)]
+pub(super) struct Memory {
+    /// The data revision and selection seen last, to tell what changed.
+    pub rev: Option<u64>,
+    pub sel: Option<usize>,
+    /// A globe's aim (a place's name) and its turn toward it.
+    pub aim: Option<String>,
+    pub turn: Option<Turn>,
+}
+
+/// A turn from one facing (longitude, latitude) to another, from a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Turn {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub at: u64,
+}
+
 impl Dash {
+    /// The panel's memory, to read or change.
+    pub(super) fn memory<T>(&self, i: usize, f: impl FnOnce(&mut Memory) -> T) -> T {
+        f(self.m2.borrow_mut().entry(i).or_default())
+    }
+
     pub(super) fn motion2_height(&self, i: usize) -> u16 {
         match self.panels[i].data.as_ref() {
             Ok(crate::dash::model::PanelData::Motion2(d)) => match d {
@@ -34,6 +59,7 @@ impl Dash {
                 // Eight cards, the count of older ones and the border.
                 Data::Notes(n) => (2 * n.len().min(8) + usize::from(n.len() > 8) + 2) as u16,
                 Data::Thought(t) => return self.thought_height(i, t).max(3),
+                Data::Globe(_) => 22,
             },
             _ => 8,
         }
@@ -53,6 +79,7 @@ impl Dash {
             Data::Book(b) => self.draw_book(f, i, r, b, hovered),
             Data::Notes(n) => self.draw_notes(f, i, r, n, hovered),
             Data::Thought(t) => self.draw_thought(f, i, r, t, hovered),
+            Data::Globe(g) => self.draw_globe(f, i, r, g, color, hovered),
         }
         let _ = color;
     }
@@ -63,6 +90,7 @@ impl Dash {
             Data::Book(b) => self.book_line(i, b, w),
             Data::Notes(n) => self.notes_line(i, n, w),
             Data::Thought(t) => self.thought_line(i, t, w),
+            Data::Globe(g) => self.globe_line(i, g, w),
         }
     }
 
@@ -77,7 +105,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) | Data::Thought(_) => return false,
+            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -97,6 +125,10 @@ impl Dash {
                 ("Enter", "the level's row"),
             ],
             Some(Kind::Reasoning) => vec![("Enter", "the whole text, every field")],
+            Some(Kind::Globe) => vec![
+                ("↑ ↓", "select a place; the globe turns to it"),
+                ("Enter", "the place's row"),
+            ],
             Some(Kind::Notifications) => vec![
                 ("↑ ↓", "select a card"),
                 ("Enter", "the card's row, every field"),
@@ -110,6 +142,24 @@ impl Dash {
         match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Notes(n))) => self.notes_mark(n),
             _ => None,
+        }
+    }
+
+    /// Toasts for what just went wrong in panel `i`: a place down.
+    pub(super) fn motion2_toasts(&mut self, i: usize) {
+        let news = match &self.panels[i].data {
+            Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) => self.globe_news(i, g),
+            _ => vec![],
+        };
+        let title = self.dash.panels[i].title.clone();
+        match news.len() {
+            0 => {}
+            1..=3 => {
+                for text in news {
+                    self.toast(super::motion::State::Error, format!("{title}: {text}"));
+                }
+            }
+            n => self.toast(super::motion::State::Error, format!("{title}: {n} went wrong")),
         }
     }
 

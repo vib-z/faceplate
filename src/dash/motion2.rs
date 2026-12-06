@@ -16,7 +16,7 @@ use super::plots::text;
 use super::spec::{Kind, PanelSpec};
 
 pub fn is_motion2(k: Kind) -> bool {
-    matches!(k, Kind::Orderbook | Kind::Notifications | Kind::Reasoning)
+    matches!(k, Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe)
 }
 
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
@@ -47,6 +47,22 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("steps", "steps ?? chain ?? chain_of_thought"),
             ("label", "label ?? title ?? text ?? name ?? step"),
             ("sources", "sources ?? search ?? results ?? links ?? chips"),
+        ],
+        // Places, and routes between them: a globe reads places as its rows
+        // and routes beside them; routes the other way round.
+        Kind::Globe => &[
+            ("label", "name ?? label ?? city ?? title ?? region ?? id"),
+            ("lat", "lat ?? latitude"),
+            ("lon", "lon ?? lng ?? long ?? longitude"),
+            ("value", "value ?? count ?? total"),
+            ("state", "state ?? status"),
+            ("at", "at ?? time ?? ts ?? last ?? last_seen ?? updated"),
+            ("places", "places ?? nodes ?? cities ?? locations"),
+            ("routes", "routes ?? arcs ?? links ?? flows"),
+            ("from", "from ?? source ?? origin ?? src"),
+            ("to", "to ?? target ?? dest ?? destination ?? dst"),
+            ("rate", "rate ?? per_sec ?? rps ?? value"),
+            ("count", "count ?? total ?? n ?? events"),
         ],
         _ => &[],
     }
@@ -106,6 +122,56 @@ pub enum Data {
     Book(Book),
     Notes(Vec<Note>),
     Thought(Thought),
+    /// Places on a globe; the items are the places.
+    Globe(Geo),
+}
+
+/// Places and the routes between them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Geo {
+    /// Biggest value first.
+    pub places: Vec<Spot>,
+    pub routes: Vec<Route>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    pub label: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub value: Option<f64>,
+    pub state: Option<super::collab::State>,
+    /// Its last event, in Unix seconds.
+    pub at: Option<i64>,
+    pub row: Value,
+}
+
+impl Spot {
+    pub fn down(&self) -> bool {
+        self.state == Some(super::collab::State::Error)
+    }
+}
+
+/// A route between two places (indexes into `places`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    pub from: usize,
+    pub to: usize,
+    pub rate: Option<f64>,
+    pub count: Option<f64>,
+    pub state: Option<super::collab::State>,
+    pub row: Value,
+}
+
+impl Geo {
+    /// The place with the newest event, if any has a time.
+    pub fn newest(&self) -> Option<usize> {
+        (0..self.places.len()).filter(|&k| self.places[k].at.is_some()).max_by_key(|&k| self.places[k].at)
+    }
+
+    pub fn find(&self, label: &str) -> Option<usize> {
+        self.places.iter().position(|p| p.label == label)
+    }
 }
 
 /// A model's reasoning: its text, whether it still streams, how long it
@@ -315,8 +381,71 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Orderbook => book(&obj, cfg, &f).map(Data::Book),
         Kind::Notifications => Ok(Data::Notes(notes(cfg, root, &f))),
         Kind::Reasoning => thought(&obj, &f).map(Data::Thought),
+        Kind::Globe => geo(kind, cfg, root, &f).map(Data::Globe),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
+}
+
+fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Geo, String> {
+    let list = |v: Value| match v {
+        Value::Array(a) => a,
+        _ => vec![],
+    };
+    let rows = super::plots::items(cfg.items.as_ref(), root);
+    let (place_rows, route_rows) = match kind {
+        Kind::Globe => (rows, list(f("routes", root))),
+        _ => (list(f("places", root)), rows),
+    };
+    let spot = |r: &Value| -> Option<Spot> {
+        let (lat, lon) = (to_number(&f("lat", r))?, to_number(&f("lon", r))?);
+        ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then(|| Spot {
+            label: text(&f("label", r)),
+            lat,
+            lon,
+            value: to_number(&f("value", r)).filter(|v| v.is_finite()),
+            state: super::plots::state_of(&f("state", r)),
+            at: super::collab::epoch(&f("at", r)),
+            row: r.clone(),
+        })
+    };
+    // A row without a place on Earth is left out, as the map does.
+    let mut places: Vec<Spot> = place_rows.iter().filter_map(spot).collect();
+    places.sort_by(|a, b| b.value.unwrap_or(f64::MIN).total_cmp(&a.value.unwrap_or(f64::MIN)));
+    let mut routes = vec![];
+    for (k, r) in route_rows.iter().enumerate() {
+        let mut end = |role: &str| -> Result<usize, String> {
+            match f(role, r) {
+                Value::Null => Err(format!("routes row {}: {role} is missing", k + 1)),
+                v @ Value::Object(_) => {
+                    let s = spot(&v).ok_or_else(|| format!("routes row {}: {role} has no lat and lon", k + 1))?;
+                    Ok(match places.iter().position(|p| p.label == s.label && !s.label.is_empty()) {
+                        Some(at) => at,
+                        None => {
+                            places.push(s);
+                            places.len() - 1
+                        }
+                    })
+                }
+                v => {
+                    let name = text(&v);
+                    places
+                        .iter()
+                        .position(|p| p.label.eq_ignore_ascii_case(&name))
+                        .ok_or_else(|| format!("routes row {}: no place called {name}", k + 1))
+                }
+            }
+        };
+        let (from, to) = (end("from")?, end("to")?);
+        routes.push(Route {
+            from,
+            to,
+            rate: to_number(&f("rate", r)).filter(|v| v.is_finite()),
+            count: to_number(&f("count", r)).filter(|v| v.is_finite()),
+            state: super::plots::state_of(&f("state", r)),
+            row: r.clone(),
+        });
+    }
+    Ok(Geo { places, routes })
 }
 
 fn thought(obj: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Thought, String> {
@@ -508,6 +637,7 @@ impl Data {
             Data::Notes(n) => n.len(),
             // The header, then each step.
             Data::Thought(t) => 1 + t.steps.len(),
+            Data::Globe(g) => g.places.len(),
         }
     }
 
@@ -519,6 +649,7 @@ impl Data {
                 0 => Some(t.row.clone()),
                 k => t.steps.get(k - 1).map(|s| s.row.clone()),
             },
+            Data::Globe(g) => g.places.get(i).map(|p| p.row.clone()),
         }
     }
 
@@ -551,6 +682,11 @@ impl Data {
                     format!("{} {}{src}", s.state.word(), s.label)
                 }),
             },
+            Data::Globe(g) => g.places.get(i).map(|p| {
+                let v = p.value.map(|v| format!(" · {}", fmt_num(v, fmt))).unwrap_or_default();
+                let down = if p.down() { " · down" } else { "" };
+                format!("{}{v} · {}{down}", p.label, super::plots::latlon(p.lat, p.lon))
+            }),
         }
     }
 
@@ -574,6 +710,17 @@ impl Data {
                 super::collab::count(t.lines(), "line", "lines"),
                 t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
+            Data::Globe(g) => {
+                let down = g.places.iter().filter(|p| p.down()).count();
+                let mut s = super::collab::count(g.places.len(), "place", "places");
+                if !g.routes.is_empty() {
+                    s.push_str(&format!(" · {}", super::collab::count(g.routes.len(), "route", "routes")));
+                }
+                if down > 0 {
+                    s.push_str(&format!(" · {down} down"));
+                }
+                s
+            }
         }
     }
 
@@ -615,8 +762,30 @@ impl Data {
                 "ended": t.ended,
                 "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),
             }),
+            Data::Globe(g) => geo_json(g, fmt),
         }
     }
+}
+
+fn geo_json(g: &Geo, fmt: &NumFmt) -> Value {
+    json!({
+        "places": g.places.iter().map(|p| json!({
+            "name": p.label,
+            "lat": p.lat,
+            "lon": p.lon,
+            "value": p.value,
+            "text": p.value.map(|v| fmt_num(v, fmt)),
+            "state": p.state.map(|s| s.word()),
+            "at": p.at,
+        })).collect::<Vec<_>>(),
+        "routes": g.routes.iter().map(|r| json!({
+            "from": g.places[r.from].label,
+            "to": g.places[r.to].label,
+            "rate": r.rate,
+            "count": r.count,
+            "state": r.state.map(|s| s.word()),
+        })).collect::<Vec<_>>(),
+    })
 }
 
 #[cfg(test)]
@@ -701,6 +870,30 @@ mod tests {
         assert_eq!(r(json!({"steps": 3})).unwrap_err(), "steps 3 is not a list");
         assert_eq!(r(json!({"secs": "soon"})).unwrap_err(), "secs soon is not a number of seconds");
         assert!(r(json!(null)).is_ok());
+    }
+
+    #[test]
+    fn a_globe_reads_places_and_the_routes_between_them() {
+        let body = json!({
+            "places": [
+                {"name": "Tokyo", "lat": 35.7, "lon": 139.7, "count": 120, "last_seen": 1796499998},
+                {"city": "London", "latitude": 51.5, "lng": -0.1, "value": 300, "status": "down"},
+                {"name": "Nowhere"},
+                {"name": "Off the map", "lat": 95, "lon": 0},
+            ],
+            "routes": [{"from": "london", "to": "Tokyo", "rate": 1200}, {"from": "Tokyo", "to": {"name": "Sydney", "lat": -33.9, "lon": 151.2}}],
+        });
+        let Ok(Data::Globe(g)) = data("kind = \"globe\"\nitems = \"places\"", body.clone()) else { panic!() };
+        let names: Vec<&str> = g.places.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(names, ["London", "Tokyo", "Sydney"], "biggest first; rows off the Earth left out; route ends added");
+        assert!(g.places[0].down() && g.newest() == Some(1));
+        assert_eq!((g.routes[0].from, g.routes[0].to, g.routes[0].rate), (0, 1, Some(1200.0)));
+        let d = Data::Globe(g);
+        assert_eq!(d.caption(0, &NumFmt::default()).unwrap(), "London · 300 · 51.5°N 0.1°W · down");
+        assert_eq!(d.summary(&NumFmt::default()), "3 places · 2 routes · 1 down");
+        let mut bad = body;
+        bad["routes"][0]["from"] = json!("Paris");
+        assert_eq!(data("kind = \"globe\"\nitems = \"places\"", bad).unwrap_err(), "routes row 1: no place called Paris");
     }
 
     #[test]

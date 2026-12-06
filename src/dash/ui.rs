@@ -245,6 +245,8 @@ pub struct Dash {
     line_title_w: Cell<u16>,
     /// The width tier of the last frame, so a dragged pane does not flap.
     last_mode: Cell<Option<super::layout::Mode>>,
+    /// What the motion2 kinds remember between frames, by panel.
+    m2: RefCell<std::collections::HashMap<usize, motion2::Memory>>,
 }
 
 impl Dash {
@@ -289,6 +291,7 @@ impl Dash {
             hidden: RefCell::new(vec![]),
             line_title_w: Cell::new(0),
             last_mode: Cell::new(None),
+            m2: RefCell::new(Default::default()),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -1345,7 +1348,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
-            Kind::Orderbook | Kind::Notifications | Kind::Reasoning => self.motion2_height(i),
+            Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe => self.motion2_height(i),
         }
     }
 

@@ -269,9 +269,9 @@ value = "jobs[].state"
         data["jobs"] = serde_json::json!((0..12).map(|j| serde_json::json!({"name": format!("job {j}"), "state": if j % 5 == 0 { "blocked" } else { "running" }})).collect::<Vec<_>>());
         let feed = |d: &mut Dash, data: &serde_json::Value| {
             let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
-            let start = std::time::Instant::now();
+            let start = cpu_now();
             d.set_fetched(0, Fetched { at: crate::views::now(), result });
-            start.elapsed()
+            cpu_now() - start
         };
         let count = || (crate::dash::mapping::PARSED.with(|n| n.get()), crate::dash::collab::READ_TIMES.with(|n| n.get()));
         // Cold: the first result, every time read for the first time.
@@ -285,8 +285,9 @@ value = "jobs[].state"
         let was = count();
         let refresh = feed(&mut d, &data);
         let (parsed, read) = (count().0 - was.0, count().1 - was.1);
-        // Five draws of each of three settling frames: their median, and
-        // the tail, the 14th of 15, which a slow frame cannot hide behind.
+        // Five draws of each of three settling frames, in this thread's CPU
+        // time: their median, and the tail, the 14th of 15, which a slow
+        // frame cannot hide behind.
         let mut settling: Vec<Duration> = (101..104)
             .flat_map(|frame| {
                 d.clock.set(Clock { pinned: Some(frame), ..Clock::default() });
@@ -294,9 +295,9 @@ value = "jobs[].state"
                     .map(|_| {
                         f.touch();
                         f.shown = None;
-                        let start = std::time::Instant::now();
+                        let start = cpu_now();
                         f.draw(&mut t.0, &d).unwrap();
-                        start.elapsed()
+                        cpu_now() - start
                     })
                     .collect::<Vec<_>>()
             })

@@ -419,7 +419,7 @@ impl Dash {
                 _ => 0,
             };
             let now = self.wall();
-            let age = |p: &Spot| p.at.map(|a| format!("  {}", ago((now - a).max(0) as f64))).unwrap_or_default();
+            let age = |p: &Spot| p.at.map(|a| format!("  {}", ago((now as f64 - a).max(0.0)))).unwrap_or_default();
             // Ages show for every row or none, so the column reads clean.
             let ages = (first..n).take(rows).all(|k| {
                 let p = &g.places[k];
@@ -469,7 +469,7 @@ impl Dash {
         let sep = || Span::styled(" · ", self.st(pal.line));
         let newest = g.newest().map(|k| {
             let p = &g.places[k];
-            let age = p.at.map(|a| format!(" {}", ago((self.wall() - a).max(0) as f64))).unwrap_or_default();
+            let age = p.at.map(|a| format!(" {}", ago((self.wall() as f64 - a).max(0.0)))).unwrap_or_default();
             vec![sep(), Span::styled("newest ", self.st(pal.muted)), Span::styled(format!("{}{age}", p.label), self.st(pal.text))]
         });
         let down = g.places.iter().filter(|p| p.down()).count();
@@ -489,7 +489,7 @@ impl Dash {
     pub(super) fn globe_caption(&self, i: usize, g: &Geo, k: usize) -> Option<String> {
         let p = g.places.get(k)?;
         let v = p.value.map(|v| format!(" · {}", fmt_num(v, &self.dash.panels[i].fmt))).unwrap_or_default();
-        let age = p.at.map(|a| format!(" · {}", ago((self.wall() - a).max(0) as f64))).unwrap_or_default();
+        let age = p.at.map(|a| format!(" · {}", ago((self.wall() as f64 - a).max(0.0)))).unwrap_or_default();
         let down = if p.down() { " · down" } else { "" };
         Some(format!("{}{v}{age} · {}{down}", p.label, latlon(p.lat, p.lon)))
     }
@@ -521,6 +521,15 @@ mod tests {
     use crate::dash::ui::motion2::kit::*;
 
     const GLOBE: &str = "kind = \"globe\"\nitems = \"places\"";
+
+    #[test]
+    fn the_newest_event_wins_within_one_second() {
+        let mut d = board(GLOBE);
+        let p = |n: &str, lon: f64, at: &str| json!({"name": n, "lat": 0.0, "lon": lon, "value": 1, "at": at});
+        feed(&mut d, 0, json!({"places": [p("Early", 0.0, "2026-12-05T12:00:00.900Z"), p("Late", 90.0, "2026-12-05T12:00:00.095Z")]}));
+        let Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) = &d.panels[0].data else { panic!() };
+        assert_eq!(g.places[g.newest().unwrap()].label, "Early", "0.900 is after 0.095");
+    }
 
     fn world(newest: &str, down: Option<&str>) -> Value {
         let at = |n: &str| if n == newest { NOW - 30 } else { NOW - 600 };

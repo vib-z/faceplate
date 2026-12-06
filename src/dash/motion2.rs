@@ -484,8 +484,8 @@ pub struct Spot {
     pub lon: f64,
     pub value: Option<f64>,
     pub state: Option<super::collab::State>,
-    /// Its last event, in Unix seconds.
-    pub at: Option<i64>,
+    /// Its last event, in Unix seconds to the millisecond.
+    pub at: Option<f64>,
     pub row: Value,
 }
 
@@ -526,7 +526,10 @@ impl Geo {
 
     /// The place with the newest event, if any has a time.
     pub fn newest(&self) -> Option<usize> {
-        (0..self.places.len()).filter(|&k| self.places[k].at.is_some()).max_by_key(|&k| self.places[k].at)
+        (0..self.places.len())
+            .filter_map(|k| Some((k, self.places[k].at?)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
     }
 
     pub fn find(&self, label: &str) -> Option<usize> {
@@ -575,8 +578,9 @@ impl Thought {
 pub struct Note {
     pub title: String,
     pub detail: String,
-    /// Unix seconds, when the time reads as one; `when` is the time as written.
-    pub at: Option<i64>,
+    /// Unix seconds to the millisecond, when the time reads as one; `when`
+    /// is the time as written.
+    pub at: Option<f64>,
     pub when: String,
     pub unread: bool,
     /// The data's own word for its type ("payment", "error").
@@ -732,6 +736,12 @@ fn bucket(written: &Value, price: f64, g: f64, up: bool) -> f64 {
         return (n * t) as f64 / scale;
     }
     if up { (price / g).ceil() * g } else { (price / g).floor() * g }
+}
+
+/// A clock time as Unix seconds to the millisecond: sorts and compares use
+/// it whole; only an age shown to a person rounds.
+fn moment(v: &Value) -> Option<f64> {
+    super::plots::instant(v).filter(|t| t.1).map(|t| t.0)
 }
 
 /// The most decimals a market price or size keeps as written.
@@ -912,7 +922,7 @@ fn geo(kind: Kind, cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value
             lon,
             value: to_number(&f("value", r)).filter(|v| v.is_finite()),
             state: super::plots::state_of(&f("state", r)),
-            at: super::collab::epoch(&f("at", r)),
+            at: moment(&f("at", r)),
             row: r.clone(),
         })
     };
@@ -1042,7 +1052,7 @@ fn notes(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<N
             Note {
                 title,
                 detail,
-                at: super::collab::epoch(&at),
+                at: moment(&at),
                 when: text(&at),
                 unread,
                 kind: s("type"),
@@ -1052,7 +1062,7 @@ fn notes(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<N
         })
         .collect();
     // Newest first; cards without a time keep their order at the end.
-    out.sort_by_key(|n| std::cmp::Reverse(n.at.unwrap_or(i64::MIN)));
+    out.sort_by(|a, b| b.at.unwrap_or(f64::MIN).total_cmp(&a.at.unwrap_or(f64::MIN)));
     out
 }
 

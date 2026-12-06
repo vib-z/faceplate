@@ -48,7 +48,7 @@ impl Dash {
     /// "2m ago", or the time as the data wrote it.
     fn note_age(&self, x: &Note) -> String {
         match x.at {
-            Some(at) => ago((self.wall() - at).max(0) as f64),
+            Some(at) => ago((self.wall() as f64 - at).max(0.0)),
             None => x.when.clone(),
         }
     }
@@ -163,7 +163,7 @@ impl Dash {
             return vec![Span::styled("no notifications", self.st(pal.muted))];
         };
         let age = match x.at {
-            Some(at) => short((self.wall() - at).max(0) as f64),
+            Some(at) => short((self.wall() as f64 - at).max(0.0)),
             None => x.when.clone(),
         };
         let muted = |s: String| Span::styled(s, self.st(pal.muted));
@@ -261,6 +261,19 @@ mod tests {
         let between = marks.split("stale").next().unwrap();
         assert!(between.chars().all(|c| !c.is_alphanumeric()), "{top}");
         assert!(marks.contains(" ─ ● 3 unread ╮"), "the marks a border cell apart: {top}");
+    }
+
+    #[test]
+    fn notes_a_second_apart_or_less_keep_their_order() {
+        let mut d = board(NOTES);
+        d.hold_still();
+        let n = |title: &str, at: &str| json!({"title": title, "at": at, "type": "payment"});
+        feed(&mut d, 0, list(vec![n("OLD095", "2026-12-05T12:00:00.095Z"), n("NEW900", "2026-12-05T12:00:00.900Z")]));
+        let s = shot(&d, 0, 60, 12);
+        assert!(s.find("NEW900") < s.find("OLD095"), "newest on top:\n{s}");
+        let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!() };
+        let j = x.json(&Default::default());
+        assert_eq!((j["notes"][0]["at"].clone(), j["notes"][1]["at"].clone()), (json!(1796472000.9), json!(1796472000.095)), "{j}");
     }
 
     #[test]

@@ -479,6 +479,8 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => motion::evaluate(panel, &rows, skip),
+        // A stepper reads its rows exactly as steps do.
+        Kind::Stepper => motion::evaluate(&Panel { kind: Kind::Steps, ..panel.clone() }, &rows, skip),
         // Evaluated as the chart it drives (blocks::as_driven).
         Kind::MetricTabs => return Err("metric tabs drive no chart".into()),
         Kind::Text | Kind::Typewriter => PanelData::Text(match (&panel.value, &panel.text) {
@@ -530,7 +532,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
         Kind::StatCard | Kind::TokenMeter => unreachable!("cards are evaluated above"),
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades => unreachable!("motion2 kinds are evaluated above"),
+        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar
         | Kind::Combo

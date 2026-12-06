@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 37] = [
+const DATA: [(&str, &str); 39] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -45,6 +45,8 @@ const DATA: [(&str, &str); 37] = [
     ("inbox", include_str!("../../gallery/data/inbox.json")),
     ("thinking", include_str!("../../gallery/data/thinking.json")),
     ("edges", include_str!("../../gallery/data/edges.json")),
+    ("connectors", include_str!("../../gallery/data/connectors.json")),
+    ("checkout", include_str!("../../gallery/data/checkout.json")),
     ("charts2", include_str!("../../gallery/data/charts2.json")),
 ];
 
@@ -226,7 +228,7 @@ mod tests {
         let body = &src[src.find("pub enum Kind {").expect("enum Kind")..];
         let body = &body[..body.find("\n}").expect("end of enum Kind")];
         // Declared ahead of their lane's work; remove each as its panel lands.
-        const PENDING: &[&str] = &["RangeBar", "Bump", "Boxplot", "Icicle"];
+        const PENDING: &[&str] = &["Icicle"];
         let missing: Vec<&str> = body
             .lines()
             .filter_map(|l| l.trim().strip_suffix(','))

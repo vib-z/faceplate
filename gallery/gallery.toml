@@ -983,6 +983,18 @@ series = ["channels[].organic", "channels[].paid", "channels[].social", "channel
 format = "int"
 size = "large"
 
+[[source]]
+id = "connectors"
+file = "data/connectors.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "beam · connectors into an agent (sim)"
+source = "connectors"
+kind = "beam"
+items = "edges"
+suffix = "/min"
+
 [[panel]]
 title = "radar · product scores, out of 10"
 source = "charts2"
@@ -993,6 +1005,19 @@ max = 10
 format = "int"
 size = "large"
 
+[[source]]
+id = "checkout"
+file = "data/checkout.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "stepper · an order checking out (sim)"
+source = "checkout"
+kind = "stepper"
+label = "steps[].name"
+value = "steps[].state"
+elapsed = "steps[].seconds"
+
 [[panel]]
 title = "leaderboard · top accounts"
 source = "cards"
@@ -1002,3 +1027,31 @@ value = "leaders[].revenue"
 rank = true
 fields = { detail = "leaders[].domain" }
 format = "money"
+
+[[panel]]
+title = "range_bar · 52-week range, last price"
+source = "charts2"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+format = "number"
+
+[[panel]]
+title = "bump · top pages by visits, rank by week"
+source = "charts2"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup", "pages[].changelog"]
+format = "int"
+size = "large"
+
+[[panel]]
+title = "boxplot · request latency by service, ms"
+source = "charts2"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"
+format = "int"

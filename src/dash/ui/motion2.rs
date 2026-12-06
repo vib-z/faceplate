@@ -22,11 +22,13 @@ use super::Dash;
 use crate::dash::motion2::Data;
 use crate::dash::spec::Kind;
 
+mod beam;
 mod book;
 mod globe;
 mod notes;
 mod odometer;
 mod routes;
+mod stepper;
 mod thought;
 mod trades;
 
@@ -39,6 +41,9 @@ pub(super) struct Memory {
     /// A globe's aim (a place's name) and its turn toward it.
     pub aim: Option<String>,
     pub turn: Option<Turn>,
+    /// A globe's land in dots and what it was drawn for: the size, the
+    /// facing and the entrance's sweep.
+    pub land: Option<((u16, u16, (f64, f64), f64), globe::Dots)>,
 }
 
 /// A turn from one facing (longitude, latitude) to another, from a frame.
@@ -67,6 +72,8 @@ impl Dash {
                 Data::Routes(g) => 20 + g.routes.len().min(4) as u16,
                 // Fourteen prints and the border.
                 Data::Tape(t) => t.prints.len().min(14) as u16 + 2,
+                // A node every other row on the busier side, and the border.
+                Data::Beam(b) => (2 * b.ins().max(b.edges.len() - b.ins())).max(6) as u16 + 1,
             },
             _ => 8,
         }
@@ -89,6 +96,7 @@ impl Dash {
             Data::Globe(g) => self.draw_globe(f, i, r, g, color, hovered),
             Data::Routes(g) => self.draw_routes(f, i, r, g, color, hovered),
             Data::Tape(t) => self.draw_trades(f, i, r, t, hovered),
+            Data::Beam(b) => self.draw_beam(f, i, r, b, color, hovered),
         }
         let _ = color;
     }
@@ -102,6 +110,7 @@ impl Dash {
             Data::Globe(g) => self.globe_line(i, g, w),
             Data::Routes(g) => self.routes_line(i, g, w),
             Data::Tape(t) => self.trades_line(i, t, w),
+            Data::Beam(b) => self.beam_line(i, b, w),
         }
     }
 
@@ -116,7 +125,7 @@ impl Dash {
         }
         let lines = match d {
             Data::Book(b) => self.book_rows(i, b, r.width as usize),
-            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) => return false,
+            Data::Notes(_) | Data::Thought(_) | Data::Globe(_) | Data::Routes(_) | Data::Tape(_) | Data::Beam(_) => return false,
         };
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         for (k, l) in lines.into_iter().enumerate().take(r.height as usize) {
@@ -138,6 +147,8 @@ impl Dash {
             Some(Kind::Reasoning) => vec![("Enter", "the whole text, every field")],
             Some(Kind::Routes) => vec![("↑ ↓", "select a route"), ("Enter", "the route's row")],
             Some(Kind::Trades) => vec![("↑ ↓", "select a print"), ("Enter", "the print's row")],
+            Some(Kind::Beam) => vec![("↑ ↓", "select an edge"), ("Enter", "the edge's row")],
+            Some(Kind::Stepper) => vec![("↑ ↓", "select a step"), ("Enter", "the step's row")],
             Some(Kind::Globe) => vec![
                 ("↑ ↓", "select a place; the globe turns to it"),
                 ("Enter", "the place's row"),
@@ -155,6 +166,9 @@ impl Dash {
         match &self.panels[i].data {
             Ok(crate::dash::model::PanelData::Motion2(Data::Notes(n))) => self.notes_mark(n),
             Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => self.trades_mark(i, t),
+            Ok(crate::dash::model::PanelData::Motion(items)) if self.dash.panels[i].kind == Kind::Stepper => {
+                self.stepper_mark(items)
+            }
             _ => None,
         }
     }
@@ -167,6 +181,7 @@ impl Dash {
             Ok(crate::dash::model::PanelData::Motion2(Data::Globe(g))) => (State::Error, self.globe_news(i, g), "went wrong"),
             Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) => (State::Error, self.routes_news(i, g), "went wrong"),
             Ok(crate::dash::model::PanelData::Motion2(Data::Tape(t))) => (State::Blocked, self.trades_news(i, t), "large prints"),
+            Ok(crate::dash::model::PanelData::Motion2(Data::Beam(b))) => (State::Error, self.beam_news(i, b), "went wrong"),
             _ => return,
         };
         let title = self.dash.panels[i].title.clone();

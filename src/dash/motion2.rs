@@ -18,7 +18,13 @@ use super::spec::{Kind, PanelSpec};
 pub fn is_motion2(k: Kind) -> bool {
     matches!(
         k,
-        Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades
+        Kind::Orderbook
+            | Kind::Notifications
+            | Kind::Reasoning
+            | Kind::Globe
+            | Kind::Routes
+            | Kind::Trades
+            | Kind::Beam
     )
 }
 
@@ -30,6 +36,16 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("asks", "asks ?? ask ?? sell ?? sells ?? a"),
             ("price", "price ?? px ?? p ?? rate"),
             ("size", "size ?? qty ?? quantity ?? amount ?? volume ?? sz ?? q"),
+        ],
+        Kind::Beam => &[
+            ("hub", "hub ?? center ?? centre ?? app ?? agent"),
+            ("name", "name ?? label ?? id ?? title ?? source"),
+            ("dir", "dir ?? direction ?? side ?? flow"),
+            ("rate", "rate ?? per_min ?? per_sec ?? rps ?? throughput"),
+            ("count", "count ?? total ?? events ?? n"),
+            ("state", "state ?? status ?? health"),
+            ("error", "error ?? last_error ?? err ?? message"),
+            ("at", "at ?? last ?? last_event ?? updated ?? time"),
         ],
         Kind::Trades => &[
             ("time", "time ?? ts ?? timestamp ?? at ?? t"),
@@ -145,6 +161,61 @@ pub enum Data {
     Routes(Geo),
     /// Prints, newest first.
     Tape(Tape),
+    /// Edges into and out of a hub; the items are the edges, as given.
+    Beam(Beam),
+}
+
+/// Sources into a hub and the hub out to sinks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beam {
+    pub hub: String,
+    pub edges: Vec<Edge>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    /// The node at the far end from the hub.
+    pub name: String,
+    /// It leaves the hub (a sink) rather than coming in (a source).
+    pub out: bool,
+    pub rate: Option<f64>,
+    pub count: Option<f64>,
+    pub state: Option<super::collab::State>,
+    pub error: String,
+    /// Unix seconds of its last event.
+    pub at: Option<i64>,
+    pub row: Value,
+}
+
+impl Edge {
+    pub fn failed(&self) -> bool {
+        self.state == Some(super::collab::State::Error)
+    }
+
+    /// What tells an edge from another across refreshes.
+    pub fn key(&self) -> (bool, &str) {
+        (self.out, &self.name)
+    }
+}
+
+impl Beam {
+    /// "stripe → hub 42/min ✕ failing".
+    pub fn edge_text(&self, e: &Edge, fmt: &NumFmt) -> String {
+        let rate = e.rate.map(|v| format!(" {}", short_rate(v, fmt))).unwrap_or_default();
+        let (a, b) = if e.out { (&self.hub, &e.name) } else { (&e.name, &self.hub) };
+        let failed = if e.failed() { " ✕ failing" } else { "" };
+        format!("{a} → {b}{rate}{failed}")
+    }
+
+    pub fn ins(&self) -> usize {
+        self.edges.iter().filter(|e| !e.out).count()
+    }
+}
+
+/// A rate short, in the panel's suffix: "1.2k/s".
+pub fn short_rate(v: f64, fmt: &NumFmt) -> String {
+    let short = NumFmt { format: super::mapping::Format::Compact, ..fmt.clone() };
+    fmt_num(v, if fmt.format == super::mapping::Format::Number { &short } else { fmt })
 }
 
 /// A time-and-sales tape.
@@ -278,13 +349,7 @@ impl Route {
 impl Geo {
     /// "London → New York 1.2k/s": the rate short, in the panel's suffix.
     pub fn route_text(&self, r: &Route, fmt: &NumFmt) -> String {
-        let rate = r
-            .rate
-            .map(|v| {
-                let short = NumFmt { format: super::mapping::Format::Compact, ..fmt.clone() };
-                format!(" {}", fmt_num(v, if fmt.format == super::mapping::Format::Number { &short } else { fmt }))
-            })
-            .unwrap_or_default();
+        let rate = r.rate.map(|v| format!(" {}", short_rate(v, fmt))).unwrap_or_default();
         format!("{} → {}{rate}", self.places[r.from].label, self.places[r.to].label)
     }
 
@@ -513,8 +578,37 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Data, String> 
         Kind::Globe => geo(kind, cfg, root, &f).map(Data::Globe),
         Kind::Routes => geo(kind, cfg, root, &f).map(Data::Routes),
         Kind::Trades => tape(cfg, root, &f).map(Data::Tape),
+        Kind::Beam => Ok(Data::Beam(beam(cfg, root, &f))),
         _ => Err(format!("{kind:?} is not one of these kinds")),
     }
+}
+
+fn beam(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Beam {
+    let hub = match f("hub", root) {
+        Value::Object(o) => o.get("name").map(text).unwrap_or_default(),
+        v => text(&v),
+    };
+    let edges = super::plots::items(cfg.items.as_ref(), root)
+        .into_iter()
+        .filter(|r| r.is_object())
+        .enumerate()
+        .map(|(k, r)| {
+            let dir = text(&f("dir", &r)).to_lowercase();
+            Edge {
+                name: Some(text(&f("name", &r))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("edge {}", k + 1)),
+                out: ["out", "sink", "to", "egress", "dest", "destination", "downstream", "output", "target"]
+                    .iter()
+                    .any(|w| dir.starts_with(w)),
+                rate: to_number(&f("rate", &r)).filter(|v| v.is_finite()),
+                count: to_number(&f("count", &r)).filter(|v| v.is_finite()),
+                state: super::plots::state_of(&f("state", &r)),
+                error: text(&f("error", &r)),
+                at: super::collab::epoch(&f("at", &r)),
+                row: r.clone(),
+            }
+        })
+        .collect();
+    Beam { hub: if hub.is_empty() { "hub".into() } else { hub }, edges }
 }
 
 fn tape(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Result<Tape, String> {
@@ -817,6 +911,7 @@ impl Data {
             Data::Globe(g) => g.places.len(),
             Data::Routes(g) => g.routes.len(),
             Data::Tape(t) => t.prints.len(),
+            Data::Beam(b) => b.edges.len(),
         }
     }
 
@@ -831,6 +926,7 @@ impl Data {
             Data::Globe(g) => g.places.get(i).map(|p| p.row.clone()),
             Data::Routes(g) => g.routes.get(i).map(|r| r.row.clone()),
             Data::Tape(t) => t.prints.get(i).map(|p| p.row.clone()),
+            Data::Beam(b) => b.edges.get(i).map(|e| e.row.clone()),
         }
     }
 
@@ -878,6 +974,21 @@ impl Data {
                 }
                 s
             }),
+            // "stripe → hub 42/min · 1,204 events · last 19:46:39 · ✕ 401".
+            Data::Beam(b) => b.edges.get(i).map(|e| {
+                let mut s = b.edge_text(e, fmt).replace(" ✕ failing", "");
+                if let Some(c) = e.count {
+                    s.push_str(&format!(" · {} events", fixed(c, 0, true)));
+                }
+                if let Some(at) = e.at {
+                    s.push_str(&format!(" · last {}", stamp(at as f64, "%H:%M:%S")));
+                }
+                if e.failed() {
+                    s.push_str(if e.error.is_empty() { " · ✕ failing" } else { " · ✕ " });
+                    s.push_str(&e.error);
+                }
+                s
+            }),
             // "BUY 0.512 @ 62,874.5 · 32,191.7 notional · 19:46:39.120".
             Data::Tape(t) => t.prints.get(i).map(|p| {
                 let when = p.at.map(|a| format!(" · {}", stamp(a, "%Y-%m-%d %H:%M:%S%.3f"))).unwrap_or_else(|| {
@@ -914,6 +1025,12 @@ impl Data {
                 super::collab::count(t.lines(), "line", "lines"),
                 t.secs.map(|s| format!(" · {}s", fixed(s, 0, true))).unwrap_or_default()
             ),
+            // "2 in → hub → 1 out · stripe → hub 42/min ✕ failing, …".
+            Data::Beam(b) => {
+                let head = format!("{} in → {} → {} out", b.ins(), b.hub, b.edges.len() - b.ins());
+                let edges: Vec<String> = b.edges.iter().map(|e| b.edge_text(e, fmt)).collect();
+                if edges.is_empty() { head } else { format!("{head} · {}", edges.join(", ")) }
+            }
             // "40 prints · buy 61% · 20/s · vwap 62,871.2 · newest BUY 0.512 @ 62,874.5, …".
             Data::Tape(t) => {
                 let mut out = vec![super::collab::count(t.prints.len(), "print", "prints")];
@@ -996,6 +1113,19 @@ impl Data {
                 "steps": t.steps.iter().map(|s| json!({"label": s.label, "state": s.state.word(), "sources": s.sources})).collect::<Vec<_>>(),
             }),
             Data::Globe(g) | Data::Routes(g) => geo_json(g, fmt),
+            Data::Beam(b) => json!({
+                "hub": b.hub,
+                "edges": b.edges.iter().map(|e| json!({
+                    "name": e.name,
+                    "dir": if e.out { "out" } else { "in" },
+                    "rate": e.rate,
+                    "count": e.count,
+                    "state": e.state.map(|s| s.word()),
+                    "error": Some(&e.error).filter(|x| !x.is_empty()),
+                    "at": e.at,
+                    "text": b.edge_text(e, fmt),
+                })).collect::<Vec<_>>(),
+            }),
             Data::Tape(t) => json!({
                 "prints": t.prints.iter().map(|p| json!({
                     "at": p.at,
@@ -1166,6 +1296,26 @@ mod tests {
         let fmt = NumFmt { suffix: Some("/s".into()), ..NumFmt::default() };
         assert_eq!(d.caption(1, &fmt).unwrap(), "London → New York 1.2k/s · 5,000 so far");
         assert_eq!(d.summary(&fmt), "2 routes · top New York → London 4.5k/s · 1 failed");
+    }
+
+    #[test]
+    fn a_beam_reads_edges_in_and_out_of_its_hub() {
+        let body = json!({"hub": "agent", "edges": [
+            {"name": "stripe", "rate": 42, "count": 1204, "status": "error", "error": "401 Unauthorized", "at": 1796499979},
+            {"name": "github", "rate": 3},
+            {"name": "slack", "dir": "out", "rate": 12},
+            "not a row",
+        ]});
+        let Ok(d) = data("kind = \"beam\"\nitems = \"edges\"\nsuffix = \"/min\"", body) else { panic!() };
+        let Data::Beam(b) = &d else { panic!() };
+        assert_eq!((b.hub.as_str(), b.edges.len(), b.ins()), ("agent", 3, 2));
+        let fmt = NumFmt { suffix: Some("/min".into()), ..NumFmt::default() };
+        assert_eq!(b.edge_text(&b.edges[0], &fmt), "stripe → agent 42/min ✕ failing");
+        assert_eq!(b.edge_text(&b.edges[2], &fmt), "agent → slack 12/min");
+        assert_eq!(d.caption(0, &fmt).unwrap(), "stripe → agent 42/min · 1,204 events · last 19:46:19 · ✕ 401 Unauthorized");
+        assert!(d.summary(&fmt).starts_with("2 in → agent → 1 out · stripe → agent 42/min ✕ failing, github"));
+        let Ok(Data::Beam(none)) = data("kind = \"beam\"", json!(null)) else { panic!() };
+        assert_eq!((none.hub.as_str(), none.edges.len()), ("hub", 0));
     }
 
     #[test]

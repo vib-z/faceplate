@@ -155,15 +155,6 @@ pub fn parse_span(s: &str) -> Result<Span> {
     Ok(Span { name: t.into(), secs: Some(n * unit) })
 }
 
-/// Kinds whose rows can be windowed: the ones evaluated from `[]` rows.
-fn windows(kind: Kind) -> bool {
-    !kind.is_collab()
-        && !matches!(
-            kind,
-            Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow | Kind::Text | Kind::Typewriter | Kind::Image | Kind::Clock
-        )
-}
-
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
     if (p.history.is_some() || p.related.is_some()) && !matches!(p.kind, Kind::Table | Kind::List) {
         bail!("{what}: history and related are for table and list panels, whose rows open the detail drawer");
@@ -200,9 +191,6 @@ pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
         (None, _) => bail!("{what}: ranges need range_by, the time of each row (days[].date)"),
         (Some(_), true) => bail!("{what}: range_by needs ranges, such as [\"7d\", \"30d\", \"90d\"]"),
         (Some(by), false) => {
-            if !windows(p.kind) {
-                bail!("{what}: a {:?} panel has no rows to window; ranges work on charts, tables and numbers", p.kind);
-            }
             let spans = p.ranges.iter().map(|s| parse_span(s)).collect::<Result<Vec<_>>>().map_err(|e| e.context(what.to_string()))?;
             if spans.len() > 9 {
                 bail!("{what}: at most 9 ranges");
@@ -425,17 +413,26 @@ pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> 
 }
 
 /// The sum a range caption reports: a number's value, a series' points,
-/// or every shown cell of a chart with several series.
+/// every shown cell of a chart with several series, a combo's bars, each
+/// bullet's value, a histogram's count, or a table's or list's rows.
 pub fn total(d: &super::model::PanelData, hidden: &dyn Fn(&str) -> bool) -> Option<f64> {
+    use super::charts2_model::Data;
     use super::model::PanelData;
+    let cells = |m: &super::charts_model::Matrix, series: &mut dyn Iterator<Item = usize>| -> f64 {
+        series.filter(|s| !hidden(&m.series[*s])).map(|s| (0..m.labels.len()).map(|l| m.values[l][s].unwrap_or(0.0)).sum::<f64>()).sum()
+    };
     let t = match d {
         PanelData::Kpi(v) => super::mapping::to_number(v)?,
+        PanelData::Gauge { value, .. } => *value,
         PanelData::Series(pts) => pts.iter().map(|p| p.value).sum(),
-        PanelData::Matrix(m) => (0..m.series.len())
-            .filter(|s| !hidden(&m.series[*s]))
-            .map(|s| (0..m.labels.len()).map(|l| m.values[l][s].unwrap_or(0.0)).sum::<f64>())
-            .sum(),
+        PanelData::Matrix(m) => cells(m, &mut (0..m.series.len())),
+        // The bars: the line beside them is on another axis.
+        PanelData::Charts2(Data::Combo(c)) => cells(&c.m, &mut (0..c.m.series.len().min(1))),
+        PanelData::Bullets(rows) => rows.iter().map(|r| r.value).sum(),
+        PanelData::Histogram { bins, .. } => bins.iter().map(|p| p.value).sum(),
         PanelData::Scorecard(s) => s.value,
+        PanelData::Table { rows, .. } => rows.len() as f64,
+        PanelData::List(items) => items.len() as f64,
         _ => return None,
     };
     t.is_finite().then_some(t)

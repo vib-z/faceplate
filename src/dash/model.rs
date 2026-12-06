@@ -392,6 +392,44 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
     evaluate_at(panel, result, super::blocks::At::default())
 }
 
+/// Whether a range toggle can window panel `p`: `evaluate_at` hands its
+/// evaluator the rows the window keeps, and the data it gives has a total
+/// (`blocks::total`) for the caption.
+pub fn takes_ranges(p: &Panel) -> bool {
+    let reads_rows = p.collab.is_none() && p.chart.plot.is_none() && p.motion2.is_none() && p.blocks.group.is_none() && p.blocks.tabs.is_none();
+    let card = p.kind.is_card() || super::cards::is_board(p) || super::cards::is_cohort(p) || super::cards::is_month(p) || super::cards::is_versus(p);
+    reads_rows
+        && !card
+        && matches!(
+            p.kind,
+            Kind::Kpi
+                | Kind::Odometer
+                | Kind::Gauge
+                | Kind::Scorecard
+                | Kind::Line
+                | Kind::Area
+                | Kind::Bar
+                | Kind::ColumnChart
+                | Kind::Stacked
+                | Kind::Grouped
+                | Kind::Multiples
+                | Kind::ShareArea
+                | Kind::Sparkline
+                | Kind::Pie
+                | Kind::Funnel
+                | Kind::Treemap
+                | Kind::Waffle
+                | Kind::DivergingBar
+                | Kind::Radar
+                | Kind::Heatmap
+                | Kind::Calendar
+                | Kind::Combo
+                | Kind::Histogram
+                | Kind::Table
+                | Kind::List
+        )
+}
+
 /// Evaluate a panel with a range toggle in another window than the one on
 /// show (blocks.rs): another range, or the window before.
 pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At) -> Result<PanelData, String> {

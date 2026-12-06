@@ -1519,7 +1519,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         }
         _ => Size::Large,
     });
-    Ok(Panel {
+    let panel = Panel {
         id: p.id.clone(),
         title: p.title.clone(),
         source,
@@ -1556,7 +1556,14 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         facets,
         select: p.select.unwrap_or(false),
         key: p.key.as_deref().map(Expr::parse).transpose().map_err(|e| e.context(what.clone()))?,
-    })
+    };
+    if panel.blocks.range.is_some() && !super::model::takes_ranges(&panel) {
+        bail!(
+            "{what}: a {} panel cannot window its rows; ranges work on charts, tables and numbers whose rows sum to a total",
+            p.kind.name()
+        );
+    }
+    Ok(panel)
 }
 
 #[cfg(test)]

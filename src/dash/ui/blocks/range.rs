@@ -288,6 +288,27 @@ range_by = "days[].date"
 range = "30d"
 "#;
 
+    /// Review finding 6: trades never saw the window, so ranges are refused
+    /// there; combo and a summed gauge give their window's total.
+    #[test]
+    fn a_range_is_refused_where_it_cannot_window_and_totals_every_kind_it_takes() {
+        let ranged = "ranges = [\"1s\", \"all\"]\nrange = \"1s\"\nrange_by = \"rows[].date\"\n";
+        let e = super::super::tests::problem(&format!("[[panel]]\ntitle = \"T\"\nsource = \"s\"\nkind = \"trades\"\nitems = \"rows\"\n{ranged}"));
+        assert!(e.contains("a trades panel cannot window its rows"), "{e}");
+        let rows = json!({"rows": [
+            {"date": "2026-01-05T12:00:00Z", "month": "Jan", "revenue": 97, "margin": 40, "n": 97},
+            {"date": "2026-02-05T12:00:00Z", "month": "Feb", "revenue": 3, "margin": 30, "n": 3},
+        ], "budget": 100});
+        for (panel, now, all) in [
+            ("kind = \"combo\"\nlabel = \"rows[].month\"\nseries = [\"rows[].revenue\", \"rows[].margin\"]", 3.0, 100.0),
+            ("kind = \"gauge\"\nvalue = \"rows[].n\"\nagg = \"sum\"\nmax = 100", 3.0, 100.0),
+        ] {
+            let d = fed(&format!("[[panel]]\ntitle = \"P\"\nsource = \"s\"\n{panel}\n{ranged}"), rows.clone(), 100);
+            let o = &crate::dash::json_view(&d)["panels"][0];
+            assert_eq!((&o["range"]["total"], &o["ranges"][1]["total"]), (&json!(now), &json!(all)), "{panel}: {o}");
+        }
+    }
+
     /// Review finding 5: a window compares times to the millisecond, so
     /// two readings 150 ms apart in different seconds share a 1s window.
     #[test]

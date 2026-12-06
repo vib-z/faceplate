@@ -83,9 +83,14 @@ impl Dash {
                 let (now, was) = self.newest(i, items);
                 vec![(String::new(), now, was)]
             }
+            // A one-value meter labels its reading with the panel's title,
+            // which the toast already starts with.
             Ok(PanelData::Motion(items)) => items
                 .iter()
-                .map(|it| (format!("{} ", it.label), it.value, self.before(i, &it.label).and_then(|b| b.value)))
+                .map(|it| {
+                    let label = if it.label == p.title { String::new() } else { format!("{} ", it.label) };
+                    (label, it.value, self.before(i, &it.label).and_then(|b| b.value))
+                })
                 .collect(),
             _ => return,
         };
@@ -194,4 +199,17 @@ mod tests {
         assert!(at(&d, 140).contains(Modifier::BOLD) && !at(&d, 140).contains(Modifier::REVERSED), "then holds bold");
     }
 
+    /// Review M5: a one-value meter's reading is labelled with the panel's
+    /// title, so its toast named the panel twice ("CPU: CPU 95% bad").
+    #[test]
+    fn a_one_value_toast_names_its_panel_once() {
+        let mut d = load("gallery/motion.toml", 100, &["CPU"]);
+        let s = d.dash.panels[0].source.unwrap();
+        let mut next = d.sources[s].now.clone().unwrap();
+        next.result["structuredContent"]["now"]["cpu"] = json!(95);
+        d.set_fetched(s, next);
+        let v = crate::dash::mapping::fmt_num(95.0, &d.dash.panels[0].fmt);
+        let texts: Vec<&str> = d.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, [format!("CPU: {v} bad")]);
+    }
 }

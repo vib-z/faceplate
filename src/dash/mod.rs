@@ -22,7 +22,7 @@ pub mod spec;
 pub mod ui;
 
 use anyhow::{Context, Result, bail};
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event;
 use ratatui::{Terminal, backend::TestBackend};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -861,44 +861,42 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
             if !event::poll(Duration::from_millis(100))? {
                 continue;
             }
-            let ev = event::read()?;
+            // Everything already queued, then one draw: a swipe's dozens of
+            // wheel ticks make one frame, not dozens behind the finger.
+            let events = ui::scroll::drain(event::read()?)?;
             frames.touch();
-            let mut effect = match &ev {
-                Event::Key(k) if k.kind == KeyEventKind::Press => d.key(*k),
-                Event::Mouse(m) => d.mouse(*m),
-                _ => None,
-            };
-            // Back after a while (focus returns, or any input): refresh what went stale.
-            let input = matches!(ev, Event::Key(_) | Event::FocusGained)
-                || matches!(&ev, Event::Mouse(m) if !matches!(m.kind, crossterm::event::MouseEventKind::Moved));
-            if effect.is_none() && input && d.popup.is_none() && !d.busy() {
+            let (mut effects, input) = d.batch(&events);
+            // Back after a while (focus returns, or any input): refresh what
+            // went stale. Wheel ticks and pointer moves are not input.
+            if effects.is_empty() && input && d.popup.is_none() && !d.busy() {
                 let stale = d.stale(views::now());
                 let quiet: Vec<usize> = stale
                     .into_iter()
                     .filter(|i| d.sources[*i].error.as_deref() != Some(NOT_CONFIRMED))
                     .collect();
                 if !quiet.is_empty() {
-                    effect = Some(Effect::Refresh(quiet));
+                    effects.push(Effect::Refresh(quiet));
                 }
             }
-            match effect {
-                Some(Effect::Quit) => return Ok(()),
-                Some(Effect::Refresh(ids)) => {
-                    // Pictures are read again too, those of source-less panels included.
-                    images::prefetch(&d, true);
-                    start_refresh(&mut d, &rt, &tx, ids, &mut pending)
+            for effect in effects {
+                match effect {
+                    Effect::Quit => return Ok(()),
+                    Effect::Refresh(ids) => {
+                        // Pictures are read again too, those of source-less panels included.
+                        images::prefetch(&d, true);
+                        start_refresh(&mut d, &rt, &tx, ids, &mut pending)
+                    }
+                    Effect::ReadOnly(yes) => {
+                        resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
+                    }
+                    Effect::Copy(text) => d.status = Some((ui::copy(&text), false)),
+                    Effect::Run { action, args, command } => {
+                        d.action_running = true;
+                        d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
+                        let a = d.dash.actions[action].clone();
+                        spawn_action(&rt, action, &a, args, command, &tx);
+                    }
                 }
-                Some(Effect::ReadOnly(yes)) => {
-                    resume(&mut d, &rt, &tx, std::mem::take(&mut pending), yes)?;
-                }
-                Some(Effect::Copy(text)) => d.status = Some((ui::copy(&text), false)),
-                Some(Effect::Run { action, args, command }) => {
-                    d.action_running = true;
-                    d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
-                    let a = d.dash.actions[action].clone();
-                    spawn_action(&rt, action, &a, args, command, &tx);
-                }
-                None => {}
             }
         }
     })();

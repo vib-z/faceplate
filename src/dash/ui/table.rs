@@ -604,6 +604,10 @@ impl Dash {
         if shown.is_empty() {
             shown.push(0);
         }
+        // The wheel sideways skips columns from the left.
+        let pan = self.wheel.pan(i).min(shown.len() - 1);
+        shown.drain(..pan);
+        let could = shown.len() + pan;
         let more = |shown: &[usize]| if shown.len() < n { format!(" +{}", n - shown.len()) } else { String::new() };
         let need = |shown: &[usize], each: &dyn Fn(usize) -> usize| {
             shown.iter().map(|&j| each(j)).sum::<usize>() + GAP * (shown.len() - 1) + chars(&more(shown))
@@ -612,6 +616,7 @@ impl Dash {
             let drop = *shown.iter().max_by_key(|&&j| rank(j)).expect("more than one");
             shown.retain(|&j| j != drop);
         }
+        self.wheel.cols.borrow_mut().insert(i, (could, shown.len()));
         let more = more(&shown);
         let mut w: Vec<usize> = shown.iter().map(|&j| least(j)).collect();
         let mut spare = width.saturating_sub(need(&shown, &least));

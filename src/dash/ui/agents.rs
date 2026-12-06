@@ -122,6 +122,12 @@ impl Dash {
         &self.panels[i].collab
     }
 
+    /// A collaboration panel's rows for the wheel: (all, top, view).
+    pub(super) fn collab_extent(&self, i: usize) -> (usize, usize, usize) {
+        let v = self.view_of(i);
+        (v.rows.get(), v.top.get(), v.height.get())
+    }
+
     /// A bar in eighths on a shade track, drawn like the motion kinds' bars.
     fn bar(&self, ratio: f64, w: usize, color: Color) -> [Span<'static>; 2] {
         let (fill, track) = crate::motion::meter_text(ratio, w);

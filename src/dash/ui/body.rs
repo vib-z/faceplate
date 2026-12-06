@@ -75,6 +75,7 @@ impl Dash {
         }
         let body = self.draw_rail(f, body);
         let body = self.draw_chips(f, body);
+        self.wheel.board.set((Rect::default(), 0));
         if self.zoom {
             self.more_below.set(false);
             self.draw_panel(f, self.slot(self.focus), body);
@@ -86,35 +87,49 @@ impl Dash {
         }
         let mode = self.mode(body.width, body.height);
         let tabs = self.tabs_for(body.width, body.height, mode);
+        let paged = !tabs.is_empty() && body.height >= 2;
+        // A sidebar board names its pages in the rail or the header.
+        let tab_row = paged && self.dash.nav == crate::dash::blocks::Nav::Tabs;
         let mut body = body;
-        let ids: Vec<usize> = if tabs.is_empty() || body.height < 2 {
-            self.places(self.board_order())
+        if tab_row {
+            body.y += 1;
+            body.height -= 1;
+        }
+        let pages: Vec<Vec<usize>> = if paged {
+            // A focus that just moved takes its page along.
+            self.current_tab(&tabs);
+            tabs.iter().map(|t| t.panels.clone()).collect()
         } else {
-            let t = self.current_tab(&tabs);
-            // A sidebar board names its pages in the rail or the header.
-            if self.dash.nav == crate::dash::blocks::Nav::Tabs {
-                self.draw_tabs(f, &tabs, t, Rect::new(body.x, body.y, body.width, 1));
-                body.y += 1;
-                body.height -= 1;
-            }
-            tabs[t].panels.clone()
+            vec![self.places(self.board_order())]
         };
+        let plans: Vec<Plan> = pages.iter().map(|ids| self.plan_of(ids, body.height, mode)).collect();
+        let t = self.draw_pages(f, &plans, body);
+        if paged {
+            self.tab.set(t);
+            if tab_row {
+                self.draw_tabs(f, &tabs, t, Rect::new(body.x, body.y - 1, body.width, 1));
+            }
+        }
         *self.tabs.borrow_mut() = tabs;
-        let plan = self.plan_of(&ids, body.height, mode);
-        let mut top = body.y;
-        let mut bottom = body.bottom();
+    }
+
+    /// One page's plan in `r`, at least as tall as the plan: the number
+    /// strip, its rows, and the more line at the bottom. Returns the page's
+    /// panels out of sight.
+    fn draw_page(&self, f: &mut Frame, plan: &Plan, r: Rect) -> Vec<usize> {
+        let mut top = r.y;
+        let mut bottom = r.bottom();
         let mut hidden = vec![];
         if !plan.strip.is_empty() {
-            hidden = self.draw_strip(f, &plan.strip, Rect::new(body.x, top, body.width, 1));
+            hidden = self.draw_strip(f, &plan.strip, Rect::new(r.x, top, r.width, 1));
             top += 1;
         }
         hidden.extend(&plan.folded);
         hidden.sort_unstable();
         if !plan.folded.is_empty() && bottom > top + 1 {
             bottom -= 1;
-            self.draw_more(f, &hidden, Rect::new(body.x, bottom, body.width, 1));
+            self.draw_more(f, &hidden, Rect::new(r.x, bottom, r.width, 1));
         }
-        *self.hidden.borrow_mut() = hidden;
         let title_w = plan
             .rows
             .iter()
@@ -124,11 +139,24 @@ impl Dash {
             .max()
             .unwrap_or(0);
         self.line_title_w.set(title_w as u16);
-        self.draw_plan_rows(
-            f,
-            &plan,
-            Rect::new(body.x, top, body.width, bottom.saturating_sub(top)),
-        );
+        let mut y = top;
+        for row in &plan.rows {
+            if y >= bottom {
+                break;
+            }
+            let h = row.height.min(bottom - y);
+            let total: u32 = row.panels.iter().map(|(_, s)| u32::from(*s)).sum();
+            let mut acc = 0;
+            for (i, span) in &row.panels {
+                let x0 = r.x + (u32::from(r.width) * acc / total) as u16;
+                acc += u32::from(*span);
+                let x1 = r.x + (u32::from(r.width) * acc / total) as u16;
+                self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
+                self.after_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
+            }
+            y += h;
+        }
+        hidden
     }
 
     /// The first number's label, shortened so its value always shows.
@@ -281,45 +309,95 @@ impl Dash {
         f.render_widget(Paragraph::new(Line::from(spans)), r);
     }
 
-    /// The plan's rows from the current page; the page follows the focus.
-    fn draw_plan_rows(&self, f: &mut Frame, plan: &Plan, area: Rect) {
-        let heights: Vec<u16> = plan.rows.iter().map(|r| r.height).collect();
-        let focus_row = plan
-            .rows
-            .iter()
-            .position(|r| r.panels.iter().any(|(i, _)| *i == self.slot(self.focus)));
-        let mut page = self.page.get().min(plan.rows.len().saturating_sub(1));
-        if self.follow_focus.replace(false)
-            && let Some(fr) = focus_row
-        {
-            if fr < page {
-                page = fr;
-            }
-            while page < fr && heights[page..=fr].iter().sum::<u16>() > area.height {
-                page += 1;
+    /// The board: every page stacked as one document, each at least a
+    /// screen tall, drawn from its first row on show (`page`, in terminal
+    /// rows). The wheel moves it a row at a time; keys and clicks that move
+    /// the focus bring its page and row into view. Plans never change with
+    /// the scroll, so nothing reflows, and a page cut by an edge shows the
+    /// part in view. Returns the page in view: the one at mid-screen.
+    fn draw_pages(&self, f: &mut Frame, plans: &[Plan], area: Rect) -> usize {
+        let view = area.height as usize;
+        let heights: Vec<usize> = plans.iter().map(|p| (p.height() as usize).max(view)).collect();
+        let starts: Vec<usize> = heights.iter().scan(0, |y, h| Some(std::mem::replace(y, *y + h))).collect();
+        let total: usize = heights.iter().sum();
+        let max = total.saturating_sub(view);
+        let in_view = |top: usize| starts.iter().rposition(|&s| s <= top + view / 2).unwrap_or(0);
+        let mut top = self.page.get().min(max);
+        if self.follow_focus.replace(false) {
+            let focus = self.slot(self.focus);
+            let on = |p: &Plan| p.strip.contains(&focus) || p.folded.contains(&focus) || p.rows.iter().any(|r| r.panels.iter().any(|(i, _)| *i == focus));
+            // The page asked for (a digit, a tab) when the focus is on it too.
+            let asked = self.tab.get().min(plans.len() - 1);
+            let k = if on(&plans[asked]) { Some(asked) } else { plans.iter().position(on) };
+            if let Some(k) = k {
+                if in_view(top) != k {
+                    top = starts[k];
+                }
+                let plan = &plans[k];
+                if let Some(r) = plan.rows.iter().position(|r| r.panels.iter().any(|(i, _)| *i == focus)) {
+                    let y0 = starts[k] + usize::from(!plan.strip.is_empty()) + plan.rows[..r].iter().map(|r| r.height as usize).sum::<usize>();
+                    let y1 = y0 + plan.rows[r].height as usize;
+                    if y0 < top || y1 - y0 > view {
+                        top = y0;
+                    } else if y1 > top + view {
+                        top = y1 - view;
+                    }
+                }
+                top = top.min(max);
             }
         }
-        self.page.set(page);
-        let mut y = area.y;
-        let mut shown = page;
-        for row in plan.rows.iter().skip(page) {
-            if y >= area.bottom() || (y + row.height > area.bottom() && shown > page) {
-                break;
+        self.page.set(top);
+        self.wheel.board.set((area, total));
+        let t = in_view(top);
+        for (k, plan) in plans.iter().enumerate() {
+            let (a, b) = (starts[k], starts[k] + heights[k]);
+            if b <= top || a >= top + view {
+                continue;
             }
-            let h = row.height.min(area.bottom() - y);
-            let total: u32 = row.panels.iter().map(|(_, s)| u32::from(*s)).sum();
-            let mut acc = 0;
-            for (i, span) in &row.panels {
-                let x0 = area.x + (u32::from(area.width) * acc / total) as u16;
-                acc += u32::from(*span);
-                let x1 = area.x + (u32::from(area.width) * acc / total) as u16;
-                self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
-                self.after_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
+            let y = i32::from(area.y) + a as i32 - top as i32;
+            let hidden = self.draw_cut(f, area, y, heights[k] as u16, |f, r| self.draw_page(f, plan, r));
+            if k == t {
+                *self.hidden.borrow_mut() = hidden;
             }
-            y += h;
-            shown += 1;
         }
-        self.more_below.set(shown < plan.rows.len());
+        self.more_below.set(top < max);
+        t
+    }
+
+    /// `draw` into a box `h` rows tall at `y` (above the area when
+    /// negative). A box that runs past an edge of `area` is drawn whole off
+    /// screen and the part in view copied in, its hits moved and cut with
+    /// it: a panel cut by an edge shows what is in view, never a blank.
+    fn draw_cut<T>(&self, f: &mut Frame, area: Rect, y: i32, h: u16, draw: impl FnOnce(&mut Frame, Rect) -> T) -> T {
+        if y >= i32::from(area.y) && y + i32::from(h) <= i32::from(area.bottom()) {
+            return draw(f, Rect::new(area.x, y as u16, area.width, h));
+        }
+        let mut off = ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.right(), h))
+            .expect("a test backend never fails");
+        let mark = self.hits.borrow().len();
+        let out = draw(&mut off.get_frame(), Rect::new(area.x, 0, area.width, h));
+        let mut hits = self.hits.borrow_mut();
+        let moved: Vec<_> = hits
+            .drain(mark..)
+            .filter_map(|(r, hit)| {
+                let top = (i32::from(r.y) + y).max(i32::from(area.y));
+                let bottom = (i32::from(r.bottom()) + y).min(i32::from(area.bottom()));
+                (bottom > top).then(|| (Rect::new(r.x, top as u16, r.width, (bottom - top) as u16), hit))
+            })
+            .collect();
+        hits.extend(moved);
+        let src = off.current_buffer_mut();
+        let buf = f.buffer_mut();
+        for oy in 0..h {
+            let sy = y + i32::from(oy);
+            if sy < i32::from(area.y) || sy >= i32::from(area.bottom()) {
+                continue;
+            }
+            for x in area.x..area.right() {
+                buf[(x, sy as u16)] = src[(x, oy)].clone();
+            }
+        }
+        out
     }
 }
 

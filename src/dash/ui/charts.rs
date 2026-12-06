@@ -1,0 +1,2088 @@
+//! Drawing for the chart kinds in `charts_model`: histogram, stacked and
+//! grouped bars, multi-series line and area, heatmap, calendar, scatter,
+//! candles, bullet, waffle, funnel, treemap, scorecard, multiples and image.
+//!
+//! The same rules as the basic kinds: foreground colours from the palette
+//! only (backgrounds stay as they are, except an image's half blocks), every
+//! number printed as text somewhere, a compact form at small heights, and a
+//! hit region for everything a pointer can select.
+
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::{Alignment, Rect},
+    style::{Color, Modifier, Style},
+    symbols,
+    text::{Line, Span},
+    widgets::{
+        Axis, Block, BorderType, Chart, Dataset, GraphType, Paragraph, Wrap,
+        canvas::{Canvas, Points},
+    },
+};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use super::{Dash, Hit, nice_bounds};
+use crate::dash::charts_model::{
+    self as cm, BulletRow, Candle, DAY_NAMES, Dot, MONTH_NAMES, Matrix, Scorecard,
+};
+use crate::dash::mapping::{Format, NumFmt, fmt_num};
+use crate::dash::model::{PanelData, Point};
+use crate::dash::spec::Kind;
+
+const VB: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+const HB: [&str; 9] = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+/// Shade levels 1 to 4; level 0 (nothing) is a dot in the line colour.
+const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
+/// One glyph per series or category, so parts read without colour.
+const MARKS: [&str; 6] = ["■", "●", "▲", "◆", "▼", "★"];
+/// One fill per stacked series, for the same reason.
+const FILLS: [&str; 4] = ["█", "▓", "▒", "░"];
+
+/// Chart state that outlives a frame: hidden series and the image picker.
+#[derive(Default)]
+pub struct ChartsState {
+    /// Hidden series by panel, by name (names survive a refresh, indexes may not).
+    pub hidden: HashMap<usize, HashSet<String>>,
+    /// The terminal's graphics protocol, probed once when a dashboard has an
+    /// image; None draws images as text.
+    pub picker: Option<ratatui_image::picker::Picker>,
+    /// Encoded images by panel: the source and cell size they were made for.
+    protocols: RefCell<HashMap<usize, (String, u16, u16, ratatui_image::protocol::Protocol)>>,
+}
+
+/// Kinds whose items scroll with the wheel.
+pub fn scrolls(k: Kind) -> bool {
+    matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples)
+}
+
+fn trunc(s: &str, w: usize) -> String {
+    if s.chars().count() <= w {
+        return s.to_string();
+    }
+    if w == 0 {
+        return String::new();
+    }
+    let mut t: String = s.chars().take(w - 1).collect();
+    t.push('…');
+    t
+}
+
+fn width(s: &str) -> u16 {
+    s.chars().count() as u16
+}
+
+/// Write `s` at (x, y), no wider than `max` cells.
+fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, style: Style) {
+    if max > 0 && buf.area.contains(ratatui::layout::Position { x, y }) {
+        buf.set_stringn(x, y, s, max as usize, style);
+    }
+}
+
+/// A horizontal bar `cells` long in eighth blocks.
+fn hbar(cells: f64) -> String {
+    let cells = cells.max(0.0);
+    let full = cells.floor() as usize;
+    let rem = ((cells - full as f64) * 8.0).round() as usize;
+    let mut s = "█".repeat(full);
+    if rem > 0 {
+        s.push_str(HB[rem.min(8)]);
+    }
+    s
+}
+
+/// A column `eighths` tall, standing on row `bottom`, at most `rows` high.
+fn vcol(buf: &mut Buffer, x: u16, bottom: u16, rows: u16, eighths: usize, style: Style) {
+    for k in 0..rows {
+        let fill = eighths.saturating_sub(k as usize * 8).min(8);
+        if fill == 0 {
+            break;
+        }
+        put(buf, x, bottom - k, VB[fill], 1, style);
+    }
+}
+
+/// One character per value, lowest to highest (the last `w` values).
+fn spark(vals: &[f64], w: usize) -> String {
+    let vals = &vals[vals.len().saturating_sub(w)..];
+    let lo = vals.iter().copied().fold(f64::MAX, f64::min).min(0.0);
+    let hi = vals.iter().copied().fold(f64::MIN, f64::max);
+    vals.iter()
+        .map(|v| {
+            if hi <= lo {
+                VB[1]
+            } else {
+                VB[1 + (((v - lo) / (hi - lo)) * 7.0).round().clamp(0.0, 7.0) as usize]
+            }
+        })
+        .collect()
+}
+
+/// A shade level 0 to 4 on a linear scale to `max`.
+fn level(v: f64, max: f64) -> usize {
+    if v <= 0.0 || max <= 0.0 {
+        0
+    } else {
+        ((v / max * 4.0).ceil() as usize).clamp(1, 4)
+    }
+}
+
+/// Short axis numbers: compact past ten thousand.
+fn axis(n: f64, fmt: &NumFmt) -> String {
+    if n.abs() >= 10_000.0 && fmt.format != Format::Percent {
+        let money = fmt.format == Format::Money;
+        fmt_num(
+            n,
+            &NumFmt {
+                format: Format::Compact,
+                prefix: fmt.prefix.clone().or_else(|| money.then(|| "$".into())),
+                suffix: fmt.suffix.clone(),
+            },
+        )
+    } else {
+        fmt_num(n, fmt)
+    }
+}
+
+/// The value at fraction `t` (0..=1) along a series, between its points.
+fn interp(vals: &[f64], t: f64) -> f64 {
+    match vals.len() {
+        0 => 0.0,
+        1 => vals[0],
+        n => {
+            let x = t.clamp(0.0, 1.0) * (n - 1) as f64;
+            let (a, b) = (x.floor() as usize, (x.ceil() as usize).min(n - 1));
+            vals[a] + (vals[b] - vals[a]) * (x - a as f64)
+        }
+    }
+}
+
+/// Squarified treemap (Bruls, Huizing, van Wijk) of `vals` (largest first)
+/// into a w x h box in square units. Returns (x, y, w, h) per value.
+fn squarify(vals: &[f64], w: f64, h: f64) -> Vec<(f64, f64, f64, f64)> {
+    let total: f64 = vals.iter().sum();
+    let mut out = vec![(0.0, 0.0, 0.0, 0.0); vals.len()];
+    if total <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return out;
+    }
+    let scale = w * h / total;
+    let areas: Vec<f64> = vals.iter().map(|v| v * scale).collect();
+    let (mut x, mut y, mut rw, mut rh) = (0.0, 0.0, w, h);
+    let worst = |row: &[f64], side: f64| {
+        let s: f64 = row.iter().sum();
+        let (mx, mn) = row
+            .iter()
+            .fold((f64::MIN, f64::MAX), |(a, b), v| (a.max(*v), b.min(*v)));
+        (side * side * mx / (s * s)).max(s * s / (side * side * mn))
+    };
+    let mut i = 0;
+    while i < areas.len() {
+        let side = rw.min(rh);
+        let mut j = i + 1;
+        while j < areas.len() && worst(&areas[i..=j], side) <= worst(&areas[i..j], side) {
+            j += 1;
+        }
+        let s: f64 = areas[i..j].iter().sum();
+        if rw >= rh {
+            // A column on the left.
+            let cw = s / rh;
+            let mut yy = y;
+            for k in i..j {
+                let hh = areas[k] / cw;
+                out[k] = (x, yy, cw, hh);
+                yy += hh;
+            }
+            x += cw;
+            rw -= cw;
+        } else {
+            let ch = s / rw;
+            let mut xx = x;
+            for k in i..j {
+                let ww = areas[k] / ch;
+                out[k] = (xx, y, ww, ch);
+                xx += ww;
+            }
+            y += ch;
+            rh -= ch;
+        }
+        i = j;
+    }
+    out
+}
+
+impl Dash {
+    pub(super) fn chart_height(&self, i: usize) -> u16 {
+        let p = &self.dash.panels[i];
+        let n = self.len(i) as u16;
+        let data = self.panels[i].data.as_ref().ok();
+        match p.kind {
+            Kind::Histogram => 11,
+            Kind::Stacked => (n + 3).clamp(5, 14),
+            Kind::Grouped => {
+                let k = match data {
+                    Some(PanelData::Matrix(m)) => self.shown(i, m).len().max(1) as u16,
+                    _ => 1,
+                };
+                (n * k + 3).clamp(6, 20)
+            }
+            Kind::Area => 12,
+            Kind::Heatmap => match data {
+                Some(PanelData::Matrix(m)) => (m.series.len() as u16 + 4).clamp(6, 20),
+                _ => 8,
+            },
+            Kind::Calendar => 11,
+            Kind::Scatter | Kind::Candles => 14,
+            Kind::Bullet => (n * 3 + 2).clamp(5, 20),
+            Kind::Waffle => 12,
+            Kind::Funnel => (n * 2 + 1).clamp(5, 18),
+            Kind::Treemap => 14,
+            Kind::Scorecard => 10,
+            Kind::Multiples => (n.div_ceil(3) * 4 + 2).clamp(6, 20),
+            Kind::Image => 16,
+            _ => 8,
+        }
+    }
+
+    /// The selected item when the panel has focus, and the hovered one.
+    fn picks(&self, i: usize, hovered: Option<usize>) -> (Option<usize>, Option<usize>) {
+        let sel = (i == self.focus).then_some(self.panels[i].selected);
+        (sel, hovered)
+    }
+
+    fn label_style(&self, idx: usize, sel: Option<usize>, hovered: Option<usize>) -> Style {
+        let mut s = self.st(self.palette.text);
+        if sel == Some(idx) {
+            s = s.add_modifier(Modifier::REVERSED);
+        }
+        if hovered == Some(idx) {
+            s = s.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        }
+        s
+    }
+
+    fn nothing(&self, f: &mut Frame, r: Rect) {
+        f.render_widget(
+            Paragraph::new("nothing to show").style(self.st(self.palette.muted)),
+            r,
+        );
+    }
+
+    /// Lines of text in the panel, wrapped: the compact form of most charts.
+    fn text_lines(&self, f: &mut Frame, r: Rect, lines: Vec<Line<'static>>) {
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), r);
+    }
+
+    // -----------------------------------------------------------------------
+    // Series legends
+    // -----------------------------------------------------------------------
+
+    fn hidden(&self, i: usize, name: &str) -> bool {
+        self.charts.hidden.get(&i).is_some_and(|h| h.contains(name))
+    }
+
+    /// The series of a matrix that are not hidden.
+    fn shown(&self, i: usize, m: &Matrix) -> Vec<usize> {
+        (0..m.series.len())
+            .filter(|s| !self.hidden(i, &m.series[*s]))
+            .collect()
+    }
+
+    /// The glyph that names series `s` in the legend and in the chart.
+    fn series_mark(&self, i: usize, s: usize) -> &'static str {
+        if self.dash.panels[i].kind == Kind::Stacked {
+            FILLS[s % FILLS.len()]
+        } else {
+            MARKS[s % MARKS.len()]
+        }
+    }
+
+    fn series_color(&self, i: usize, m: &Matrix, s: usize) -> Color {
+        if m.series.len() == 1 {
+            self.panel_color(i)
+        } else {
+            self.palette.series(s)
+        }
+    }
+
+    pub(super) fn toggle_series(&mut self, i: usize, s: usize) {
+        let Some(PanelData::Matrix(m)) = self.panels[i].data.as_ref().ok() else {
+            return;
+        };
+        let Some(name) = m.series.get(s).cloned() else {
+            return;
+        };
+        let total = m.series.len();
+        let set = self.charts.hidden.entry(i).or_default();
+        if !set.remove(&name) {
+            // Never hide the last one: an empty chart says nothing.
+            if total - set.len() > 1 {
+                set.insert(name.clone());
+                self.status = Some((format!("{name} hidden; click it or press {} to show it", s + 1), false));
+            } else {
+                self.status = Some(("the last series stays shown".into(), false));
+            }
+        } else {
+            self.status = Some((format!("{name} shown"), false));
+        }
+    }
+
+    /// 1 to 9 toggle the focused chart's series.
+    pub(super) fn toggle_series_key(&mut self, d: usize) {
+        if d >= 1 && matches!(self.panels[self.focus].data, Ok(PanelData::Matrix(_))) {
+            self.toggle_series(self.focus, d - 1);
+        }
+    }
+
+    pub(super) fn legend_caption(&self, i: usize, s: usize) -> Option<(String, Color)> {
+        let Some(PanelData::Matrix(m)) = self.panels[i].data.as_ref().ok() else {
+            return None;
+        };
+        let name = m.series.get(s)?;
+        let fmt = &self.dash.panels[i].fmt;
+        let last = m
+            .last(s)
+            .map_or(String::new(), |(l, v)| format!(" · last {} ({})", fmt_num(v, fmt), m.labels[l]));
+        let verb = if self.hidden(i, name) { "show" } else { "hide" };
+        Some((
+            format!("{name}{last} · click or {} to {verb}", s + 1),
+            self.palette.text,
+        ))
+    }
+
+    /// Legend entries left to right, wrapping onto at most `rows` rows:
+    /// `● name 42` for shown series, `○ name off` for hidden ones. Returns
+    /// the rows used.
+    fn legend(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, values: bool, rows: u16) -> u16 {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let (mut x, mut y) = (r.x, r.y);
+        let mut used = 1;
+        for (s, name) in m.series.iter().enumerate() {
+            let off = self.hidden(i, name);
+            let tail = if off {
+                " off".to_string()
+            } else if values {
+                m.last(s).map_or(String::new(), |(_, v)| format!(" {}", axis(v, fmt)))
+            } else {
+                String::new()
+            };
+            let name = trunc(name, 18);
+            let w = 2 + width(&name) + width(&tail);
+            if x > r.x && x + w > r.right() {
+                if used >= rows {
+                    put(f.buffer_mut(), x, y, "…", r.right().saturating_sub(x), self.st(pal.muted));
+                    break;
+                }
+                used += 1;
+                y += 1;
+                x = r.x;
+            }
+            let hovered = self.hover == Some(Hit::Series(i, s));
+            let mut ns = self.st(if off { pal.muted } else { pal.text });
+            if hovered {
+                ns = ns.add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
+            }
+            let room = r.right().saturating_sub(x);
+            let buf = f.buffer_mut();
+            put(
+                buf,
+                x,
+                y,
+                &format!("{} ", if off { "○" } else { self.series_mark(i, s) }),
+                room,
+                self.st(if off { pal.muted } else { self.series_color(i, m, s) }),
+            );
+            put(buf, x + 2, y, &name, room.saturating_sub(2), ns);
+            put(
+                buf,
+                x + 2 + width(&name),
+                y,
+                &tail,
+                room.saturating_sub(2 + width(&name)),
+                self.st(pal.muted),
+            );
+            self.hit(Rect::new(x, y, w.min(room), 1), Hit::Series(i, s));
+            x += w + 2;
+        }
+        used
+    }
+
+    // -----------------------------------------------------------------------
+    // Dispatch
+    // -----------------------------------------------------------------------
+
+    pub(super) fn draw_chart(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        d: &PanelData,
+        color: Color,
+        hovered: Option<usize>,
+    ) {
+        let kind = self.dash.panels[i].kind;
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        match d {
+            PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => self.nothing(f, r),
+            PanelData::Matrix(m) => match kind {
+                Kind::Stacked => self.draw_stacked(f, i, r, m, hovered),
+                Kind::Grouped => self.draw_grouped(f, i, r, m, hovered),
+                Kind::Area => self.draw_area(f, i, r, m, hovered),
+                Kind::Heatmap => self.draw_heatmap(f, i, r, m, color, hovered),
+                Kind::Multiples => self.draw_multiples(f, i, r, m, color, hovered),
+                _ => self.draw_lines(f, i, r, m, hovered),
+            },
+            PanelData::Histogram { edges, bins } => self.draw_histogram(f, i, r, edges, bins, color, hovered),
+            PanelData::Scatter(dots) => self.draw_scatter(f, i, r, dots, color, hovered),
+            PanelData::Candles(cs) => self.draw_candles(f, i, r, cs, hovered),
+            PanelData::Bullets(bs) => self.draw_bullets(f, i, r, bs, color, hovered),
+            PanelData::Scorecard(sc) => self.draw_scorecard(f, i, r, sc, color, hovered),
+            PanelData::Image { src, alt } => self.draw_image(f, i, r, src, alt),
+            _ => {}
+        }
+    }
+
+    /// Arrow-key strides for grid charts: left and right move this far.
+    pub(super) fn grid_stride(&self, i: usize) -> Option<usize> {
+        let p = self.dash.panels.get(i)?;
+        match (&self.panels[i].data, p.kind) {
+            (Ok(PanelData::Matrix(m)), Kind::Heatmap) => Some(m.series.len().max(1)),
+            (Ok(PanelData::Series(_)), Kind::Calendar) => Some(7),
+            _ => None,
+        }
+    }
+
+    pub(super) fn grid_move(&mut self, right: bool) {
+        let i = self.focus;
+        let Some(stride) = self.grid_stride(i) else {
+            return;
+        };
+        let cur = self.panels[i].selected;
+        let next = if right {
+            (cur + stride).min(self.len(i).saturating_sub(1))
+        } else {
+            cur.saturating_sub(stride)
+        };
+        self.select(i, next);
+    }
+
+    // -----------------------------------------------------------------------
+    // Histogram
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_histogram(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        edges: &[f64],
+        bins: &[Point],
+        color: Color,
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        if bins.is_empty() {
+            return self.nothing(f, r);
+        }
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
+        let total: f64 = counts.iter().sum();
+        // Percentiles from the bins (the value where the running count crosses).
+        let pct = |q: f64| {
+            let want = q * total;
+            let mut acc = 0.0;
+            for (k, c) in counts.iter().enumerate() {
+                if acc + c >= want && *c > 0.0 {
+                    return edges[k] + (want - acc) / c * (edges[k + 1] - edges[k]);
+                }
+                acc += c;
+            }
+            *edges.last().unwrap_or(&0.0)
+        };
+        let (p50, p90, p99) = (pct(0.5), pct(0.9), pct(0.99));
+        // Percentiles are estimates inside a bin: whole numbers past ten.
+        let est = |v: f64| axis(if fmt.format == Format::Number && v.abs() >= 10.0 { v.round() } else { v }, fmt);
+        let stats = format!("n {total} · p50 {} · p90 {} · p99 {}", est(p50), est(p90), est(p99));
+        // More bins than columns: neighbours share a column.
+        let left = width(&axis(total, &NumFmt::default())) + 1;
+        let avail = if r.height <= 3 { r.width } else { r.width.saturating_sub(left) };
+        let per = bins.len().div_ceil(usize::from(avail.max(1)));
+        let counts: Vec<f64> = counts.chunks(per).map(|c| c.iter().sum()).collect();
+        let edges: Vec<f64> = (0..counts.len())
+            .map(|k| edges[k * per])
+            .chain(edges.last().copied())
+            .collect();
+        let max = counts.iter().copied().fold(0.0, f64::max).max(1.0);
+        let picked = picked.map(|p| p / per);
+        if r.height <= 3 {
+            let w = (r.width as usize).min(counts.len());
+            let s = spark(&counts[..w], w);
+            let buf = f.buffer_mut();
+            for (k, ch) in s.chars().enumerate() {
+                let style = self.st(if picked == Some(k) { pal.accent } else { color });
+                put(buf, r.x + k as u16, r.y, &ch.to_string(), 1, style);
+                self.hit(Rect::new(r.x + k as u16, r.y, 1, 1), Hit::Item(i, k * per));
+            }
+            let (x, y) = if r.height == 1 { (r.x + w as u16 + 1, r.y) } else { (r.x, r.y + 1) };
+            put(f.buffer_mut(), x, y, &stats, r.right().saturating_sub(x), self.st(pal.muted));
+            return;
+        }
+        let yl = axis(max, &NumFmt::default());
+        let left = width(&yl) + 1;
+        let bars_h = r.height - 3; // stats, axis line, edge labels
+        let x0 = r.x + left;
+        let w = r.width.saturating_sub(left);
+        let n = counts.len().min(w as usize);
+        let bw = (w / n.max(1) as u16).max(1);
+        let gap = u16::from(bw >= 3);
+        let barw = bw - gap;
+        let top = r.y + 1;
+        let bottom = top + bars_h - 1;
+        put(f.buffer_mut(), r.x, r.y, &stats, r.width, self.st(pal.muted));
+        let buf = f.buffer_mut();
+        put(buf, r.x, top, &format!("{yl:>w$}", w = (left - 1) as usize), left, self.st(pal.muted));
+        put(buf, r.x, bottom, &format!("{:>w$}", "0", w = (left - 1) as usize), left, self.st(pal.muted));
+        // Bars leave their top row for the count when it fits.
+        let room = if bars_h >= 3 { bars_h - 1 } else { bars_h };
+        for k in 0..n {
+            let x = x0 + k as u16 * bw;
+            let e = (counts[k] / max * f64::from(room) * 8.0).round() as usize;
+            let style = self.st(if picked == Some(k) { pal.accent } else { color });
+            for dx in 0..barw {
+                vcol(buf, x + dx, bottom, room, e, style);
+            }
+            let label = format!("{}", counts[k]);
+            if barw >= width(&label) && counts[k] > 0.0 && bars_h >= 3 {
+                let ly = bottom - (e as u16).div_ceil(8).min(room);
+                let lx = x + (barw - width(&label)) / 2;
+                let mut ls = self.st(pal.muted);
+                if picked == Some(k) {
+                    ls = self.st(pal.text).add_modifier(Modifier::BOLD);
+                }
+                put(buf, lx, ly, &label, barw, ls);
+            }
+            self.hit(Rect::new(x, top, bw, bars_h + 2), Hit::Item(i, k * per));
+        }
+        // Axis line with percentile ticks, then edge labels where they fit.
+        let span = (edges[n] - edges[0]).max(f64::EPSILON);
+        let ax = bottom + 1;
+        let total_w = n as u16 * bw;
+        put(buf, x0, ax, &"─".repeat(total_w as usize), total_w, self.st(pal.line));
+        for (v, mark) in [(p50, "┬"), (p90, "┬"), (p99, "┬")] {
+            let x = x0 + (((v - edges[0]) / span) * f64::from(total_w.saturating_sub(1))).round() as u16;
+            put(buf, x.min(x0 + total_w.saturating_sub(1)), ax, mark, 1, self.st(pal.warn));
+        }
+        let ly = ax + 1;
+        let mut next_free = x0;
+        for k in 0..=n {
+            let label = axis(edges[k], fmt);
+            let at = x0 + (k as u16 * bw).min(total_w);
+            let x = if k == n { at.saturating_sub(width(&label)) } else { at };
+            if x >= next_free && x + width(&label) <= r.right() {
+                put(buf, x, ly, &label, width(&label), self.st(pal.muted));
+                next_free = x + width(&label) + 1;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Stacked and grouped bars
+    // -----------------------------------------------------------------------
+
+    fn draw_stacked(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let shown = self.shown(i, m);
+        let lh = if r.height >= 3 && m.series.len() > 1 {
+            self.legend(f, i, r, m, false, 1)
+        } else {
+            0
+        };
+        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
+        let n = m.labels.len();
+        let view = body.height as usize;
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(n.saturating_sub(view));
+        let totals: Vec<f64> = (0..n)
+            .map(|l| shown.iter().map(|s| m.get(l, *s).max(0.0)).sum())
+            .collect();
+        let max = totals.iter().copied().fold(0.0, f64::max).max(f64::EPSILON);
+        let texts: Vec<String> = totals.iter().map(|t| fmt_num(*t, fmt)).collect();
+        let vw = texts.iter().map(|t| width(t)).max().unwrap_or(1);
+        let label_w = m
+            .labels
+            .iter()
+            .map(|l| width(l))
+            .max()
+            .unwrap_or(4)
+            .clamp(3, (r.width / 3).clamp(4, 24));
+        let chart_w = body.width.saturating_sub(label_w + vw + 2);
+        let (sel, hov) = self.picks(i, hovered);
+        for (row, l) in (offset..n).take(view).enumerate() {
+            let y = body.y + row as u16;
+            let buf = f.buffer_mut();
+            put(buf, body.x, y, &format!("{:<w$}", trunc(&m.labels[l], label_w as usize), w = label_w as usize), label_w, self.label_style(l, sel, hov));
+            let x0 = body.x + label_w + 1;
+            let mut acc = 0.0;
+            let mut cell = 0u16;
+            for s in &shown {
+                acc += m.get(l, *s).max(0.0);
+                let end = ((acc / max) * f64::from(chart_w)).round() as u16;
+                if end > cell {
+                    let style = self.st(self.series_color(i, m, *s));
+                    let fill = FILLS[*s % FILLS.len()].repeat((end - cell) as usize);
+                    put(buf, x0 + cell, y, &fill, end - cell, style);
+                    cell = end;
+                }
+            }
+            let ts = self.st(pal.text).add_modifier(if hov == Some(l) { Modifier::BOLD } else { Modifier::empty() });
+            put(buf, body.right().saturating_sub(vw), y, &format!("{:>w$}", texts[l], w = vw as usize), vw, ts);
+            self.hit(Rect::new(body.x, y, body.width, 1), Hit::Item(i, l));
+        }
+    }
+
+    fn draw_grouped(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let shown = self.shown(i, m);
+        let k = shown.len().max(1) as u16;
+        let lh = if r.height >= k + 2 && m.series.len() > 1 {
+            self.legend(f, i, r, m, false, 1)
+        } else {
+            0
+        };
+        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
+        let n = m.labels.len();
+        let (sel, hov) = self.picks(i, hovered);
+        let label_w = m
+            .labels
+            .iter()
+            .map(|l| width(l))
+            .max()
+            .unwrap_or(4)
+            .clamp(3, (r.width / 3).clamp(4, 24));
+        if body.height < k {
+            // Too short for a group: one line of numbers per label.
+            let view = body.height as usize;
+            self.visible.borrow_mut()[i] = view.max(1);
+            let offset = self.panels[i].offset.min(n.saturating_sub(view));
+            for (row, l) in (offset..n).take(view).enumerate() {
+                let y = body.y + row as u16;
+                let nums = shown
+                    .iter()
+                    .map(|s| format!("{} {}", m.series[*s], axis(m.get(l, *s), fmt)))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let buf = f.buffer_mut();
+                put(buf, body.x, y, &trunc(&m.labels[l], label_w as usize), label_w, self.label_style(l, sel, hov));
+                put(buf, body.x + label_w + 1, y, &nums, body.width.saturating_sub(label_w + 1), self.st(pal.text));
+                self.hit(Rect::new(body.x, y, body.width, 1), Hit::Item(i, l));
+            }
+            return;
+        }
+        let view = (body.height / k) as usize;
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(n.saturating_sub(view));
+        let max = (0..n)
+            .flat_map(|l| shown.iter().map(move |s| (l, *s)))
+            .map(|(l, s)| m.get(l, s))
+            .fold(0.0, f64::max)
+            .max(f64::EPSILON);
+        let vw = (0..n)
+            .flat_map(|l| shown.iter().map(move |s| (l, *s)))
+            .map(|(l, s)| width(&fmt_num(m.get(l, s), fmt)))
+            .max()
+            .unwrap_or(1);
+        let gut: u16 = if m.series.len() > 1 { 2 } else { 0 };
+        let chart_w = body.width.saturating_sub(label_w + vw + 2 + gut);
+        for (g, l) in (offset..n).take(view).enumerate() {
+            let y0 = body.y + g as u16 * k;
+            for (j, s) in shown.iter().enumerate() {
+                let y = y0 + j as u16;
+                let v = m.get(l, *s);
+                let buf = f.buffer_mut();
+                if j == 0 {
+                    put(buf, body.x, y, &format!("{:<w$}", trunc(&m.labels[l], label_w as usize), w = label_w as usize), label_w, self.label_style(l, sel, hov));
+                }
+                let bar = hbar(v.max(0.0) / max * f64::from(chart_w));
+                let c = self.st(self.series_color(i, m, *s));
+                if gut > 0 {
+                    put(buf, body.x + label_w + 1, y, self.series_mark(i, *s), 1, c);
+                }
+                put(buf, body.x + label_w + 1 + gut, y, &bar, chart_w, c);
+                let t = fmt_num(v, fmt);
+                put(buf, body.right().saturating_sub(vw), y, &format!("{t:>w$}", w = vw as usize), vw, self.st(pal.text));
+            }
+            self.hit(Rect::new(body.x, y0, body.width, k), Hit::Item(i, l));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Several lines, and stacked areas
+    // -----------------------------------------------------------------------
+
+    /// Too short for a plot: one row per series, `● name ▁▂▅▇ last`.
+    fn series_rows(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix) {
+        let fmt = &self.dash.panels[i].fmt;
+        let shown = self.shown(i, m);
+        let name_w = shown.iter().map(|s| width(&m.series[*s])).max().unwrap_or(1).min(12);
+        for (row, s) in shown.iter().take(r.height as usize).enumerate() {
+            let y = r.y + row as u16;
+            let last = m.last(*s).map_or("—".into(), |(_, v)| axis(v, fmt));
+            let sw = r.width.saturating_sub(name_w + width(&last) + 4) as usize;
+            let c = self.series_color(i, m, *s);
+            let buf = f.buffer_mut();
+            put(buf, r.x, y, self.series_mark(i, *s), 1, self.st(c));
+            put(buf, r.x + 2, y, &format!("{:<w$}", trunc(&m.series[*s], name_w as usize), w = name_w as usize), name_w, self.st(self.palette.text));
+            put(buf, r.x + 3 + name_w, y, &spark(&m.column(*s), sw), sw as u16, self.st(c));
+            put(buf, r.right().saturating_sub(width(&last)), y, &last, width(&last), self.st(self.palette.text));
+            self.hit(Rect::new(r.x, y, name_w + 2, 1), Hit::Series(i, *s));
+        }
+    }
+
+    /// The y value of a threshold line (`target` on a line chart).
+    fn threshold(&self, i: usize) -> Option<f64> {
+        match &self.dash.panels[i].chart.target {
+            Some(crate::dash::spec::Max::Number(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn draw_lines(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        if r.height < 5 {
+            return self.series_rows(f, i, r, m);
+        }
+        let lh = self.legend(f, i, r, m, true, 2);
+        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
+        let shown = self.shown(i, m);
+        let n = m.labels.len();
+        let lines: Vec<Vec<(f64, f64)>> = shown
+            .iter()
+            .map(|s| {
+                (0..n)
+                    .filter_map(|l| m.values[l][*s].map(|v| (l as f64, v)))
+                    .collect()
+            })
+            .collect();
+        let thr = self.threshold(i);
+        let (lo, hi) = nice_bounds(
+            lines
+                .iter()
+                .flatten()
+                .map(|p| p.1)
+                .chain(thr),
+        );
+        let ylabels = [fmt_num(lo, fmt), fmt_num((lo + hi) / 2.0, fmt), fmt_num(hi, fmt)];
+        let yw = ylabels.iter().map(|l| width(l)).max().unwrap_or(1);
+        let xmax = (n.max(2) - 1) as f64;
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let guide: Vec<(f64, f64)> = picked
+            .map(|s| vec![(s as f64, lo), (s as f64, hi)])
+            .unwrap_or_default();
+        let dots: Vec<(f64, f64)> = picked
+            .map(|l| {
+                shown
+                    .iter()
+                    .filter_map(|s| m.values.get(l)?[*s].map(|v| (l as f64, v)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let thr_line: Vec<(f64, f64)> = thr.map(|t| vec![(0.0, t), (xmax, t)]).unwrap_or_default();
+        let mut datasets = vec![
+            Dataset::default()
+                .marker(symbols::Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(self.st(pal.line))
+                .data(&guide),
+            Dataset::default()
+                .marker(symbols::Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(self.st(pal.warn))
+                .data(&thr_line),
+        ];
+        for (k, s) in shown.iter().enumerate() {
+            datasets.push(
+                Dataset::default()
+                    .marker(symbols::Marker::Braille)
+                    .graph_type(GraphType::Line)
+                    .style(self.st(self.series_color(i, m, *s)))
+                    .data(&lines[k]),
+            );
+        }
+        datasets.push(
+            Dataset::default()
+                .marker(symbols::Marker::Dot)
+                .graph_type(GraphType::Scatter)
+                .style(self.st(pal.accent))
+                .data(&dots),
+        );
+        let first = trunc(&m.labels[0], 12);
+        let last = trunc(&m.labels[n - 1], 12);
+        let chart = Chart::new(datasets)
+            .x_axis(
+                Axis::default()
+                    .bounds([0.0, xmax])
+                    .style(self.st(pal.line))
+                    .labels_alignment(Alignment::Right)
+                    .labels([
+                        Span::styled(first, self.st(pal.muted)),
+                        Span::styled(last, self.st(pal.muted)),
+                    ]),
+            )
+            .y_axis(
+                Axis::default()
+                    .bounds([lo, hi])
+                    .style(self.st(pal.line))
+                    .labels(ylabels.into_iter().map(|l| Span::styled(l, self.st(pal.muted)))),
+            );
+        f.render_widget(chart, body);
+        let g = Self::chart_graph(body, yw);
+        if let Some(t) = thr {
+            // The threshold's value at its right end, so it reads as a number.
+            let y = g.y + ((hi - t) / (hi - lo).max(f64::EPSILON) * f64::from(g.height.saturating_sub(1))).round() as u16;
+            let label = format!(" {} ", fmt_num(t, fmt));
+            put(f.buffer_mut(), g.right().saturating_sub(width(&label)), y.min(g.bottom().saturating_sub(1)), &label, width(&label), self.st(pal.warn));
+        }
+        if m.series.len() > 1 && g.height > 0 {
+            for s in &shown {
+                if let Some((_, v)) = m.last(*s) {
+                    let y = g.y + ((hi - v) / (hi - lo).max(f64::EPSILON) * f64::from(g.height - 1)).round() as u16;
+                    let c = self.st(self.series_color(i, m, *s));
+                    put(f.buffer_mut(), g.right().saturating_sub(1), y.min(g.bottom() - 1), self.series_mark(i, *s), 1, c);
+                }
+            }
+        }
+        self.point_hits(i, g, n);
+    }
+
+    fn draw_area(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        if r.height < 5 {
+            return self.series_rows(f, i, r, m);
+        }
+        let lh = if m.series.len() > 1 { self.legend(f, i, r, m, true, 2) } else { 0 };
+        let body = Rect::new(r.x, r.y + lh, r.width, r.height - lh);
+        let shown = self.shown(i, m);
+        let n = m.labels.len();
+        let tops: Vec<f64> = (0..n)
+            .map(|l| shown.iter().map(|s| m.get(l, *s).max(0.0)).sum())
+            .collect();
+        let ymax = cm::nice_ceil(tops.iter().copied().fold(0.0, f64::max));
+        let ylabels = [fmt_num(ymax, fmt), fmt_num(ymax / 2.0, fmt), fmt_num(0.0, fmt)];
+        let yw = ylabels.iter().map(|l| width(l)).max().unwrap_or(1);
+        let g = Rect::new(body.x + yw + 1, body.y, body.width.saturating_sub(yw + 1), body.height - 1);
+        if g.width < 2 || g.height < 1 {
+            return self.series_rows(f, i, r, m);
+        }
+        let buf = f.buffer_mut();
+        for (k, l) in ylabels.iter().enumerate() {
+            let y = match k {
+                0 => g.y,
+                1 => g.y + g.height / 2,
+                _ => g.bottom() - 1,
+            };
+            put(buf, body.x, y, &format!("{l:>w$}", w = yw as usize), yw, self.st(pal.muted));
+            put(buf, body.x + yw, y, "┤", 1, self.st(pal.line));
+        }
+        let (w, h) = (usize::from(g.width) * 2, usize::from(g.height) * 4);
+        let cols: Vec<Vec<f64>> = shown.iter().map(|s| m.column(*s)).collect();
+        let mut pts: Vec<Vec<(f64, f64)>> = vec![vec![]; shown.len()];
+        for px in 0..w {
+            let t = if w > 1 { px as f64 / (w - 1) as f64 } else { 0.0 };
+            let mut base = 0.0;
+            for (k, col) in cols.iter().enumerate() {
+                let top = base + interp(col, t).max(0.0);
+                let (b, tp) = (base / ymax * h as f64, top / ymax * h as f64);
+                let top_row = (tp.ceil() as usize).min(h).saturating_sub(1);
+                for py in (b.round() as usize)..(tp.round() as usize).min(h) {
+                    // A solid edge on top and a texture per series below it.
+                    let weave = match k % 3 {
+                        0 => (px + py) % 2 == 0,
+                        1 => px % 2 == 0 && py % 2 == 0,
+                        _ => (px + 2 * py) % 4 == 0,
+                    };
+                    if py == top_row || weave {
+                        pts[k].push((px as f64, py as f64));
+                    }
+                }
+                if top > base && tp.round() as usize == b.round() as usize {
+                    pts[k].push((px as f64, (b.round() as usize).min(h - 1) as f64));
+                }
+                base = top;
+            }
+        }
+        let colors: Vec<Color> = shown.iter().map(|s| self.series_color(i, m, *s)).collect();
+        let canvas = Canvas::default()
+            .marker(symbols::Marker::Braille)
+            .x_bounds([0.0, (w - 1).max(1) as f64])
+            .y_bounds([0.0, (h - 1).max(1) as f64])
+            .paint(|ctx| {
+                for (k, p) in pts.iter().enumerate() {
+                    ctx.draw(&Points { coords: p, color: colors[k] });
+                }
+            });
+        f.render_widget(canvas, g);
+        // X labels under the plot; the picked label sits at its place, marked.
+        let (sel, hov) = self.picks(i, hovered);
+        let ly = g.bottom();
+        let buf = f.buffer_mut();
+        let first = trunc(&m.labels[0], 12);
+        let last = trunc(&m.labels[n - 1], 12);
+        put(buf, g.x, ly, &first, g.width, self.st(pal.muted));
+        put(buf, g.right().saturating_sub(width(&last)), ly, &last, width(&last), self.st(pal.muted));
+        if let Some(l) = hov.or(sel).filter(|l| *l < n) {
+            let x = g.x + ((l as f64 / (n.max(2) - 1) as f64) * f64::from(g.width - 1)).round() as u16;
+            put(buf, x, ly, "▲", 1, self.st(pal.accent));
+        }
+        if m.series.len() > 1 {
+            let mut top = 0.0;
+            for (k, col) in cols.iter().enumerate() {
+                top += col.last().copied().unwrap_or(0.0).max(0.0);
+                let rows = ((top / ymax) * f64::from(g.height)).ceil() as u16;
+                let y = g.bottom() - rows.clamp(1, g.height);
+                put(buf, g.right() - 1, y, self.series_mark(i, shown[k]), 1, self.st(colors[k]));
+            }
+        }
+        self.point_hits(i, g, n);
+    }
+
+    // -----------------------------------------------------------------------
+    // Heatmap
+    // -----------------------------------------------------------------------
+
+    fn draw_heatmap(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, color: Color, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let (nx, ny) = (m.labels.len(), m.series.len());
+        let max = m.values.iter().flatten().flatten().copied().fold(0.0, f64::max);
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let (mut bl, mut bs, mut bv) = (0, 0, f64::MIN);
+        for l in 0..nx {
+            for s in 0..ny {
+                if m.get(l, s) > bv {
+                    (bl, bs, bv) = (l, s, m.get(l, s));
+                }
+            }
+        }
+        let total: f64 = m.values.iter().flatten().flatten().sum();
+        let summary = format!(
+            "max {} at {} · {} · total {}",
+            fmt_num(bv.max(0.0), fmt),
+            m.labels[bl],
+            m.series[bs],
+            fmt_num(total, fmt)
+        );
+        let yw = m.series.iter().map(|s| width(s)).max().unwrap_or(1).min(10) + 1;
+        let fit_x = r.width.saturating_sub(yw) as usize;
+        if r.height < ny as u16 + 1 || fit_x == 0 {
+            // A strip of column totals, then the summary.
+            let totals: Vec<f64> = (0..nx).map(|l| m.total(l)).collect();
+            let tmax = totals.iter().copied().fold(0.0, f64::max);
+            let start = nx.saturating_sub(r.width as usize);
+            let buf = f.buffer_mut();
+            if r.height >= 2 {
+                for (k, l) in (start..nx).enumerate() {
+                    let lv = level(totals[l], tmax);
+                    let c = if lv == 0 { pal.line } else { color };
+                    put(buf, r.x + k as u16, r.y, SHADES[lv], 1, self.st(c));
+                    let best = (0..ny).max_by(|a, b| m.get(l, *a).total_cmp(&m.get(l, *b))).unwrap_or(0);
+                    self.hit(Rect::new(r.x + k as u16, r.y, 1, 1), Hit::Item(i, l * ny + best));
+                }
+            }
+            let y = r.y + u16::from(r.height >= 2);
+            put(f.buffer_mut(), r.x, y, &summary, r.width, self.st(pal.muted));
+            return;
+        }
+        let cw = (fit_x / nx).clamp(1, 6) as u16;
+        let shown_x = (fit_x / cw as usize).min(nx);
+        let start = nx - shown_x;
+        let glyph_w = if cw >= 3 { cw - 1 } else { cw };
+        let rows_left = r.height - ny as u16;
+        let show_xl = rows_left >= 1;
+        let show_legend = rows_left >= 2;
+        let x0 = r.x + yw;
+        let buf = f.buffer_mut();
+        for s in 0..ny {
+            let y = r.y + s as u16;
+            put(buf, r.x, y, &trunc(&m.series[s], (yw - 1) as usize), yw - 1, self.st(pal.muted));
+            for (k, l) in (start..nx).enumerate() {
+                let x = x0 + k as u16 * cw;
+                let idx = l * ny + s;
+                let lv = level(m.get(l, s), max);
+                let c = if picked == Some(idx) {
+                    pal.accent
+                } else if lv == 0 {
+                    pal.line
+                } else {
+                    color
+                };
+                put(buf, x, y, &SHADES[lv].repeat(glyph_w as usize), glyph_w, self.st(c));
+                self.hit(Rect::new(x, y, cw, 1), Hit::Item(i, idx));
+            }
+        }
+        if show_xl {
+            let y = r.y + ny as u16;
+            let mut next = x0;
+            for (k, l) in (start..nx).enumerate() {
+                let label = &m.labels[l];
+                let x = x0 + k as u16 * cw;
+                if x >= next && x + width(label) <= r.right() {
+                    put(buf, x, y, label, width(label), self.st(pal.muted));
+                    next = x + width(label) + 1;
+                }
+            }
+        }
+        if show_legend {
+            let y = r.y + ny as u16 + 1;
+            let mut spans: Vec<Span> = vec![Span::styled("· 0", self.st(pal.muted))];
+            for lv in 1..=4 {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(SHADES[lv], self.st(color)));
+                let t = max * lv as f64 / 4.0;
+                let t = if max.fract() == 0.0 && max >= 4.0 { t.floor() } else { t };
+                spans.push(Span::styled(
+                    format!(" ≤{}", axis(t, fmt)),
+                    self.st(pal.muted),
+                ));
+            }
+            spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
+            f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Calendar
+    // -----------------------------------------------------------------------
+
+    pub(super) fn draw_calendar(&self, f: &mut Frame, i: usize, r: Rect, pts: &[Point], color: Color, hovered: Option<usize>) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let Some(first) = pts.first().and_then(|p| cm::parse_day(&p.label)) else {
+            return self.nothing(f, r);
+        };
+        let n = pts.len();
+        let max = pts.iter().map(|p| p.value).fold(0.0, f64::max);
+        let total: f64 = pts.iter().map(|p| p.value).sum();
+        let active = pts.iter().filter(|p| p.value > 0.0).count();
+        let best = pts
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.value.total_cmp(&b.1.value))
+            .map(|(k, _)| k)
+            .unwrap_or(0);
+        let streak = pts.iter().rev().take_while(|p| p.value > 0.0).count();
+        let day_name = |d: i64| {
+            let (_, mo, dd) = cm::civil_from_days(d);
+            format!("{} {dd} {}", DAY_NAMES[cm::weekday(d)], MONTH_NAMES[mo as usize - 1])
+        };
+        let summary = format!(
+            "{} total · {active} of {n} days active · best {} on {} · streak {streak}",
+            fmt_num(total, fmt),
+            fmt_num(max, fmt),
+            day_name(first + best as i64),
+        );
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let glyph = |k: usize| SHADES[level(pts[k].value, max)];
+        let style = |k: usize| {
+            self.st(if picked == Some(k) {
+                pal.accent
+            } else if pts[k].value <= 0.0 {
+                pal.line
+            } else {
+                color
+            })
+        };
+        if r.height < 8 {
+            let w = r.width as usize;
+            let start = n.saturating_sub(w);
+            if r.height >= 2 {
+                let buf = f.buffer_mut();
+                for (x, k) in (start..n).enumerate() {
+                    put(buf, r.x + x as u16, r.y, glyph(k), 1, style(k));
+                    self.hit(Rect::new(r.x + x as u16, r.y, 1, 1), Hit::Item(i, k));
+                }
+            }
+            let y = r.y + u16::from(r.height >= 2);
+            let rest = Rect::new(r.x, y, r.width, r.bottom() - y);
+            self.text_lines(f, rest, vec![Line::from(Span::styled(summary, self.st(pal.muted)))]);
+            return;
+        }
+        // Weeks are columns (Monday on top), months label the first row.
+        let left = 4u16;
+        let wk0 = first - cm::weekday(first) as i64; // the Monday of the first week
+        let last = first + n as i64 - 1;
+        let weeks = ((last - wk0) / 7 + 1) as u16;
+        let cw: u16 = if (r.width - left) / 2 >= weeks.min(26) { 2 } else { 1 };
+        let fit = (r.width - left) / cw;
+        let w_start = weeks.saturating_sub(fit);
+        let top = r.y + 1;
+        let buf = f.buffer_mut();
+        for (row, name) in [(0, "Mon"), (2, "Wed"), (4, "Fri")] {
+            put(buf, r.x, top + row, name, 3, self.st(pal.muted));
+        }
+        let mut next_label = r.x + left;
+        for w in w_start..weeks {
+            let x = r.x + left + (w - w_start) * cw;
+            let monday = wk0 + i64::from(w) * 7;
+            for wd in 0..7 {
+                let d = monday + wd;
+                if d < first || d > last {
+                    continue;
+                }
+                let k = (d - first) as usize;
+                put(buf, x, top + wd as u16, glyph(k), 1, style(k));
+                self.hit(Rect::new(x, top + wd as u16, cw, 1), Hit::Item(i, k));
+            }
+            // A month name where the week holds its first day (or the first column).
+            let starts = (0..7).map(|wd| monday + wd).find(|d| cm::civil_from_days(*d).2 == 1);
+            let label_day = starts.or((w == w_start).then_some(monday.max(first)));
+            if let Some(d) = label_day {
+                let name = MONTH_NAMES[cm::civil_from_days(d).1 as usize - 1];
+                if x >= next_label && x + 3 <= r.right() {
+                    put(buf, x, r.y, name, 3, self.st(pal.muted));
+                    next_label = x + 4;
+                }
+            }
+        }
+        if r.height >= 9 {
+            let y = top + 7;
+            let mut spans = vec![Span::styled("less ", self.st(pal.muted))];
+            for lv in 0..=4 {
+                spans.push(Span::styled(SHADES[lv], self.st(if lv == 0 { pal.line } else { color })));
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(format!("more   {summary}"), self.st(pal.muted)));
+            f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Scatter
+    // -----------------------------------------------------------------------
+
+    fn draw_scatter(&self, f: &mut Frame, i: usize, r: Rect, dots: &[Dot], color: Color, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        if dots.is_empty() {
+            return self.nothing(f, r);
+        }
+        let (xlo, xhi) = nice_bounds(dots.iter().map(|d| d.x));
+        let (ylo, yhi) = nice_bounds(dots.iter().map(|d| d.y));
+        let corr = cm::correlation(dots).map_or(String::new(), |c| format!(" · r {c:.2}"));
+        let stats = format!(
+            "{} points · x {}–{} · y {}–{}{corr}",
+            dots.len(),
+            axis(dots.iter().map(|d| d.x).fold(f64::MAX, f64::min), fmt),
+            axis(dots.iter().map(|d| d.x).fold(f64::MIN, f64::max), fmt),
+            axis(dots.iter().map(|d| d.y).fold(f64::MAX, f64::min), fmt),
+            axis(dots.iter().map(|d| d.y).fold(f64::MIN, f64::max), fmt),
+        );
+        if r.height <= 4 || r.width < 16 {
+            return self.text_lines(f, r, vec![Line::from(Span::styled(stats, self.st(pal.muted)))]);
+        }
+        let ylabels = [axis(yhi, fmt), axis(ylo, fmt)];
+        let yw = ylabels.iter().map(|l| width(l)).max().unwrap_or(1);
+        let g = Rect::new(r.x + yw + 1, r.y + 1, r.width - yw - 1, r.height - 2);
+        let buf = f.buffer_mut();
+        put(buf, r.x, r.y, &stats, r.width, self.st(pal.muted));
+        put(buf, r.x, g.y, &format!("{:>w$}", ylabels[0], w = yw as usize), yw, self.st(pal.muted));
+        put(buf, r.x, g.bottom() - 1, &format!("{:>w$}", ylabels[1], w = yw as usize), yw, self.st(pal.muted));
+        for y in g.y..g.bottom() {
+            put(buf, g.x - 1, y, "│", 1, self.st(pal.line));
+        }
+        let (xl, xh) = (axis(xlo, fmt), axis(xhi, fmt));
+        put(buf, g.x, g.bottom(), &xl, g.width, self.st(pal.muted));
+        put(buf, g.right().saturating_sub(width(&xh)), g.bottom(), &xh, width(&xh), self.st(pal.muted));
+        let (w, h) = (f64::from(g.width) * 2.0, f64::from(g.height) * 4.0);
+        let sx = |x: f64| ((x - xlo) / (xhi - xlo).max(f64::EPSILON) * (w - 1.0)).round();
+        let sy = |y: f64| ((y - ylo) / (yhi - ylo).max(f64::EPSILON) * (h - 1.0)).round();
+        let smax = dots.iter().filter_map(|d| d.size).fold(0.0, f64::max);
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let disc = |d: &Dot| -> Vec<(f64, f64)> {
+            let rad = match d.size {
+                Some(z) if smax > 0.0 => 0.6 + (z.max(0.0) / smax).sqrt() * 3.0,
+                _ => 0.6,
+            };
+            let (cx, cy) = (sx(d.x), sy(d.y));
+            let k = rad.ceil() as i64;
+            let mut out = vec![];
+            for dy in -k..=k {
+                for dx in -k..=k {
+                    let (x, y) = (cx + dx as f64, cy + dy as f64);
+                    if ((dx * dx + dy * dy) as f64).sqrt() <= rad && x >= 0.0 && y >= 0.0 && x < w && y < h {
+                        out.push((x, y));
+                    }
+                }
+            }
+            out
+        };
+        let normal: Vec<(f64, f64)> = dots
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| picked != Some(*k))
+            .flat_map(|(_, d)| disc(d))
+            .collect();
+        let chosen: Vec<(f64, f64)> = picked.and_then(|k| dots.get(k)).map(disc).unwrap_or_default();
+        let canvas = Canvas::default()
+            .marker(symbols::Marker::Braille)
+            .x_bounds([0.0, w - 1.0])
+            .y_bounds([0.0, h - 1.0])
+            .paint(|ctx| {
+                ctx.draw(&Points { coords: &normal, color });
+                ctx.draw(&Points { coords: &chosen, color: pal.accent });
+            });
+        f.render_widget(canvas, g);
+        for (k, d) in dots.iter().enumerate() {
+            let cx = g.x + (sx(d.x) / 2.0) as u16;
+            let cy = g.bottom() - 1 - (sy(d.y) / 4.0) as u16;
+            self.hit(Rect::new(cx.min(g.right() - 1), cy.max(g.y), 1, 1), Hit::Item(i, k));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Candles
+    // -----------------------------------------------------------------------
+
+    fn draw_candles(&self, f: &mut Frame, i: usize, r: Rect, cs: &[Candle], hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let Some(last) = cs.last() else {
+            return self.nothing(f, r);
+        };
+        let n = cs.len();
+        let prev = if n >= 2 { cs[n - 2].close } else { last.open };
+        let ch = last.close - prev;
+        let (arrow, c) = if ch >= 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
+        let pct = if prev.abs() > f64::EPSILON { ch / prev.abs() * 100.0 } else { 0.0 };
+        let head = vec![
+            Span::styled(fmt_num(last.close, fmt), self.st(pal.text).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(" {arrow} {}{} ({pct:+.2}%)", if ch >= 0.0 { "+" } else { "-" }, fmt_num(ch.abs(), fmt)),
+                self.st(c),
+            ),
+            Span::styled(format!("  {}", last.label), self.st(pal.muted)),
+        ];
+        f.render_widget(Paragraph::new(Line::from(head)), Rect::new(r.x, r.y, r.width, 1));
+        if r.height <= 3 || r.width < 16 {
+            if r.height >= 2 {
+                let closes: Vec<f64> = cs.iter().map(|c| c.close).collect();
+                put(f.buffer_mut(), r.x, r.y + 1, &spark(&closes, r.width as usize), r.width, self.st(c));
+            }
+            return;
+        }
+        // Prices on the right, one or two columns per candle, newest kept.
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let rows = r.height - 2;
+        let probe: Vec<String> = cs.iter().map(|c| fmt_num(c.high, fmt)).collect();
+        let aw = probe.iter().map(|l| width(l)).max().unwrap_or(4) + 2;
+        let cols = r.width.saturating_sub(aw);
+        let cw: u16 = if cols / 2 >= n.min(40) as u16 { 2 } else { 1 };
+        let visible = (cols / cw).max(1) as usize;
+        let mut start = n.saturating_sub(visible);
+        if let Some(p) = picked.filter(|p| *p < start) {
+            start = p;
+        }
+        let shown = &cs[start..(start + visible).min(n)];
+        let hi = shown.iter().map(|c| c.high).fold(f64::MIN, f64::max);
+        let lo = shown.iter().map(|c| c.low).fold(f64::MAX, f64::min);
+        let (lo, hi) = if hi > lo { (lo, hi) } else { (lo - 1.0, hi + 1.0) };
+        let step = (hi - lo) / f64::from(rows);
+        let top = r.y + 1;
+        let buf = f.buffer_mut();
+        for (k, cd) in shown.iter().enumerate() {
+            let x = r.x + k as u16 * cw;
+            let (blo, bhi) = (cd.open.min(cd.close), cd.open.max(cd.close));
+            let style = self.st(if cd.up() { pal.good } else { pal.bad });
+            for row in 0..rows {
+                let ctop = hi - f64::from(row) * step;
+                let cbot = ctop - step;
+                let mid = (ctop + cbot) / 2.0;
+                let body = bhi >= cbot && blo <= ctop;
+                // Up bodies are hollow (double line), down bodies solid, so
+                // direction reads without colour.
+                let g = if body {
+                    if cd.up() { "║" } else { "┃" }
+                } else {
+                    let upper = cd.high >= mid && cd.low <= ctop;
+                    let lower = cd.high >= cbot && cd.low <= mid;
+                    match (upper, lower) {
+                        (true, true) => "│",
+                        (true, false) => "╵",
+                        (false, true) => "╷",
+                        _ => " ",
+                    }
+                };
+                if g != " " {
+                    put(buf, x, top + row, g, 1, style);
+                }
+            }
+            self.hit(Rect::new(x, top, cw, rows + 1), Hit::Item(i, start + k));
+        }
+        // Axis: high, middle, low, and the last close tagged where it sits.
+        let ax = (r.right() + 1).saturating_sub(aw);
+        for (row, v) in [(0, hi), (rows / 2, (hi + lo) / 2.0), (rows - 1, lo)] {
+            put(buf, ax, top + row, &fmt_num(v, fmt), aw - 1, self.st(pal.muted));
+        }
+        let lrow = (((hi - last.close) / step).floor() as u16).min(rows - 1);
+        put(buf, ax.saturating_sub(1), top + lrow, &format!("◀{}", fmt_num(last.close, fmt)), aw, self.st(c));
+        let by = top + rows;
+        put(buf, r.x, by, &trunc(&shown[0].label, 12), cols, self.st(pal.muted));
+        let ll = trunc(&shown[shown.len() - 1].label, 12);
+        let lx = (r.x + shown.len() as u16 * cw).saturating_sub(width(&ll)).max(r.x);
+        put(buf, lx, by, &ll, width(&ll), self.st(pal.muted));
+        if let Some(p) = picked.filter(|p| *p >= start && *p < start + shown.len()) {
+            put(buf, r.x + (p - start) as u16 * cw, by, "▲", 1, self.st(pal.accent));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Bullet
+    // -----------------------------------------------------------------------
+
+    fn draw_bullets(&self, f: &mut Frame, i: usize, r: Rect, bs: &[BulletRow], color: Color, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        if bs.is_empty() {
+            return self.nothing(f, r);
+        }
+        let texts: Vec<String> = bs
+            .iter()
+            .map(|b| match b.target {
+                Some(t) if b.value >= t => format!("{} / {} ✓", axis(b.value, fmt), axis(t, fmt)),
+                Some(t) => format!("{} / {}", axis(b.value, fmt), axis(t, fmt)),
+                None => axis(b.value, fmt),
+            })
+            .collect();
+        let tw = texts.iter().map(|t| width(t)).max().unwrap_or(1);
+        let single = bs.len() == 1 && bs[0].label == self.dash.panels[i].title;
+        let label_w = if single {
+            0
+        } else {
+            bs.iter().map(|b| width(&b.label)).max().unwrap_or(4).clamp(3, (r.width / 4).clamp(3, 20))
+        };
+        let bar_w = r.width.saturating_sub(label_w + u16::from(label_w > 0) + tw + 1);
+        let bh: u16 = if r.height >= bs.len() as u16 * 3 { 3 } else { 1 };
+        let view = (r.height / bh) as usize;
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(bs.len().saturating_sub(view));
+        let (sel, hov) = self.picks(i, hovered);
+        for (row, k) in (offset..bs.len()).take(view).enumerate() {
+            let b = &bs[k];
+            let y0 = r.y + row as u16 * bh;
+            let ymid = y0 + bh / 2;
+            let x0 = r.x + label_w + u16::from(label_w > 0);
+            let at = |v: f64| (v / b.max.max(f64::EPSILON) * f64::from(bar_w)).clamp(0.0, f64::from(bar_w));
+            let band = |cell: u16| {
+                let v = (f64::from(cell) + 0.5) / f64::from(bar_w) * b.max;
+                let region = b.bands.iter().filter(|e| **e <= v).count();
+                if b.bands.is_empty() {
+                    "─"
+                } else {
+                    ["▓", "▒", "░"][region.min(2)]
+                }
+            };
+            let buf = f.buffer_mut();
+            if label_w > 0 {
+                put(buf, r.x, ymid, &format!("{:<w$}", trunc(&b.label, label_w as usize), w = label_w as usize), label_w, self.label_style(k, sel, hov));
+            }
+            for y in y0..y0 + bh {
+                for cell in 0..bar_w {
+                    put(buf, x0 + cell, y, band(cell), 1, self.st(pal.line));
+                }
+            }
+            let bar = hbar(at(b.value));
+            put(buf, x0, ymid, &bar, bar_w, self.st(if hov == Some(k) || sel == Some(k) { pal.accent } else { color }));
+            if let Some(t) = b.target {
+                let tx = x0 + (at(t).round() as u16).min(bar_w.saturating_sub(1));
+                for y in y0..y0 + bh {
+                    put(buf, tx, y, "┃", 1, self.st(pal.text));
+                }
+            }
+            let met = b.target.is_some_and(|t| b.value >= t);
+            put(buf, r.right().saturating_sub(tw), ymid, &format!("{:>w$}", texts[k], w = tw as usize), tw, self.st(if met { pal.good } else { pal.text }));
+            self.hit(Rect::new(r.x, y0, r.width, bh), Hit::Item(i, k));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Waffle
+    // -----------------------------------------------------------------------
+
+    /// Rows and columns for a 100-cell grid in this box, and the cell width.
+    fn waffle_grid(r: Rect) -> (u16, u16, u16) {
+        for (rows, cols) in [(10u16, 10u16), (5, 20), (4, 25), (2, 50)] {
+            if r.height >= rows {
+                if r.width >= cols * 2 + 8 {
+                    return (rows, cols, 2);
+                }
+                if r.width >= cols {
+                    return (rows, cols, 1);
+                }
+            }
+        }
+        (1, r.width.max(1), 1)
+    }
+
+    pub(super) fn draw_waffle_ratio(&self, f: &mut Frame, r: Rect, value: f64, max: f64, color: Color, fmt: &NumFmt) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let ratio = if max > 0.0 { (value / max).clamp(0.0, 1.0) } else { 0.0 };
+        let pct = format!("{:.0}%", ratio * 100.0);
+        let of = format!("{} of {}", fmt_num(value, fmt), fmt_num(max, fmt));
+        let (rows, cols, cw) = Self::waffle_grid(Rect::new(r.x, r.y, r.width.saturating_sub(width(&pct) + 1), r.height));
+        let cells = u32::from(rows) * u32::from(cols);
+        let filled = (ratio * f64::from(cells)).round() as u32;
+        let buf = f.buffer_mut();
+        for k in 0..cells {
+            let (row, col) = ((k / u32::from(cols)) as u16, (k % u32::from(cols)) as u16);
+            let (g, c) = if k < filled { ("■", color) } else { ("□", pal.line) };
+            put(buf, r.x + col * cw, r.y + row, g, 1, self.st(c));
+        }
+        let gx = r.x + cols * cw + 1;
+        if rows == 1 {
+            put(buf, gx, r.y, &format!("{pct} · {of}"), r.right().saturating_sub(gx), self.st(pal.text));
+        } else {
+            let y = r.y + rows / 2 - 1;
+            put(buf, gx, y, &pct, r.right().saturating_sub(gx), self.st(color).add_modifier(Modifier::BOLD));
+            put(buf, gx, y + 1, &of, r.right().saturating_sub(gx), self.st(pal.muted));
+        }
+    }
+
+    pub(super) fn draw_waffle(&self, f: &mut Frame, i: usize, r: Rect, pts: &[Point], hovered: Option<usize>) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let total: f64 = pts.iter().map(|p| p.value.max(0.0)).sum();
+        if pts.is_empty() || total <= 0.0 {
+            return self.nothing(f, r);
+        }
+        let (sel, hov) = self.picks(i, hovered);
+        let picked = hov.or(sel);
+        let lw = pts.iter().map(|p| width(&p.label)).max().unwrap_or(4).min(16) + 12;
+        let legend_right = r.width >= 20 + lw && r.height >= 4;
+        let grid_box = if legend_right {
+            Rect::new(r.x, r.y, r.width - lw - 1, r.height)
+        } else {
+            Rect::new(r.x, r.y, r.width, r.height.saturating_sub(pts.len().min(3) as u16).max(1))
+        };
+        let (rows, cols, cw) = Self::waffle_grid(grid_box);
+        let cells = usize::from(rows) * usize::from(cols);
+        // Largest remainder: every cell belongs to one category.
+        let exact: Vec<f64> = pts.iter().map(|p| p.value.max(0.0) / total * cells as f64).collect();
+        let mut counts: Vec<usize> = exact.iter().map(|e| e.floor() as usize).collect();
+        let mut rest: Vec<usize> = (0..pts.len()).collect();
+        rest.sort_by(|a, b| (exact[*b] - exact[*b].floor()).total_cmp(&(exact[*a] - exact[*a].floor())));
+        let short = cells.saturating_sub(counts.iter().sum());
+        for k in rest.into_iter().take(short) {
+            counts[k] += 1;
+        }
+        let mark = |k: usize| if pts[k].label == "Other" && k + 1 == pts.len() { "·" } else { MARKS[k % MARKS.len()] };
+        let col = |k: usize| {
+            if picked == Some(k) {
+                pal.accent
+            } else if pts[k].label == "Other" && k + 1 == pts.len() {
+                pal.muted
+            } else {
+                pal.series(k)
+            }
+        };
+        let buf = f.buffer_mut();
+        let mut cell = 0usize;
+        for (k, c) in counts.iter().enumerate() {
+            for _ in 0..*c {
+                let (row, cc) = ((cell / usize::from(cols)) as u16, (cell % usize::from(cols)) as u16);
+                let (x, y) = (grid_box.x + cc * cw, grid_box.y + row);
+                put(buf, x, y, mark(k), 1, self.st(col(k)));
+                self.hit(Rect::new(x, y, cw, 1), Hit::Item(i, k));
+                cell += 1;
+            }
+        }
+        let legend = if legend_right {
+            Rect::new(r.right() - lw, r.y, lw, r.height)
+        } else {
+            Rect::new(r.x, grid_box.y + rows, r.width, r.bottom().saturating_sub(grid_box.y + rows))
+        };
+        let view = legend.height as usize;
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(pts.len().saturating_sub(view));
+        for (row, k) in (offset..pts.len()).take(view).enumerate() {
+            let y = legend.y + row as u16;
+            let pct = format!("{:>3.0}%", pts[k].value.max(0.0) / total * 100.0);
+            let v = axis(pts[k].value, fmt);
+            let name_w = legend.width.saturating_sub(width(&pct) + width(&v) + 4);
+            let buf = f.buffer_mut();
+            put(buf, legend.x, y, mark(k), 1, self.st(col(k)));
+            put(buf, legend.x + 2, y, &format!("{:<w$}", trunc(&pts[k].label, name_w as usize), w = name_w as usize), name_w, self.label_style(k, sel, hov));
+            put(buf, legend.x + 2 + name_w, y, &format!(" {v}"), width(&v) + 1, self.st(pal.text));
+            put(buf, legend.right().saturating_sub(width(&pct)), y, &pct, width(&pct), self.st(pal.muted));
+            self.hit(Rect::new(legend.x, y, legend.width, 1), Hit::Item(i, k));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Funnel
+    // -----------------------------------------------------------------------
+
+    pub(super) fn draw_funnel(&self, f: &mut Frame, i: usize, r: Rect, pts: &[Point], color: Color, hovered: Option<usize>) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let Some(first) = pts.first().map(|p| p.value) else {
+            return self.nothing(f, r);
+        };
+        let n = pts.len();
+        let conv = |k: usize| {
+            let prev = if k == 0 { first } else { pts[k - 1].value };
+            if prev.abs() > f64::EPSILON { pts[k].value / prev * 100.0 } else { 0.0 }
+        };
+        let (sel, hov) = self.picks(i, hovered);
+        if (r.height as usize) < n {
+            let mut spans = vec![];
+            for (k, p) in pts.iter().enumerate() {
+                if k > 0 {
+                    spans.push(Span::styled(format!(" → {:.0}% → ", conv(k)), self.st(pal.muted)));
+                }
+                spans.push(Span::styled(format!("{} {}", p.label, axis(p.value, fmt)), self.st(pal.text)));
+            }
+            return self.text_lines(f, r, vec![Line::from(spans)]);
+        }
+        let gaps = r.height as usize >= 2 * n - 1;
+        let vals: Vec<String> = pts.iter().map(|p| fmt_num(p.value, fmt)).collect();
+        let vw = vals.iter().map(|v| width(v)).max().unwrap_or(1);
+        let label_w = pts.iter().map(|p| width(&p.label)).max().unwrap_or(4).clamp(3, (r.width / 4).clamp(3, 20));
+        let tail_w = vw + 6;
+        let bw = r.width.saturating_sub(label_w + 1 + tail_w + 1);
+        self.visible.borrow_mut()[i] = n;
+        for (k, p) in pts.iter().enumerate() {
+            let y = r.y + if gaps { 2 * k as u16 } else { k as u16 };
+            let cells = if first > 0.0 { (p.value.max(0.0) / first * f64::from(bw)).round() as u16 } else { 0 };
+            let cells = cells.max(u16::from(p.value > 0.0)).min(bw);
+            let x0 = r.x + label_w + 1 + (bw - cells) / 2;
+            let picked = hov == Some(k) || sel == Some(k);
+            let buf = f.buffer_mut();
+            put(buf, r.x, y, &format!("{:<w$}", trunc(&p.label, label_w as usize), w = label_w as usize), label_w, self.label_style(k, sel, hov));
+            put(buf, x0, y, &"█".repeat(cells as usize), cells, self.st(if picked { pal.accent } else { color }));
+            let share = if first.abs() > f64::EPSILON { p.value / first * 100.0 } else { 0.0 };
+            let tail = format!("{:>w$} {:>4.0}%", vals[k], share, w = vw as usize);
+            put(buf, r.right().saturating_sub(width(&tail)), y, &tail, width(&tail), self.st(pal.text));
+            if gaps && k + 1 < n {
+                let note = format!("↓ {:.0}%", conv(k + 1));
+                let cx = r.x + label_w + 1 + bw.saturating_sub(width(&note)) / 2;
+                put(buf, cx, y + 1, &note, width(&note), self.st(pal.muted));
+            }
+            self.hit(Rect::new(r.x, y, r.width, 1 + u16::from(gaps && k + 1 < n)), Hit::Item(i, k));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Treemap
+    // -----------------------------------------------------------------------
+
+    pub(super) fn draw_treemap(&self, f: &mut Frame, i: usize, r: Rect, pts: &[Point], hovered: Option<usize>) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let mut order: Vec<usize> = (0..pts.len()).filter(|k| pts[*k].value > 0.0).collect();
+        order.sort_by(|a, b| pts[*b].value.total_cmp(&pts[*a].value));
+        if order.is_empty() {
+            return self.nothing(f, r);
+        }
+        let total: f64 = order.iter().map(|k| pts[*k].value).sum();
+        let (sel, hov) = self.picks(i, hovered);
+        let layout = |area: Rect| -> Vec<Rect> {
+            let vals: Vec<f64> = order.iter().map(|k| pts[*k].value).collect();
+            // Cells are about twice as tall as wide: lay out in square units.
+            squarify(&vals, f64::from(area.width), f64::from(area.height) * 2.0)
+                .into_iter()
+                .map(|(x, y, w, h)| {
+                    let x0 = area.x + x.round() as u16;
+                    let x1 = area.x + (x + w).round() as u16;
+                    let y0 = area.y + (y / 2.0).round() as u16;
+                    let y1 = area.y + ((y + h) / 2.0).round() as u16;
+                    Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+                })
+                .collect()
+        };
+        let labelled = |t: &Rect| t.width >= 5 && t.height >= 2;
+        let mut area = r;
+        let mut tiles = layout(area);
+        let unlabelled = tiles.iter().any(|t| !labelled(t));
+        if unlabelled && r.height >= 6 {
+            area.height -= 1;
+            tiles = layout(area);
+        }
+        let mut missing: Vec<String> = vec![];
+        for (rank, (k, t)) in order.iter().zip(&tiles).enumerate() {
+            if t.width == 0 || t.height == 0 {
+                missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                continue;
+            }
+            let picked = hov == Some(*k) || sel == Some(*k);
+            let c = if picked { pal.accent } else { pal.series(rank) };
+            let pct = format!("{:.0}%", pts[*k].value / total * 100.0);
+            if labelled(t) {
+                let title = Span::styled(
+                    trunc(&pts[*k].label, t.width.saturating_sub(2) as usize),
+                    Style::default().fg(if picked { pal.accent } else { pal.text }).add_modifier(Modifier::BOLD),
+                );
+                let foot = format!("{} {pct}", axis(pts[*k].value, fmt));
+                let mut block = Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(self.st(c))
+                    .title(Line::from(title));
+                if width(&foot) + 2 <= t.width {
+                    block = block.title_bottom(Line::from(Span::styled(foot, self.st(pal.muted))).right_aligned());
+                } else {
+                    missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                }
+                f.render_widget(block, *t);
+            } else {
+                let buf = f.buffer_mut();
+                for y in t.y..t.bottom() {
+                    put(buf, t.x, y, &"▒".repeat(t.width as usize), t.width, self.st(c));
+                }
+                missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+            }
+            self.hit(*t, Hit::Item(i, *k));
+        }
+        if area.height < r.height && !missing.is_empty() {
+            let text = format!("also: {}", missing.join(" · "));
+            put(f.buffer_mut(), r.x, r.bottom() - 1, &text, r.width, self.st(pal.muted));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Scorecard
+    // -----------------------------------------------------------------------
+
+    fn draw_scorecard(&self, f: &mut Frame, i: usize, r: Rect, sc: &Scorecard, color: Color, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let exact = fmt_num(sc.value, fmt);
+        // Against the compare field, else the previous point, else the previous fetch.
+        let against = sc.compare.clone().or_else(|| {
+            self.panels[i].prev_number.map(|p| (p, "last change".to_string()))
+        });
+        let mut delta: Vec<Span> = match against {
+            Some((c, name)) => {
+                let d = sc.value - c;
+                if d.abs() <= f64::EPSILON {
+                    vec![Span::styled(format!("= same as {name}"), self.st(pal.muted))]
+                } else {
+                    let (arrow, col) = if d > 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
+                    let pct = if c.abs() > f64::EPSILON { format!(" ({:+.1}%)", d / c.abs() * 100.0) } else { String::new() };
+                    vec![
+                        Span::styled(format!("{arrow} {}{}{pct}", if d > 0.0 { "+" } else { "-" }, fmt_num(d.abs(), fmt)), self.st(col)),
+                        Span::styled(format!(" vs {name}"), self.st(pal.muted)),
+                    ]
+                }
+            }
+            None => vec![],
+        };
+        let target: Vec<Span> = match sc.target {
+            Some(t) if t.abs() > f64::EPSILON => {
+                let share = sc.value / t * 100.0;
+                vec![Span::styled(
+                    format!("{share:.0}% of target {}{}", fmt_num(t, fmt), if sc.value >= t { " ✓" } else { "" }),
+                    self.st(if sc.value >= t { pal.good } else { pal.muted }),
+                )]
+            }
+            _ => vec![],
+        };
+        let vals: Vec<f64> = sc.history.iter().map(|h| h.1).collect();
+        let value_style = self.st(color).add_modifier(Modifier::BOLD);
+        if r.height <= 2 {
+            let mut spans = vec![Span::styled(exact, value_style), Span::raw("  ")];
+            spans.extend(delta);
+            if r.height == 1 {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(spark(&vals, 12), self.st(color)));
+                spans.push(Span::raw("  "));
+                spans.extend(target);
+                f.render_widget(Paragraph::new(Line::from(spans)), r);
+            } else {
+                f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, r.y, r.width, 1));
+                let mut two = vec![Span::styled(spark(&vals, (r.width / 2) as usize), self.st(color)), Span::raw("  ")];
+                two.extend(target);
+                f.render_widget(Paragraph::new(Line::from(two)), Rect::new(r.x, r.y + 1, r.width, 1));
+            }
+            return;
+        }
+        // Big digits when there is room, and the exact number beside them as
+        // text, so a reader of the screen's text still gets it.
+        let (big, _) = self.kpi_text(i, &serde_json::json!(sc.value), r.width);
+        let mut y = r.y;
+        if r.height >= 6 && big.len() == 3 {
+            let bw = width(&big[0]);
+            for row in &big {
+                f.render_widget(Paragraph::new(Span::styled(row.clone(), value_style)), Rect::new(r.x, y, r.width, 1));
+                y += 1;
+            }
+            if bw + 2 + width(&exact) <= r.width {
+                put(f.buffer_mut(), r.right() - width(&exact), y - 2, &exact, width(&exact), self.st(pal.text));
+            } else {
+                delta.insert(0, Span::styled(format!("{exact}  "), self.st(pal.text)));
+            }
+        } else {
+            put(f.buffer_mut(), r.x, y, &exact, r.width, value_style);
+            y += 1;
+        }
+        f.render_widget(Paragraph::new(Line::from(delta)), Rect::new(r.x, y, r.width, 1));
+        y += 1;
+        let tgt_rows = u16::from(!target.is_empty());
+        let spark_h = r.bottom().saturating_sub(y + tgt_rows);
+        if spark_h > 0 && !vals.is_empty() {
+            let w = r.width as usize;
+            let start = vals.len().saturating_sub(w);
+            let shown = &vals[start..];
+            let k = (w / shown.len()).clamp(1, 8) as u16;
+            let top_v = shown.iter().copied().fold(0.0, f64::max).max(sc.target.unwrap_or(0.0)).max(f64::EPSILON);
+            let (sel, hov) = self.picks(i, hovered);
+            let picked = hov.or(sel);
+            let bottom = y + spark_h - 1;
+            let ty = sc.target.filter(|_| spark_h >= 2).map(|t| {
+                let e = (t / top_v * f64::from(spark_h) * 8.0).round() as u16;
+                bottom - (e / 8).min(spark_h - 1)
+            });
+            let buf = f.buffer_mut();
+            if let Some(ty) = ty {
+                put(buf, r.x, ty, &"┈".repeat(r.width as usize), r.width, self.st(pal.muted));
+            }
+            for (j, v) in shown.iter().enumerate() {
+                let x = r.x + j as u16 * k;
+                let e = (v.max(0.0) / top_v * f64::from(spark_h) * 8.0).round() as usize;
+                let style = self.st(if picked == Some(start + j) { pal.accent } else { color });
+                for dx in 0..k {
+                    vcol(buf, x + dx, bottom, spark_h, e, style);
+                }
+                self.hit(Rect::new(x, y, k, spark_h), Hit::Item(i, start + j));
+            }
+        }
+        if tgt_rows == 1 {
+            f.render_widget(Paragraph::new(Line::from(target)), Rect::new(r.x, r.bottom() - 1, r.width, 1));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Small multiples
+    // -----------------------------------------------------------------------
+
+    fn draw_multiples(&self, f: &mut Frame, i: usize, r: Rect, m: &Matrix, color: Color, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let ns = m.series.len();
+        let (sel, hov) = self.picks(i, hovered);
+        let last = |s: usize| m.last(s).map_or("—".into(), |(_, v)| axis(v, fmt));
+        if r.height <= 2 {
+            let mut x = r.x;
+            for s in 0..ns {
+                let t = format!("{} {}", m.series[s], last(s));
+                if x + width(&t) > r.right() {
+                    put(f.buffer_mut(), x, r.y, "…", 1, self.st(pal.muted));
+                    break;
+                }
+                put(f.buffer_mut(), x, r.y, &t, width(&t), self.label_style(s, sel, hov));
+                self.hit(Rect::new(x, r.y, width(&t), 1), Hit::Item(i, s));
+                x += width(&t) + 3;
+            }
+            return;
+        }
+        let cols = (r.width / 18).clamp(1, ns as u16);
+        let tw = r.width / cols;
+        let need_rows = (ns as u16).div_ceil(cols);
+        let th = (r.height / need_rows).clamp(3, 6);
+        let fit_rows = (r.height / th).max(1);
+        self.visible.borrow_mut()[i] = usize::from(fit_rows * cols);
+        let first_row = (self.panels[i].offset as u16 / cols).min(need_rows.saturating_sub(fit_rows));
+        let (lo, hi) = m
+            .values
+            .iter()
+            .flatten()
+            .flatten()
+            .fold((0.0_f64, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        let span = (hi - lo).max(f64::EPSILON);
+        for s in (usize::from(first_row * cols)..ns).take(usize::from(fit_rows * cols)) {
+            let k = s as u16 - first_row * cols;
+            let (cx, cy) = (k % cols, k / cols);
+            let t = Rect::new(r.x + cx * tw, r.y + cy * th, tw.saturating_sub(1), th);
+            let lv = last(s);
+            let name_w = t.width.saturating_sub(width(&lv) + 1);
+            let buf = f.buffer_mut();
+            put(buf, t.x, t.y, &trunc(&m.series[s], name_w as usize), name_w, self.label_style(s, sel, hov));
+            put(buf, t.right().saturating_sub(width(&lv)), t.y, &lv, width(&lv), self.st(pal.text).add_modifier(Modifier::BOLD));
+            let sh = th - 1 - u16::from(th >= 4);
+            let col = m.column(s);
+            let w = t.width as usize;
+            let shown = &col[col.len().saturating_sub(w)..];
+            let bottom = t.y + sh;
+            for (j, v) in shown.iter().enumerate() {
+                let e = ((v - lo) / span * f64::from(sh) * 8.0).round().max(1.0) as usize;
+                vcol(buf, t.x + j as u16, bottom, sh, e, self.st(color));
+            }
+            self.hit(Rect::new(t.x, t.y, tw, th), Hit::Item(i, s));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Image
+    // -----------------------------------------------------------------------
+
+    fn draw_image(&self, f: &mut Frame, i: usize, r: Rect, src: &str, alt: &str) {
+        use crate::dash::images::{self, Loaded};
+        let pal = &self.palette;
+        let key = images::resolve(&self.dash.dir, src);
+        let state = images::get(&key);
+        let name = if alt.is_empty() { cm::short_src(src) } else { alt.to_string() };
+        let info = match &state {
+            Some(Loaded::Ready(img)) => format!(
+                "{name} · {}×{} · {}",
+                img.width(),
+                img.height(),
+                match &self.charts.picker {
+                    Some(p) if !self.print => format!("{:?}", p.protocol_type()).to_lowercase(),
+                    _ => "text".into(),
+                }
+            ),
+            Some(Loaded::Loading) | None => format!("{name} · loading image…"),
+            Some(Loaded::Failed(e)) => format!("{name} · ✕ {e}"),
+        };
+        let bad = matches!(state, Some(Loaded::Failed(_)));
+        let info_y = r.bottom() - 1;
+        put(f.buffer_mut(), r.x, info_y, &info, r.width, self.st(if bad { pal.bad } else { pal.muted }));
+        let (Some(Loaded::Ready(img)), Some(picker)) = (&state, &self.charts.picker) else {
+            return;
+        };
+        if self.print || r.height < 2 {
+            return;
+        }
+        let area = Rect::new(r.x, r.y, r.width, r.height - 1);
+        let mut cache = self.charts.protocols.borrow_mut();
+        let fresh = !matches!(cache.get(&i), Some((k, w, h, _)) if *k == key && *w == area.width && *h == area.height);
+        if fresh {
+            match picker.new_protocol(
+                (**img).clone(),
+                ratatui::layout::Size::new(area.width, area.height),
+                ratatui_image::Resize::Fit(None),
+            ) {
+                Ok(p) => {
+                    cache.insert(i, (key.clone(), area.width, area.height, p));
+                }
+                Err(e) => {
+                    put(f.buffer_mut(), r.x, info_y, &format!("{name} · ✕ {e}"), r.width, self.st(pal.bad));
+                    return;
+                }
+            }
+        }
+        if let Some((_, _, _, p)) = cache.get(&i) {
+            let size = p.size();
+            let x = area.x + area.width.saturating_sub(size.width) / 2;
+            let y = area.y + area.height.saturating_sub(size.height) / 2;
+            f.render_widget(ratatui_image::Image::new(p), Rect::new(x, y, size.width.min(area.width), size.height.min(area.height)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dash::spec::{Dashboard, Fetch};
+    use crate::dash::ui::Fetched;
+    use crate::theme::{Palette, Preset};
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend};
+    use std::path::Path;
+
+    /// The gallery, its files read as the runtime reads them; `keep` picks
+    /// the panels by title (all when empty).
+    fn gallery(keep: &[&str]) -> Dash {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("gallery");
+        let mut dash = Dashboard::parse(&std::fs::read_to_string(dir.join("charts.toml")).unwrap()).unwrap();
+        dash.dir = dir.clone();
+        if !keep.is_empty() {
+            dash.panels.retain(|p| keep.contains(&p.title.as_str()));
+        }
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        for k in 0..d.dash.sources.len() {
+            let Fetch::File(p) = &d.dash.sources[k].fetch else { panic!("gallery sources are files") };
+            let text = std::fs::read_to_string(dir.join(p)).unwrap();
+            let result = serde_json::json!({"content": [{"type": "text", "text": text}]});
+            d.set_fetched(k, Fetched { at: crate::views::now(), result });
+        }
+        d
+    }
+
+    fn text(t: &Terminal<TestBackend>) -> String {
+        let buf = t.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn find(t: &Terminal<TestBackend>, needle: &str) -> (u16, u16) {
+        let buf = t.backend().buffer();
+        for y in 0..buf.area.height {
+            let cells: Vec<&str> = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(byte) = cells.concat().find(needle) {
+                let (mut x, mut acc) = (0, 0);
+                while acc < byte {
+                    acc += cells[x].len();
+                    x += 1;
+                }
+                return (x as u16, y);
+            }
+        }
+        panic!("{needle:?} not on screen:\n{}", text(t));
+    }
+
+    fn mouse(d: &mut Dash, kind: MouseEventKind, (column, row): (u16, u16)) {
+        d.mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+    }
+
+    fn key(d: &mut Dash, code: KeyCode) {
+        d.key(KeyEvent { code, modifiers: KeyModifiers::NONE, kind: crossterm::event::KeyEventKind::Press, state: KeyEventState::NONE });
+    }
+
+    /// One panel filling the screen.
+    fn panel(d: &Dash, i: usize, w: u16, h: u16) -> Terminal<TestBackend> {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| d.draw_panel(f, i, f.area())).unwrap();
+        t
+    }
+
+    /// Text each chart shows at every size, so an agent reading the screen gets it.
+    const NEEDLES: [(&str, &str); 17] = [
+        ("MRR", "$45,805.00"),
+        ("Signups by plan", "Free"),
+        ("Requests per hour", "web"),
+        ("Request latency (ms)", "p50"),
+        ("Requests per hour, stacked", "web"),
+        ("Signups by plan, side by side", "Mon"),
+        ("Tickets opened", "max 13"),
+        ("Commits this year", "1,275 total"),
+        ("Deals: value by days open (size: seats)", "22 points"),
+        ("FERN daily", "$43.08"),
+        ("Quarter goals (% of plan)", "87 / 100"),
+        ("Signup share by plan", "68%"),
+        ("Signup funnel", "Visited"),
+        ("Disk use (GB)", "photos"),
+        ("CPU % by host", "web-1"),
+        ("MRR, share of the year's target", "76%"),
+        ("Photo", "Sunset"),
+    ];
+
+    #[test]
+    fn every_chart_draws_at_small_medium_and_large_sizes_in_terminal_colours() {
+        let d = gallery(&[]);
+        assert_eq!(d.dash.panels.len(), NEEDLES.len());
+        for (i, (title, needle)) in NEEDLES.iter().enumerate() {
+            assert_eq!(d.dash.panels[i].title, *title);
+            assert!(d.panels[i].data.is_ok(), "{title}: {:?}", d.panels[i].data.as_ref().err());
+            for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+                let t = panel(&d, i, w, h);
+                let screen = text(&t);
+                assert!(screen.contains(needle), "{title} at {w}x{h} lacks {needle:?}:\n{screen}");
+                assert!(!screen.contains("nothing to show"), "{title} at {w}x{h}:\n{screen}");
+                for cell in t.backend().buffer().content.iter() {
+                    assert_eq!(cell.bg, Color::Reset, "{title} at {w}x{h}: {:?}", cell.symbol());
+                    assert!(!matches!(cell.fg, Color::Rgb(..)), "{title} at {w}x{h}: {:?}", cell.symbol());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tiny_panels_never_panic() {
+        let d = gallery(&[]);
+        for i in 0..d.dash.panels.len() {
+            for (w, h) in [(1, 1), (3, 3), (20, 3), (12, 4), (200, 3), (8, 60)] {
+                panel(&d, i, w, h);
+            }
+        }
+    }
+
+    #[test]
+    fn legend_clicks_and_digits_hide_and_show_a_series() {
+        let mut d = gallery(&["Signups by plan"]);
+        let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let pro = find(&t, "Pro");
+        mouse(&mut d, MouseEventKind::Moved, pro);
+        assert!(d.caption_text(0).unwrap().contains("click or 2 to hide"));
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), pro);
+        t.draw(|f| d.draw(f)).unwrap();
+        assert!(text(&t).contains("○ Pro off"), "{}", text(&t));
+        let PanelData::Matrix(m) = d.panels[0].data.as_ref().unwrap() else { panic!() };
+        let sun = m.get(0, 0) + m.get(0, 2);
+        assert!(text(&t).contains(&format!("{sun}│")), "the total drops Pro:\n{}", text(&t));
+        key(&mut d, KeyCode::Char('2'));
+        t.draw(|f| d.draw(f)).unwrap();
+        assert!(!text(&t).contains("Pro off"));
+        key(&mut d, KeyCode::Char('1'));
+        key(&mut d, KeyCode::Char('3'));
+        key(&mut d, KeyCode::Char('2'));
+        assert_eq!(d.charts.hidden[&0].len(), 2, "the last series stays shown");
+    }
+
+    #[test]
+    fn hover_names_the_exact_values_and_arrows_walk_a_heatmap() {
+        let mut d = gallery(&["Signups by plan", "Tickets opened"]);
+        let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let row = find(&t, "Sun 22 Nov");
+        mouse(&mut d, MouseEventKind::Moved, row);
+        let cap = d.caption_text(0).unwrap();
+        assert!(cap.starts_with("Sun 22 Nov · Free ") && cap.contains("total 67"), "{cap}");
+
+        d.set_focus(1);
+        let PanelData::Matrix(m) = d.panels[1].data.as_ref().unwrap() else { panic!() };
+        let ns = m.series.len();
+        assert_eq!(ns, 7, "weekdays are the rows");
+        assert_eq!(m.labels.len(), 24, "every hour, quiet ones too");
+        key(&mut d, KeyCode::Right);
+        assert_eq!(d.panels[1].selected, ns, "right is the next hour");
+        key(&mut d, KeyCode::Down);
+        assert_eq!(d.panels[1].selected, ns + 1, "down is the next weekday");
+        let cap = d.caption_text(1).unwrap();
+        assert!(cap.starts_with("01 · Tue · "), "{cap}");
+    }
+
+    #[test]
+    fn helpers_round_and_fit() {
+        assert_eq!(hbar(2.5), "██▌");
+        assert_eq!(hbar(0.0), "");
+        assert_eq!(spark(&[0.0, 5.0, 10.0], 2), "▅█");
+        assert_eq!(level(0.0, 10.0), 0);
+        assert_eq!(level(10.0, 10.0), 4);
+        assert_eq!(trunc("photographs", 5), "phot…");
+        let tiles = squarify(&[6.0, 6.0, 4.0, 3.0, 2.0, 2.0, 1.0], 6.0, 4.0);
+        let area: f64 = tiles.iter().map(|t| t.2 * t.3).sum();
+        assert!((area - 24.0).abs() < 1e-9, "tiles cover the box");
+        assert!(tiles.iter().all(|t| t.0 + t.2 <= 6.0 + 1e-9 && t.1 + t.3 <= 4.0 + 1e-9));
+        assert_eq!(interp(&[0.0, 10.0], 0.25), 2.5);
+    }
+}

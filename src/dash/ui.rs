@@ -24,6 +24,8 @@ use super::model::{PanelData, detail_lines, evaluate};
 use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
+pub mod charts;
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fetched {
     pub at: i64,
@@ -87,6 +89,8 @@ type PopupParts<'a> = (
 pub enum Hit {
     Panel(usize),
     Item(usize, usize),
+    /// A chart's legend entry (panel, series): a click hides or shows it.
+    Series(usize, usize),
     Refresh,
     Action(usize),
     Help,
@@ -142,6 +146,7 @@ pub struct Dash {
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
     visible: RefCell<Vec<usize>>,
+    pub charts: charts::ChartsState,
 }
 
 impl Dash {
@@ -173,6 +178,7 @@ impl Dash {
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
+            charts: Default::default(),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -353,6 +359,7 @@ impl Dash {
             Kind::Bar | Kind::Pie | Kind::Table | Kind::List => {
                 self.len(panel).saturating_sub(self.view(panel))
             }
+            k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             _ => 0,
         };
         let ps = &mut self.panels[panel];
@@ -498,6 +505,11 @@ impl Dash {
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
             KeyCode::Tab => self.set_focus((self.focus + 1) % n),
             KeyCode::BackTab => self.set_focus((self.focus + n - 1) % n),
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l')
+                if self.grid_stride(self.focus).is_some() =>
+            {
+                self.grid_move(matches!(k.code, KeyCode::Right | KeyCode::Char('l')))
+            }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Right | KeyCode::Char('l') => {
                 self.move_by(1)
             }
@@ -521,6 +533,8 @@ impl Dash {
             KeyCode::Char(c) => {
                 if let Some(a) = self.dash.actions.iter().position(|a| a.key == c) {
                     self.request_action(a);
+                } else if let Some(d) = c.to_digit(10) {
+                    self.toggle_series_key(d as usize);
                 }
             }
             _ => {}
@@ -565,6 +579,11 @@ impl Dash {
             {
                 self.scroll(i, d.signum() * 3)
             }
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Series(i, _))
+                if charts::scrolls(self.dash.panels[i].kind) =>
+            {
+                self.scroll(i, d.signum() * 3)
+            }
             _ => {
                 let page = self.page.get() as i64 + d.signum();
                 if d < 0 || self.more_below.get() {
@@ -605,6 +624,10 @@ impl Dash {
             Hit::Refresh => return self.refresh_all(),
             Hit::Action(a) => self.request_action(a),
             Hit::Help => self.popup = Some(Popup::Help),
+            Hit::Series(i, s) => {
+                self.set_focus(i);
+                self.toggle_series(i, s);
+            }
             _ => {}
         }
         None
@@ -830,6 +853,21 @@ impl Dash {
             Kind::Table => (n + 3).clamp(6, 16),
             Kind::List => (n + 2).clamp(5, 16),
             Kind::Text => 8,
+            Kind::Histogram
+            | Kind::Stacked
+            | Kind::Grouped
+            | Kind::Area
+            | Kind::Heatmap
+            | Kind::Calendar
+            | Kind::Scatter
+            | Kind::Candles
+            | Kind::Bullet
+            | Kind::Waffle
+            | Kind::Funnel
+            | Kind::Treemap
+            | Kind::Scorecard
+            | Kind::Multiples
+            | Kind::Image => self.chart_height(i),
         }
     }
 
@@ -994,11 +1032,18 @@ impl Dash {
         let color = self.panel_color(i);
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, v, color),
+            PanelData::Gauge { value, max } if p.kind == Kind::Waffle => {
+                self.draw_waffle_ratio(f, inner, *value, *max, color, &p.fmt)
+            }
             PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
             PanelData::Series(pts) => match p.kind {
                 Kind::Bar => self.draw_bars(f, i, inner, pts, color, hovered),
                 Kind::Pie => self.draw_pie(f, i, inner, pts, hovered),
                 Kind::Line => self.draw_line(f, i, inner, pts, color),
+                Kind::Calendar => self.draw_calendar(f, i, inner, pts, color, hovered),
+                Kind::Funnel => self.draw_funnel(f, i, inner, pts, color, hovered),
+                Kind::Treemap => self.draw_treemap(f, i, inner, pts, hovered),
+                Kind::Waffle => self.draw_waffle(f, i, inner, pts, hovered),
                 _ => self.draw_sparkline(f, i, inner, pts, color),
             },
             PanelData::Table {
@@ -1009,6 +1054,13 @@ impl Dash {
             } => self.draw_table(f, i, inner, headers, right, cells, hovered),
             PanelData::List(items) => self.draw_list(f, i, inner, items, color, hovered),
             PanelData::Text(t) => self.draw_text(f, i, inner, t),
+            d @ (PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Image { .. }) => self.draw_chart(f, i, inner, d, color, hovered),
         }
     }
 
@@ -1028,6 +1080,11 @@ impl Dash {
             _ => None,
         };
         let error = p.source.and_then(|s| self.sources[s].error.as_ref());
+        if let Some(Hit::Series(h, s)) = self.hover
+            && h == i
+        {
+            return self.legend_caption(i, s);
+        }
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => d
                 .caption(hovered.unwrap_or(0), &p.fmt)
@@ -1748,6 +1805,7 @@ impl Dash {
                     "r  or  ⟳ refresh    refresh every source",
                     "R                   refresh the focused panel's source",
                     "q                   quit",
+                    "1-9, legend click   hide or show a chart's series",
                 ]
                 .into_iter()
                 .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))

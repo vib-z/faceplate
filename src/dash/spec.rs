@@ -801,7 +801,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
             "a gauge needs value and max",
         )?,
         Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => need(
-            value.is_some() || group_by.is_some(),
+            value.is_some() || group_by.is_some() || !p.series.is_empty(),
             "needs value (one bar or point per row) or group_by",
         )?,
         Kind::Table => need(!columns.is_empty(), "a table needs columns")?,

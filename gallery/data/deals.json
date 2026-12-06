@@ -1,0 +1,136 @@
+{
+ "deals": [
+  {
+   "name": "Bluefin",
+   "value": 3100.0,
+   "days": 22,
+   "seats": 10
+  },
+  {
+   "name": "Larkspur",
+   "value": 1000.0,
+   "days": 22,
+   "seats": 5
+  },
+  {
+   "name": "Quillon",
+   "value": 2400.0,
+   "days": 24,
+   "seats": 10
+  },
+  {
+   "name": "Marrow",
+   "value": 82800.0,
+   "days": 111,
+   "seats": 300
+  },
+  {
+   "name": "Tansy",
+   "value": 1300.0,
+   "days": 21,
+   "seats": 5
+  },
+  {
+   "name": "Ostrava",
+   "value": 10200.0,
+   "days": 43,
+   "seats": 50
+  },
+  {
+   "name": "Pellet",
+   "value": 95600.0,
+   "days": 99,
+   "seats": 300
+  },
+  {
+   "name": "Corvid",
+   "value": 13800.0,
+   "days": 39,
+   "seats": 50
+  },
+  {
+   "name": "Juniper",
+   "value": 2000.0,
+   "days": 24,
+   "seats": 10
+  },
+  {
+   "name": "Halyard",
+   "value": 9400.0,
+   "days": 34,
+   "seats": 50
+  },
+  {
+   "name": "Wicket",
+   "value": 1800.0,
+   "days": 24,
+   "seats": 10
+  },
+  {
+   "name": "Sorrel",
+   "value": 88600.0,
+   "days": 95,
+   "seats": 300
+  },
+  {
+   "name": "Fennick",
+   "value": 81200.0,
+   "days": 72,
+   "seats": 300
+  },
+  {
+   "name": "Brindle",
+   "value": 2900.0,
+   "days": 19,
+   "seats": 10
+  },
+  {
+   "name": "Gantry",
+   "value": 1200.0,
+   "days": 23,
+   "seats": 5
+  },
+  {
+   "name": "Mizzen",
+   "value": 2900.0,
+   "days": 19,
+   "seats": 10
+  },
+  {
+   "name": "Tumble",
+   "value": 32300.0,
+   "days": 72,
+   "seats": 120
+  },
+  {
+   "name": "Calyx",
+   "value": 3700.0,
+   "days": 28,
+   "seats": 20
+  },
+  {
+   "name": "Ember",
+   "value": 14300.0,
+   "days": 31,
+   "seats": 50
+  },
+  {
+   "name": "Rook",
+   "value": 58100.0,
+   "days": 66,
+   "seats": 300
+  },
+  {
+   "name": "Sable",
+   "value": 24300.0,
+   "days": 58,
+   "seats": 120
+  },
+  {
+   "name": "Vetch",
+   "value": 1300.0,
+   "days": 23,
+   "seats": 5
+  }
+ ]
+}

@@ -33,6 +33,20 @@ pub enum PanelData {
     },
     List(Vec<(String, String, Value)>),
     Text(String),
+    // Chart kinds (charts_model).
+    Matrix(super::charts_model::Matrix),
+    Histogram {
+        edges: Vec<f64>,
+        bins: Vec<Point>,
+    },
+    Scatter(Vec<super::charts_model::Dot>),
+    Candles(Vec<super::charts_model::Candle>),
+    Bullets(Vec<super::charts_model::BulletRow>),
+    Scorecard(super::charts_model::Scorecard),
+    Image {
+        src: String,
+        alt: String,
+    },
 }
 
 impl PanelData {
@@ -42,6 +56,12 @@ impl PanelData {
             PanelData::Series(p) => p.len(),
             PanelData::Table { rows, .. } => rows.len(),
             PanelData::List(items) => items.len(),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_) => super::charts_model::len(self),
             _ => 0,
         }
     }
@@ -50,6 +70,7 @@ impl PanelData {
         match self {
             PanelData::Kpi(v) => to_number(v),
             PanelData::Gauge { value, .. } => Some(*value),
+            PanelData::Scorecard(s) => Some(s.value),
             _ => None,
         }
     }
@@ -64,6 +85,12 @@ impl PanelData {
             }),
             PanelData::Table { rows, .. } => rows.get(i).cloned(),
             PanelData::List(items) => items.get(i).map(|x| x.2.clone()),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_) => super::charts_model::row(self, i),
             _ => None,
         }
     }
@@ -90,6 +117,13 @@ impl PanelData {
                 "detail": detail,
             })).collect::<Vec<_>>()}),
             PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_)
+            | PanelData::Image { .. } => super::charts_model::json(self, fmt),
         }
     }
 
@@ -119,6 +153,12 @@ impl PanelData {
                     format!("{l} · {d}")
                 }
             }),
+            PanelData::Matrix(_)
+            | PanelData::Histogram { .. }
+            | PanelData::Scatter(_)
+            | PanelData::Candles(_)
+            | PanelData::Bullets(_)
+            | PanelData::Scorecard(_) => super::charts_model::caption(self, i, fmt),
             _ => None,
         }
     }
@@ -158,7 +198,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
     out
 }
 
-fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
+pub(super) fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
     let values: Vec<Value> = rows
         .iter()
         .map(|r| e.at(r, skip))
@@ -172,7 +212,7 @@ fn reduce(panel: &Panel, e: &Expr, rows: &[&Value], skip: usize) -> Value {
     aggregate(agg, &values).unwrap_or(Value::Null)
 }
 
-fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
+pub(super) fn series(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
     let plain = NumFmt::default();
     let mut pts: Vec<Point> = match &panel.group_by {
         Some(g) => {
@@ -281,6 +321,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
                 _ => return Err("the value or max is not a number".into()),
             }
         }
+        Kind::Line if super::charts_model::is_multi(panel) => {
+            super::charts_model::evaluate(panel, &rows, skip)?
+        }
         Kind::Bar | Kind::Line | Kind::Sparkline | Kind::Pie => {
             PanelData::Series(series(panel, &rows, skip))
         }
@@ -338,6 +381,21 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             (None, Some(t)) => t.clone(),
             (None, None) => String::new(),
         }),
+        Kind::Histogram
+        | Kind::Stacked
+        | Kind::Grouped
+        | Kind::Area
+        | Kind::Heatmap
+        | Kind::Calendar
+        | Kind::Scatter
+        | Kind::Candles
+        | Kind::Bullet
+        | Kind::Waffle
+        | Kind::Funnel
+        | Kind::Treemap
+        | Kind::Scorecard
+        | Kind::Multiples
+        | Kind::Image => super::charts_model::evaluate(panel, &rows, skip)?,
     };
     let pie = panel.kind == Kind::Pie;
     // A pie keeps six slices by default and folds the rest into one "Other".

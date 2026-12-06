@@ -121,7 +121,7 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
     only(chart.bins.is_some(), "bins", &[Histogram], "histogram")?;
     only(chart.x.is_some() || chart.y.is_some(), "x and y", &[Scatter], "scatter")?;
     only(given > 0, "open, high, low and close", &[Candles], "candles")?;
-    only(chart.target.is_some(), "target", &[Bullet, Scorecard], "bullet and scorecard")?;
+    only(chart.target.is_some(), "target", &[Bullet, Scorecard, Line], "line, bullet and scorecard")?;
     only(chart.compare.is_some(), "compare", &[Scorecard], "scorecard")?;
     only(!chart.bands.is_empty(), "bands", &[Bullet], "bullet")?;
     only(chart.src.is_some(), "src", &[Image], "image")?;
@@ -432,14 +432,22 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
     let (mut lo, mut hi) = vals
         .iter()
         .fold((f64::MAX, f64::MIN), |(a, b), (v, _)| (a.min(*v), b.max(*v)));
-    if lo == hi {
+    let same = lo == hi;
+    if same {
         lo -= 0.5;
         hi += 0.5;
     }
     let (start, step, count) = match panel.chart.bins {
         Some(k) => (lo, (hi - lo) / k as f64, k),
+        None if same => (lo, 1.0, 1),
         None => {
-            let k = ((vals.len() as f64).log2().ceil() as usize + 1).clamp(1, 40);
+            let sturges = (vals.len() as f64).log2().ceil() as usize + 1;
+            let mut sorted: Vec<f64> = vals.iter().map(|v| v.0).collect();
+            sorted.sort_by(f64::total_cmp);
+            let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
+            let fd_width = 2.0 * (q(0.75) - q(0.25)) / (sorted.len() as f64).cbrt();
+            let fd = if fd_width > 0.0 { ((hi - lo) / fd_width).ceil() as usize } else { 0 };
+            let k = sturges.max(fd).clamp(1, 24);
             let step = nice_step((hi - lo) / k as f64);
             let start = (lo / step).floor() * step;
             let mut count = (((hi - start) / step).ceil() as usize).max(1);
@@ -618,14 +626,69 @@ fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
         .map(|l| groups[*l].iter().map(|r| (*r).clone()).collect())
         .collect();
     names = srt.iter().map(|s| names[*s].clone()).collect();
-    Matrix {
+    let m = Matrix {
         labels,
         series: names,
         values,
         counts,
         rows,
         pick,
+    };
+    if pick == Pick::Cell { fill_gaps(m) } else { m }
+}
+
+/// Whole numbers from the first to the last, padded like the labels, when
+/// every label is a whole number in order: a quiet hour still gets its column.
+fn with_gaps(labels: &[String]) -> Option<Vec<String>> {
+    let nums: Vec<i64> = labels.iter().map(|l| l.trim().parse().ok()).collect::<Option<_>>()?;
+    let (lo, hi) = (*nums.first()?, *nums.last()?);
+    if hi - lo > 400 || nums.windows(2).any(|w| w[0] >= w[1]) || hi - lo + 1 == nums.len() as i64 {
+        return None;
     }
+    let pad = labels.iter().any(|l| l.len() > 1 && l.starts_with('0'));
+    let w = if pad { labels.iter().map(String::len).max()? } else { 0 };
+    Some((lo..=hi).map(|n| format!("{n:0w$}")).collect())
+}
+
+fn fill_gaps(mut m: Matrix) -> Matrix {
+    let index = |names: &[String]| -> HashMap<i64, usize> {
+        names
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| Some((l.trim().parse().ok()?, i)))
+            .collect()
+    };
+    if let Some(full) = with_gaps(&m.labels) {
+        let at = index(&m.labels);
+        let ns = m.series.len();
+        let (mut values, mut counts, mut rows) = (vec![], vec![], vec![]);
+        for l in &full {
+            match l.parse::<i64>().ok().and_then(|n| at.get(&n)) {
+                Some(&k) => {
+                    values.push(m.values[k].clone());
+                    counts.push(m.counts[k].clone());
+                    rows.push(std::mem::take(&mut m.rows[k]));
+                }
+                None => {
+                    values.push(vec![None; ns]);
+                    counts.push(vec![0; ns]);
+                    rows.push(vec![]);
+                }
+            }
+        }
+        (m.labels, m.values, m.counts, m.rows) = (full, values, counts, rows);
+    }
+    if let Some(full) = with_gaps(&m.series) {
+        let at = index(&m.series);
+        let idx: Vec<Option<usize>> = full
+            .iter()
+            .map(|s| s.parse::<i64>().ok().and_then(|n| at.get(&n).copied()))
+            .collect();
+        m.values = m.values.iter().map(|r| idx.iter().map(|k| k.and_then(|k| r[k])).collect()).collect();
+        m.counts = m.counts.iter().map(|r| idx.iter().map(|k| k.map_or(0, |k| r[k])).collect()).collect();
+        m.series = full;
+    }
+    m
 }
 
 // Days since 1970-01-01 and back (Howard Hinnant's algorithms).
@@ -1029,6 +1092,77 @@ pub fn row(d: &PanelData, i: usize) -> Option<Value> {
     }
 }
 
+/// The data for `--json`: values to compute with, and the text a person sees.
+pub fn json(d: &PanelData, fmt: &NumFmt) -> Value {
+    let n = |v: f64| fmt_num(v, fmt);
+    match d {
+        PanelData::Matrix(m) => {
+            let series: Vec<Value> = m
+                .series
+                .iter()
+                .enumerate()
+                .map(|(s, name)| json!({"name": name, "values": (0..m.labels.len()).map(|l| m.values[l][s]).collect::<Vec<_>>()}))
+                .collect();
+            let text: Vec<String> = (0..m.len()).filter_map(|i| caption(d, i, fmt)).collect();
+            json!({"labels": m.labels, "series": series, "text": text})
+        }
+        PanelData::Histogram { edges, bins } => json!({
+            "bins": bins.iter().enumerate().map(|(i, b)| json!({
+                "from": edges[i], "to": edges[i + 1], "count": b.value, "text": b.label,
+            })).collect::<Vec<_>>(),
+            "count": bins.iter().map(|b| b.value).sum::<f64>(),
+        }),
+        PanelData::Scatter(dots) => json!({
+            "points": dots.iter().map(|p| json!({"label": p.label, "x": p.x, "y": p.y, "size": p.size})).collect::<Vec<_>>(),
+            "correlation": correlation(dots),
+        }),
+        PanelData::Candles(cs) => json!({
+            "candles": cs.iter().map(|c| json!({
+                "label": c.label, "open": c.open, "high": c.high, "low": c.low, "close": c.close,
+            })).collect::<Vec<_>>(),
+            "text": cs.len().checked_sub(1).and_then(|i| caption(d, i, fmt)),
+        }),
+        PanelData::Bullets(bs) => json!({
+            "bullets": bs.iter().enumerate().map(|(i, b)| json!({
+                "label": b.label, "value": b.value, "target": b.target, "max": b.max,
+                "bands": b.bands, "text": caption(d, i, fmt),
+            })).collect::<Vec<_>>(),
+        }),
+        PanelData::Scorecard(s) => json!({
+            "value": s.value,
+            "text": n(s.value),
+            "compare": s.compare.as_ref().map(|(c, name)| json!({
+                "name": name, "value": c, "change": s.value - c,
+                "change_pct": (c.abs() > f64::EPSILON).then(|| (s.value - c) / c.abs() * 100.0),
+            })),
+            "target": s.target,
+            "history": s.history.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
+        }),
+        PanelData::Image { src, alt } => json!({"src": short_src(src), "alt": alt}),
+        _ => Value::Null,
+    }
+}
+
+/// Pearson's r for a scatter, when it means something.
+pub fn correlation(dots: &[Dot]) -> Option<f64> {
+    let n = dots.len() as f64;
+    if dots.len() < 3 {
+        return None;
+    }
+    let (mx, my) = (
+        dots.iter().map(|d| d.x).sum::<f64>() / n,
+        dots.iter().map(|d| d.y).sum::<f64>() / n,
+    );
+    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+    for d in dots {
+        sxy += (d.x - mx) * (d.y - my);
+        sxx += (d.x - mx).powi(2);
+        syy += (d.y - my).powi(2);
+    }
+    let r = sxy / (sxx * syy).sqrt();
+    r.is_finite().then_some(r)
+}
+
 /// One line for `dash check`.
 pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
     let n = |v: f64| fmt_num(v, fmt);
@@ -1068,7 +1202,7 @@ pub fn short_src(src: &str) -> String {
         Some(rest) => format!(
             "data:{} ({} bytes)",
             rest.split([';', ',']).next().unwrap_or(""),
-            rest.len()
+            rest.split_once(',').map_or(0, |(_, b64)| b64.trim_end_matches('=').len() * 3 / 4)
         ),
         None => src.chars().take(80).collect(),
     }
@@ -1181,11 +1315,11 @@ mod tests {
         );
         let PanelData::Matrix(m) = &d else { panic!() };
         assert_eq!(m.labels, ["Mon", "Tue", "Wed"], "weekdays in week order");
-        assert_eq!(m.series, ["09", "14"], "hours in numeric order");
-        assert_eq!(m.values[0], [Some(2.0), None]);
-        assert_eq!(len(&d), 6);
+        assert_eq!(m.series, ["09", "10", "11", "12", "13", "14"], "hours in order, quiet ones too");
+        assert_eq!(m.values[0], [Some(2.0), None, None, None, None, None]);
+        assert_eq!(len(&d), 18);
         assert_eq!(caption(&d, 0, &NumFmt::default()).unwrap(), "Mon · 09 · 2");
-        assert_eq!(row(&d, 3).unwrap()["y"], "14");
+        assert_eq!(row(&d, 11).unwrap()["y"], "14");
     }
 
     #[test]
@@ -1279,7 +1413,7 @@ mod tests {
         assert_eq!(p[1].label, "Buy", "a funnel keeps the data's order");
         assert_eq!(nice_step(7.0), 10.0);
         assert_eq!(nice_step(2.2), 2.5);
-        assert_eq!(nice_ceil(87.0), 90.0);
-        assert_eq!(short_src("data:image/png;base64,AAAA"), "data:image/png (18 bytes)");
+        assert_eq!(nice_ceil(87.0), 100.0, "a step of 20");
+        assert_eq!(short_src("data:image/png;base64,AAAA"), "data:image/png (3 bytes)");
     }
 }

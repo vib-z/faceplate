@@ -1,0 +1,48 @@
+{
+ "folders": [
+  {
+   "name": "photos",
+   "gb": 182
+  },
+  {
+   "name": "video",
+   "gb": 141
+  },
+  {
+   "name": "projects",
+   "gb": 96
+  },
+  {
+   "name": "music",
+   "gb": 54
+  },
+  {
+   "name": "mail",
+   "gb": 31
+  },
+  {
+   "name": "downloads",
+   "gb": 27
+  },
+  {
+   "name": "backups",
+   "gb": 22
+  },
+  {
+   "name": "apps",
+   "gb": 17
+  },
+  {
+   "name": "docs",
+   "gb": 9
+  },
+  {
+   "name": "fonts",
+   "gb": 3
+  },
+  {
+   "name": "notes",
+   "gb": 1
+  }
+ ]
+}

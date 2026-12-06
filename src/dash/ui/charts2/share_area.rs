@@ -6,20 +6,41 @@
 use super::*;
 
 /// Each label's shares of its shown series, `[label][series]`, from values
-/// as `val` gives them; a label with nothing is all zeros.
-fn shares(m: &Matrix, shown: &[usize], val: impl Fn(usize, usize) -> f64) -> Vec<Vec<f64>> {
+/// as `val` gives them; a label with nothing is all zeros. Parts are taken
+/// against the largest first, so parts near the top of what a number holds
+/// split without their sum running out to infinity. Only a part that is
+/// the whole is exactly 1.
+pub(super) fn shares(m: &Matrix, shown: &[usize], val: impl Fn(usize, usize) -> f64) -> Vec<Vec<f64>> {
     (0..m.labels.len())
         .map(|l| {
             let vs: Vec<f64> = (0..m.series.len()).map(|s| if shown.contains(&s) { val(l, s).max(0.0) } else { 0.0 }).collect();
-            let total: f64 = vs.iter().sum();
-            vs.iter().map(|v| if total > 0.0 { v / total } else { 0.0 }).collect()
+            let big = vs.iter().copied().fold(0.0, f64::max);
+            if !(big > 0.0 && big.is_finite()) {
+                return vec![0.0; vs.len()];
+            }
+            let scaled: Vec<f64> = vs.iter().map(|v| v / big).collect();
+            let total: f64 = scaled.iter().sum();
+            scaled.iter().map(|v| if *v == total { 1.0 } else { (v / total).min(1.0 - f64::EPSILON) }).collect()
         })
         .collect()
 }
 
-/// A share as text, cut so it never reads 100% short of the whole.
-fn pct(v: f64) -> String {
-    cm::share_text(v, 1.0)
+/// A share as text, the one form the legend, the last line and the edge
+/// all use: whole percents cut, never rounded up, so no share reads more
+/// than it is and the shares never add past 100% (29.9% reads 29%). A part
+/// above nothing reads `<1%`, and only the whole reads `100%`.
+pub(super) fn pct(v: f64) -> String {
+    if !v.is_finite() {
+        return "—".into();
+    }
+    // To a billionth first, so 0.29 of the whole is 29%, not 28.999…%.
+    let p = (v * 100.0 * 1e9).round() / 1e9;
+    match p {
+        _ if v >= 1.0 => "100%".into(),
+        _ if v <= 0.0 => "0%".into(),
+        p if p < 1.0 => "<1%".into(),
+        p => format!("{}%", p.floor().min(99.0)),
+    }
 }
 
 /// Each shown series' latest share and its move since the first point, in
@@ -96,7 +117,7 @@ impl Dash {
         let sh = shares(m, &shown, |l, s| m.values[l][s].map_or(0.0, |v| motion.settle(prior(before, &m.labels[l], &m.series[s]), v)));
         // The legend, latest shares and their moves, flashing the shares that changed.
         let legend = Line::from(fit_spans(self.share_legend(i, m, true, true), r.width));
-        f.buffer_mut().set_line(r.x, r.y, &legend, r.width);
+        put_line(f.buffer_mut(), r.x, r.y, &legend, r.width);
         // Each entry hides its series when clicked.
         let said: String = legend.spans.iter().map(|s| s.content.as_ref()).collect();
         for &s in &shown {
@@ -147,9 +168,10 @@ impl Dash {
         let picked = hov.or(sel).filter(|l| *l < n);
         let mut taken: Vec<(u16, u16)> = vec![];
         for l in picked.into_iter().chain([0, n - 1]) {
-            let text = &m.labels[l];
+            // A label wider than the plot is cut to it first.
+            let text = &trunc(&m.labels[l], usize::from(g.width));
             let tw = width(text);
-            let x = x_of(l).saturating_sub(tw / 2).clamp(g.x, g.right().saturating_sub(tw));
+            let x = x_of(l).saturating_sub(tw / 2).clamp(g.x, g.right() - tw);
             if taken.iter().any(|(a, z)| x < *z + 1 && x + tw + 1 > *a) {
                 continue;
             }
@@ -160,7 +182,7 @@ impl Dash {
         self.unveil(f, i, g);
         if foot > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 }

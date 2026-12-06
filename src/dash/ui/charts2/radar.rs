@@ -72,11 +72,6 @@ impl Dash {
         let cols: Vec<u16> = shown.iter().map(|s| (width(&m.series[*s]) + 2).max(m.values.iter().filter_map(|row| row[*s]).map(|v| width(&fmt_num(v, fmt))).max().unwrap_or(1)) + 2).collect();
         let aw = m.labels.iter().map(|l| width(l)).max().unwrap_or(0).min(14);
         let table_w = aw + cols.iter().sum::<u16>() + 2;
-        let table = r.width >= 60 && usize::from(r.height) > n;
-        let sh = u16::from(r.height >= 6);
-        // Several series and no table: a legend row on top.
-        let lg = u16::from(!table && shown.len() > 1 && r.height >= 8);
-        let body = Rect::new(r.x, r.y + lg, r.width - if table { table_w } else { 0 }, r.height - sh - lg);
         // Axis names at the spokes' ends, with the value when one series shows.
         let one = shown.len() == 1;
         let names: Vec<String> = (0..n)
@@ -86,6 +81,12 @@ impl Dash {
             })
             .collect();
         let lw = names.iter().map(|t| width(t)).max().unwrap_or(0).min(14);
+        // The table only beside a web of at least three rows.
+        let table = r.width >= 60 && usize::from(r.height) > n && r.width >= table_w + 2 * lw + 8;
+        let sh = u16::from(r.height >= 6);
+        // Several series and no table: a legend row on top.
+        let lg = u16::from(!table && shown.len() > 1 && r.height >= 8);
+        let body = Rect::new(r.x, r.y + lg, r.width - if table { table_w } else { 0 }, r.height - sh - lg);
         let rows = body.height.saturating_sub(2).min(body.width.saturating_sub(2 * lw + 2) / 2);
         if rows < 3 || n < 3 {
             return self.draw_captions(f, i, r, &PanelData::Matrix(m.clone()), hovered);
@@ -226,11 +227,11 @@ impl Dash {
             for (k, &s) in shown.iter().enumerate() {
                 spans.push(Span::styled(format!("{} {}  ", mark(k), m.series[s]), self.st(colour(s))));
             }
-            f.buffer_mut().set_line(r.x, r.y, &Line::from(fit_spans(spans, r.width)), r.width);
+            put_line(f.buffer_mut(), r.x, r.y, &Line::from(fit_spans(spans, r.width)), r.width);
         }
         if sh > 0 {
             let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
-            f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+            put_line(f.buffer_mut(), r.x, r.bottom() - 1, &line, r.width);
         }
     }
 }

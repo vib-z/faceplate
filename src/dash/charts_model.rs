@@ -1253,7 +1253,8 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
                         }),
                 );
                 if m.series.len() > 1 {
-                    parts.push(format!("total {}", n(m.total(l))));
+                    let t = m.total(l);
+                    parts.push(if t.is_finite() { format!("total {}", n(t)) } else { "total too large to add up".into() });
                 }
                 Some(parts.join(" · "))
             }

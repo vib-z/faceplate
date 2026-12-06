@@ -134,10 +134,13 @@ impl Dash {
         let pw = places.iter().map(|x| width(&x.0)).max().unwrap_or(0);
         let dw = rows.iter().filter_map(|x| from_mark(x).map(|d| width(&d.2))).max().unwrap_or(0);
         let fixed = |e: bool, pl: bool, d: bool| lw + 1 + vw + 1 + if e && !shared { ew.0 + ew.1 + 2 } else { 0 } + if pl { pw + 1 } else { 0 } + if d && dw > 0 { dw + 1 } else { 0 };
-        let (show_ends, show_place, show_delta) = [(true, true, true), (false, true, true), (false, true, false), (false, false, false)]
+        // Numbers too wide to leave a track of ten cells: the short form.
+        let Some((show_ends, show_place, show_delta)) = [(true, true, true), (false, true, true), (false, true, false), (false, false, false)]
             .into_iter()
             .find(|(e, pl, d)| r.width >= fixed(*e, *pl, *d) + 10)
-            .unwrap_or((false, false, false));
+        else {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Ranges(rows.to_vec())), &summary);
+        };
         let tw = usize::from(r.width.saturating_sub(fixed(show_ends, show_place, show_delta))).min(48);
         let tx = r.x + lw + 1 + vw + 1 + if show_ends && !shared { ew.0 + 1 } else { 0 };
         let cell = |v: f64, a: f64, b: f64| (((v - a) / (b - a).max(f64::EPSILON)) * (tw - 1) as f64).round().clamp(0.0, (tw - 1) as f64) as usize;
@@ -167,7 +170,7 @@ impl Dash {
             let value = fmt_num(x.value, fmt);
             let mut spans = vec![Span::raw(" ".repeat(usize::from(vw - width(&value))))];
             spans.extend(self.flash(i, was(x).map(|w| fmt_num(w.value, fmt)).as_deref().filter(|_| few), &value, self.st(pal.text)));
-            buf.set_line(r.x + lw + 1, y, &Line::from(spans), vw);
+            put_line(buf, r.x + lw + 1, y, &Line::from(spans), vw);
             if show_ends && !shared {
                 let (l, h) = ends(x);
                 put(buf, tx - 1 - width(&l), y, &l, width(&l), self.st(pal.muted));

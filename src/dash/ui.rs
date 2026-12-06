@@ -1597,7 +1597,7 @@ impl Dash {
             return self.legend_caption(i, s);
         }
         if let Some(Hit::Choice(h, k)) = self.hover
-            && (h == i || self.group_of(i) == Some(h))
+            && (h == i || self.tab_group_of(i) == Some(h))
         {
             return self.choice_caption(h, k, width);
         }

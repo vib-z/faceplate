@@ -21,7 +21,7 @@ impl Dash {
     }
 
     pub(super) fn need(&self, i: usize) -> Need {
-        if let Some(need) = self.group_need(i) {
+        if let Some(need) = self.tab_group_need(i) {
             return need;
         }
         let natural = self.natural_height(i);

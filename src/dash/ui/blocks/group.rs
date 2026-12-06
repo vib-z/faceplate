@@ -24,29 +24,29 @@ fn width(spans: &[Span]) -> u16 {
 
 impl Dash {
     /// The panels group `g` shows, when `g` is a group.
-    pub(in crate::dash::ui) fn children(&self, g: usize) -> Option<&[usize]> {
+    pub(in crate::dash::ui) fn tab_panels(&self, g: usize) -> Option<&[usize]> {
         Some(&self.dash.panels.get(g)?.blocks.group.as_ref()?.children)
     }
 
     /// The group that holds panel `i`.
-    pub(in crate::dash::ui) fn group_of(&self, i: usize) -> Option<usize> {
-        (0..self.dash.panels.len()).find(|&g| self.children(g).is_some_and(|c| c.contains(&i)))
+    pub(in crate::dash::ui) fn tab_group_of(&self, i: usize) -> Option<usize> {
+        (0..self.dash.panels.len()).find(|&g| self.tab_panels(g).is_some_and(|c| c.contains(&i)))
     }
 
     /// The place panel `i` takes on the board: its group's when it is in
     /// one. In print every panel takes its own.
     pub(in crate::dash::ui) fn slot(&self, i: usize) -> usize {
-        if self.print { i } else { self.group_of(i).unwrap_or(i) }
+        if self.print { i } else { self.tab_group_of(i).unwrap_or(i) }
     }
 
     fn tab_of(&self, g: usize) -> usize {
-        let n = self.children(g).map_or(1, <[usize]>::len);
+        let n = self.tab_panels(g).map_or(1, <[usize]>::len);
         self.blocks.active.get(&g).copied().unwrap_or(0).min(n - 1)
     }
 
     /// The panel group `g` shows now.
     pub(in crate::dash::ui) fn shown_child(&self, g: usize) -> Option<usize> {
-        self.children(g).map(|c| c[self.tab_of(g)])
+        self.tab_panels(g).map(|c| c[self.tab_of(g)])
     }
 
     /// The places `ids` take on the board, in order: a group's for its
@@ -54,9 +54,9 @@ impl Dash {
     pub(in crate::dash::ui) fn places(&self, ids: impl IntoIterator<Item = usize>) -> Vec<usize> {
         let mut out: Vec<usize> = vec![];
         for i in ids {
-            let add = match self.children(i) {
+            let add = match self.tab_panels(i) {
                 Some(kids) if self.print => kids.to_vec(),
-                _ if self.print && self.group_of(i).is_some() => vec![],
+                _ if self.print && self.tab_group_of(i).is_some() => vec![],
                 _ => vec![self.slot(i)],
             };
             for a in add {
@@ -74,18 +74,18 @@ impl Dash {
         if let Some(c) = self.shown_child(i) {
             return c;
         }
-        if let Some(g) = self.group_of(i)
-            && let Some(k) = self.children(g).and_then(|c| c.iter().position(|&c| c == i))
+        if let Some(g) = self.tab_group_of(i)
+            && let Some(k) = self.tab_panels(g).and_then(|c| c.iter().position(|&c| c == i))
         {
-            self.switch_group(g, k);
+            self.switch_tab_group(g, k);
         }
         i
     }
 
     /// Show tab `k` of group `g`; the focus follows to its panel.
-    pub(super) fn switch_group(&mut self, g: usize, k: usize) {
+    pub(super) fn switch_tab_group(&mut self, g: usize, k: usize) {
         let from = self.tab_of(g);
-        if k != from && self.children(g).is_some_and(|c| k < c.len()) {
+        if k != from && self.tab_panels(g).is_some_and(|c| k < c.len()) {
             self.blocks.active.insert(g, k);
             self.switched(g, from, None);
         }
@@ -97,30 +97,30 @@ impl Dash {
 
     /// `[` and `]` on a group's panel: the tab before or after, round. A
     /// diff keeps them for its hunks.
-    pub(super) fn group_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
+    pub(super) fn tab_group_key(&mut self, k: KeyEvent) -> Option<Option<Effect>> {
         let step = match k.code {
             KeyCode::Char('[') => -1,
             KeyCode::Char(']') => 1,
             _ => return None,
         };
-        let g = self.group_of(self.focus)?;
+        let g = self.tab_group_of(self.focus)?;
         if self.dash.panels[self.focus].kind == Kind::Diff {
             return None;
         }
-        let n = self.children(g)?.len() as i64;
-        self.switch_group(g, (self.tab_of(g) as i64 + step).rem_euclid(n) as usize);
+        let n = self.tab_panels(g)?.len() as i64;
+        self.switch_tab_group(g, (self.tab_of(g) as i64 + step).rem_euclid(n) as usize);
         Some(None)
     }
 
-    pub(super) fn group_keys(&self, i: usize) -> Option<(&'static str, &'static str)> {
-        (self.group_of(i).is_some() && self.dash.panels[i].kind != Kind::Diff)
+    pub(super) fn tab_group_keys(&self, i: usize) -> Option<(&'static str, &'static str)> {
+        (self.tab_group_of(i).is_some() && self.dash.panels[i].kind != Kind::Diff)
             .then_some(("[ ]", "the group's tab before or after (or click a tab)"))
     }
 
     /// A group's room: the most any of its panels wants, so switching tabs
     /// never moves the board.
-    pub(in crate::dash::ui) fn group_need(&self, g: usize) -> Option<Need> {
-        let needs: Vec<Need> = self.children(g)?.iter().map(|&c| self.need(c)).collect();
+    pub(in crate::dash::ui) fn tab_group_need(&self, g: usize) -> Option<Need> {
+        let needs: Vec<Need> = self.tab_panels(g)?.iter().map(|&c| self.need(c)).collect();
         let most = |f: fn(&Need) -> u16| needs.iter().map(f).max().unwrap_or(1);
         let p = &self.dash.panels[g];
         Some(Need {
@@ -152,7 +152,7 @@ impl Dash {
     /// failed says `✕`, breathing while motion runs; a count that just
     /// changed flashes from its first changed digit.
     fn tab_spans(&self, g: usize, k: usize, style: Style) -> Vec<Span<'static>> {
-        let c = self.children(g).map_or(0, |kids| kids[k]);
+        let c = self.tab_panels(g).map_or(0, |kids| kids[k]);
         let mut out = vec![];
         if k != self.tab_of(g) && self.failing(c) {
             let glyph = if self.tick().still { "✕" } else { self.breathe() };
@@ -172,9 +172,9 @@ impl Dash {
     /// slot either side, so the bracket slides between slots and no label
     /// shifts. `‹[Outline 12]›` when they do not fit, the panel's own title
     /// when that does not either.
-    pub(super) fn group_tabs(&self, f: &mut Frame, g: usize, r: Rect) {
+    pub(super) fn tab_group_tabs(&self, f: &mut Frame, g: usize, r: Rect) {
         let pal = &self.palette;
-        let Some(kids) = self.children(g) else { return };
+        let Some(kids) = self.tab_panels(g) else { return };
         let active = self.tab_of(g);
         let (at, trail) = match self.since_switch(g, wipe::SLIDE) {
             Some((s, from)) => wipe::slide(from, active, Some(s)),
@@ -263,8 +263,8 @@ impl Dash {
     }
 
     /// The caption while the pointer is on tab `k`: that panel's own line.
-    pub(super) fn group_caption(&self, g: usize, k: usize, width: u16) -> Option<String> {
-        let c = *self.children(g)?.get(k)?;
+    pub(super) fn tab_group_caption(&self, g: usize, k: usize, width: u16) -> Option<String> {
+        let c = *self.tab_panels(g)?.get(k)?;
         let title = &self.dash.panels[c].title;
         let room = width.saturating_sub(title.chars().count() as u16 + 7);
         let line: String = self.compact_line(c, room).spans.iter().map(|s| s.content.as_ref()).collect();
@@ -273,9 +273,9 @@ impl Dash {
 
     /// One line: `Outline 12 · 2 more tabs`, a failed hidden tab named
     /// when there is room, then `Outline 12 +2`, then the tab alone.
-    pub(super) fn group_line(&self, g: usize, w: usize) -> Option<Vec<Span<'static>>> {
+    pub(super) fn tab_group_line(&self, g: usize, w: usize) -> Option<Vec<Span<'static>>> {
         let pal = &self.palette;
-        let kids = self.children(g)?;
+        let kids = self.tab_panels(g)?;
         let k = self.tab_of(g);
         let lead = self.tab_spans(g, k, self.st(pal.text).add_modifier(Modifier::BOLD));
         let more = kids.len() - 1;
@@ -304,8 +304,8 @@ impl Dash {
 
     /// `--json`: the tabs, each panel's id, title and count, and the one on
     /// show.
-    pub(super) fn group_json(&self, g: usize, o: &mut Value) {
-        let Some(kids) = self.children(g) else { return };
+    pub(super) fn tab_group_json(&self, g: usize, o: &mut Value) {
+        let Some(kids) = self.tab_panels(g) else { return };
         let tabs: Vec<Value> = kids
             .iter()
             .map(|&c| json!({"panel": self.dash.panels[c].id, "title": self.dash.panels[c].title, "count": self.tab_count(c)}))
@@ -362,7 +362,7 @@ value = "sections"
     }
 
     fn line(d: &Dash, w: usize) -> String {
-        d.group_line(0, w).unwrap().iter().map(|s| s.content.to_string()).collect()
+        d.tab_group_line(0, w).unwrap().iter().map(|s| s.content.to_string()).collect()
     }
 
     #[test]

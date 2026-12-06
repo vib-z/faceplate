@@ -313,6 +313,10 @@ range = "30d"
         assert_eq!(total("2026-02-10T12:00:00.000800Z"), json!(10.0), "inside by 100 µs");
         assert_eq!(total("2026-02-10T12:00:00.000600Z"), json!(1.0), "outside by 100 µs");
         assert_eq!(total("2026-02-10T12:00:00.000700Z"), json!(1.0), "the edge itself is the window before's");
+        // Re-verify 2: a number past any date is an unreadable time, not
+        // a crash.
+        let rows = json!({"rows": [{"at": "2026-02-10T12:00:01Z", "n": 1}, {"at": 1e40, "n": 9}, {"at": -1e40, "n": 9}]});
+        assert_eq!(crate::dash::json_view(&fed(kpi, rows, 100))["panels"][0]["range"]["total"], json!(1.0));
     }
 
     /// Review finding 13: the window before is judged by what the data

@@ -1,0 +1,469 @@
+//! Sizes and compact forms: how tall each kind likes to be, and what it draws
+//! when it gets less room than its full form needs. A new kind gets sensible
+//! defaults from the `_` arms; give it its own arms to do better.
+
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use serde_json::Value;
+
+use super::{Dash, Hit};
+use crate::dash::mapping::{Format, NumFmt, display, fmt_num, to_number};
+use crate::dash::model::PanelData;
+use crate::dash::spec::Kind;
+
+/// Eighth blocks from low to high.
+const SPARKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+/// The last `width` values as one row of eighth blocks.
+pub fn spark(values: &[f64], width: usize) -> String {
+    let shown = &values[values.len().saturating_sub(width)..];
+    let (lo, hi) = shown
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    shown
+        .iter()
+        .map(|v| {
+            let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+            SPARKS[((t * 7.0).round() as usize).min(7)]
+        })
+        .collect()
+}
+
+/// Spans cut to `width` characters, the last one ending in `…` when cut.
+fn fit(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
+    let mut out = vec![];
+    let mut used = 0;
+    for s in spans {
+        let n = s.content.chars().count();
+        if used + n <= width {
+            used += n;
+            out.push(s);
+            continue;
+        }
+        let room = width.saturating_sub(used);
+        if room > 0 {
+            let mut t: String = s.content.chars().take(room.saturating_sub(1)).collect();
+            t.push('…');
+            out.push(Span::styled(t, s.style));
+        }
+        break;
+    }
+    Line::from(out)
+}
+
+impl Dash {
+    /// A number panel: in a tight pane it moves into the one-line strip.
+    pub(super) fn is_number(&self, i: usize) -> bool {
+        matches!(self.dash.panels[i].kind, Kind::Kpi | Kind::Gauge)
+    }
+
+    /// The fewest rows the panel's full form is comfortable in (the layout
+    /// shrinks panels to this before it collapses or folds any).
+    pub(super) fn min_height(&self, i: usize) -> u16 {
+        let p = &self.dash.panels[i];
+        if let Some(h) = p.height {
+            return h.max(1);
+        }
+        match p.kind {
+            Kind::Kpi | Kind::Gauge => 3,
+            Kind::Sparkline => 4,
+            Kind::Line => 8,
+            Kind::Pie => 7,
+            Kind::Table => 6,
+            _ => 5,
+        }
+    }
+
+    /// The most rows the panel can use when the screen has room to spare.
+    pub(super) fn max_height(&self, i: usize) -> u16 {
+        let p = &self.dash.panels[i];
+        if let Some(h) = p.height {
+            return h.max(1);
+        }
+        let n = self.len(i) as u16;
+        match p.kind {
+            Kind::Sparkline => 8,
+            Kind::Line => 30,
+            Kind::Bar => (n + 2).clamp(5, 40),
+            Kind::Pie => (n + 2).clamp(9, 18),
+            Kind::Table => (n + 3).clamp(6, 60),
+            Kind::List => (n + 2).clamp(5, 60),
+            Kind::Text => match &self.panels[i].data {
+                Ok(PanelData::Text(t)) => (t.lines().count() as u16 + 2).clamp(5, 40),
+                _ => 8,
+            },
+            _ => self.natural_height(i),
+        }
+    }
+
+    /// Whether `h` rows (border included) still draw the full form readably;
+    /// below this the panel draws its compact form.
+    pub(super) fn full_form_fits(&self, i: usize, h: u16) -> bool {
+        h >= match self.dash.panels[i].kind {
+            Kind::Line => 6,
+            Kind::Pie | Kind::Table | Kind::Bar | Kind::List => 4,
+            _ => 3,
+        }
+    }
+
+    /// The panel in one line: its key number, top items or trend, as text an
+    /// agent can read in a capture. This is the compact-form hook: a new kind
+    /// adds an arm (the `_` arm prints the first item's caption).
+    pub fn compact_line(&self, i: usize, width: u16) -> Line<'static> {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let ps = &self.panels[i];
+        let w = width as usize;
+        let color = self.panel_color(i);
+        let strong = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        let data = match &ps.data {
+            Ok(d) => d,
+            Err(e) => {
+                let refreshing = p.source.is_some_and(|s| self.sources[s].refreshing);
+                let (t, c) = match p.source.and_then(|s| self.sources[s].error.as_ref()) {
+                    Some(err) => (format!("✕ {err}"), pal.bad),
+                    None if refreshing => ("loading…".into(), pal.muted),
+                    None if e == "no data yet" => ("no data yet: press r".into(), pal.muted),
+                    None => (format!("✕ {e}"), pal.bad),
+                };
+                return fit(vec![Span::styled(t, self.st(c))], w);
+            }
+        };
+        if let Some(spans) = self.chart_line(i, data, w) {
+            return fit(spans, w);
+        }
+        #[allow(unreachable_patterns)] // new kinds land in the last arm
+        let spans: Vec<Span<'static>> = match data {
+            PanelData::Kpi(v) => {
+                let exact = match to_number(v) {
+                    Some(n) => fmt_num(n, &p.fmt),
+                    None => display(v, &p.fmt),
+                };
+                let n = exact.chars().count();
+                let mut s = vec![Span::styled(exact, strong)];
+                let change = self.change_line(i, to_number(v), width.saturating_sub(n as u16 + 1));
+                if change.width() > 0 {
+                    s.push(Span::raw(" "));
+                    s.extend(change.spans);
+                }
+                s
+            }
+            PanelData::Gauge { value, max } => {
+                let ratio = if *max > 0.0 {
+                    (value / max).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let text = format!("{} of {}", fmt_num(*value, &p.fmt), fmt_num(*max, &p.fmt));
+                let pct = format!(" {:.0}%", ratio * 100.0);
+                let bar = w
+                    .saturating_sub(text.chars().count() + pct.len() + 1)
+                    .min(20);
+                let filled = (ratio * bar as f64).round() as usize;
+                vec![
+                    Span::styled(text, strong),
+                    Span::raw(" "),
+                    Span::styled("━".repeat(filled), self.st(color)),
+                    Span::styled("─".repeat(bar - filled), self.st(pal.line)),
+                    Span::styled(pct, self.st(pal.muted)),
+                ]
+            }
+            PanelData::Series(pts) if pts.is_empty() => {
+                vec![Span::styled("nothing to show", self.st(pal.muted))]
+            }
+            PanelData::Series(pts) if matches!(p.kind, Kind::Line | Kind::Sparkline) => {
+                let last = fmt_num(pts[pts.len() - 1].value, &p.fmt);
+                let room = w.saturating_sub(last.chars().count() + 1).min(40);
+                let values: Vec<f64> = pts.iter().map(|x| x.value).collect();
+                vec![
+                    Span::styled(spark(&values, room), self.st(color)),
+                    Span::raw(" "),
+                    Span::styled(last, strong),
+                ]
+            }
+            PanelData::Series(pts) => {
+                let total: f64 = pts.iter().map(|x| x.value.max(0.0)).sum();
+                let mut s = vec![];
+                let mut used = 0;
+                for (k, x) in pts.iter().enumerate() {
+                    let v = if p.kind == Kind::Pie && total > 0.0 {
+                        format!("{:.0}%", x.value.max(0.0) / total * 100.0)
+                    } else {
+                        fmt_num(x.value, &p.fmt)
+                    };
+                    let item = format!("{} {v}", x.label);
+                    let rest = pts.len() - k;
+                    let more = if rest > 1 {
+                        format!(" · +{}", rest - 1).len()
+                    } else {
+                        0
+                    };
+                    let sep = if k > 0 { 3 } else { 0 };
+                    if k > 0 && used + sep + item.chars().count() + more > w {
+                        s.push(Span::styled(format!(" · +{rest}"), self.st(pal.muted)));
+                        break;
+                    }
+                    if k > 0 {
+                        s.push(Span::styled(" · ", self.st(pal.line)));
+                    }
+                    used += sep + item.chars().count();
+                    s.push(Span::styled(format!("{} ", x.label), self.st(pal.text)));
+                    s.push(Span::styled(v, strong));
+                }
+                s
+            }
+            PanelData::Table { cells, .. } => {
+                let row = if i == self.focus { ps.selected } else { 0 };
+                let mut s = vec![Span::styled(
+                    format!("{} rows", cells.len()),
+                    self.st(pal.muted),
+                )];
+                if let Some(c) = cells.get(row) {
+                    s.push(Span::styled(" · ", self.st(pal.line)));
+                    s.push(Span::styled(c.join(" · "), self.st(pal.text)));
+                }
+                s
+            }
+            PanelData::List(items) => {
+                let row = if i == self.focus { ps.selected } else { 0 };
+                let mut s = vec![Span::styled(
+                    format!("{} items", items.len()),
+                    self.st(pal.muted),
+                )];
+                if let Some((label, detail, _)) = items.get(row) {
+                    s.push(Span::styled(" · ", self.st(pal.line)));
+                    s.push(Span::styled(label.clone(), self.st(pal.text)));
+                    if !detail.is_empty() {
+                        s.push(Span::styled(format!(" {detail}"), self.st(pal.muted)));
+                    }
+                }
+                s
+            }
+            PanelData::Text(t) => {
+                let first = crate::translate::clean(t)
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("```"))
+                    .map(super::markdown::plain)
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or_default();
+                vec![Span::styled(first, self.st(pal.text))]
+            }
+            other => vec![Span::styled(
+                other
+                    .caption(0, &p.fmt)
+                    .unwrap_or_else(|| format!("{} items", other.len())),
+                self.st(pal.text),
+            )],
+        };
+        fit(spans, w)
+    }
+
+    /// A number panel as a strip pair: its label, value and change mark.
+    pub(super) fn strip_pair(&self, i: usize) -> (String, Vec<Span<'static>>) {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let label: String = {
+            let t = display(&Value::String(p.title.clone()), &NumFmt::default());
+            if t.chars().count() > 16 {
+                t.chars().take(15).chain(['…']).collect()
+            } else {
+                t
+            }
+        };
+        let strong = Style::default()
+            .fg(self.panel_color(i))
+            .add_modifier(Modifier::BOLD);
+        let value = match &self.panels[i].data {
+            Ok(PanelData::Kpi(v)) => match to_number(v) {
+                Some(n) => {
+                    let exact = fmt_num(n, &p.fmt);
+                    let short = if exact.chars().count() > 9 {
+                        let money = p.fmt.format == Format::Money;
+                        fmt_num(
+                            n,
+                            &NumFmt {
+                                format: Format::Compact,
+                                prefix: p.fmt.prefix.clone().or(money.then(|| "$".into())),
+                                suffix: p.fmt.suffix.clone(),
+                            },
+                        )
+                    } else {
+                        exact
+                    };
+                    let mut s = vec![Span::styled(short, strong)];
+                    if let Some(prev) = self.panels[i]
+                        .prev_number
+                        .filter(|x| x.abs() > f64::EPSILON)
+                        && (n - prev).abs() > f64::EPSILON
+                    {
+                        let up = n > prev;
+                        s.push(Span::styled(
+                            format!(
+                                " {}{:.0}%",
+                                if up { "▲" } else { "▼" },
+                                ((n - prev) / prev.abs() * 100.0).abs()
+                            ),
+                            self.st(if up { pal.good } else { pal.bad }),
+                        ));
+                    }
+                    s
+                }
+                None => vec![Span::styled(display(v, &p.fmt), strong)],
+            },
+            Ok(PanelData::Gauge { value, max }) => vec![Span::styled(
+                format!("{}/{}", fmt_num(*value, &p.fmt), fmt_num(*max, &p.fmt)),
+                strong,
+            )],
+            Ok(d @ PanelData::Bullets(_)) => self.chart_line(i, d, 12).unwrap_or_default().into_iter().take(1).collect(),
+            Ok(_) => vec![Span::styled("—", self.st(pal.muted))],
+            Err(_) if p.source.is_some_and(|s| self.sources[s].error.is_some()) => {
+                vec![Span::styled("✕", self.st(pal.bad))]
+            }
+            Err(_) => vec![Span::styled("…", self.st(pal.muted))],
+        };
+        (label, value)
+    }
+
+    /// A panel with no border (one or two rows, or too narrow for one): the
+    /// title, then its compact line beside or below it.
+    pub(super) fn draw_line_form(&self, f: &mut Frame, i: usize, r: Rect) {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let focused = i == self.focus;
+        self.hit(r, Hit::Panel(i));
+        self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
+        let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+        let mark = if focused { "▸ " } else { "  " };
+        let ts = Style::default()
+            .fg(if focused { pal.accent } else { pal.text })
+            .add_modifier(Modifier::BOLD);
+        // Refreshing, failed or stale: the short form follows the title.
+        let (tail, tail_color) = match self.freshness(i) {
+            Some(fr) if !fr.short.is_empty() => (format!(" {}", fr.short), fr.color),
+            _ => (String::new(), pal.muted),
+        };
+        if r.height >= 2 {
+            f.render_widget(
+                Paragraph::new(fit(
+                    vec![
+                        Span::styled(mark, self.st(pal.accent)),
+                        Span::styled(title, ts),
+                        Span::styled(tail, self.st(tail_color)),
+                    ],
+                    r.width as usize,
+                )),
+                Rect::new(r.x, r.y, r.width, 1),
+            );
+            let line = self.compact_line(i, r.width.saturating_sub(2));
+            f.render_widget(
+                Paragraph::new(line),
+                Rect::new(r.x + 2.min(r.width), r.y + 1, r.width.saturating_sub(2), 1),
+            );
+            return;
+        }
+        // One row: the title in a column (aligned across the stacked lines),
+        // then the summary.
+        let tw = (self.line_title_w.get().max(1) as usize)
+            .min(r.width as usize * 2 / 5)
+            .max(4);
+        let shown = fit(vec![Span::styled(title, ts)], tw);
+        let pad = tw.saturating_sub(shown.width());
+        let used = 2 + tw + 2;
+        let mut spans = vec![Span::styled(mark, self.st(pal.accent))];
+        spans.extend(shown.spans);
+        spans.push(Span::raw(" ".repeat(pad + 2)));
+        spans.extend(
+            self.compact_line(
+                i,
+                r.width
+                    .saturating_sub(used as u16 + tail.chars().count() as u16),
+            )
+            .spans,
+        );
+        spans.push(Span::styled(tail, self.st(tail_color)));
+        f.render_widget(Paragraph::new(fit(spans, r.width as usize)), r);
+    }
+
+    /// Inside a border too short for the full form: a series draws its
+    /// trend over `last now · low to high`; anything else its compact line
+    /// on the middle row.
+    pub(super) fn draw_compact_inner(&self, f: &mut Frame, i: usize, inner: Rect) {
+        let p = &self.dash.panels[i];
+        if let Ok(PanelData::Series(pts)) = &self.panels[i].data
+            && matches!(p.kind, Kind::Line | Kind::Sparkline)
+            && inner.height >= 2
+            && !pts.is_empty()
+        {
+            let chart = Rect::new(inner.x, inner.y, inner.width, inner.height - 1);
+            if chart.height == 1 {
+                // One row: scale between the low and the high, not from zero.
+                let values: Vec<f64> = pts.iter().map(|x| x.value).collect();
+                f.render_widget(
+                    Paragraph::new(spark(&values, chart.width as usize))
+                        .style(self.st(self.panel_color(i))),
+                    chart,
+                );
+            } else {
+                self.draw_sparkline(f, i, chart, pts, self.panel_color(i));
+            }
+            let (lo, hi) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), x| {
+                (a.min(x.value), b.max(x.value))
+            });
+            let n = |v: f64| fmt_num(v, &p.fmt);
+            let line = fit(
+                vec![
+                    Span::styled(
+                        n(pts[pts.len() - 1].value),
+                        Style::default()
+                            .fg(self.panel_color(i))
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!(" now · {} to {}", n(lo), n(hi)),
+                        self.st(self.palette.muted),
+                    ),
+                ],
+                inner.width as usize,
+            );
+            f.render_widget(
+                Paragraph::new(line),
+                Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
+            );
+            return;
+        }
+        let y = inner.y + inner.height.saturating_sub(1) / 2;
+        f.render_widget(
+            Paragraph::new(self.compact_line(i, inner.width)),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparks_scale_between_the_lowest_and_highest() {
+        assert_eq!(spark(&[1.0, 2.0, 3.0], 10), "▁▅█");
+        assert_eq!(spark(&[5.0, 5.0], 10), "▅▅", "flat data sits in the middle");
+        assert_eq!(
+            spark(&[1.0, 2.0, 3.0, 4.0], 2),
+            "▁█",
+            "only the last values that fit"
+        );
+        assert_eq!(spark(&[], 4), "");
+    }
+
+    #[test]
+    fn fit_cuts_with_an_ellipsis() {
+        let l = fit(vec![Span::raw("Revenue "), Span::raw("$1,692.00")], 12);
+        assert_eq!(l.to_string(), "Revenue $1,…");
+        assert_eq!(fit(vec![Span::raw("ok")], 12).to_string(), "ok");
+    }
+}

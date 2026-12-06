@@ -32,7 +32,8 @@ id = "unread"
 title = "Unread"
 source = "inbox"
 kind = "table"                 # kpi, bar, line, sparkline, pie, table, list, text, gauge
-size = "full"                  # small (1/4 width), medium (1/3), large (1/2), full
+size = "full"                  # small (1/4 width), medium (1/3), large (1/2), full; on a wide pane (see Sizes)
+priority = 2                   # 1 always shown, 2 (the default), 3 folds first in a small pane
 columns = [
   { path = "threads[].messages[0].sender", title = "From" },
   { path = "threads[].messages[0].subject", title = "Subject" },
@@ -58,10 +59,11 @@ Panel fields:
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
 | `columns` | table | paths, or `{ path, title, format, priority, meter }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
-| `text` | text | Markdown: headings, bullets, bold |
+| `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
 | `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
+| `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 
@@ -108,6 +110,8 @@ exec = ["gh", "pr", "list", "--json", "number,title,author"]
 ## Live refresh
 
 `refresh_every = "5s"` on the dashboard refetches every source on that interval while the dashboard is open; a source's own `refresh_every` wins. Live fetches run in the background: keys, the mouse, drawing and actions carry on, and a fetch of one source never starts while the last is still running. The header shows `● live · 5s`; the dot lights for a second when live data lands. A failed fetch keeps the last good data, shows the error in the panel's caption, and tries again on the next interval.
+
+Every panel with a source says how fresh it is in its top-right corner: `just now`, `20s ago`, `3m ago`. From twice its source's interval (or the dashboard's `stale_after`, for a source that is not live) it says `stale 3m` in the warn role and its values dim. From five times it says `✕ stale 12m` in the bad role. While a refresh you asked for runs, the needle and `refreshing` sit there; after a failed fetch, `✕ failed · R retries`. The data stays on screen through all of it. A one-line summary ends with the short word: `stale`, `✕ stale` or `✕ failed`. A panel with no data and a failed source says why, and that `R` retries.
 
 Connector sources refresh through a `claude -p` run that costs money, so they never refresh faster than every 5 minutes, whatever the spec says. A connector tool you have not confirmed as read-only never refreshes on a timer: press `r` once to be asked.
 
@@ -350,7 +354,7 @@ What an agent should use: `--json` to read numbers and rows; `rex capture -b BLO
 
 ## Chart kinds
 
-Sixteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary.
+Sixteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 227 · p99 570` and then `p50 180 · p99 570`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`. A gauge with a target joins the number strip.
 
 Chart fields, on top of the panel fields above:
 
@@ -608,6 +612,34 @@ A path walks the tool's result: `structuredContent` when the server sends it, el
 - `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30), `| hour` (09) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
 - A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
 - A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
+
+A `text` panel draws Markdown one line per source line, so it scrolls like the text it is:
+
+| Markdown | Drawn |
+|---|---|
+| `# Title`, `## Section` | bold in the accent role, the first underlined; the `#` marks go |
+| `- item`, `* item`, nested by two spaces | `• item`, then `◦ item` |
+| `- [x] done`, `- [ ] open` | `✓ done`, `○ open` |
+| `1. step` | `1. step` |
+| ```` ```sh ```` ... ```` ``` ```` | a `┌─ sh` and `└─` frame with `│ ` before each line; nothing inside is changed |
+| `> quote` | `▎ quote` in italics |
+| `---` | a rule across the panel |
+| `**bold**`, `*italic*`, `` `code` `` | bold, italic, code in the accent role |
+| `[the runbook](https://example.com/run)` | `the runbook ‹https://example.com/run›`, so a capture keeps the address |
+
+```toml
+[[panel]]
+title = "Release notes"
+kind = "text"
+text = """
+# Release 4.2
+- [x] Tag the build
+- [ ] Write the notes
+See [the runbook](https://example.com/run).
+"""
+```
+
+A one-line summary shows the first line without its markup.
 - In action `args`, `{path}` reads the selected row. A string that is only `{path}` keeps the value's type; inside other text it is written out.
 
 `dash check` names the first step of a path that finds nothing and the keys that are there instead.
@@ -740,6 +772,78 @@ sort = "desc"
 size = "large"
 ```
 
+## Sizes, priority and zoom
+
+The board fits the pane it is in. Nothing is drawn too small to read, and nothing disappears without a word.
+
+The pane's width picks the grid:
+
+| Pane | Grid |
+|---|---|
+| under 40 columns, or under 6 rows | numbers on one line, the other panels as one-line summaries |
+| 40 to 79 columns | one column; numbers two to a row |
+| 80 to 119 columns | two columns; small numbers four to a row, full panels the whole row |
+| 120 columns and over | the spec's sizes as written |
+
+A pane 84 columns or narrower and 44 rows or taller also gets one column. A pane must be 2 columns past a threshold before it drops a tier, so dragging a split does not make the board flap.
+
+When the panels do not fit, the board gives up room in this order, cheapest first, one panel at a time from the bottom:
+
+1. Every panel shrinks to its comfortable minimum height.
+2. The numbers (`kpi` and `gauge`) move to a strip on one line: `Deploys today 12 │ Visitors 18,342 │ Revenue $12.9k`.
+3. Priority 3 panels fold into the "more" line.
+4. Priority 2 panels become one-line summaries, then fold.
+5. Priority 1 panels become one-line summaries. They never fold.
+
+A step that a later step made unneeded is undone, as long as nothing costlier stays. The focused panel never shrinks to one line; if it still does not fit, the pane scrolls. Spare rows give a one-line summary its box back when the box fits (priority 1 first), then go to boxes that can grow, then give one-line summaries a second row: the whole title above, a longer summary below. A small pane never leaves blank rows below its panels.
+
+```toml
+[[panel]]
+title = "Visits per day"
+kind = "line"
+priority = 1          # always shown; 2 is the default; 3 folds first
+```
+
+Every kind has a one-line form, so an agent reading the pane still gets the numbers:
+
+| Kind | One line |
+|---|---|
+| kpi | the value and its change: `12  ▲ +3 since last change` |
+| gauge | `$1,692.00 of $2,000.00 ━━━━━━── 85%` |
+| line, sparkline | the trend and the last value: `▁▃▆▃▆█ 1,860` |
+| bar, pie | the top items: `view 48% · click 31% · +2` |
+| table | the row count and the selected row: `12 rows · web · ready · main` |
+| list | the item count and the selected item |
+| text | the first line |
+
+A panel with 1 or 2 rows draws its title and this line without a border. A boxed panel too short for its full form draws a trend and this line inside its border.
+
+The "more" line names the folded panels: `▾ 2 more  Branches · Meeting kinds  m opens`. Click a name, or press `m`, to open it zoomed; `m` again opens the next one. Tab skips folded panels.
+
+The header and footer give way too. The title shortens first (to 12 characters), then the age and live text shorten, and the ⟳ refresh button always stays. Under about 15 columns it is the `⟳` alone, never a cut word. In the footer, action buttons shrink to their keys, then hints go in this order: `↕ wheel for more`, `: commands`, `m more`, and last `? help` and `q quit`.
+
+Zoom: `z`, or a double-click on a panel's title, gives the focused panel the whole pane in its full form, with `zoom · Esc to go back` on its border. `z` or Esc goes back.
+
+### Pages
+
+A spec may split its panels into pages. Each `[[page]]` has a title and its panels, named by id or title. A panel may be on more than one page, and once a spec has pages, every panel must be on one.
+
+```toml
+[[page]]
+title = "Deploys"
+panels = ["Deploys today", "Deploy states", "Latest deploys"]
+
+[[page]]
+title = "Traffic"
+panels = ["Visitors", "Visits per day", "Deploys today"]
+```
+
+Without pages of its own, a dashboard pages itself when over a third of its panels would be out of sight at 40 columns or more: in order, each page holds as many panels as fit with nothing folded, and it is named after its first panel. Under 40 columns the numbers strip and one-line summaries already show the most at once, so there are no automatic pages there.
+
+A tab row under the header names the pages: ` 1 Deploys   2 Traffic   3 Meetings`, with the page on show reversed. Pages that do not fit become `← +2` and `+3 →`. The digits `1` to `9` open a page (a spec action on the digit wins), a click on a name opens it, and Tab runs on from a page's last panel into the next page. The command palette lists each page. The footer says `1-3 pages`. `--print` draws every panel and no pages.
+
+`tests/fixtures/dash_board.toml` is a made-up fourteen-panel board for trying every size: `mcp-view dash tests/fixtures/dash_board.toml`, then resize the pane.
+
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens its details. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one. On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.
+Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.

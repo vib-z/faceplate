@@ -560,9 +560,11 @@ columns = [
         // 30 wide: Note (priority 9) goes first, and the header says so.
         let (_, s) = draw(&d, 30, 8);
         assert!(!s.contains("Note") && s.contains("Host") && s.contains("+"), "{s}");
-        for (w, h) in [(20, 3), (30, 6), (60, 20), (160, 40), (8, 4)] {
+        for (w, h) in [(30, 6), (60, 20), (160, 40), (8, 4)] {
             let (_, s) = draw(&d, w, h);
             assert!(w < 20 || s.contains("web-2"), "{w}x{h}:\n{s}");
         }
+        // Three rows: core's compact line, the row count and the selected row.
+        assert!(draw(&d, 20, 3).1.contains("4 rows"));
     }
 }

@@ -170,6 +170,24 @@ mod tests {
                 let mut term = Terminal::new(TestBackend::new(w, h)).expect("backend");
                 term.draw(|f| d.draw(f)).expect("draw");
             }
+            // A small pane fills: no blank rows waiting for the wheel, and
+            // the header keeps its refresh button whole.
+            let mut term = Terminal::new(TestBackend::new(40, 12)).expect("backend");
+            term.draw(|f| d.draw(f)).expect("draw");
+            let buf = term.backend().buffer();
+            let rows: Vec<String> = (0..12)
+                .map(|y| (0..40).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect();
+            let screen = rows.join("\n");
+            assert!(
+                rows[0].trim_end().ends_with("⟳ refresh"),
+                "{name}:\n{screen}"
+            );
+            assert!(!screen.contains("wheel for more"), "{name}:\n{screen}");
+            assert!(
+                rows[1..11].iter().all(|r| !r.trim().is_empty()),
+                "{name}:\n{screen}"
+            );
             if simulated {
                 for (p, ps) in dash.panels.iter().zip(&d.panels) {
                     assert!(ps.data.is_ok(), "{name}: panel {:?}: {:?}", p.title, ps.data.as_ref().err());

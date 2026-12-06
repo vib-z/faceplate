@@ -168,6 +168,28 @@ fn interp(vals: &[f64], t: f64) -> f64 {
     }
 }
 
+/// Percentiles from histogram bins (the value where the running count
+/// crosses), and the line that names them: "n 240 · p50 82 · p90 140 · p99 310".
+fn hist_stats(edges: &[f64], counts: &[f64], fmt: &NumFmt) -> ([f64; 3], String) {
+    let total: f64 = counts.iter().sum();
+    let pct = |q: f64| {
+        let want = q * total;
+        let mut acc = 0.0;
+        for (k, c) in counts.iter().enumerate() {
+            if acc + c >= want && *c > 0.0 {
+                return edges[k] + (want - acc) / c * (edges[k + 1] - edges[k]);
+            }
+            acc += c;
+        }
+        *edges.last().unwrap_or(&0.0)
+    };
+    let ps = [pct(0.5), pct(0.9), pct(0.99)];
+    // Percentiles are estimates inside a bin: whole numbers past ten.
+    let est = |v: f64| axis(if fmt.format == Format::Number && v.abs() >= 10.0 { v.round() } else { v }, fmt);
+    let line = format!("n {total} · p50 {} · p90 {} · p99 {}", est(ps[0]), est(ps[1]), est(ps[2]));
+    (ps, line)
+}
+
 /// Share `cells` among values by largest remainder, so the counts add up
 /// exactly; negative values count as nothing.
 fn split(vals: &[f64], cells: usize) -> Vec<usize> {
@@ -306,14 +328,14 @@ impl Dash {
     // Series legends
     // -----------------------------------------------------------------------
 
-    fn hidden(&self, i: usize, name: &str) -> bool {
+    fn series_off(&self, i: usize, name: &str) -> bool {
         self.charts.hidden.get(&i).is_some_and(|h| h.contains(name))
     }
 
     /// The series of a matrix that are not hidden.
     fn shown(&self, i: usize, m: &Matrix) -> Vec<usize> {
         (0..m.series.len())
-            .filter(|s| !self.hidden(i, &m.series[*s]))
+            .filter(|s| !self.series_off(i, &m.series[*s]))
             .collect()
     }
 
@@ -372,7 +394,7 @@ impl Dash {
         let last = m
             .last(s)
             .map_or(String::new(), |(l, v)| format!(" · last {} ({})", fmt_num(v, fmt), m.labels[l]));
-        let verb = if self.hidden(i, name) { "show" } else { "hide" };
+        let verb = if self.series_off(i, name) { "show" } else { "hide" };
         Some((
             format!("{name}{last} · click or {} to {verb}", s + 1),
             self.palette.text,
@@ -388,7 +410,7 @@ impl Dash {
         let (mut x, mut y) = (r.x, r.y);
         let mut used = 1;
         for (s, name) in m.series.iter().enumerate() {
-            let off = self.hidden(i, name);
+            let off = self.series_off(i, name);
             let tail = if off {
                 " off".to_string()
             } else if values {
@@ -476,6 +498,259 @@ impl Dash {
         }
     }
 
+    /// A scorecard's change: against the compare field, else the previous
+    /// point, else the previous fetch.
+    fn score_delta(&self, i: usize, sc: &Scorecard) -> Vec<Span<'static>> {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let against = sc.compare.clone().or_else(|| {
+            self.panels[i].prev_number.map(|p| (p, "last change".to_string()))
+        });
+        let Some((c, name)) = against else { return vec![] };
+        let d = sc.value - c;
+        if d.abs() <= f64::EPSILON {
+            return vec![Span::styled(format!("= same as {name}"), self.st(pal.muted))];
+        }
+        let (arrow, col) = if d > 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
+        let pct = if c.abs() > f64::EPSILON { format!(" ({:+.1}%)", d / c.abs() * 100.0) } else { String::new() };
+        vec![
+            Span::styled(format!("{arrow} {}{}{pct}", if d > 0.0 { "+" } else { "-" }, fmt_num(d.abs(), fmt)), self.st(col)),
+            Span::styled(format!(" vs {name}"), self.st(pal.muted)),
+        ]
+    }
+
+    /// The compact-form hook for chart kinds: the panel as one line of text
+    /// (its trend, key number or top items), for the one-line form of a
+    /// tight board and for a capture. None for core's kinds.
+    pub(super) fn chart_line(&self, i: usize, d: &PanelData, w: usize) -> Option<Vec<Span<'static>>> {
+        let pal = &self.palette;
+        let p = &self.dash.panels[i];
+        let fmt = &p.fmt;
+        let n = |v: f64| fmt_num(v, fmt);
+        let color = self.panel_color(i);
+        let strong = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        let (text, muted) = (self.st(pal.text), self.st(pal.muted));
+        let spark = |vals: &[f64], room: usize| Span::styled(super::compact::spark(vals, room), self.st(color));
+        // "a 1 · b 2 · +3": names and numbers while they fit, then the rest counted.
+        let items = |list: Vec<(String, String)>, used: usize| {
+            let mut s = vec![];
+            let mut used = used;
+            for (k, (name, v)) in list.iter().enumerate() {
+                let item = width(name) as usize + 1 + width(v) as usize;
+                let rest = list.len() - k;
+                let more = if rest > 1 { format!(" · +{}", rest - 1).len() } else { 0 };
+                let sep = if k > 0 { 3 } else { 0 };
+                if k > 0 && used + sep + item + more > w {
+                    s.push(Span::styled(format!(" · +{rest}"), muted));
+                    break;
+                }
+                if k > 0 {
+                    s.push(Span::styled(" · ", self.st(pal.line)));
+                }
+                used += sep + item;
+                s.push(Span::styled(format!("{name} "), text));
+                s.push(Span::styled(v.clone(), strong));
+            }
+            s
+        };
+        let share = |v: f64, total: f64| format!("{:.0}%", v.max(0.0) / total.max(f64::EPSILON) * 100.0);
+        let nothing = || vec![Span::styled("nothing to show", muted)];
+        // The first form that fits, longest first, so words drop whole.
+        let ladder = |forms: Vec<Vec<Span<'static>>>| {
+            let last = forms.len().saturating_sub(1);
+            forms
+                .into_iter()
+                .enumerate()
+                .find(|(k, f)| *k == last || f.iter().map(Span::width).sum::<usize>() <= w)
+                .map(|(_, f)| f)
+                .unwrap_or_default()
+        };
+        Some(match d {
+            PanelData::Matrix(m) if m.labels.is_empty() || m.series.is_empty() => nothing(),
+            PanelData::Matrix(m) => {
+                let shown = self.shown(i, m);
+                match p.kind {
+                    Kind::Heatmap => {
+                        let (l, s, v) = (0..m.labels.len())
+                            .flat_map(|l| (0..m.series.len()).map(move |s| (l, s)))
+                            .filter_map(|(l, s)| m.values[l][s].map(|v| (l, s, v)))
+                            .max_by(|a, b| a.2.total_cmp(&b.2))?;
+                        vec![
+                            Span::styled("peak ", muted),
+                            Span::styled(n(v), strong),
+                            Span::styled(format!(" at {} × {}", m.labels[l], m.series[s]), text),
+                        ]
+                    }
+                    Kind::Stacked | Kind::Grouped | Kind::Bar => items(
+                        (0..m.labels.len())
+                            .map(|l| (m.labels[l].clone(), n(shown.iter().map(|s| m.get(l, *s)).sum())))
+                            .collect(),
+                        0,
+                    ),
+                    // Line, area, multiples: the first series' trend, then each one's latest.
+                    _ => {
+                        let first = *shown.first()?;
+                        let room = (w / 3).clamp(4, 20);
+                        let mut s = vec![spark(&m.column(first), room), Span::raw(" ")];
+                        let last = shown
+                            .iter()
+                            .filter_map(|k| m.last(*k).map(|(_, v)| (m.series[*k].clone(), n(v))))
+                            .collect();
+                        s.extend(items(last, room + 1));
+                        s
+                    }
+                }
+            }
+            PanelData::Histogram { bins, .. } if bins.is_empty() => nothing(),
+            PanelData::Histogram { edges, bins } => {
+                let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
+                let (_, stats) = hist_stats(edges, &counts, fmt);
+                let parts: Vec<&str> = stats.split(" · ").collect();
+                let room = (w / 3).clamp(4, 16).min(counts.len());
+                let t = |s: String| vec![Span::styled(s, text)];
+                ladder(vec![
+                    [vec![spark(&counts, room), Span::raw(" ")], t(stats.clone())].concat(),
+                    t(stats.clone()),
+                    t(parts[1..].join(" · ")),
+                    t(format!("{} · {}", parts[1], parts[3])),
+                    t(parts[1].to_string()),
+                ])
+            }
+            PanelData::Scatter(dots) => {
+                let mut s = vec![Span::styled(format!("{} points", dots.len()), text)];
+                if let Some(r) = cm::correlation(dots) {
+                    s.push(Span::styled(" · r ", muted));
+                    s.push(Span::styled(format!("{r:.2}"), strong));
+                }
+                s
+            }
+            PanelData::Candles(cs) => {
+                let Some(last) = cs.last() else { return Some(nothing()) };
+                let closes: Vec<f64> = cs.iter().map(|c| c.close).collect();
+                let room = (w / 3).clamp(4, 20);
+                let mut s = vec![spark(&closes, room), Span::raw(" "), Span::styled(n(last.close), strong)];
+                if let Some(prev) = cs.len().checked_sub(2).map(|k| cs[k].close).filter(|p| p.abs() > f64::EPSILON) {
+                    let d = (last.close - prev) / prev.abs() * 100.0;
+                    let (arrow, col) = if d >= 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
+                    s.push(Span::styled(format!(" {arrow} {d:+.1}%"), self.st(col)));
+                }
+                s.push(Span::styled(format!(" {}", last.label), muted));
+                s
+            }
+            PanelData::Bullets(bs) if p.kind == Kind::Gauge && bs.len() == 1 => {
+                let (value, of, status) = self.gauge_words(i, &bs[0], w.saturating_sub(24) as u16);
+                vec![Span::styled(value, strong), Span::styled(of, muted), Span::styled(format!(" · {status}"), text)]
+            }
+            PanelData::Bullets(bs) => items(
+                bs.iter()
+                    .map(|b| {
+                        let mark = match b.met() {
+                            Some(true) => " ✓",
+                            Some(false) => " ✕",
+                            None => "",
+                        };
+                        (b.label.clone(), format!("{}{mark}", n(b.value)))
+                    })
+                    .collect(),
+                0,
+            ),
+            PanelData::Scorecard(sc) => {
+                let mut s = vec![Span::styled(n(sc.value), strong), Span::raw(" ")];
+                s.extend(self.score_delta(i, sc));
+                let vals: Vec<f64> = sc.history.iter().map(|h| h.1).collect();
+                let used: usize = s.iter().map(|x| x.width()).sum();
+                if !vals.is_empty() && used + 6 <= w {
+                    s.push(Span::raw(" "));
+                    s.push(spark(&vals, (w - used - 1).min(20)));
+                }
+                s
+            }
+            PanelData::Image { src, alt } => vec![Span::styled(
+                if alt.is_empty() { cm::short_src(src) } else { alt.clone() },
+                text,
+            )],
+            PanelData::Agenda { events, .. } => {
+                let now = crate::views::now();
+                match next_event(events, now) {
+                    Some(e) => {
+                        let head = vec![Span::styled("next ", muted), Span::styled(e.title.clone(), strong)];
+                        let tail = |t: String| [head.clone(), vec![Span::styled(t, text)]].concat();
+                        let (at, until) = (when(e, now), until_words(e.start - now));
+                        ladder(vec![
+                            tail(format!(" · {at} · {until}")),
+                            tail(format!(" · {at}")),
+                            tail(format!(" · {until}")),
+                            head[1..].to_vec(),
+                        ])
+                    }
+                    None => vec![Span::styled("nothing coming up", muted)],
+                }
+            }
+            PanelData::Series(pts) if pts.is_empty() && matches!(p.kind, Kind::Calendar | Kind::Funnel | Kind::Treemap | Kind::Waffle) => nothing(),
+            PanelData::Series(pts) if p.kind == Kind::Calendar => {
+                let vals: Vec<f64> = pts.iter().map(|x| x.value).collect();
+                let room = (w / 3).clamp(4, 28);
+                let total = vec![
+                    Span::styled(n(vals.iter().sum()), strong),
+                    Span::styled(format!(" over {} days", pts.len()), muted),
+                ];
+                ladder(vec![
+                    [vec![spark(&vals, room), Span::raw(" ")], total.clone()].concat(),
+                    total.clone(),
+                    total[..1].to_vec(),
+                ])
+            }
+            PanelData::Series(pts) if p.kind == Kind::Funnel => {
+                let (first, last) = (&pts[0], &pts[pts.len() - 1]);
+                // A small conversion keeps a decimal: 0.9%, not 1%.
+                let pct = last.value.max(0.0) / first.value.max(f64::EPSILON) * 100.0;
+                let pct = if pct < 10.0 { format!("{pct:.1}%") } else { format!("{pct:.0}%") };
+                let ends = vec![
+                    Span::styled(format!("{} {}", first.label, n(first.value)), text),
+                    Span::styled(" → ", muted),
+                    Span::styled(format!("{} {}", last.label, n(last.value)), text),
+                    Span::styled(" · ", self.st(pal.line)),
+                    Span::styled(pct.clone(), strong),
+                ];
+                ladder(vec![
+                    [ends.clone(), vec![Span::styled(format!(" through {} steps", pts.len()), muted)]].concat(),
+                    ends,
+                    vec![
+                        Span::styled(pct, strong),
+                        Span::styled(format!(" {} → {}", first.label, last.label), text),
+                    ],
+                ])
+            }
+            PanelData::Series(pts) if matches!(p.kind, Kind::Treemap | Kind::Waffle) => {
+                let total: f64 = pts.iter().map(|x| x.value.max(0.0)).sum();
+                let mut by: Vec<&Point> = pts.iter().collect();
+                by.sort_by(|a, b| b.value.total_cmp(&a.value));
+                items(by.iter().map(|x| (x.label.clone(), share(x.value, total))).collect(), 0)
+            }
+            _ => return None,
+        })
+    }
+
+    /// Keys a chart kind or a table answers, for help (after core's).
+    pub(super) fn chart_keys(&self, i: usize) -> Vec<(&'static str, &'static str)> {
+        let Some(p) = self.dash.panels.get(i) else { return vec![] };
+        let mut keys = vec![];
+        if p.kind == Kind::Table {
+            keys.push(("s, header click", "sort by a column: again for the other way, then unsorted"));
+        }
+        if matches!(&self.panels[i].data, Ok(PanelData::Matrix(m)) if m.series.len() > 1) {
+            keys.push(("1-9, legend click", "hide or show a series (on a dashboard without pages)"));
+        }
+        if self.grid_stride(i).is_some() {
+            keys.push(("← → / ↑ ↓", "across the grid / along it"));
+        }
+        if p.kind == Kind::Agenda {
+            keys.push(("↑ ↓", "walk the events; the month follows"));
+            keys.push(("click a day", "a day marked • picks its first event"));
+        }
+        keys
+    }
+
     /// Arrow-key strides for grid charts: left and right move this far.
     pub(super) fn grid_stride(&self, i: usize) -> Option<usize> {
         let p = self.dash.panels.get(i)?;
@@ -524,22 +799,7 @@ impl Dash {
         let picked = hov.or(sel);
         let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
         let total: f64 = counts.iter().sum();
-        // Percentiles from the bins (the value where the running count crosses).
-        let pct = |q: f64| {
-            let want = q * total;
-            let mut acc = 0.0;
-            for (k, c) in counts.iter().enumerate() {
-                if acc + c >= want && *c > 0.0 {
-                    return edges[k] + (want - acc) / c * (edges[k + 1] - edges[k]);
-                }
-                acc += c;
-            }
-            *edges.last().unwrap_or(&0.0)
-        };
-        let (p50, p90, p99) = (pct(0.5), pct(0.9), pct(0.99));
-        // Percentiles are estimates inside a bin: whole numbers past ten.
-        let est = |v: f64| axis(if fmt.format == Format::Number && v.abs() >= 10.0 { v.round() } else { v }, fmt);
-        let stats = format!("n {total} · p50 {} · p90 {} · p99 {}", est(p50), est(p90), est(p99));
+        let ([p50, p90, p99], stats) = hist_stats(edges, &counts, fmt);
         // More bins than columns: neighbours share a column.
         let left = width(&axis(total, &NumFmt::default())) + 1;
         let avail = if r.height <= 3 { r.width } else { r.width.saturating_sub(left) };
@@ -2082,26 +2342,7 @@ impl Dash {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
         let exact = fmt_num(sc.value, fmt);
-        // Against the compare field, else the previous point, else the previous fetch.
-        let against = sc.compare.clone().or_else(|| {
-            self.panels[i].prev_number.map(|p| (p, "last change".to_string()))
-        });
-        let mut delta: Vec<Span> = match against {
-            Some((c, name)) => {
-                let d = sc.value - c;
-                if d.abs() <= f64::EPSILON {
-                    vec![Span::styled(format!("= same as {name}"), self.st(pal.muted))]
-                } else {
-                    let (arrow, col) = if d > 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
-                    let pct = if c.abs() > f64::EPSILON { format!(" ({:+.1}%)", d / c.abs() * 100.0) } else { String::new() };
-                    vec![
-                        Span::styled(format!("{arrow} {}{}{pct}", if d > 0.0 { "+" } else { "-" }, fmt_num(d.abs(), fmt)), self.st(col)),
-                        Span::styled(format!(" vs {name}"), self.st(pal.muted)),
-                    ]
-                }
-            }
-            None => vec![],
-        };
+        let mut delta = self.score_delta(i, sc);
         let target: Vec<Span> = match sc.target {
             Some(t) if t.abs() > f64::EPSILON => {
                 let share = sc.value / t * 100.0;
@@ -2378,6 +2619,45 @@ mod tests {
     }
 
     /// One panel filling the screen.
+    #[test]
+    fn every_chart_has_a_one_line_form_in_words_and_numbers() {
+        // What each kind's one-line form (a tight board, a capture) must say.
+        let says: HashMap<&str, &str> = HashMap::from([
+            ("gauge", "570 ms of 1,000 ms"),
+            ("histogram", "p50 180"),
+            ("stacked", "Sun 22 Nov 67"),
+            ("grouped", "Mon 199"),
+            ("line", "p95 569.7"),
+            ("area", "web 326"),
+            ("heatmap", "peak 39"),
+            ("calendar", "554 over 182 days"),
+            ("scatter", "r 0.95"),
+            ("candles", "$176.83 ▼ -0.1%"),
+            ("bullet", "Revenue 87 ✕"),
+            ("waffle", "Free 68%"),
+            ("funnel", "Paid 107 · 0.9%"),
+            ("treemap", "Negotiation 37%"),
+            ("scorecard", "150.1 ▲"),
+            ("multiples", "web-1 33"),
+            ("agenda", "next Deploy window"),
+            ("image", "A sunset"),
+        ]);
+        let d = gallery(&[]);
+        let line = |i: usize, w: u16| d.compact_line(i, w).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        for i in 0..d.dash.panels.len() {
+            let kind = d.dash.panels[i].title.split(" ·").next().unwrap();
+            let wide = line(i, 38);
+            assert!(wide.contains(says[kind]), "{kind} at 38: {wide}");
+            let narrow = line(i, 20);
+            assert!(!narrow.is_empty() && width(&narrow) <= 20, "{kind} at 20: {narrow}");
+        }
+        // A 40x12 pane: the gauge joins the number strip, the rest are one line each.
+        let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let s = text(&t);
+        assert!(s.contains("570 ms") && s.contains("p50 180 · p99 570") && s.contains("554 over 182 days"), "{s}");
+    }
+
     fn panel(d: &Dash, i: usize, w: u16, h: u16) -> Terminal<TestBackend> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw_panel(f, i, f.area())).unwrap();
@@ -2539,8 +2819,11 @@ value = "status"
         // Under five rows: a composition bar, its parts named underneath.
         let s = text(&panel(&d, 0, 40, 5));
         assert!(s.contains(&format!("{}{}", "█".repeat(30), "▓".repeat(8))) && s.contains("█ Refunds 80%  ▓ Errors 20%"), "{s}");
+        let s = text(&panel(&d, 0, 40, 4));
+        assert!(s.contains("█ Refunds 80%  ▓ Errors 20%") && s.contains('▓'), "{s}");
+        // Three rows: core's compact line, shares as text.
         let s = text(&panel(&d, 0, 40, 3));
-        assert!(s.contains("█ Refunds 80% +1"), "{s}");
+        assert!(s.contains("Refunds 80% · Errors 20%"), "{s}");
         let s = text(&panel(&d, 1, 30, 6));
         assert!(s.contains("src/dash…"), "{s}");
         let s = text(&panel(&d, 2, 30, 6));

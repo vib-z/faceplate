@@ -8,6 +8,7 @@ pub mod collab;
 mod follow;
 pub mod gallery;
 pub mod images;
+pub mod layout;
 pub mod library;
 pub mod mapping;
 pub mod model;
@@ -630,6 +631,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
                     d.start_refresh(&run);
                     spawn_refresh(&rt, &d.dash, &run, &tx);
                 }
+                Some(Effect::Copy(text)) => d.status = Some((ui::copy(&text), false)),
                 Some(Effect::Run { action, args }) => {
                     d.action_running = true;
                     d.status = Some((format!("running {}…", d.dash.actions[action].label), false));

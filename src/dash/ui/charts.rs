@@ -3480,6 +3480,25 @@ mod tests {
     }
 
     #[test]
+    fn a_one_series_line_never_names_itself_after_its_panel() {
+        let rows: Vec<serde_json::Value> =
+            [120.0, 180.0, 140.0, 150.0, 130.0, 161.1].iter().enumerate().map(|(k, v)| serde_json::json!({"t": format!("10:0{k}"), "p95_ms": v})).collect();
+        let d = adhoc(
+            "[[panel]]\ntitle = \"p95 ms · last minute\"\nsource = \"s\"\nkind = \"line\"\nvalue = \"series[].p95_ms\"\nlabel = \"series[].t\"\ntarget = 250\n",
+            serde_json::json!({ "series": rows }),
+        );
+        for h in [10, 4] {
+            let t = text(&panel(&d, 0, 60, h));
+            let inside: String = t.lines().skip(1).collect::<Vec<_>>().join("\n");
+            assert!(!inside.contains("last min") && inside.contains("p95_ms 161.1"), "{t}");
+        }
+        let line = d.compact_line(0, 40).to_string();
+        assert!(!line.contains("last min") && line.contains("p95_ms 161.1"), "{line}");
+        let caption = d.caption_text(0).unwrap();
+        assert!(!caption.contains("last min"), "{caption}");
+    }
+
+    #[test]
     fn a_flow_line_names_its_states_worst_first() {
         let status = ["success", "success", "failure", "success", "in_progress", "success", "queued", "success"];
         let jobs: Vec<serde_json::Value> =

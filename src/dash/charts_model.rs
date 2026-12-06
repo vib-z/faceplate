@@ -785,7 +785,9 @@ fn matrix(panel: &Panel, rows: &[&Value], skip: usize, pick: Pick) -> Matrix {
             .collect();
         counts = groups.iter().map(|g| vec![g.len(); names.len()]).collect();
     } else {
-        names = vec![panel.title.clone()];
+        // Named like a `series` path, never after the panel: the title is
+        // already over it.
+        names = vec![panel.value.as_ref().map_or_else(|| "count".to_string(), last_key)];
         values = groups
             .iter()
             .map(|g| vec![cell(g, panel.value.as_ref())])

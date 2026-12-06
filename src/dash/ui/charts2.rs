@@ -424,6 +424,11 @@ impl Dash {
                 let label = m.labels.get(item)?;
                 let shown = self.shown(i, m);
                 let total: f64 = shown.iter().filter_map(|s| m.values[item][*s]).sum();
+                // Nothing at all: the values, and no shares of them.
+                if total == 0.0 {
+                    let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], m.values[item][*s].map_or("—".into(), |v| fmt_num(v, &p.fmt)))).collect();
+                    return Some(format!("{label} · {} · a total of 0 has no shares", parts.join(" · ")));
+                }
                 let sh = share_area::shares(m, &shown, |l, s| m.values[l][s].unwrap_or(0.0));
                 let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], share_area::pct(sh[item][*s]))).collect();
                 let of = if total.is_finite() { fmt_num(total, &p.fmt) } else { "a total too large to add up".into() };
@@ -2384,6 +2389,29 @@ pub(crate) mod tests {
         assert!(picked.iter().all(|n| *n > 0), "and the picked band still draws in the accent: {picked:?}");
         draw(&d, 150, 40);
         assert_eq!(d.charts.made.get(), made + 1, "a new size lays out again");
+    }
+
+    #[test]
+    fn a_share_area_leaves_a_point_with_no_total_empty_at_any_width() {
+        use crate::dash::ui::Hit;
+        // Review 23: 50/50, zero, 50/50 showed a gap at 60 wide and lost it at 59.
+        let spec = "kind = \"share_area\"\nlabel = \"m[].t\"\nseries = [\"m[].a\", \"m[].b\"]";
+        let d = one(spec, json!({"m": [{"t": "W1", "a": 50, "b": 50}, {"t": "W2", "a": 0, "b": 0}, {"t": "W3", "a": 50, "b": 50}]}));
+        d.hold_still();
+        for w in 40..=80u16 {
+            let s = draw(&d, w, 12);
+            let plot: Vec<Vec<char>> = s.lines().skip(2).take(7).map(|l| l.chars().collect()).collect();
+            let (x0, x1) = (6, usize::from(w) - 2);
+            let blank = |x: usize| plot.iter().all(|row| row[x] == ' ');
+            let mid = x0 + (x1 - x0) / 2;
+            assert!(blank(mid) && !blank(x0) && !blank(x1 - 1), "{w}: W2 empty, W1 and W3 full\n{s}");
+            // The gap is W2's: hovering it names W2.
+            let hits = d.hits.borrow();
+            assert!(hits.iter().any(|(r, h)| *h == Hit::Item(0, 1) && r.x == mid as u16), "{w}: the gap's hit\n{s}");
+        }
+        let data = d.panels[0].data.clone().unwrap();
+        assert_eq!(d.data_caption(0, &data, 1).unwrap(), "W2 · a 0 · b 0 · a total of 0 has no shares");
+        assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 50% · b 50% · of 100");
     }
 
     #[test]

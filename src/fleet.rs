@@ -12,26 +12,36 @@ use std::time::{Duration, Instant};
 /// The most one `rex` call may print.
 const MAX_OUT: u64 = 1 << 20;
 
+/// Reader threads of `rex` pipes still running; a test counts them.
+static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// One `rex` call, stopped at `until`: a `rex` that never answers, or prints
-/// more than `MAX_OUT`, is killed and gives an error, never a hang. Its pipes
-/// are read on their own threads, so a child holding them open is left
-/// behind rather than waited for.
+/// more than `MAX_OUT`, is killed and gives an error, never a hang. It runs
+/// in its own process group, and a stop kills the whole group, so anything
+/// it started dies with it, its pipes close and their reader threads end.
+// ponytail: a descendant that leaves the group (setsid) keeps its pipe's
+// reader alive until it exits; real `rex` starts none.
 fn rex(prog: &str, args: &[&str], until: Instant) -> Result<Value> {
+    use std::os::unix::process::CommandExt;
+    use std::sync::atomic::Ordering;
     let what = || format!("{prog} {}", args.join(" "));
     let mut child = Command::new(prog)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .context("running rex (is this a Rex terminal?)")?;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = std::sync::mpsc::channel();
+        READERS.fetch_add(1, Ordering::SeqCst);
         std::thread::spawn(move || {
             let mut b = vec![];
             if let Some(p) = pipe {
                 let _ = p.take(MAX_OUT + 1).read_to_end(&mut b);
             }
+            READERS.fetch_sub(1, Ordering::SeqCst);
             let _ = tx.send(b);
         });
         rx
@@ -39,9 +49,14 @@ fn rex(prog: &str, args: &[&str], until: Instant) -> Result<Value> {
     let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let left = || until.saturating_duration_since(Instant::now());
+    // Kill the group while the child is unreaped, so its id still names the
+    // group; then let both readers see their pipes close.
     let stop = |child: &mut std::process::Child, why: &str| -> anyhow::Error {
-        let _ = child.kill();
+        // SAFETY: killpg only sends a signal.
+        unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
         let _ = child.wait();
+        let _ = out.recv_timeout(Duration::from_millis(500));
+        let _ = err.recv_timeout(Duration::from_millis(500));
         anyhow::anyhow!("{} {why}", what())
     };
     let Ok(stdout) = out.recv_timeout(left()) else {
@@ -217,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rex_that_stalls_or_floods_is_stopped_in_time() {
+    fn a_rex_that_stalls_floods_or_forks_is_stopped_in_time_with_its_descendants() {
         let dir = std::env::temp_dir().join(format!("faceplate-fake-rex-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, body) in [("slow", "sleep 30\n"), ("loud", "yes '{}'\n")] {
@@ -228,6 +243,36 @@ mod tests {
             let got = collect_by(fake.to_str().unwrap(), true, Instant::now() + Duration::from_millis(500));
             assert!(got.is_err(), "{name}");
             assert!(start.elapsed() < Duration::from_secs(3), "{name}: {:?}", start.elapsed());
+        }
+        // A `rex` whose child holds both pipes for 60 s: after each of three
+        // timeouts no descendant is left and no pipe reader is still running.
+        // (One test, so no other `rex` call shares the reader count.)
+        let pids = dir.join("pids");
+        let fake = dir.join("forks");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\nsleep 60 &\necho $! >> '{}'\nsleep 60\n", pids.display()),
+        )
+        .unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
+        let alive = |pid: &str| {
+            std::process::Command::new("kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        for round in 1..=3 {
+            let got = collect_by(fake.to_str().unwrap(), true, Instant::now() + Duration::from_secs(1));
+            assert!(got.is_err());
+            let started = std::fs::read_to_string(&pids).unwrap();
+            assert_eq!(started.lines().count(), round);
+            let gone = Instant::now() + Duration::from_secs(2);
+            while started.lines().any(alive) && Instant::now() < gone {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!started.lines().any(alive), "round {round}: a descendant outlived the timeout");
+            assert_eq!(READERS.load(std::sync::atomic::Ordering::SeqCst), 0, "round {round}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

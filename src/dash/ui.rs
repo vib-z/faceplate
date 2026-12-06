@@ -239,6 +239,8 @@ pub struct Dash {
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
+    /// The last automatic split into pages and what it was made from.
+    tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
@@ -288,6 +290,7 @@ impl Dash {
             page: Cell::new(0),
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
+            tabs_memo: RefCell::new(None),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
@@ -323,7 +326,7 @@ impl Dash {
             let earlier = prev.and_then(|r| evaluate(p, Some(r)).ok());
             let data = evaluate(p, now)
                 .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
-                .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref()));
+                .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref(), ps.data.as_ref().ok()));
             let old = std::mem::replace(&mut ps.data, data);
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.

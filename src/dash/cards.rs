@@ -6,6 +6,9 @@
 
 use std::collections::BTreeMap;
 
+mod board;
+pub use board::Entry;
+
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
@@ -73,6 +76,13 @@ pub struct Config {
     pub note: Option<String>,
     /// Lower is better (`good = "down"`): costs, errors, latency.
     pub good_down: bool,
+    /// A bar panel ranked as a leaderboard (`rank = true`).
+    pub rank: bool,
+}
+
+/// A bar panel drawn as a leaderboard.
+pub fn is_board(p: &Panel) -> bool {
+    p.kind == Kind::Bar && p.cards.as_ref().is_some_and(|c| c.rank)
 }
 
 pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
@@ -81,6 +91,27 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         Some("down") => true,
         Some(other) => bail!("good is \"up\" or \"down\", not {other:?}"),
     };
+    if p.rank.is_some() && p.kind != Kind::Bar {
+        bail!("rank works on bar panels");
+    }
+    if p.kind == Kind::Bar && p.rank == Some(true) {
+        if let Some(bad) = p.fields.keys().find(|k| *k != "detail") {
+            bail!("fields: {bad:?} is not a role of a leaderboard (roles: detail)");
+        }
+        // Written from the root, as label is: "leaders[].domain".
+        let mut fields = BTreeMap::new();
+        if let Some(d) = p.fields.get("detail") {
+            fields.insert("detail", Expr::parse(d)?);
+        }
+        return Ok(Some(Config {
+            items: None,
+            fields,
+            period: None,
+            note: None,
+            good_down: false,
+            rank: true,
+        }));
+    }
     if !p.kind.is_card() {
         for (set, field) in [(p.period.is_some(), "period"), (p.note.is_some(), "note")] {
             if set {
@@ -113,6 +144,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         period: p.period.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty()),
         note: p.note.as_ref().map(|s| clean(s)).filter(|s| !s.is_empty()),
         good_down,
+        rank: false,
     }))
 }
 
@@ -129,6 +161,8 @@ fn clean(s: &str) -> String {
 pub enum Card {
     Stat(Stat),
     Tokens(Vec<Tokens>),
+    /// A leaderboard: a bar panel with `rank = true`.
+    Board(Vec<board::Entry>),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -370,6 +404,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             }
             Ok(Card::Tokens(out))
         }
+        Kind::Bar if cfg.rank => Ok(Card::Board(board::evaluate(panel, rows, skip, cfg.fields.get("detail")))),
         k => Err(format!("{} is not a card", k.name())),
     }
 }
@@ -383,7 +418,11 @@ fn text(v: &Value) -> String {
 }
 
 /// A panel's data with what its previous result showed: see `enrich`.
-pub fn enrich_data(mut d: super::model::PanelData, before: Option<&super::model::PanelData>) -> super::model::PanelData {
+pub fn enrich_data(
+    mut d: super::model::PanelData,
+    before: Option<&super::model::PanelData>,
+    shown: Option<&super::model::PanelData>,
+) -> super::model::PanelData {
     use super::model::PanelData;
     if let PanelData::Card(c) = &mut d {
         let b = match before {
@@ -391,6 +430,10 @@ pub fn enrich_data(mut d: super::model::PanelData, before: Option<&super::model:
             _ => None,
         };
         enrich(c, b);
+        // A leaderboard's moves come from what the panel showed.
+        if let (Card::Board(now), Some(PanelData::Card(Card::Board(old)))) = (c, shown) {
+            board::carry(now, Some(old));
+        }
     }
     d
 }
@@ -413,6 +456,7 @@ impl Card {
         match self {
             Card::Stat(_) => 1,
             Card::Tokens(t) => t.len(),
+            Card::Board(b) => b.len(),
         }
     }
 
@@ -421,6 +465,7 @@ impl Card {
         match self {
             Card::Stat(s) => s.number(),
             Card::Tokens(t) => t.first().map(Tokens::used),
+            Card::Board(b) => b.first().map(|e| e.value),
         }
     }
 
@@ -430,6 +475,7 @@ impl Card {
             Card::Stat(_) if i == 0 => Some(self.json(fmt)),
             Card::Stat(_) => None,
             Card::Tokens(t) => t.get(i).map(tokens_json),
+            Card::Board(b) => b.get(i).map(board::json),
         }
     }
 
@@ -438,6 +484,7 @@ impl Card {
         match self {
             Card::Stat(_) => None,
             Card::Tokens(t) => t.get(k).map(|t| t.label.clone().unwrap_or_default()),
+            Card::Board(b) => b.get(k).map(|e| e.label.clone()),
         }
     }
 
@@ -473,6 +520,7 @@ impl Card {
                 let cost = t.cost.map(|c| format!(" · {} in all", money(c))).unwrap_or_default();
                 format!("{head} · {}{cost}", parts.join(" · "))
             }),
+            Card::Board(b) => b.get(i).map(|e| board::caption(e, fmt)),
         }
     }
 
@@ -486,6 +534,10 @@ impl Card {
             Card::Tokens(t) => match t.as_slice() {
                 [one] => format!("{} {}{}", one.amounts(), one.share(), one.cost.map(|c| format!(" · {}", money(c))).unwrap_or_default()),
                 many => format!("{} contexts, the fullest {}", many.len(), many.first().map_or(String::new(), |t| t.share())),
+            },
+            Card::Board(b) => match b.first() {
+                Some(e) => format!("{} ranked, #1 {} {}", b.len(), e.label, fmt_num(e.value, fmt)),
+                None => "nothing to rank".into(),
             },
         }
     }
@@ -516,6 +568,7 @@ impl Card {
                 [one] => tokens_json(one),
                 many => json!({"rows": many.iter().map(tokens_json).collect::<Vec<_>>()}),
             },
+            Card::Board(b) => json!({"rows": b.iter().map(board::json).collect::<Vec<_>>()}),
         }
     }
 }
@@ -557,6 +610,7 @@ pub fn variant(p: &Panel) -> Option<&'static str> {
     match p.kind {
         Kind::Table if !p.facets.is_empty() || p.select => Some("data_table"),
         Kind::Calls if p.collab.as_ref().is_some_and(|c| c.tool_calls) => Some("tool_calls"),
+        Kind::Bar if is_board(p) => Some("leaderboard"),
         Kind::Table if p.columns.iter().any(|c| c.spark.is_some() || c.delta || c.range) => Some("spark_table"),
         _ => None,
     }

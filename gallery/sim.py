@@ -593,8 +593,17 @@ def cards():
          **({"output": last[1], "duration": 0.8} if last[1] else {}),
          **({"started": iso(NOW - s % 20)} if last[0] == "input-available" else {})},
     ]
+    # Made-up accounts by revenue; the middle of the table trades places
+    # every ten seconds.
+    accounts = [("Acme Ltd", "acme.example", 12400), ("Blue Finch", "bluefinch.example", 9100),
+                ("Cobalt & Co", "cobalt.example", 8700), ("Dune Labs", "dunelabs.example", 8650),
+                ("Ember Works", "ember.example", 6200), ("Fern Hollow", "fernhollow.example", 4100),
+                ("Granite Bay", "granite.example", 2900)]
+    swing = 300 if (s // 10) % 2 else -300
+    leaders = [{"name": n, "domain": d, "revenue": v + (swing if n == "Dune Labs" else 0) + (s // 5 % 7) * 10}
+               for n, d, v in accounts]
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
-            "tasks": tasks, "tool_calls": tool_calls}
+            "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders}
 
 
 def markets():

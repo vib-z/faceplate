@@ -761,6 +761,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
 | `table` with `spark`, `delta`, `range` columns | a spark table: a sparkline, a change and a range per row (see [Tables](#tables)) | column options |
 | `table` with `facets`, `select` | a data table: facet chips with counts, tick boxes, a column checklist and a page footer (see [Tables](#tables)) | `facets`, `select` |
+| `bar` with `rank = true` | a leaderboard: rank, how each row moved, initials, a muted second field, a bar and the value (see [leaderboard](#leaderboard)) | `rank`, `fields.detail` |
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 
@@ -793,6 +794,38 @@ compare = "spend.last_month"
 period = "last month"
 format = "money"
 good = "down"                   # a rise is the bad kind
+```
+
+### leaderboard
+
+After shadcn's leaderboard blocks and Tremor's bar lists. A `bar` panel with `rank = true` ranks its rows high to low (ties by name; `limit` keeps the top) and draws each as:
+
+```text
+1  ═   AL  Acme Ltd     acme.example        ████████████████████ $12,430.00
+2  ▲2  DL  Dune Labs    dunelabs.example    ███████████████████▌  $9,250.00
+3  ▼1  BF  Blue Finch   bluefinch.example   ██████████████████▎   $9,130.00
+```
+
+The rank; how the row moved when the order last changed (`▲2`, `▼1`, `═` for the same place, `new` for a newcomer), in the good, bad, muted or accent role, kept until the order changes again; two letters for the avatar, from two words or the first two letters of one; the name in bold; a muted second field from `fields = { detail = "rows[].domain" }`, written from the root as `label` is; a bar in eighths; the value. Narrow, the second field goes first, then the initials, then the bar (the value says it), then the moves, so names stay whole. `label`, `value`, `group_by` and `agg` work as on any bar panel.
+
+It is a bar panel option rather than a kind of its own: it reads its rows the way a bar does.
+
+- One line: `#1 Acme $12,430.00 · #2 Dune $9,250.00 ▲2`, as many as fit, moves only where there are some.
+- Hover a row: `#2 Dune Labs · dunelabs.example · $9,250.00 · ▲2, was #4`.
+- `--json`: each row's `rank`, `prev_rank`, `new`, `moved`, `label`, `detail` and `value`.
+- **Motion**: in, the rows arrive top down while their bars grow in eighths. Update: a row whose rank changed slides from its old place one row a frame, passing over the others, and its move appears and stays; values settle on their new numbers. Attention: none. Rest: ranks, moves and values.
+
+```toml
+[[panel]]
+title = "Top accounts"
+source = "crm"
+kind = "bar"
+label = "accounts[].name"
+value = "accounts[].revenue"
+rank = true
+fields = { detail = "accounts[].domain" }
+format = "money"
+limit = 10
 ```
 
 ### tool_calls

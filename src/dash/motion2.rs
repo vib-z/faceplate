@@ -408,9 +408,13 @@ pub struct Print {
 }
 
 impl Print {
-    /// What tells one print from another across refreshes.
+    /// What tells one print from another across refreshes: the source's
+    /// trade id, else its time, price, size and side.
     pub fn key(&self) -> String {
-        format!("{:?} {} {} {:?}", self.at, self.price, self.size, self.buy)
+        match self.row.get("id").filter(|v| !v.is_null()) {
+            Some(id) => format!("id {id}"),
+            None => format!("{:?} {} {} {:?}", self.at, self.price, self.size, self.buy),
+        }
     }
 
     /// "BUY", "SELL", or "—" when the data does not say.

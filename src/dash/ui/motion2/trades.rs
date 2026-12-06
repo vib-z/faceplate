@@ -353,6 +353,19 @@ mod tests {
     }
 
     #[test]
+    fn a_print_with_a_new_id_toasts_though_its_fields_repeat() {
+        let sell = |id: &str| json!({"id": id, "ts": 1_700_000_001, "side": "sell", "price": "105", "qty": 25.0});
+        let mut d = board(TRADES);
+        feed(&mut d, 0, tape(vec![sell("t1")]));
+        let n = d.toasts.len();
+        feed(&mut d, 100, tape(vec![sell("t2")]));
+        assert_eq!(d.toasts.len(), n + 1, "{:?}", d.toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
+        // The same id again is the same print.
+        feed(&mut d, 200, tape(vec![sell("t2")]));
+        assert_eq!(d.toasts.len(), n + 1);
+    }
+
+    #[test]
     fn prints_draw_newest_on_top_with_sides_bars_and_stars_at_three_sizes() {
         let mut d = board(TRADES);
         d.hold_still();

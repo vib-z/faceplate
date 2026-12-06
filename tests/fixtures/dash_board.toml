@@ -1,0 +1,112 @@
+# A made-up board with fourteen panels, shaped like a busy real one: four
+# numbers, six pies, a line, two bars and a table. Used by the layout tests
+# and to try every pane size by hand:
+#   mcp-view dash tests/fixtures/dash_board.toml
+title = "Acme pulse: deploys, traffic and meetings this week"
+refresh_every = "1m"
+
+[[source]]
+id = "board"
+file = "local/board.json"
+
+[[panel]]
+title = "Deploys today"
+source = "board"
+kind = "kpi"
+value = "deploys[]"
+
+[[panel]]
+title = "Visitors"
+source = "board"
+kind = "kpi"
+value = "totals.visitors"
+
+[[panel]]
+title = "Signups"
+source = "board"
+kind = "kpi"
+value = "totals.signups"
+
+[[panel]]
+title = "Revenue"
+source = "board"
+kind = "kpi"
+value = "totals.revenue"
+format = "money"
+
+[[panel]]
+title = "Deploy states"
+source = "board"
+kind = "pie"
+group_by = "deploys[].state"
+
+[[panel]]
+title = "Targets"
+source = "board"
+kind = "pie"
+group_by = "deploys[].target"
+
+[[panel]]
+title = "Branches"
+source = "board"
+kind = "pie"
+group_by = "deploys[].branch"
+priority = 3
+
+[[panel]]
+title = "Visits per day"
+source = "board"
+kind = "line"
+value = "traffic[].visits"
+label = "traffic[].day | day"
+size = "large"
+priority = 1
+
+[[panel]]
+title = "Build minutes by app"
+source = "board"
+kind = "bar"
+group_by = "deploys[].app"
+value = "deploys[].minutes"
+sort = "desc"
+size = "large"
+
+[[panel]]
+title = "Events"
+source = "board"
+kind = "pie"
+group_by = "events[].kind"
+
+[[panel]]
+title = "Meetings by team"
+source = "board"
+kind = "pie"
+group_by = "meetings[].team"
+
+[[panel]]
+title = "Meeting kinds"
+source = "board"
+kind = "pie"
+group_by = "meetings[].kind"
+priority = 3
+
+[[panel]]
+title = "Latest deploys"
+source = "board"
+kind = "table"
+size = "large"
+columns = [
+  { path = "deploys[].app", title = "App" },
+  { path = "deploys[].state", title = "State" },
+  { path = "deploys[].branch", title = "Branch" },
+  { path = "deploys[].created | date", title = "When" },
+]
+
+[[panel]]
+title = "Meeting minutes by team"
+source = "board"
+kind = "bar"
+group_by = "meetings[].team"
+value = "meetings[].minutes"
+sort = "desc"
+size = "large"

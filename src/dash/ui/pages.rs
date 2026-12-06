@@ -1,0 +1,388 @@
+//! Pages: a spec's own `[[page]]` blocks, or, when more than a third of the
+//! panels would be out of sight (from 40 columns), automatic pages that each
+//! fit. A tab row
+//! names them; digits, Tab past a page's last panel, a click or the command
+//! palette switch pages. `--print` draws every panel and no pages.
+
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::Modifier,
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+
+use super::{Dash, Hit};
+use crate::dash::layout::{self, Mode, Plan};
+
+/// A page as drawn: its name and its panels in order.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Tab {
+    pub name: String,
+    pub panels: Vec<usize>,
+}
+
+impl Dash {
+    /// The plan for some panels, in panel numbers.
+    pub(super) fn plan_of(&self, ids: &[usize], h: u16, mode: Mode) -> Plan {
+        let needs: Vec<_> = ids.iter().map(|&i| self.need(i)).collect();
+        let focus = ids.iter().position(|&i| i == self.focus).unwrap_or(0);
+        let mut plan = layout::plan(&needs, focus, h, mode);
+        for i in plan.strip.iter_mut().chain(&mut plan.folded) {
+            *i = ids[*i];
+        }
+        for row in &mut plan.rows {
+            for (i, _) in &mut row.panels {
+                *i = ids[*i];
+            }
+        }
+        plan
+    }
+
+    /// How many panels a plan leaves out of sight at `width`.
+    fn out_of_sight(&self, plan: &Plan, width: u16) -> usize {
+        plan.folded.len() + plan.strip.len() - self.strip_cut(&plan.strip, width)
+    }
+
+    /// The pages for a body of `w` by `h`: none when every panel fits.
+    pub(super) fn tabs_for(&self, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
+        if self.print {
+            return vec![];
+        }
+        if !self.dash.pages.is_empty() {
+            return self
+                .dash
+                .pages
+                .iter()
+                .map(|p| Tab {
+                    name: p.title.clone(),
+                    panels: p.panels.clone(),
+                })
+                .collect();
+        }
+        // Under 40 columns one-line summaries already show more at once
+        // than a page of boxes would.
+        if mode == Mode::Tiny {
+            return vec![];
+        }
+        let all: Vec<usize> = (0..self.dash.panels.len()).collect();
+        let fits = |ids: &[usize], h: u16| {
+            let plan = self.plan_of(ids, h, mode);
+            plan.height() <= h && self.out_of_sight(&plan, w) == 0
+        };
+        let plan = self.plan_of(&all, h, mode);
+        if self.out_of_sight(&plan, w) * 3 <= all.len() {
+            return vec![];
+        }
+        // In order, as many panels to a page as fit below the tab row.
+        let mut tabs: Vec<Tab> = vec![];
+        let mut page: Vec<usize> = vec![];
+        for i in all {
+            page.push(i);
+            if page.len() > 1 && !fits(&page, h.saturating_sub(1)) {
+                page.pop();
+                tabs.push(self.auto_tab(std::mem::take(&mut page)));
+                page.push(i);
+            }
+        }
+        tabs.push(self.auto_tab(page));
+        tabs
+    }
+
+    fn auto_tab(&self, panels: Vec<usize>) -> Tab {
+        Tab {
+            name: self.dash.panels[panels[0]].title.clone(),
+            panels,
+        }
+    }
+
+    /// The page to draw: the last one, unless the focus moved off it.
+    pub(super) fn current_tab(&self, tabs: &[Tab]) -> usize {
+        let mut t = self.tab.get().min(tabs.len() - 1);
+        if !tabs[t].panels.contains(&self.focus)
+            && let Some(k) = tabs.iter().position(|tb| tb.panels.contains(&self.focus))
+        {
+            t = k;
+        }
+        self.tab.set(t);
+        t
+    }
+
+    /// The pages of the last frame.
+    pub(super) fn tabs(&self) -> std::cell::Ref<'_, Vec<Tab>> {
+        self.tabs.borrow()
+    }
+
+    /// Show page `t` (counted from 0), keeping the focus if it is there.
+    pub(super) fn go_tab(&mut self, t: usize) {
+        let (n, first) = {
+            let tabs = self.tabs();
+            let first = tabs
+                .get(t)
+                .map(|tab| (!tab.panels.contains(&self.focus)).then(|| tab.panels[0]));
+            (tabs.len(), first)
+        };
+        let Some(first) = first else {
+            self.status = Some((format!("there are {n} pages"), false));
+            return;
+        };
+        self.tab.set(t);
+        self.page.set(0);
+        self.set_zoom(false);
+        match first {
+            Some(i) => self.set_focus(i),
+            None => self.follow_focus.set(true),
+        }
+    }
+
+    /// Tab and Shift-Tab with pages: through the page's panels, then on to
+    /// the next page's.
+    pub(super) fn cycle_tabs(&mut self, step: i64) {
+        let cur = self.tab.get();
+        let hidden = self.hidden();
+        let order: Vec<(usize, usize)> = self
+            .tabs()
+            .iter()
+            .enumerate()
+            .flat_map(|(t, tab)| tab.panels.iter().map(move |&i| (t, i)))
+            .collect();
+        let n = order.len() as i64;
+        let at = order
+            .iter()
+            .position(|&(t, i)| t == cur && i == self.focus)
+            .unwrap_or(0) as i64;
+        let next = (1..=n)
+            .map(|k| order[(at + step * k).rem_euclid(n) as usize])
+            .find(|&(t, i)| t != cur || !hidden.contains(&i));
+        if let Some((t, i)) = next {
+            if t != cur {
+                self.tab.set(t);
+                self.page.set(0);
+            }
+            self.set_focus(i);
+        }
+    }
+
+    /// " 1 Overview │ 2 Traffic │ 3 Meetings ": the current page reversed;
+    /// pages that do not fit become `← +2` and `+3 →`.
+    pub(super) fn draw_tabs(&self, f: &mut Frame, tabs: &[Tab], cur: usize, r: Rect) {
+        let pal = &self.palette;
+        let label = |t: usize| {
+            let name: String = tabs[t].name.chars().take(24).collect();
+            let cut = if tabs[t].name.chars().count() > 24 {
+                "…"
+            } else {
+                ""
+            };
+            format!(" {} {name}{cut} ", t + 1)
+        };
+        let w = |t: usize| label(t).chars().count() as u16 + 1;
+        let arrows = |lo: usize, hi: usize| {
+            let l = if lo > 0 { 5 + lo.to_string().len() } else { 0 };
+            let r = if hi < tabs.len() {
+                5 + (tabs.len() - hi).to_string().len()
+            } else {
+                0
+            };
+            (l + r) as u16
+        };
+        // Grow a window around the current page while it fits.
+        let (mut lo, mut hi) = (cur, cur + 1);
+        let mut used = w(cur);
+        loop {
+            let right = hi < tabs.len() && used + w(hi) + arrows(lo, hi + 1) <= r.width;
+            if right {
+                used += w(hi);
+                hi += 1;
+            }
+            let left = lo > 0 && used + w(lo - 1) + arrows(lo - 1, hi) <= r.width;
+            if left {
+                lo -= 1;
+                used += w(lo);
+            }
+            if !right && !left {
+                break;
+            }
+        }
+        let mut x = r.x;
+        let mut spans = vec![];
+        if lo > 0 {
+            let s = format!("← +{lo}  ");
+            self.hit(
+                Rect::new(x, r.y, s.chars().count() as u16, 1),
+                Hit::Tab(lo - 1),
+            );
+            x += s.chars().count() as u16;
+            spans.push(Span::styled(s, self.st(pal.muted)));
+        }
+        for t in lo..hi {
+            let s = label(t);
+            let n = s.chars().count() as u16;
+            let mut st = self.st(if t == cur { pal.accent } else { pal.muted });
+            if t == cur {
+                st = st.add_modifier(Modifier::REVERSED | Modifier::BOLD);
+            } else if self.hover == Some(Hit::Tab(t)) {
+                st = st.add_modifier(Modifier::UNDERLINED);
+            }
+            self.hit(Rect::new(x, r.y, n, 1), Hit::Tab(t));
+            spans.push(Span::styled(s, st));
+            spans.push(Span::raw(" "));
+            x += n + 1;
+        }
+        if hi < tabs.len() {
+            let s = format!(" +{} →", tabs.len() - hi);
+            self.hit(Rect::new(x, r.y, s.chars().count() as u16, 1), Hit::Tab(hi));
+            spans.push(Span::styled(s, self.st(pal.muted)));
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::body::tests::{board, screen};
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    fn press(d: &mut Dash, c: KeyCode) {
+        d.key(KeyEvent::from(c));
+    }
+
+    /// The board with three pages of its own.
+    fn paged() -> Dash {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
+        let text = std::fs::read_to_string(format!("{dir}dash_board.toml")).unwrap()
+            + r#"
+[[page]]
+title = "Deploys"
+panels = ["Deploys today", "Deploy states", "Targets", "Branches", "Latest deploys", "Build minutes by app"]
+
+[[page]]
+title = "Traffic"
+panels = ["Visitors", "Signups", "Revenue", "Visits per day", "Events"]
+
+[[page]]
+title = "Meetings"
+panels = ["Meetings by team", "Meeting kinds", "Meeting minutes by team", "Deploys today"]
+"#;
+        let mut dash = crate::dash::spec::Dashboard::parse(&text).unwrap();
+        dash.dir = dir.into();
+        let mut d = board();
+        d.dash = dash;
+        d
+    }
+
+    #[test]
+    fn a_spec_with_pages_shows_one_at_a_time_under_a_tab_row() {
+        let mut d = paged();
+        for (w, h) in [(120, 40), (80, 24), (40, 12)] {
+            let s = screen(&d, w, h);
+            let tabs = s.lines().nth(1).unwrap();
+            assert!(tabs.starts_with(" 1 Deploys "), "{w}x{h}\n{s}");
+            assert!(
+                s.contains("Deploy states") && !s.contains("Visits per day"),
+                "{s}"
+            );
+        }
+        let s = screen(&d, 120, 40);
+        assert!(s.contains(" 1 Deploys   2 Traffic   3 Meetings"), "{s}");
+        assert!(
+            screen(&d, 80, 24)
+                .lines()
+                .last()
+                .unwrap()
+                .contains("1-3 pages")
+        );
+
+        press(&mut d, KeyCode::Char('2'));
+        let s = screen(&d, 120, 40);
+        assert!(
+            s.contains("Visits per day") && !s.contains("Deploy states"),
+            "{s}"
+        );
+        assert_eq!(d.focus, 1, "the page's first panel takes the focus");
+
+        // A panel on two pages keeps the focus when its other page opens.
+        press(&mut d, KeyCode::Char('1'));
+        assert_eq!(d.focus, 0);
+        press(&mut d, KeyCode::Char('3'));
+        assert_eq!(d.focus, 0);
+        assert!(screen(&d, 120, 40).contains("Meeting kinds"));
+        press(&mut d, KeyCode::Char('7'));
+        assert_eq!(d.status.as_ref().unwrap().0, "there are 3 pages");
+    }
+
+    #[test]
+    fn tab_runs_on_into_the_next_page_and_back() {
+        let mut d = paged();
+        screen(&d, 120, 40);
+        for _ in 0..6 {
+            press(&mut d, KeyCode::Tab);
+            screen(&d, 120, 40);
+        }
+        assert_eq!(
+            (d.tab.get(), d.focus),
+            (1, 1),
+            "past Build minutes comes Visitors"
+        );
+        press(&mut d, KeyCode::BackTab);
+        assert_eq!((d.tab.get(), d.focus), (0, 8));
+    }
+
+    #[test]
+    fn a_click_or_the_palette_opens_a_page() {
+        let mut d = paged();
+        let s = screen(&d, 120, 40);
+        let x = s.lines().nth(1).unwrap().find("3 Meetings").unwrap() as u16;
+        d.mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: x,
+            row: 1,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        });
+        assert_eq!(d.tab.get(), 2);
+        press(&mut d, KeyCode::Char(':'));
+        for c in "traffic".chars() {
+            press(&mut d, KeyCode::Char(c));
+        }
+        assert!(screen(&d, 120, 40).contains("page"));
+        press(&mut d, KeyCode::Enter);
+        assert_eq!(d.tab.get(), 1);
+    }
+
+    #[test]
+    fn a_short_wide_pane_pages_the_board_by_itself() {
+        let mut d = board();
+        // From 40 columns, once over a third of the panels would be folded.
+        let s = screen(&d, 40, 12);
+        let n = d.tabs().len();
+        assert!(n > 1 && s.contains(&format!("1-{n} pages")), "{s}");
+        assert!(
+            s.lines()
+                .nth(1)
+                .unwrap()
+                .ends_with(&format!("+{} →", n - 1)),
+            "{s}"
+        );
+        assert!(!s.contains('▾'), "a page folds nothing:\n{s}");
+        let tabs = d.tabs().clone();
+        let mut seen = vec![];
+        for t in 0..n {
+            press(&mut d, KeyCode::Char(char::from(b'1' + t as u8)));
+            let s = screen(&d, 40, 12);
+            assert!(d.hidden().is_empty(), "page {}:\n{s}", t + 1);
+            seen.extend(tabs[t].panels.iter().copied());
+        }
+        seen.sort_unstable();
+        assert_eq!(
+            seen,
+            (0..14).collect::<Vec<_>>(),
+            "every panel is on a page"
+        );
+        // Roomy enough, or under 40 columns: no pages.
+        screen(&d, 120, 40);
+        assert!(d.tabs().is_empty());
+        screen(&d, 30, 6);
+        assert!(d.tabs().is_empty());
+    }
+}

@@ -25,7 +25,17 @@ use super::spec::{Dashboard, Kind, Via};
 use crate::theme::Palette;
 
 mod agents;
+mod body;
+mod commands;
+mod compact;
+mod fresh;
+mod inspect;
+mod keys;
+mod markdown;
 mod motion;
+mod pages;
+
+pub use inspect::copy;
 pub use motion::Frames;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -69,6 +79,9 @@ pub enum Popup {
         title: String,
         lines: Vec<String>,
         scroll: usize,
+        /// The panel whose row this is: the inspector. `None` for a plain
+        /// list such as the toast log.
+        panel: Option<usize>,
     },
     Confirm {
         action: usize,
@@ -89,6 +102,11 @@ pub enum Popup {
         scroll: usize,
     },
     Help,
+    /// The command palette: what was typed and the chosen match.
+    Commands {
+        query: String,
+        selected: usize,
+    },
 }
 
 /// A popup's title, border colour, body, buttons and scroll.
@@ -108,6 +126,18 @@ pub enum Hit {
     Refresh,
     Action(usize),
     Help,
+    /// A panel's title row (or a one-line panel): double-click zooms.
+    Title(usize),
+    /// A number in the strip.
+    Strip(usize),
+    /// A folded panel's name on the "more" line.
+    More(usize),
+    /// A footer hint: clicking it presses its key.
+    Press(KeyCode),
+    /// A match in the command palette.
+    Command(usize),
+    /// A page on the tab row (or its `← +N` and `+N →`).
+    Tab(usize),
     Yes,
     No,
     Close,
@@ -123,6 +153,8 @@ pub enum Effect {
     Refresh(Vec<usize>),
     Run { action: usize, args: Value },
     ReadOnly(bool),
+    /// Put this text on the clipboard (OSC 52).
+    Copy(String),
     Quit,
 }
 
@@ -165,16 +197,27 @@ pub struct Dash {
     pub action_running: bool,
     pub interactive: bool,
     pub print: bool,
+    /// The focused panel fills the body.
+    pub zoom: bool,
     /// The animation clock (pinned in tests; still under reduced motion).
     pub clock: Cell<motion::Clock>,
     /// Every toast so far, newest last; the four-second ones are drawn.
     pub toasts: Vec<motion::Toast>,
     last_click: Option<(Instant, Hit)>,
     page: Cell<usize>,
+    /// The page on show, and the pages of the last frame.
+    tab: Cell<usize>,
+    tabs: RefCell<Vec<pages::Tab>>,
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
     visible: RefCell<Vec<usize>>,
+    /// Panels out of sight in the last frame: folded, or cut from the strip.
+    hidden: RefCell<Vec<usize>>,
+    /// The title column of stacked one-line panels, so they line up.
+    line_title_w: Cell<u16>,
+    /// The width tier of the last frame, so a dragged pane does not flap.
+    last_mode: Cell<Option<super::layout::Mode>>,
 }
 
 impl Dash {
@@ -203,14 +246,20 @@ impl Dash {
             action_running: false,
             interactive: true,
             print: false,
+            zoom: false,
             clock: Cell::new(motion::Clock::default()),
             toasts: vec![],
             last_click: None,
             page: Cell::new(0),
+            tab: Cell::new(0),
+            tabs: RefCell::new(vec![]),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
             visible: RefCell::new(vec![8; n]),
+            hidden: RefCell::new(vec![]),
+            line_title_w: Cell::new(0),
+            last_mode: Cell::new(None),
         };
         d.sources
             .resize(d.dash.sources.len(), SourceState::default());
@@ -377,6 +426,26 @@ impl Dash {
         }
     }
 
+    pub fn set_zoom(&mut self, on: bool) {
+        self.zoom = on && !self.panels.is_empty();
+        self.follow_focus.set(true);
+    }
+
+    /// Tab and Shift-Tab: the next panel in view (zoomed, every panel).
+    fn cycle(&mut self, step: i64) {
+        if !self.zoom && !self.tabs().is_empty() {
+            return self.cycle_tabs(step);
+        }
+        let n = self.panels.len() as i64;
+        let hidden = if self.zoom { vec![] } else { self.hidden() };
+        let next = (1..=n)
+            .map(|k| (self.focus as i64 + step * k).rem_euclid(n.max(1)) as usize)
+            .find(|i| !hidden.contains(i));
+        if let Some(i) = next {
+            self.set_focus(i);
+        }
+    }
+
     /// Select an item and scroll it into view (keys and clicks; never the wheel).
     fn select(&mut self, panel: usize, item: usize) {
         let len = self.len(panel);
@@ -467,6 +536,7 @@ impl Dash {
             title,
             lines,
             scroll: 0,
+            panel: Some(panel),
         });
     }
 
@@ -515,8 +585,14 @@ impl Dash {
     }
 
     fn popup_key(&mut self, code: KeyCode) -> Option<Effect> {
+        if let Some(Popup::Detail { panel: Some(i), .. }) = self.popup
+            && let Some(effect) = self.inspector_key(i, code)
+        {
+            return effect;
+        }
         let popup = self.popup.as_mut()?;
         match popup {
+            Popup::Commands { .. } => self.commands_key(code),
             Popup::Confirm { action, args } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     let effect = Effect::Run {
@@ -599,6 +675,16 @@ impl Dash {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
         }
+        if k.modifiers.contains(KeyModifiers::CONTROL)
+            && k.code == KeyCode::Char('p')
+            && matches!(self.popup, None | Some(Popup::Help))
+        {
+            self.open_commands();
+            return None;
+        }
+        if matches!(self.popup, Some(Popup::Commands { .. })) {
+            return self.commands_key(k.code);
+        }
         if self.popup.is_some() {
             return self.popup_key(k.code);
         }
@@ -608,11 +694,29 @@ impl Dash {
         if let Some(effect) = self.motion_key(k) {
             return effect;
         }
-        let n = self.panels.len().max(1);
         match k.code {
+            KeyCode::Esc if self.zoom => self.set_zoom(false),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Effect::Quit),
-            KeyCode::Tab => self.set_focus((self.focus + 1) % n),
-            KeyCode::BackTab => self.set_focus((self.focus + n - 1) % n),
+            KeyCode::Tab => self.cycle(1),
+            KeyCode::BackTab => self.cycle(-1),
+            KeyCode::Char('z') => self.set_zoom(!self.zoom),
+            // Digits pick a page; a spec action on the digit wins.
+            KeyCode::Char(c @ '1'..='9')
+                if !self.tabs().is_empty() && !self.dash.actions.iter().any(|a| a.key == c) =>
+            {
+                self.go_tab(c as usize - '1' as usize)
+            }
+            KeyCode::Char(':') => self.open_commands(),
+            // `m` is not reserved: a spec action on `m` wins.
+            KeyCode::Char('m') if !self.dash.actions.iter().any(|a| a.key == 'm') => {
+                match self.next_hidden() {
+                    Some(i) => {
+                        self.set_focus(i);
+                        self.set_zoom(true);
+                    }
+                    None => self.status = Some(("every panel is in view".into(), false)),
+                }
+            }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Right | KeyCode::Char('l') => {
                 self.move_by(1)
             }
@@ -673,7 +777,7 @@ impl Dash {
             return;
         }
         match hit {
-            Some(Hit::Panel(i) | Hit::Item(i, _))
+            Some(Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i))
                 if matches!(
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
@@ -696,6 +800,14 @@ impl Dash {
         self.last_click = hit.map(|h| (Instant::now(), h));
         if self.popup.is_some() {
             return match hit {
+                Some(Hit::Command(k)) => {
+                    let query = match &self.popup {
+                        Some(Popup::Commands { query, .. }) => query.clone(),
+                        _ => String::new(),
+                    };
+                    let item = self.commands(&query).get(k)?.item;
+                    self.run_command(item)
+                }
                 Some(Hit::Yes) => self.popup_key(KeyCode::Char('y')),
                 Some(Hit::No) => self.popup_key(KeyCode::Char('n')),
                 Some(Hit::Close | Hit::Outside)
@@ -712,6 +824,17 @@ impl Dash {
         }
         match hit? {
             Hit::Panel(i) => self.set_focus(i),
+            Hit::Title(i) | Hit::Strip(i) => {
+                self.set_focus(i);
+                if double {
+                    self.set_zoom(!self.zoom);
+                }
+            }
+            Hit::More(i) => {
+                self.set_focus(i);
+                self.set_zoom(true);
+            }
+            Hit::Tab(t) => self.go_tab(t),
             Hit::Item(i, j) => {
                 self.set_focus(i);
                 self.select(i, j);
@@ -722,6 +845,7 @@ impl Dash {
             Hit::Refresh => return self.refresh_all(),
             Hit::Action(a) => self.request_action(a),
             Hit::Help => self.popup = Some(Popup::Help),
+            Hit::Press(k) => return self.key(KeyEvent::from(k)),
             _ => {}
         }
         None
@@ -784,14 +908,16 @@ impl Dash {
                 area,
             );
         }
+        // Under three rows the footer goes first, then the body.
+        let bars = area.height.min(3).saturating_sub(1);
         let [head, body, foot] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
+            Constraint::Length(1.min(area.height)),
+            Constraint::Min(0),
+            Constraint::Length(u16::from(bars >= 2)),
         ])
         .areas(area);
         self.draw_header(f, head);
-        self.draw_panels(f, body);
+        self.draw_body(f, body);
         self.draw_footer(f, foot);
         self.draw_toasts(f, body);
         if let Some(p) = &self.popup {
@@ -809,44 +935,63 @@ impl Dash {
         } else {
             Span::styled(" ◆ ", self.st(p.accent))
         };
-        let age = match self.oldest() {
-            Some(t) => format!("updated {}", crate::views::ago(crate::views::now() - t)),
-            None => "never updated".into(),
-        };
+        let ago = self
+            .oldest()
+            .map(|t| crate::views::ago(crate::views::now() - t));
         let label = if self.busy() && !self.action_running {
             "⟳ refreshing"
         } else {
             "⟳ refresh"
         };
-        let button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
+        let mut button = self.button(label, self.hover == Some(Hit::Refresh), p.text);
+        if button.width() as u16 + 4 > r.width {
+            // Too narrow for the word: the glyph alone, never a cut word.
+            button = self.button("⟳", self.hover == Some(Hit::Refresh), p.text);
+        }
         let bw = button.width() as u16;
-        let mut spans = vec![];
-        if let Some(every) = self.live_every() {
-            // A quiet pulse: the dot lights for a second when live data lands.
+        // A quiet pulse: the live dot lights for a second when live data lands.
+        let live = self.live_every().map(|every| {
             let landed = self.sources.iter().filter_map(|s| s.done_at).max();
             let lit = landed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-            spans.push(Span::styled(
-                "● ",
-                self.st(if lit { p.good } else { p.muted }),
-            ));
-            spans.push(Span::styled(
-                format!("live · {}  ", fmt_every(every)),
-                self.st(p.muted),
-            ));
+            (every, self.st(if lit { p.good } else { p.muted }))
+        });
+        let muted = |t: String| Span::styled(t, self.st(p.muted));
+        // Richest first. The title shortens before the age does, and the
+        // refresh button always stays.
+        let mut candidates: Vec<Vec<Span>> = vec![];
+        for (long, age) in [
+            (
+                true,
+                ago.as_ref()
+                    .map_or("never updated".into(), |a| format!("updated {a}")),
+            ),
+            (false, ago.clone().unwrap_or_else(|| "never".into())),
+        ] {
+            let mut c = vec![];
+            if let Some((every, dot)) = live {
+                c.push(Span::styled("● ", dot));
+                if long {
+                    c.push(muted(format!("live · {}  ", fmt_every(every))));
+                }
+            }
+            c.extend([muted(age), Span::raw("  ")]);
+            candidates.push(c);
         }
-        spans.extend([
-            Span::styled(age, self.st(p.muted)),
-            Span::raw("  "),
-            button,
-            Span::raw(" "),
-        ]);
+        candidates.push(vec![]);
+        let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
+        let keep = full.chars().count().min(12) as u16 + glyph.width() as u16 + 1;
+        let width = |c: &[Span]| c.iter().map(|s| s.width() as u16).sum::<u16>() + bw + 1;
+        let mut spans = candidates
+            .into_iter()
+            .find(|c| keep + width(c) <= r.width)
+            .unwrap_or_default();
+        spans.extend([button, Span::raw(" ")]);
         let line = Line::from(spans);
         let w = (line.width() as u16).min(r.width);
         let right = Rect::new(r.right().saturating_sub(w), r.y, w, 1);
-        f.render_widget(Paragraph::new(line), right);
+        f.render_widget(Paragraph::new(line).right_aligned(), right);
         // The title takes what is left, shortened with … when it runs out.
         let room = r.width.saturating_sub(w + 1 + glyph.width() as u16) as usize;
-        let full = display(&Value::String(self.dash.title.clone()), &NumFmt::default());
         let shown = if full.chars().count() > room {
             let mut t: String = full.chars().take(room.saturating_sub(1)).collect();
             t.push('…');
@@ -867,14 +1012,61 @@ impl Dash {
 
     fn draw_footer(&self, f: &mut Frame, r: Rect) {
         let p = &self.palette;
+        // Hints: going back from a zoom, or the folded panels, then the table's.
+        let mut hints: Vec<(&str, u8, Option<Hit>)> = vec![];
+        if self.zoom {
+            hints.push(("Esc back", 0, Some(Hit::Press(KeyCode::Esc))));
+        } else if !self.hidden().is_empty() && !self.dash.actions.iter().any(|a| a.key == 'm') {
+            hints.push(("m more", 3, Some(Hit::Press(KeyCode::Char('m')))));
+        }
+        if self.more_below.get() || self.page.get() > 0 {
+            hints.push(("↕ wheel for more", 5, None));
+        }
+        let pages = match self.tabs().len() {
+            0 => String::new(),
+            n => format!("1-{} pages", n.min(9)),
+        };
+        if !pages.is_empty() && !self.zoom {
+            hints.push((&pages, 3, None));
+        }
+        for b in keys::BINDINGS {
+            if let (Some((hint, rank)), Some(k)) = (b.hint, b.press) {
+                let hit = if k == KeyCode::Char('?') {
+                    Hit::Help
+                } else {
+                    Hit::Press(k)
+                };
+                hints.push((hint, rank, Some(hit)));
+            }
+        }
+        let len = |s: &str| s.chars().count() as u16;
+        let width = |hs: &[(&str, u8, Option<Hit>)]| -> u16 {
+            hs.iter()
+                .map(|h| len(h.0) + 2)
+                .sum::<u16>()
+                .saturating_sub(1)
+        };
+        let status = self.status.as_ref().map(|(m, _)| len(m) + 1).unwrap_or(0);
+        let actions = |short: bool| -> u16 {
+            self.dash
+                .actions
+                .iter()
+                .map(|a| if short { 4 } else { len(&a.label) + 5 })
+                .sum()
+        };
+        // Action buttons shrink to their keys before help and quit go.
+        let core: Vec<_> = hints.iter().filter(|h| h.1 <= 2).copied().collect();
+        let short = 1 + actions(false) + status + width(&core) + 1 > r.width;
+
         let mut spans = vec![Span::raw(" ")];
         let mut x = r.x + 1;
         for (i, a) in self.dash.actions.iter().enumerate() {
-            let b = self.button(
-                &format!("{} {}", a.key, a.label),
-                self.hover == Some(Hit::Action(i)),
-                p.text,
-            );
+            let label = if short {
+                a.key.to_string()
+            } else {
+                format!("{} {}", a.key, a.label)
+            };
+            let b = self.button(&label, self.hover == Some(Hit::Action(i)), p.text);
             let w = b.width() as u16;
             self.hit(
                 Rect::new(x, r.y, w.min(r.right().saturating_sub(x)), 1),
@@ -894,40 +1086,49 @@ impl Dash {
         let used = left.width() as u16;
         f.render_widget(Paragraph::new(left), r);
 
-        // The status wins: the key hints shorten, then go, to make room for it.
-        let wheel = if self.more_below.get() || self.page.get() > 0 {
-            "↕ wheel for more  "
-        } else {
-            ""
-        };
-        let help_style = if self.hover == Some(Hit::Help) {
-            self.st(p.accent).add_modifier(Modifier::UNDERLINED)
-        } else {
-            self.st(p.muted)
-        };
-        let len = |s: &str| s.chars().count() as u16;
-        for (pre, help, post) in [
-            (wheel, "? help", "  q quit "),
-            ("", "? help", "  q quit "),
-            ("", "?", " q "),
-        ] {
-            let w = len(pre) + len(help) + len(post);
-            if used + w + 1 > r.width {
-                continue;
-            }
-            let right = Rect::new(r.right() - w, r.y, w, 1);
-            self.clear(f, right);
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(pre, self.st(p.muted)),
-                    Span::styled(help, help_style),
-                    Span::styled(post, self.st(p.muted)),
-                ])),
-                right,
-            );
-            self.hit(Rect::new(right.x + len(pre), r.y, len(help), 1), Hit::Help);
-            break;
+        // The status wins: the hints with the highest rank go first.
+        let room = r.width.saturating_sub(used + 1);
+        while width(&hints) > room {
+            let Some((worst, _)) = hints
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.1 > 2)
+                .max_by_key(|(_, h)| h.1)
+            else {
+                break;
+            };
+            hints.remove(worst);
         }
+        if width(&hints) > room {
+            hints = vec![
+                ("?", 1, Some(Hit::Help)),
+                ("q", 2, Some(Hit::Press(KeyCode::Char('q')))),
+            ];
+        }
+        if hints.is_empty() || width(&hints) > room {
+            return;
+        }
+        let w = width(&hints) + 1;
+        let right = Rect::new(r.right() - w, r.y, w, 1);
+        self.clear(f, right);
+        let mut x = right.x;
+        let mut spans = vec![];
+        for (k, (text, _, hit)) in hints.iter().enumerate() {
+            if k > 0 {
+                spans.push(Span::raw("  "));
+                x += 2;
+            }
+            let mut st = self.st(p.muted);
+            if hit.is_some() && self.hover == *hit {
+                st = self.st(p.accent).add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(*text, st));
+            if let Some(h) = hit {
+                self.hit(Rect::new(x, r.y, len(text), 1), *h);
+            }
+            x += len(text);
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), right);
     }
 
     fn natural_height(&self, i: usize) -> u16 {
@@ -979,89 +1180,9 @@ impl Dash {
         }
     }
 
-    /// Header, every row of panels at its natural height, footer.
+    /// Header, every panel at its natural height, footer: `--print` draws this tall.
     pub fn screen_height(&self, width: u16) -> u16 {
-        let rows = self.rows(width);
-        2 + rows
-            .iter()
-            .map(|r| r.iter().map(|i| self.natural_height(*i)).max().unwrap_or(3))
-            .sum::<u16>()
-    }
-
-    /// Panels in rows of twelfths; on a narrow screen every panel is full width.
-    fn rows(&self, width: u16) -> Vec<Vec<usize>> {
-        let mut rows: Vec<Vec<usize>> = vec![];
-        let mut used = 12;
-        for (i, p) in self.dash.panels.iter().enumerate() {
-            // Narrow: numbers two to a row, everything else full width.
-            let span = match (width < 70, p.size) {
-                (false, size) => size.span(),
-                (true, super::spec::Size::Small) => 6,
-                (true, _) => 12,
-            };
-            if used + span > 12 {
-                rows.push(vec![]);
-                used = 0;
-            }
-            rows.last_mut().expect("pushed").push(i);
-            used += span;
-        }
-        rows
-    }
-
-    fn draw_panels(&self, f: &mut Frame, body: Rect) {
-        let rows = self.rows(body.width);
-        let heights: Vec<u16> = rows
-            .iter()
-            .map(|r| r.iter().map(|i| self.natural_height(*i)).max().unwrap_or(3))
-            .collect();
-        let focus_row = rows
-            .iter()
-            .position(|r| r.contains(&self.focus))
-            .unwrap_or(0);
-        let mut page = self.page.get().min(rows.len().saturating_sub(1));
-        if self.follow_focus.replace(false) {
-            if focus_row < page {
-                page = focus_row;
-            }
-            while page < focus_row && heights[page..=focus_row].iter().sum::<u16>() > body.height {
-                page += 1;
-            }
-        }
-        self.page.set(page);
-        let mut y = body.y;
-        let mut shown = page;
-        for (row, h) in rows.iter().zip(&heights).skip(page) {
-            if y >= body.bottom() || (y + h > body.bottom() && shown > page) {
-                break;
-            }
-            let h = (*h).min(body.bottom() - y);
-            let total: u16 = row
-                .iter()
-                .map(|i| {
-                    if body.width < 70 {
-                        12
-                    } else {
-                        self.dash.panels[*i].size.span()
-                    }
-                })
-                .sum();
-            let mut acc = 0;
-            for i in row {
-                let span = if body.width < 70 {
-                    12
-                } else {
-                    self.dash.panels[*i].size.span()
-                };
-                let x0 = body.x + (u32::from(body.width) * acc / u32::from(total)) as u16;
-                acc += u32::from(span);
-                let x1 = body.x + (u32::from(body.width) * acc / u32::from(total)) as u16;
-                self.draw_panel(f, *i, Rect::new(x0, y, x1 - x0, h));
-            }
-            y += h;
-            shown += 1;
-        }
-        self.more_below.set(shown < rows.len());
+        2 + super::layout::natural_height(&self.needs(), super::layout::Mode::of_width(width))
     }
 
     fn panel_color(&self, i: usize) -> Color {
@@ -1076,7 +1197,11 @@ impl Dash {
         let ps = &self.panels[i];
         let focused = i == self.focus;
         let src = p.source.map(|s| &self.sources[s]);
+        if r.height <= 2 || r.width < 12 {
+            return self.draw_line_form(f, i, r);
+        }
         self.hit(r, Hit::Panel(i));
+        self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
 
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
@@ -1090,20 +1215,12 @@ impl Dash {
                     .fg(if focused { pal.accent } else { pal.text })
                     .add_modifier(Modifier::BOLD),
             )));
-        if src.is_some_and(|s| s.refreshing && !s.live) {
+        let fresh = self.freshness(i);
+        let title_w = p.title.chars().count() as u16;
+        for (text, color) in self.corner_marks(i, fresh.as_ref(), r.width, title_w) {
             block = block.title(
-                Line::from(Span::styled(
-                    format!(" {} ", self.spinner()),
-                    self.st(pal.accent),
-                ))
-                .right_aligned(),
+                Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
             );
-        } else if src.is_some_and(|s| s.error.is_some()) {
-            block = block.title(Line::from(Span::styled(" ✕ ", self.st(pal.bad))).right_aligned());
-        } else if let Some(g) = self.ping(i) {
-            block = block.title(Line::from(Span::styled(format!(" {g} "), self.st(pal.accent))).right_aligned());
-        } else if let Some(b) = self.blocked_mark(i) {
-            block = block.title(Line::from(Span::styled(format!(" {b} "), self.st(pal.warn))).right_aligned());
         }
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
@@ -1119,6 +1236,11 @@ impl Dash {
         if inner.width == 0 || inner.height == 0 {
             return;
         }
+        if fresh.as_ref().is_some_and(|fr| fr.dim) {
+            // Stale values dim; what draws over them keeps the dim.
+            f.buffer_mut()
+                .set_style(inner, Style::default().add_modifier(Modifier::DIM));
+        }
         let data = match &ps.data {
             Ok(d) => d,
             Err(e) => {
@@ -1128,7 +1250,10 @@ impl Dash {
                 let (msg, color) = if src.is_some_and(|s| s.refreshing) && e == "no data yet" {
                     ("loading…".to_string(), pal.muted)
                 } else if let Some(err) = src.and_then(|s| s.error.as_ref()) {
-                    (format!("✕ {err}"), pal.bad)
+                    (
+                        format!("✕ {err}\n\nR retries this source, r every source."),
+                        pal.bad,
+                    )
                 } else if e == "no data yet" {
                     ("no data yet: press r".to_string(), pal.muted)
                 } else {
@@ -1144,6 +1269,9 @@ impl Dash {
             }
         };
         self.visible.borrow_mut()[i] = inner.height as usize;
+        if !self.full_form_fits(i, r.height) {
+            return self.draw_compact_inner(f, i, inner);
+        }
         let color = self.panel_color(i);
         match data {
             PanelData::Kpi(v) => self.draw_kpi(f, i, inner, &self.settling(i, v), color),
@@ -1290,7 +1418,11 @@ impl Dash {
     }
 
     fn draw_kpi(&self, f: &mut Frame, i: usize, r: Rect, v: &Value, color: Color) {
-        let style = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        // Past `warn` or `bad`: that tone and word; a crossing pulses (motion).
+        let alarm = self.kpi_alarm(i);
+        let style = Style::default()
+            .fg(alarm.map_or(color, |a| a.0))
+            .add_modifier(Modifier::BOLD | alarm.map_or(Modifier::empty(), |a| a.2));
         let (rows, _) = self.kpi_text(i, v, r.width);
         let mut lines: Vec<Line> = if r.height >= 4 || rows.len() == 1 {
             rows.into_iter()
@@ -1302,7 +1434,11 @@ impl Dash {
                 style,
             ))]
         };
-        lines.push(self.change_line(i, to_number(v), r.width));
+        let mut change = self.change_line(i, to_number(v), r.width);
+        if let Some((c, word, m)) = alarm {
+            change.spans.push(Span::styled(format!("  {word}"), self.st(c).add_modifier(m)));
+        }
+        lines.push(change);
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         let area = Rect::new(r.x, top, r.width, r.bottom() - top);
         f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
@@ -1843,26 +1979,7 @@ impl Dash {
     }
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
-        let pal = &self.palette;
-        let lines: Vec<Line> = crate::translate::clean(text)
-            .lines()
-            .map(|l| {
-                let t = l.trim_start();
-                if let Some(h) = t.strip_prefix('#') {
-                    Line::from(Span::styled(
-                        h.trim_start_matches('#').trim().to_string(),
-                        Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
-                    ))
-                } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-                    Line::from(vec![
-                        Span::styled("• ", self.st(pal.accent)),
-                        Span::styled(b.replace("**", ""), self.st(pal.text)),
-                    ])
-                } else {
-                    Line::from(Span::styled(l.replace("**", ""), self.st(pal.text)))
-                }
-            })
-            .collect();
+        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
         let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
         f.render_widget(
             Paragraph::new(lines)
@@ -1873,12 +1990,26 @@ impl Dash {
     }
 
     fn draw_popup(&self, f: &mut Frame, area: Rect, popup: &Popup) {
+        if let Popup::Commands { query, selected } = popup {
+            return self.draw_commands(f, area, query, *selected);
+        }
+        if let Popup::Detail {
+            panel: Some(i),
+            title,
+            lines,
+            scroll,
+        } = popup
+        {
+            return self.draw_inspector(f, area, *i, title, lines, *scroll);
+        }
         let pal = &self.palette;
         let (title, color, lines, buttons, scroll): PopupParts = match popup {
+            Popup::Commands { .. } => unreachable!("drawn by draw_commands above"),
             Popup::Detail {
                 title,
                 lines,
                 scroll,
+                ..
             } => (
                 title.clone(),
                 pal.accent,
@@ -1905,32 +2036,35 @@ impl Dash {
                 *scroll,
             ),
             Popup::Help => {
-                let mut l = vec![
-                    "Tab, Shift-Tab      move between panels (or click one)",
-                    "↑ ↓ ← →             select a bar, point or row (or click it)",
-                    "pointer             hover shows the exact value",
-                    "Enter               details (or double-click)",
-                    "wheel               scroll the panel under the pointer",
-                    "r  or  ⟳ refresh    refresh every source",
-                    "R                   refresh the focused panel's source",
-                    "@                   messages: every toast so far",
-                    "q                   quit",
-                ]
-                .into_iter()
-                .map(|s| Line::from(Span::styled(s.to_string(), self.st(pal.text))))
-                .collect::<Vec<_>>();
-                let mut own = self.collab_help();
-                own.extend(self.motion_help());
+                let row = |k: &str, what: &str| {
+                    Line::from(vec![
+                        Span::styled(format!("{k:<20}"), self.st(pal.accent)),
+                        Span::styled(what.to_string(), self.st(pal.text)),
+                    ])
+                };
+                let head = |t: String| {
+                    Line::from(Span::styled(
+                        t,
+                        Style::default().fg(pal.muted).add_modifier(Modifier::BOLD),
+                    ))
+                };
+                let mut l: Vec<Line> = keys::BINDINGS.iter().map(|b| row(b.keys, b.what)).collect();
+                let local = self.local_keys(self.focus);
+                if !local.is_empty() {
+                    let title = &self.dash.panels[self.focus].title;
+                    l.extend([Line::from(""), head(format!("In {title}"))]);
+                    l.extend(local.iter().map(|(k, what)| row(k, what)));
+                }
+                let own = self.collab_help();
                 if !own.is_empty() {
                     l.push(Line::from(""));
                     l.extend(own.into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
-                    l.push(Line::from(""));
                 }
-                for a in &self.dash.actions {
-                    l.push(Line::from(vec![
-                        Span::styled(format!("{:<20}", a.key), self.st(pal.accent)),
-                        Span::styled(format!("{} (asks first)", a.label), self.st(pal.text)),
-                    ]));
+                if !self.dash.actions.is_empty() {
+                    l.extend([Line::from(""), head("Actions (each asks first)".into())]);
+                    for a in &self.dash.actions {
+                        l.push(row(&a.key.to_string(), &a.label));
+                    }
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
             }
@@ -2422,6 +2556,11 @@ mod tests {
         let (x, y) = find(&t, "Revenue by plan");
         assert_eq!(
             d.hit_at(x, y),
+            Some(Hit::Title(4)),
+            "the title row is the panel's handle: double-click zooms"
+        );
+        assert_eq!(
+            d.hit_at(x - 2, y + 1),
             Some(Hit::Panel(4)),
             "a border belongs to its panel"
         );

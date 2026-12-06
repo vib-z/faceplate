@@ -514,7 +514,7 @@ impl Dash {
     /// the owner. Many at once make one toast.
     pub(super) fn toast_changes(&mut self, i: usize) {
         let kind = self.dash.panels[i].kind;
-        if matches!(kind, Kind::Meter | Kind::Level) {
+        if matches!(kind, Kind::Meter | Kind::Level | Kind::Kpi) {
             return self.toast_crossings(i);
         }
         if !matches!(kind, Kind::Status | Kind::Steps | Kind::Progress) {
@@ -624,6 +624,7 @@ impl Dash {
             title: format!("notifications · {} · times UTC", self.toasts.len()),
             lines,
             scroll: 0,
+            panel: None,
         });
     }
 

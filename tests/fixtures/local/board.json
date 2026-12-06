@@ -1,0 +1,294 @@
+{
+ "totals": {
+  "visitors": 18342,
+  "signups": 412,
+  "revenue": 12873.5
+ },
+ "deploys": [
+  {
+   "app": "web",
+   "state": "ready",
+   "target": "production",
+   "branch": "main",
+   "minutes": 1.2,
+   "created": "2026-12-06T09:00:00Z"
+  },
+  {
+   "app": "api",
+   "state": "error",
+   "target": "preview",
+   "branch": "fix-cart",
+   "minutes": 4.0,
+   "created": "2026-12-06T09:13:00Z"
+  },
+  {
+   "app": "docs",
+   "state": "ready",
+   "target": "preview",
+   "branch": "main",
+   "minutes": 3.2,
+   "created": "2026-12-06T10:26:00Z"
+  },
+  {
+   "app": "admin",
+   "state": "building",
+   "target": "production",
+   "branch": "main",
+   "minutes": 2.4,
+   "created": "2026-12-06T10:39:00Z"
+  },
+  {
+   "app": "worker",
+   "state": "ready",
+   "target": "preview",
+   "branch": "new-nav",
+   "minutes": 1.6,
+   "created": "2026-12-06T11:52:00Z"
+  },
+  {
+   "app": "web",
+   "state": "ready",
+   "target": "preview",
+   "branch": "main",
+   "minutes": 4.4,
+   "created": "2026-12-06T11:05:00Z"
+  },
+  {
+   "app": "api",
+   "state": "error",
+   "target": "production",
+   "branch": "fix-cart",
+   "minutes": 3.6,
+   "created": "2026-12-06T12:18:00Z"
+  },
+  {
+   "app": "docs",
+   "state": "ready",
+   "target": "preview",
+   "branch": "main",
+   "minutes": 2.8,
+   "created": "2026-12-06T12:31:00Z"
+  },
+  {
+   "app": "admin",
+   "state": "building",
+   "target": "preview",
+   "branch": "main",
+   "minutes": 2.0,
+   "created": "2026-12-06T13:44:00Z"
+  },
+  {
+   "app": "worker",
+   "state": "ready",
+   "target": "production",
+   "branch": "new-nav",
+   "minutes": 1.2,
+   "created": "2026-12-06T13:57:00Z"
+  },
+  {
+   "app": "web",
+   "state": "ready",
+   "target": "preview",
+   "branch": "main",
+   "minutes": 4.0,
+   "created": "2026-12-06T14:10:00Z"
+  },
+  {
+   "app": "api",
+   "state": "error",
+   "target": "preview",
+   "branch": "fix-cart",
+   "minutes": 3.2,
+   "created": "2026-12-06T14:23:00Z"
+  }
+ ],
+ "traffic": [
+  {
+   "day": "2026-11-23",
+   "visits": 1100
+  },
+  {
+   "day": "2026-11-24",
+   "visits": 1260
+  },
+  {
+   "day": "2026-11-25",
+   "visits": 1420
+  },
+  {
+   "day": "2026-11-26",
+   "visits": 1250
+  },
+  {
+   "day": "2026-11-27",
+   "visits": 1410
+  },
+  {
+   "day": "2026-11-28",
+   "visits": 1570
+  },
+  {
+   "day": "2026-11-29",
+   "visits": 1400
+  },
+  {
+   "day": "2026-11-30",
+   "visits": 1560
+  },
+  {
+   "day": "2026-12-01",
+   "visits": 1720
+  },
+  {
+   "day": "2026-12-02",
+   "visits": 1550
+  },
+  {
+   "day": "2026-12-03",
+   "visits": 1710
+  },
+  {
+   "day": "2026-12-04",
+   "visits": 1540
+  },
+  {
+   "day": "2026-12-05",
+   "visits": 1700
+  },
+  {
+   "day": "2026-12-06",
+   "visits": 1860
+  }
+ ],
+ "events": [
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "click"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "view"
+  },
+  {
+   "kind": "signup"
+  },
+  {
+   "kind": "signup"
+  },
+  {
+   "kind": "signup"
+  },
+  {
+   "kind": "signup"
+  },
+  {
+   "kind": "share"
+  },
+  {
+   "kind": "share"
+  }
+ ],
+ "meetings": [
+  {
+   "team": "sales",
+   "kind": "call",
+   "minutes": 30
+  },
+  {
+   "team": "sales",
+   "kind": "demo",
+   "minutes": 45
+  },
+  {
+   "team": "support",
+   "kind": "call",
+   "minutes": 15
+  },
+  {
+   "team": "product",
+   "kind": "review",
+   "minutes": 60
+  },
+  {
+   "team": "product",
+   "kind": "call",
+   "minutes": 30
+  },
+  {
+   "team": "sales",
+   "kind": "call",
+   "minutes": 30
+  },
+  {
+   "team": "support",
+   "kind": "sync",
+   "minutes": 15
+  },
+  {
+   "team": "design",
+   "kind": "review",
+   "minutes": 45
+  }
+ ]
+}

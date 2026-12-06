@@ -3,9 +3,10 @@
 //! stays there, and posts a toast. Attention is rationed: only a crossing
 //! pulses, never a reading that was already past the line.
 
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier};
 
 use super::{State, Tick};
+use crate::dash::mapping::to_number;
 use crate::dash::model::PanelData;
 use crate::dash::spec::Kind;
 use crate::dash::ui::Dash;
@@ -38,6 +39,28 @@ impl Dash {
         }
     }
 
+    /// A KPI past its `warn` or `bad`: the tone, the word and the alarm's
+    /// style, for core's KPI.
+    pub(in crate::dash::ui) fn kpi_alarm(&self, i: usize) -> Option<(Color, &'static str, Modifier)> {
+        let (now, was) = self.kpi_numbers(i);
+        let (c, w) = self.tone(i, now?)?;
+        Some((c, w, self.alarm(i, now, was, self.tick())))
+    }
+
+    /// A KPI's number now and before its last change.
+    fn kpi_numbers(&self, i: usize) -> (Option<f64>, Option<f64>) {
+        let ps = &self.panels[i];
+        let now = match &ps.data {
+            Ok(PanelData::Kpi(v)) => to_number(v),
+            _ => None,
+        };
+        let was = match &ps.before {
+            Some(PanelData::Kpi(v)) => to_number(v),
+            _ => None,
+        };
+        (now, was)
+    }
+
     /// A level's newest sample and the newest before the change.
     pub(super) fn newest(&self, i: usize, items: &[crate::dash::model::motion::Item]) -> (Option<f64>, Option<f64>) {
         let was = match &self.panels[i].before {
@@ -50,18 +73,21 @@ impl Dash {
     /// Toasts for meter readings and a level's newest sample that crossed
     /// into warn or bad with the last change.
     pub(super) fn toast_crossings(&mut self, i: usize) {
-        let Ok(PanelData::Motion(items)) = &self.panels[i].data else {
-            return;
-        };
         let p = &self.dash.panels[i];
-        let pairs: Vec<(String, Option<f64>, Option<f64>)> = if p.kind == Kind::Level {
-            let (now, was) = self.newest(i, items);
-            vec![(String::new(), now, was)]
-        } else {
-            items
+        let pairs: Vec<(String, Option<f64>, Option<f64>)> = match &self.panels[i].data {
+            Ok(PanelData::Kpi(_)) => {
+                let (now, was) = self.kpi_numbers(i);
+                vec![(String::new(), now, was)]
+            }
+            Ok(PanelData::Motion(items)) if p.kind == Kind::Level => {
+                let (now, was) = self.newest(i, items);
+                vec![(String::new(), now, was)]
+            }
+            Ok(PanelData::Motion(items)) => items
                 .iter()
                 .map(|it| (format!("{} ", it.label), it.value, self.before(i, &it.label).and_then(|b| b.value)))
-                .collect()
+                .collect(),
+            _ => return,
         };
         let mut news = vec![];
         for (label, now, was) in pairs {
@@ -145,4 +171,27 @@ mod tests {
         d.hold_still();
         assert!(at(&d, 141).contains(Modifier::BOLD));
     }
+
+    #[test]
+    fn a_kpi_with_lines_takes_their_tone_word_and_alarm() {
+        let mut d = load("gallery/gallery.toml", 100, &["kpi · requests per second"]);
+        let s = d.dash.panels[0].source.unwrap();
+        let rps = d.sources[s].now.as_ref().unwrap().result["structuredContent"]["now"]["rps"].as_f64().unwrap();
+        d.dash.panels[0].warn = Some(rps + 10.0);
+        d.dash.panels[0].bad = Some(rps + 20.0);
+        assert!(!screen(&d, 60, 12).contains("bad"), "under the lines: no word");
+        let mut next = d.sources[s].now.clone().unwrap();
+        next.result["structuredContent"]["now"]["rps"] = json!(rps + 25.0);
+        d.set_fetched(s, next);
+        assert!(d.toasts.iter().any(|t| t.state == State::Error && t.text.ends_with(" bad")), "a toast");
+        d.toasts.clear();
+        let at = |d: &Dash, frame: u64| {
+            d.clock.set(Clock { pinned: Some(frame), ..d.clock.get() });
+            style_of(d, "bad").unwrap()
+        };
+        assert!(at(&d, 100).contains(Modifier::REVERSED), "the crossing pulses");
+        assert!(!at(&d, 105).contains(Modifier::REVERSED));
+        assert!(at(&d, 140).contains(Modifier::BOLD) && !at(&d, 140).contains(Modifier::REVERSED), "then holds bold");
+    }
+
 }

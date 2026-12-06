@@ -44,16 +44,12 @@ impl Dash {
         Some(None)
     }
 
-    /// The focused toggle's own key, for `?`.
-    pub(in crate::dash::ui) fn motion_help(&self) -> Vec<String> {
-        let i = self.focus;
-        let flips = self.dash.panels.get(i).is_some_and(|p| p.kind == Kind::Toggle)
+    /// Whether space flips a switch in panel `i`: a toggle with an action
+    /// of its own, and no spec action on space.
+    pub(in crate::dash::ui) fn flips(&self, i: usize) -> bool {
+        self.dash.panels.get(i).is_some_and(|p| p.kind == Kind::Toggle)
             && !self.dash.actions.iter().any(|a| a.key == ' ')
-            && self.dash.actions.iter().any(|a| a.panel == Some(i));
-        if !flips {
-            return vec![];
-        }
-        vec![format!("in {}:", self.dash.panels[i].title), format!("{:<20}flip the selected switch (asks first)", "space")]
+            && self.dash.actions.iter().any(|a| a.panel == Some(i))
     }
 
     /// A toggle's switch. After a flip the knob crosses to its new side one

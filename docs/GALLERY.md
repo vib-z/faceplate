@@ -70,19 +70,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ kpi · requests per second ─╮
 │            150.1           │
 │                            │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ kpi · requests per second ───────────────────────────────╮
+╭ kpi · requests per second ───────────────────── just now ╮
 │                     ▀█  █▀▀ █▀█   ▀█                     │
 │                      █  ▀▀█ █ █    █                     │
 │                     ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                    │
@@ -100,14 +100,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ kpi · requests per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ kpi · requests per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                       ▀█  █▀▀ █▀█   ▀█                                                                       │
 │                                                                        █  ▀▀█ █ █    █                                                                       │
 │                                                                       ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀▀▀                                                                      │
@@ -145,7 +145,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### gauge
@@ -170,19 +170,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ gauge · p95 ms against targ╮
 │      570 ms of 250 ms      │
 │  ━━━━━━━━━━━━━━━━━━━━━━━━━ │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ gauge · p95 ms against target ───────────────────────────╮
+╭ gauge · p95 ms against target ───────────────── just now ╮
 │                     570 ms of 250 ms                     │
 │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
 │                           100%                           │
@@ -200,14 +200,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ gauge · p95 ms against target ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ gauge · p95 ms against target ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                       570 ms of 250 ms                                                                       │
 │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
 │                                                                             100%                                                                             │
@@ -245,7 +245,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### bar
@@ -268,19 +268,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ bar · log lines by source ─╮
 │worker    ███████████████ 23│
 │cache     ███████         11│
 ╰ worker · 23 (23 rows) ─────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ bar · log lines by source ───────────────────────────────╮
+╭ bar · log lines by source ───────────────────── just now ╮
 │worker              ███████████████████████████████████ 23│
 │cache               ████████████████                    11│
 │db                  █████████████                        9│
@@ -298,14 +298,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ bar · log lines by source ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ bar · log lines by source ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │worker                   ██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████ 23│
 │cache                    ██████████████████████████████████████████████████████████████                                                                     11│
 │db                       ██████████████████████████████████████████████████                                                                                  9│
@@ -343,7 +343,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### line
@@ -366,52 +366,70 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ line · requests per second ╮
-│160│•⡤⠤⡠⣀⡤⠤⠔⠤⠤⠤⠤⠲⠒⠔⠔⠢⠔⠒⠒⠒⠒⠒⠊│
-│   19:45               19:46│
+│▄▅▅▁▅▃▃▅▅▃▃▃▃▆▆▅▆▆▇▇▇▇▆▆▇▅▆█│
+│150.1 now · 92.5 to 150.1   │
 ╰ 19:45 · 92.5 ──────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ line · requests per second ──────────────────────────────╮
+╭ line · requests per second ──────────────────── just now ╮
 │160│⡇                                                     │
-│   │⡇                                            ⢀⣀⠤⣀    ⡜│
-│   │⡇                            ⢀⢄ ⢀  ⢀⣀   ⢀⠖⢄⠎⠢⠃   ⠉⠒⢇⡜ │
-│   │⡇                ⡀         ⡄ ⡎ ⡇⡜⠣⣀⠎⠘⡄ ⢀⠎          ⠈  │
-│125│⡇           ⡀⢠⢄⣠ ⡷⡀ ⡤⠒⠊⠢⡀ ⡸⢸⢸  ⢱⠃ ⠈  ⠉⠉⠁              │
-│   │⡇  ⢠⢄⣠     ⢠⢣⠃  ⢿ ⠱⡜    ⠑⠒⠁ ⠃  ⠈                      │
-│   │⡇⢠⢇⠇  ⡇⡠⠒⢄ ⡜    ⠈                                     │
-│90 │•⠎⠈   ⠘⠁  ⠉⠁                                          │
+│   │⡇                                                     │
+│   │⡇                                             ⢀⢄     ⡜│
+│   │⡇                                          ⢠⡀⡰⠁ ⠑⢄⢀⡄⢠⠃│
+│   │⡇                             ⣄ ⢀       ⢀⠏⢦⠃⠑⠁    ⠁⢣⡎ │
+│   │⡇                            ⡜⠈⡆⢸⡆ ⡸⢹   ⡸          ⠘  │
+│   │⡇                ⡀         ⡆⢀⠇ ⡇⡇⠘⣄⠇⠈⡆ ⢀⠇             │
+│125│⡇              ⢀ ⣧  ⢀⠖⠔⡄  ⢸⢱⢸  ⢱⡇ ⠈  ⠉⠉⠊              │
+│   │⡇           ⡄⡸⠢⠻⡀⡟⡄⢀⠎  ⠘⡄ ⡇⠸⡜  ⢸                      │
+│   │⡇  ⢠⡀⢀     ⢠⢣⠇  ⣿ ⠱⡸    ⠈⠙  ⠃                         │
+│   │⡇ ⡀⡜⠑⠹⡀    ⢸⠘   ⢹  ⠁                                  │
+│   │⡇⢠⢇⡇  ⡇⢠⠓⡄ ⡜                                          │
+│   │⡇⡸⠸   ⢱⠃ ⠘⠤⠃                                          │
+│90 │•⠃                                                    │
 │   └──────────────────────────────────────────────────────│
 │   19:45                                             19:46│
 ╰ 19:45 · 92.5 ────────────────────────────────────────────╯
-
-
-
-
-
-
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ line · requests per second ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ line · requests per second ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │160│⡇                                                                                                                                                         │
-│   │⡇                                                                                                                                 ⣀⣀⣀⣀⡠⠤⠤⣀⣀⡀            ⡠⠊│
-│   │⡇                                                                                    ⣀⠤⣀     ⢀⡀      ⢀⣀⣀⡀           ⡠⠒⠒⠒⠢⠤⣀⠤⠒⠉⠒⠤⠒⠉         ⠈⠉⠉⠒⠒⠊⠉⠒⢄⡀⣀⠤⠊  │
-│   │⡇                                                ⢀                           ⣀⢄    ⡔⠉   ⠉⢆  ⢠⠃⠈⠑⠢⢄⡀⢀⠔⠁  ⠈⠢⡀      ⣀⠤⠊                                ⠈     │
-│125│⡇                                 ⡀   ⢀⠤⢄⣀⣀⠤⢄   ⢠⠃⠑⢄    ⢀⠤⠤⠒⠒⠒⠒⠒⠉⠉⠒⠤⣀     ⣀⠔⠉ ⠈⠢⡀⢠⠊      ⠈⢢⢠⠃     ⠈⠁      ⠈⠉⠉⠉⠉⠉⠉                                         │
-│   │⡇         ⡠⠤⣀⣀⡠⠤⡀               ⢀⠜⠈⠒⢄⠔⠁      ⠑⢄⢠⠃   ⠑⠢⢄⠔⠁            ⠉⠒⠒⠒⠊      ⠑⠁         ⠁                                                              │
-│   │⡇   ⡔⠑⠢⣀⢀⠜      ⠑⢄  ⣀⠤⠔⠒⠒⠤⠤⣀   ⢠⠊              ⠁                                                                                                          │
-│90 │•⠤⠤⠊    ⠁        ⠈⠒⠉        ⠉⠉⠉⠁                                                                                                                          │
+│   │⡇                                                                                                                                                         │
+│   │⡇                                                                                                                                                         │
+│   │⡇                                                                                                                                                        ⢀│
+│   │⡇                                                                                                                                      ⡠⡀               ⢀⠎│
+│   │⡇                                                                                                                                   ⣀⠔⠊ ⠈⠢⡀             ⡜ │
+│   │⡇                                                                                                                            ⡀   ⢠⠒⠉      ⠈⠑⠢⡀  ⢀⠴⡀    ⡰⠁ │
+│   │⡇                                                                                                                   ⢀⠖⠒⠒⢄   ⡜⠈⠢⡀⡔⠁           ⠈⠑⠔⠁ ⠱⡀  ⢠⠃  │
+│   │⡇                                                                                    ⢀⢄                             ⡸    ⠑⢄⠎   ⠈                   ⢣ ⢠⠃   │
+│   │⡇                                                                                   ⢀⠎ ⠑⢄    ⡸⡄      ⡰⠒⠤⡄          ⢀⠇                               ⢣⠃    │
+│   │⡇                                                                                  ⢀⠎   ⠘⡄   ⡇⠘⡄    ⢠⠃  ⠸⡀         ⡸                                      │
+│   │⡇                                                                             ⡄    ⡜     ⢇  ⢰⠁ ⠘⡄   ⡜    ⢣        ⢀⠇                                      │
+│   │⡇                                                ⢠                           ⡜⢱   ⢠⠃     ⢸  ⡸   ⠈⠢⡀⢰⠁    ⠈⡆      ⢠⠊                                       │
+│125│⡇                                                ⡜⢇         ⣀   ⣀⢄          ⡜ ⠘⡄  ⡸      ⠈⡆ ⡇     ⠈⠃      ⠘⠒⠊⠉⠑⠢⠔⠁                                        │
+│   │⡇                                          ⢀⡄    ⡇⠘⡄      ⡠⠊ ⠉⠒⠉ ⠈⠢⡀       ⡸   ⢇ ⢀⠇       ⢣⢰⠁                                                             │
+│   │⡇                                     ⢀⠦⢄⡀⡠⠃⢸   ⢸  ⢱    ⢀⠎         ⠑⡄     ⢰⠁   ⠸⡀⢸        ⠸⡸                                                              │
+│   │⡇                                ⢀⢧   ⡜  ⠈   ⡇  ⡜   ⢇   ⡜           ⠈⢢   ⢀⠇     ⡇⡇         ⠃                                                              │
+│   │⡇                                ⢸ ⢇ ⢠⠃      ⠸⡀ ⡇   ⠈⢆ ⡰⠁             ⠉⠒⠢⠎      ⠸                                                                         │
+│   │⡇         ⡸⠢⡀ ⡠⠺⡀                ⡇ ⠘⡄⡎        ⢇⢸     ⠈⢦⠃                                                                                                  │
+│   │⡇        ⢀⠇ ⠈⠊  ⢇               ⢰⠁  ⠘         ⠸⡜                                                                                                          │
+│   │⡇   ⢀⢆   ⢸      ⢸      ⡠⡀       ⡎              ⠁                                                                                                          │
+│   │⡇   ⡸⠈⢆  ⡇       ⡇   ⡠⠊ ⠈⠑⢄    ⢠⠃                                                                                                                         │
+│   │⡇  ⢀⠇ ⠈⢆⢸        ⢱ ⢀⠜     ⠈⢆   ⡸                                                                                                                          │
+│   │⡇  ⡜   ⠈⠇        ⠈⡦⠃        ⠣⠤⠒⠃                                                                                                                          │
+│   │•⣀⣠⠃                                                                                                                                                      │
+│90 │⡇                                                                                                                                                         │
 │   └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │   19:45                                                                                                                                                 19:46│
 ╰ 19:45 · 92.5 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -423,25 +441,7 @@ size = "large"
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### sparkline
@@ -463,23 +463,25 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ sparkline · errors per seco╮
 │                           █│
 │ ▅█  █   █▂▅▄   ▄▂ █ ▂     █│
 ╰ 1 · 0 ─────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ sparkline · errors per second ───────────────────────────╮
+╭ sparkline · errors per second ───────────────── just now ╮
 │                                                         █│
-│    ▁                           ▁  ▁                     █│
-│   ▆█    █                     ▂█  █   █ ▂       █       █│
-│   ██▁ ▅ █ █  ▅█ ▃▁▅     ▅   ▁ ██  █   █▅██   █▅▁█ ▅     █│
+│                                                         █│
+│    ▂                           ▂  ▂                     █│
+│   ▅█    █                      █  █   █         █       █│
+│   ██    █ ▅   ▅               ██  █   █ █▅   ▅  █       █│
+│   ██▂ █ █ █  ██ ▅▂█     █   ▂ ██  █   ████   ██▂█ █     █│
 ╰ 1 · 0 ───────────────────────────────────────────────────╯
 
 
@@ -491,20 +493,20 @@ size = "large"
 
 
 
-
-
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ sparkline · errors per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ sparkline · errors per second ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                                                                      ██                                      │
-│            ▁▁                                                      ▁▁    ▁▁                                          ██                                      │
-│          ▆▆██        ██                                          ▂▂██    ██      ██  ▂▂              ██              ██                                      │
-│  ▅▅      ████▁▁  ▅▅  ██  ██    ▅▅██  ▃▃▁▁▅▅          ▅▅      ▁▁  ████    ██      ██▅▅████      ██▅▅▁▁██  ▅▅          ██                                      │
+│                                                                                                                      ██                                      │
+│            ▂▂                                                      ▂▂    ▂▂                                          ██                                      │
+│          ▅▅██        ██                                            ██    ██      ██                  ██              ██                                      │
+│          ████        ██  ▅▅      ▅▅                              ████    ██      ██  ██▅▅      ▅▅    ██              ██                                      │
+│  ██      ████▂▂  ██  ██  ██    ████  ▅▅▂▂██          ██      ▂▂  ████    ██      ████████      ████▂▂██  ██          ██                                      │
 ╰ 1 · 0 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
@@ -536,9 +538,7 @@ size = "large"
 
 
 
-
-
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### pie
@@ -560,19 +560,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ pie · log levels ──────────╮
 │⢠⠖⠲⡄ ● info          35  61%│
 │⠘⠦⠴⠃ ● debug         12  21%│
 ╰ info · 35 (35 rows) ───────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ pie · log levels ────────────────────────────────────────╮
+╭ pie · log levels ────────────────────────────── just now ╮
 │    ⣀⣤⣤⣶⣶⣦⣄                                               │
 │  ⣴⣿⣿⠿⠿⠿⠿⣿⣿⣿⣄  ● info                              35  61%│
 │ ⣼⣿⡟⠁    ⠈⢻⣿⣿⡆ ● debug                             12  21%│
@@ -590,14 +590,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ pie · log levels ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ pie · log levels ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │    ⣀⣤⣤⣶⣶⣦⣄                                                                                                                                                   │
 │  ⣴⣿⣿⠿⠿⠿⠿⣿⣿⣿⣄  ● info                                                                                                                                  35  61%│
 │ ⣼⣿⡟⠁    ⠈⢻⣿⣿⡆ ● debug                                                                                                                                 12  21%│
@@ -635,7 +635,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### list
@@ -658,19 +658,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ list · checklist ──────────╮
 │• Read the brief        done│
 │• Port the generators   done│
 ╰ Read the brief · done ─────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ list · checklist ────────────────────────────────────────╮
+╭ list · checklist ────────────────────────────── just now ╮
 │• Read the brief                                      done│
 │• Port the generators                                 done│
 │• Add the kinds to spec.rs                            done│
@@ -688,14 +688,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ list · checklist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ list · checklist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │• Read the brief                                                                                                                                          done│
 │• Port the generators                                                                                                                                     done│
 │• Add the kinds to spec.rs                                                                                                                                done│
@@ -733,7 +733,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### table
@@ -760,19 +760,19 @@ columns = [
 30x6:
 
 ```text
-● live · 2s  updated just now
-╭ table · agents ────────────╮
+ ◆ Gallery · eve…  ⟳ refresh
+╭ table · agents ── just now ╮
 │Age  Sta  Last line     Cost│
 │res  ▲ b  needs a mer  $0.60│
 ╰ Agent: research · State: ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ table · agents ──────────────────────────────────────────╮
+╭ table · agents ──────────────────────────────── just now ╮
 │Agent    State     Last line                          Cost│
 │researc  ▲ blocke  needs a merge from main           $0.60│
 │core     ◐ workin  writing docs/GALLERY.md           $0.53│
@@ -790,14 +790,14 @@ columns = [
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ table · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ table · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │Agent                    State                      Last line                                                                                             Cost│
 │research                 ▲ blocked                  needs a merge from main                                                                              $0.60│
 │core                     ◐ working                  writing docs/GALLERY.md                                                                              $0.53│
@@ -835,7 +835,7 @@ columns = [
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### text
@@ -859,82 +859,82 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ text · log tail ───────────╮
 │19:43:43 INFO  db     cache │
 │warmed: 281 keys            │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ text · log tail ─────────────────────────────────────────╮
+╭ text · log tail ─────────────────────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys              │
 │19:43:45 DEBUG cache  pool size 470                       │
 │19:43:46 INFO  worker job 5918 finished                   │
 │19:43:47 DEBUG worker retrying job 7259                   │
 │19:43:50 INFO  cache  job 9023 finished                   │
 │19:43:58 INFO  auth   job 8088 finished                   │
+│19:43:59 INFO  worker cache warmed: 77 keys               │
+│19:44:00 INFO  auth   user 4128 signed in                 │
+│19:44:05 DEBUG cache  pool size 101                       │
+│19:44:07 INFO  worker job 5668 finished                   │
+│19:44:13 DEBUG worker retrying job 1522                   │
+│19:44:14 INFO  worker GET /api/items 200 in 393ms         │
+│19:44:16 INFO  cache  GET /api/items 200 in 5ms           │
+│19:44:17 INFO  cache  user 6552 signed in                 │
+│19:44:21 INFO  cache  user 9043 signed in                 │
+│19:44:25 DEBUG api    pool size 5                         │
 ╰──────────────────────────────────────────────────────────╯
-
-
-
-
-
-
-
-
-
-
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ text · log tail ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ text · log tail ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys                                                                                                                  │
 │19:43:45 DEBUG cache  pool size 470                                                                                                                           │
 │19:43:46 INFO  worker job 5918 finished                                                                                                                       │
 │19:43:47 DEBUG worker retrying job 7259                                                                                                                       │
 │19:43:50 INFO  cache  job 9023 finished                                                                                                                       │
 │19:43:58 INFO  auth   job 8088 finished                                                                                                                       │
+│19:43:59 INFO  worker cache warmed: 77 keys                                                                                                                   │
+│19:44:00 INFO  auth   user 4128 signed in                                                                                                                     │
+│19:44:05 DEBUG cache  pool size 101                                                                                                                           │
+│19:44:07 INFO  worker job 5668 finished                                                                                                                       │
+│19:44:13 DEBUG worker retrying job 1522                                                                                                                       │
+│19:44:14 INFO  worker GET /api/items 200 in 393ms                                                                                                             │
+│19:44:16 INFO  cache  GET /api/items 200 in 5ms                                                                                                               │
+│19:44:17 INFO  cache  user 6552 signed in                                                                                                                     │
+│19:44:21 INFO  cache  user 9043 signed in                                                                                                                     │
+│19:44:25 DEBUG api    pool size 5                                                                                                                             │
+│19:44:26 WARN  cache  slow query took 176ms                                                                                                                   │
+│19:44:27 DEBUG worker retrying job 7014                                                                                                                       │
+│19:44:29 ERROR auth   timeout calling payments after 145ms                                                                                                    │
+│19:44:31 DEBUG worker pool size 37                                                                                                                            │
+│19:44:41 INFO  db     GET /api/items 200 in 154ms                                                                                                             │
+│19:44:48 INFO  cache  GET /api/items 200 in 62ms                                                                                                              │
+│19:44:49 ERROR worker timeout calling payments after 5ms                                                                                                      │
+│19:44:52 INFO  db     GET /api/items 200 in 111ms                                                                                                             │
+│19:44:53 INFO  db     user 4237 signed in                                                                                                                     │
+│19:44:55 ERROR db     job 9729 failed: connection reset                                                                                                       │
+│19:45:06 DEBUG worker pool size 228                                                                                                                           │
+│19:45:07 INFO  worker job 8984 finished                                                                                                                       │
+│19:45:10 INFO  db     GET /api/items 200 in 209ms                                                                                                             │
+│19:45:23 WARN  worker slow query took 20ms                                                                                                                    │
+│19:45:27 WARN  api    slow query took 62ms                                                                                                                    │
+│19:45:29 WARN  auth   slow query took 506ms                                                                                                                   │
+│19:45:31 INFO  db     cache warmed: 66 keys                                                                                                                   │
+│19:45:33 INFO  worker GET /api/items 200 in 272ms                                                                                                             │
+│19:45:34 INFO  worker cache warmed: 8 keys                                                                                                                    │
+│19:45:35 INFO  worker cache warmed: 716 keys                                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### alert
@@ -955,19 +955,19 @@ fields = { severity = "status", message = "name", since = "checked" }
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ alert · the worst check ───╮
 │▲ DEGRADED  mail · for 0s   │
 ╰ degraded · mail · for 0s ──╯
 
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ alert · the worst check ─────────────────────────────────╮
+╭ alert · the worst check ─────────────────────── just now ╮
 │▲ DEGRADED  mail · for 0s                                 │
 ╰ degraded · mail · for 0s ────────────────────────────────╯
 
@@ -985,14 +985,14 @@ fields = { severity = "status", message = "name", since = "checked" }
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ alert · the worst check ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ alert · the worst check ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │▲ DEGRADED  mail · for 0s                                                                                                                                     │
 ╰ degraded · mail · for 0s ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -1030,7 +1030,7 @@ fields = { severity = "status", message = "name", since = "checked" }
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### agents
@@ -1050,19 +1050,19 @@ kind = "agents"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ agents · the board ────────╮
 │▲ blocked research     32s  │
 │◐ working core         56s  │
 ╰ research · blocked for 3 ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ agents · the board ─────── ▲ 2 blocked · ◐ 4 working ────╮
+╭ agents · the board ─────── ▲ 2 blocked · ◐ 4 working now ╮
 │▲ blocked research     32s  needs a merge from main       │
 │◐ working core         56s  writing docs/GALLERY.md       │
 │▲ blocked motion       48s  QUESTION.md: which colour for…│
@@ -1080,14 +1080,14 @@ kind = "agents"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ agents · the board ────────────────────────────────────────────────────────────────────────────────────── ▲ 2 blocked · ◐ 4 working · ○ 1 idle · 7 total ────╮
+╭ agents · the board ────────────────────────────────────────────────────────────────────────────────────── ▲ 2 blocked · ◐ 4 working · ○ 1 idle · 7 total now ╮
 │▲ blocked research     32s  needs a merge from main                                                                                                           │
 │◐ working core         56s  writing docs/GALLERY.md                                                                                                           │
 │▲ blocked motion       48s  QUESTION.md: which colour for warn?                                                                                               │
@@ -1125,7 +1125,7 @@ kind = "agents"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### approvals
@@ -1146,19 +1146,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ approvals · waiting on you ╮
 │● low    Add label to 30 Li…│
 │▲ medium Delete 14 stale pr…│
 ╰ Raise ad budget to $300/ ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ approvals · waiting on you ─ 3 waiting · 1 high risk ────╮
+╭ approvals · waiting on you ─ 3 waiting · 1 high risk now ╮
 │● low    Add label to 30 Linear issues agent:agents     3m│
 │▲ medium Delete 14 stale preview depl…   deploy-bot    55s│
 │✕ high   Raise ad budget to $300/day      agent:ads    10s│
@@ -1176,14 +1176,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ approvals · waiting on you ───────────────────────────────────────────────────────────────────────────────────────────────────── 3 waiting · 1 high risk ────╮
+╭ approvals · waiting on you ───────────────────────────────────────────────────────────────────────────────────────────────────── 3 waiting · 1 high risk now ╮
 │● low    Add label to 30 Linear issues                                                                                                     agent:agents     3m│
 │▲ medium Delete 14 stale preview deploys                                                                                                     deploy-bot    55s│
 │✕ high   Raise ad budget to $300/day                                                                                                          agent:ads    10s│
@@ -1221,7 +1221,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### tasks
@@ -1242,19 +1242,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ tasks · the plan ──────────╮
 │✓ Read the brief            │
 │✓ Port the generators       │
 ╰ Read the brief · done ·  ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ tasks · the plan ────────────── 7/10 done ███████░░░ ────╮
+╭ tasks · the plan ────────────── 7/10 done ███████░░░ now ╮
 │✓ Read the brief                                   recipes│
 │✓ Port the generators                                 core│
 │✓ Add the kinds to spec.rs                          agents│
@@ -1272,14 +1272,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ tasks · the plan ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/10 done ███████░░░ ────╮
+╭ tasks · the plan ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/10 done ███████░░░ now ╮
 │✓ Read the brief                                                                                                                                       recipes│
 │✓ Port the generators                                                                                                                                     core│
 │✓ Add the kinds to spec.rs                                                                                                                              agents│
@@ -1317,7 +1317,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### jobprogress
@@ -1338,19 +1338,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ jobprogress · a build ─────╮
 │◐ parse (2/6) running       │
 │17% · ETA 2m                │
 ╰ fetch sources · done · 2 ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ jobprogress · a build ────────────────── step 2 of 6 ────╮
+╭ jobprogress · a build ────────────────── step 2 of 6 now ╮
 │✓ fetch sources        20s  done                          │
 │◐ parse                 0s  running                       │
 │○ evaluate panels           pending                       │
@@ -1368,14 +1368,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ jobprogress · a build ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── step 2 of 6 ────╮
+╭ jobprogress · a build ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── step 2 of 6 now ╮
 │✓ fetch sources        20s  done                                                                                                                              │
 │◐ parse                 0s  running                                                                                                                           │
 │○ evaluate panels           pending                                                                                                                           │
@@ -1413,7 +1413,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### checks
@@ -1434,19 +1434,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ checks · services ─────────╮
 │● api    up       262ms     │
 │● web    up       128ms     │
 ╰ api · up · 262ms · check ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ checks · services ─────────────────────────── 7/8 up ────╮
+╭ checks · services ─────────────────────────── 7/8 up now ╮
 │● api    up       262ms       ● web    up       128ms     │
 │● db     up        36ms       ● queue  up       233ms     │
 │● auth   up        20ms       ● search up       113ms     │
@@ -1464,14 +1464,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ checks · services ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/8 up ────╮
+╭ checks · services ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 7/8 up now ╮
 │● api    up       262ms   ● web    up       128ms   ● db     up        36ms   ● queue  up       233ms   ● auth   up        20ms   ● search up       113ms     │
 │● cdn    up       324ms   ▲ mail   degraded  20ms                                                                                                             │
 │                                                                                                                                                              │
@@ -1509,7 +1509,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### log
@@ -1530,19 +1530,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ log · follows the newest li╮
 │19:46:32 INFO  GET /api/ite…│
 │19:46:39 INFO  GET /api/ite…│
 ╰ 19:46:39 · INFO · GET /a ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ log · follows the newest line ─ 57 lines · following ────╮
+╭ log · follows the newest line ─ 57 lines · following now ╮
 │19:45:52 INFO  GET /api/items 200 in 420ms                │
 │19:45:53 INFO  user 5911 signed in                        │
 │19:45:56 WARN  rate limit at 80% for key 1908             │
@@ -1560,14 +1560,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ log · follows the newest line ───────────────────────────────────────────────────────────────────────────────────────────────────── 57 lines · following ────╮
+╭ log · follows the newest line ───────────────────────────────────────────────────────────────────────────────────────────────────── 57 lines · following now ╮
 │19:45:52 INFO  GET /api/items 200 in 420ms                                                                                                                    │
 │19:45:53 INFO  user 5911 signed in                                                                                                                            │
 │19:45:56 WARN  rate limit at 80% for key 1908                                                                                                                 │
@@ -1605,7 +1605,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### feed
@@ -1626,19 +1626,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ feed · team activity ──────╮
 │Today                       │
 │  19:46 raj        opened i…│
 ╰ 2026-12-05T19:46:38Z · r ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ feed · team activity ───────────────────── 25 events ────╮
+╭ feed · team activity ───────────────────── 25 events now ╮
 │Today                                                     ┃
 │  19:46 raj        opened incident INC-463                ┃
 │  19:46 mei        opened incident INC-432                ┃
@@ -1656,14 +1656,14 @@ size = "medium"
 ╰ 2026-12-05T19:46:38Z · raj · opened incident INC-463 ────╯
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ feed · team activity ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 25 events ────╮
+╭ feed · team activity ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 25 events now ╮
 │Today                                                                                                                                                         ┃
 │  19:46 raj        opened incident INC-463                                                                                                                    ┃
 │  19:46 mei        opened incident INC-432                                                                                                                    ┃
@@ -1701,7 +1701,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### kanban
@@ -1722,19 +1722,19 @@ lanes = ["todo", "doing", "done"]
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ kanban · tasks by status ──╮
 │todo 2 · doing 1 · done 7   │
 │• Review on another … charts│
 ╰ Review on another model  ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ kanban · tasks by status ────────────────────────────────╮
+╭ kanban · tasks by status ────────────────────── just now ╮
 │todo 2             doing 1            done 7              │
 │────────────────── ────────────────── ────────────────────│
 │Review on another… Merge main         Read the brief      │
@@ -1752,14 +1752,14 @@ lanes = ["todo", "doing", "done"]
 ╰ Review on another model · todo · charts ─────────────────╯
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ kanban · tasks by status ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ kanban · tasks by status ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │todo 2                                               doing 1                                              done 7                                              │
 │──────────────────────────────────────────────────── ──────────────────────────────────────────────────── ────────────────────────────────────────────────────│
 │Review on another model                              Merge main                                           Read the brief                                      │
@@ -1797,7 +1797,7 @@ lanes = ["todo", "doing", "done"]
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### clock
@@ -1813,12 +1813,12 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ clock · here and elsewhere ╮
 │19:46:40 · Sat 5 Dec        │
 │UTC 19:46  ·  New York 14:46│
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
@@ -1843,7 +1843,7 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
@@ -1888,7 +1888,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### diffstat
@@ -1909,19 +1909,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ diffstat · this branch ────╮
 │src/dash/ui.rs     +263 −29 │
 │src/dash/model.rs   +14 −37 │
 ╰ src/dash/ui.rs · +263 −2 ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ diffstat · this branch ──────────────────────────────────╮
+╭ diffstat · this branch ──────────────────────── just now ╮
 │src/dash/ui.rs          +263 −29  ++++++++++++++++++++++−−│
 │src/dash/model.rs        +14 −37  +−−−−                   │
 │src/dash/spec.rs          +2  −1  +                       │
@@ -1939,14 +1939,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ diffstat · this branch ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ diffstat · this branch ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │src/dash/ui.rs                                                                                                              +263 −29  ++++++++++++++++++++++−−│
 │src/dash/model.rs                                                                                                            +14 −37  +−−−−                   │
 │src/dash/spec.rs                                                                                                              +2  −1  +                       │
@@ -1984,7 +1984,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### thread
@@ -2005,19 +2005,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ thread · owner and agents ─╮
 │agent:recipes · 19:46       │
 ││ Yes: watchlist, candles,  │
 ╰ agent:recipes · 19:46 ·  ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ thread · owner and agents ─────────────── 2 messages ────╮
+╭ thread · owner and agents ─────────────── 2 messages now ╮
 │                                                          │
 │                                                          │
 │                                                          │
@@ -2035,14 +2035,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ thread · owner and agents ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 messages ────╮
+╭ thread · owner and agents ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 messages now ╮
 │                                                                                                                                                              │
 │                                                                                                                                                              │
 │                                                                                                                                                              │
@@ -2080,7 +2080,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### inspect
@@ -2101,19 +2101,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ inspect · the fleet file ──╮
 │▾ (root) {9 keys}           │
 │    updated: "2026-12-05T19…│
 ╰ (root) · 9 keys ──── 1/10 ─╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ inspect · the fleet file ───────────────── 323 nodes ────╮
+╭ inspect · the fleet file ───────────────── 323 nodes now ╮
 │▾ (root) {9 keys}                                         │
 │    updated: "2026-12-05T19:46:40Z"                       │
 │    budget_usd: 25                                        │
@@ -2131,14 +2131,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ inspect · the fleet file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 323 nodes ────╮
+╭ inspect · the fleet file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 323 nodes now ╮
 │▾ (root) {9 keys}                                                                                                                                             │
 │    updated: "2026-12-05T19:46:40Z"                                                                                                                           │
 │    budget_usd: 25                                                                                                                                            │
@@ -2176,7 +2176,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### needs
@@ -2197,19 +2197,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ needs · waiting on you ────╮
 │▲ blocked motion · night · …│
 │  QUESTION.md: which colour │
 ╰ motion · blocked for 48s ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ needs · waiting on you ─────────────────── 2 waiting ────╮
+╭ needs · waiting on you ─────────────────── 2 waiting now ╮
 │▲ blocked motion · night · waiting 48s                    │
 │  QUESTION.md: which colour for warn?                     │
 │                                                          │
@@ -2227,14 +2227,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ needs · waiting on you ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 waiting ────╮
+╭ needs · waiting on you ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 waiting now ╮
 │▲ blocked motion · night · waiting 48s                                                                                                                        │
 │  QUESTION.md: which colour for warn?                                                                                                                         │
 │                                                                                                                                                              │
@@ -2272,7 +2272,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### calls
@@ -2293,19 +2293,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ calls · what the agent ran ╮
 │◐ Ran cargo test a…  running│
 │  └ running 12 tests        │
 ╰ Ran cargo test agents ·  ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ calls · what the agent ran ──── 5 calls · ✕ 1 failed ────╮
+╭ calls · what the agent ran ──── 5 calls · ✕ 1 failed now ╮
 │  └ … +2 lines                                            │
 │    src/dash/library.rs:49:  via: Via::Connector(c),      │
 │    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.vi…┃
@@ -2323,14 +2323,14 @@ size = "large"
 ╰ Ran cargo test agents · running · 12s ───────────── 5/5 ─╯
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ calls · what the agent ran ──────────────────────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · following ────╮
+╭ calls · what the agent ran ──────────────────────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · following now ╮
 │  └ … +2 lines                                                                                                                                                │
 │    src/dash/library.rs:49:  via: Via::Connector(c),                                                                                                          │
 │    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.via {                                                                                                  ┃
@@ -2368,7 +2368,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### quota
@@ -2389,19 +2389,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ quota · context and limits ╮
 │context       62%           │
 │5-hour limit  86% high      │
 ╰ context · 62% · 124k of  ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ quota · context and limits ──────────────────────────────╮
+╭ quota · context and limits ──────────────────── just now ╮
 │context      ████████▋░░░░░  62%       124k of 200k tokens│
 │5-hour limit ████████████░░  86% high  resets in 1h 13m   │
 │weekly limit █████▊░░░░░░░░  41%       resets in 3d 12h   │
@@ -2419,14 +2419,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ quota · context and limits ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ quota · context and limits ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │context      ██████████████▉░░░░░░░░░  62%       124k of 200k tokens                                                                                          │
 │5-hour limit ████████████████████▋░░░  86% high  resets in 1h 13m                                                                                             │
 │weekly limit █████████▉░░░░░░░░░░░░░░  41%       resets in 3d 12h                                                                                             │
@@ -2464,7 +2464,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### diff
@@ -2484,19 +2484,19 @@ kind = "diff"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ diff · the change itself ──╮
 │src/clock.rs  +3 −2         │
 │@@ -12,7 +12,8 @@ pub fn ti…│
 ╰ src/clock.rs · src/clock ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ diff · the change itself ─── 3 hunks · 2 files +5 −3 ────╮
+╭ diff · the change itself ─── 3 hunks · 2 files +5 −3 now ╮
 │src/clock.rs  +3 −2                                       ┃
 │@@ -12,7 +12,8 @@ pub fn tick(now: i64) -> Frame {        ┃
 │12 12       let step = now / 200;                         ┃
@@ -2514,14 +2514,14 @@ kind = "diff"
 │42    -             State::Busy => "busy",                │
 │   43 +             State::Busy => "working",             │
 ╰ src/clock.rs · src/clock.rs ────────────────────── 1/28 ─╯
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ diff · the change itself ─────────────────────────────────────────────────────────────────────────────────────────────────────── 3 hunks · 2 files +5 −3 ────╮
+╭ diff · the change itself ─────────────────────────────────────────────────────────────────────────────────────────────────────── 3 hunks · 2 files +5 −3 now ╮
 │src/clock.rs  +3 −2                                                                                                                                           ┃
 │@@ -12,7 +12,8 @@ pub fn tick(now: i64) -> Frame {                                                                                                            ┃
 │12 12       let step = now / 200;                                                                                                                             ┃
@@ -2559,7 +2559,7 @@ kind = "diff"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### progress
@@ -2586,19 +2586,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ progress · build steps ────╮
 │✓ fetch sources        20.0s│
 │  parse  ░░░░░░░░░░░░░    0%│
 ╰ fetch sources · 20s of 2 ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ progress · build steps ──────────────────────────────────╮
+╭ progress · build steps ──────────────────────── just now ╮
 │✓ fetch sources                                      20.0s│
 │  parse           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%│
 │  evaluate panels ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
@@ -2616,14 +2616,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ progress · build steps ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ progress · build steps ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │✓ fetch sources                                                                                                                                          20.0s│
 │  parse           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%│
 │  evaluate panels ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░     —│
@@ -2661,7 +2661,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### steps
@@ -2685,19 +2685,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ steps · the build ─────────╮
 │✓ fetch sources        20.0s│
 │◐ parse              running│
 ╰ fetch sources · done · t ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ steps · the build ───────────────────────────────────────╮
+╭ steps · the build ───────────────────────────── just now ╮
 │✓ fetch sources                                      20.0s│
 │◐ parse                                            running│
 │○ evaluate panels                                  pending│
@@ -2715,14 +2715,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ steps · the build ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ steps · the build ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │✓ fetch sources                                                                                                                                          20.0s│
 │◐ parse                                                                                                                                                running│
 │○ evaluate panels                                                                                                                                      pending│
@@ -2760,7 +2760,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### meter
@@ -2788,19 +2788,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ meter · check latency ─────╮
 │api ███▋░░░░░░░░░░  26%     │
 │web █▊░░░░░░░░░░░░  13%     │
 ╰ api · 262 ms of 1,000 ms ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ meter · check latency ───────────────────────────────────╮
+╭ meter · check latency ───────────────────────── just now ╮
 │api    ██████████▊░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  26%     │
 │web    █████▎░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  13%     │
 │db     █▌░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4%     │
@@ -2818,14 +2818,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ meter · check latency ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ meter · check latency ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │api    █████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  26%     │
 │web    ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  13%     │
 │db     █████▏░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4%     │
@@ -2863,7 +2863,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### heartbeat
@@ -2887,19 +2887,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ heartbeat · agent activity ╮
 │▒ research           32s ago│
 │▒ core               56s ago│
 ╰ research · last ping 32s ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ heartbeat · agent activity ──────────────────────────────╮
+╭ heartbeat · agent activity ──────────────────── just now ╮
 │▒ research                                         32s ago│
 │▒ core                                             56s ago│
 │▒ motion                                           48s ago│
@@ -2917,14 +2917,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ heartbeat · agent activity ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ heartbeat · agent activity ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │▒ research                                                                                                                                             32s ago│
 │▒ core                                                                                                                                                 56s ago│
 │▒ motion                                                                                                                                               48s ago│
@@ -2962,7 +2962,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### status
@@ -2985,19 +2985,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ status · agent ▓ 2 blocked ╮
 │▲ research           blocked│
 │◐ core               working│
 ╰ research · blocked ────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ status · agents ──────────────────────────── ▓ 2 blocked ╮
+╭ status · agents ───────────────── ▓ 2 blocked ─ just now ╮
 │▲ research                                         blocked│
 │◐ core                                             working│
 │▲ motion                                           blocked│
@@ -3015,14 +3015,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ status · agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▓ 2 blocked ╮
+╭ status · agents ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ▓ 2 blocked ─ just now ╮
 │▲ research                                                                                                                                             blocked│
 │◐ core                                                                                                                                                 working│
 │▲ motion                                                                                                                                               blocked│
@@ -3060,7 +3060,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### queue
@@ -3084,19 +3084,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ queue · backlogs ──────────╮
 │email ●∙∙∙∙∙∙ +21 28 · 3.5/s│
 │webhooks             ✓ empty│
 ╰ email · 28 queued · 3.5/ ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ queue · backlogs ────────────────────────────────────────╮
+╭ queue · backlogs ────────────────────────────── just now ╮
 │email    ●∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙           28 · 3.5/s│
 │webhooks                                           ✓ empty│
 │exports  ●∙∙∙∙∙∙                               7 · stalled│
@@ -3114,14 +3114,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ queue · backlogs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ queue · backlogs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │email    ●∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙∙                                                                                                               28 · 3.5/s│
 │webhooks                                                                                                                                               ✓ empty│
 │exports  ●∙∙∙∙∙∙                                                                                                                                   7 · stalled│
@@ -3159,7 +3159,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### transfer
@@ -3184,19 +3184,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ transfer · sync ───────────╮
 │ ████████▋░░░ ░░░░░░▌██████ │
 │ ↑ 71%                50% ↓ │
 ╰ transfer · sync · up 2.5 ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ transfer · sync ─────────────────────────────────────────╮
+╭ transfer · sync ─────────────────────────────── just now ╮
 │ ███████████████████▎░░░░░░░ ░░░░░░░░░░░░░░██████████████ │
 │ ↑ 71% 2.5 GB of 3.5 GB           1.75 GB of 3.5 GB 50% ↓ │
 │                                                          │
@@ -3214,14 +3214,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ transfer · sync ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ transfer · sync ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │ ███████████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░███████████████████████████████████████ │
 │ ↑ 71% 2.5 GB of 3.5 GB                                                                                                               1.75 GB of 3.5 GB 50% ↓ │
 │                                                                                                                                                              │
@@ -3259,7 +3259,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### level
@@ -3283,19 +3283,19 @@ size = "medium"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ level · requests per second╮
 │▅▅▆▇▇▇▇▇▇▇█▇▇▇▇▆▇█          │
 │██████████████████ 150.1 bad│
 ╰ 1 · 92.5 ──────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ level · requests per second ─────────────────────────────╮
+╭ level · requests per second ─────────────────── just now ╮
 │       ▂   ▁ ▁    ▂ ▃▄▄ ▄▂▁▄▄▁▁▁▂▅▅▄▆▅▆▇▇▆▆▅▆▃▅█          │
 │▂▇▅█▇█▄█▇▅█████▆▆██▆███▇████████████████████████          │
 │████████████████████████████████████████████████          │
@@ -3313,14 +3313,14 @@ size = "medium"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ level · requests per second ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ level · requests per second ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                                  ▂       ▁   ▁         ▂   ▃ ▄ ▄   ▄ ▂ ▁ ▄ ▄ ▁ ▁ ▁ ▂ ▅ ▅ ▄ ▆ ▅ ▆ ▇ ▇ ▆ ▆ ▅ ▆ ▃ ▅ █           │
 │                            ▁ ▁ ▄ ▂ ▆ ▅ ▆ ▁ ▃ ▄ ▃ ▂ ▂ ▇ ▅ █ ▇ █ ▄ █ ▇ ▅ █ █ █ █ █ ▆ ▆ █ █ ▆ █ █ █ ▇ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
 │                            █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █           │
@@ -3358,7 +3358,7 @@ size = "medium"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### tape
@@ -3382,19 +3382,19 @@ size = "full"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ tape · watchlist ──────────╮
 │ACME 176.83 ▼2.53  ·  GLOBX │
 ╰ ACME · 176.83 · -2.53 ─────╯
 
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ tape · watchlist ────────────────────────────────────────╮
+╭ tape · watchlist ────────────────────────────── just now ╮
 │ACME 176.83 ▼2.53  ·  GLOBX 67.07 ▲6.87  ·  INITC 25.26 ▲3│
 ╰ ACME · 176.83 · -2.53 ───────────────────────────────────╯
 
@@ -3412,14 +3412,14 @@ size = "full"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ tape · watchlist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ tape · watchlist ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │ACME 176.83 ▼2.53  ·  GLOBX 67.07 ▲6.87  ·  INITC 25.26 ▲3.36  ·  UMBR 415.51 ▲9.95  ·  HOOLI 97.69 ▼4.41  ·  BTC 62,874.87 ▲3,894.72                         │
 ╰ ACME · 176.83 · -2.53 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -3457,7 +3457,7 @@ size = "full"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### countdown
@@ -3481,19 +3481,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ countdown · timers ────────╮
 │⠀⠹ Focus           8:20 left│
 │⣏⣹ Standup          58m left│
 ╰ Focus · 500s left at the ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ countdown · timers ──────────────────────────────────────╮
+╭ countdown · timers ──────────────────────────── just now ╮
 │⠀⠹ Focus                                         8:20 left│
 │⣏⣹ Standup                                        58m left│
 │⣇⣹ Code freeze                                 3h 23m left│
@@ -3511,14 +3511,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ countdown · timers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ countdown · timers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │⠀⠹ Focus                                                                                                                                             8:20 left│
 │⣏⣹ Standup                                                                                                                                            58m left│
 │⣇⣹ Code freeze                                                                                                                                     3h 23m left│
@@ -3556,7 +3556,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### typewriter
@@ -3578,19 +3578,19 @@ size = "large"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ typewriter · log tail types╮
 │19:43:43 INFO  db     cache │
 │warmed: 281 keys            │
 ╰────────────────────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ typewriter · log tail types in ──────────────────────────╮
+╭ typewriter · log tail types in ──────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys              │
 │19:43:45 DEBUG cache  pool size 470                       │
 │19:43:46 INFO  worker job 5918 finished                   │
@@ -3608,14 +3608,14 @@ size = "large"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ typewriter · log tail types in ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ typewriter · log tail types in ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │19:43:43 INFO  db     cache warmed: 281 keys                                                                                                                  │
 │19:43:45 DEBUG cache  pool size 470                                                                                                                           │
 │19:43:46 INFO  worker job 5918 finished                                                                                                                       │
@@ -3653,7 +3653,7 @@ size = "large"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### toggle
@@ -3675,19 +3675,19 @@ value = "flags[].on"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ toggle · feature flags ────╮
 │⠶⢾ dark-mode              on│
 │⡷⠶ beta-search           off│
 ╰ dark-mode · on ────────────╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ toggle · feature flags ──────────────────────────────────╮
+╭ toggle · feature flags ──────────────────────── just now ╮
 │⠶⢾ dark-mode                                            on│
 │⡷⠶ beta-search                                         off│
 │⠶⢾ new-billing                                          on│
@@ -3705,14 +3705,14 @@ value = "flags[].on"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ toggle · feature flags ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ toggle · feature flags ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │⠶⢾ dark-mode                                                                                                                                                on│
 │⡷⠶ beta-search                                                                                                                                             off│
 │⠶⢾ new-billing                                                                                                                                              on│
@@ -3750,7 +3750,7 @@ value = "flags[].on"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 ### listening
@@ -3772,19 +3772,19 @@ elapsed = "voice.seconds"
 30x6:
 
 ```text
-● live · 2s  updated just now
+ ◆ Gallery · eve…  ⟳ refresh
 ╭ listening · voice note ────╮
 │ ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▃▃▃▂▁▂▂▂▂▁▁ │
 │      ● recording 0:42      │
 ╰ listening · voice note · ──╯
-               ? help  q quit
+  : commands  ? help  q quit
 ```
 
 60x20:
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ listening · voice note ──────────────────────────────────╮
+╭ listening · voice note ──────────────────────── just now ╮
 │             ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▄▄▃▂▂▂▂▃▃▂▂▁▁▂▂▁▁             │
 │                     ● recording 0:42                     │
 ╰ listening · voice note · recording · level 57% · 42s a ──╯
@@ -3802,14 +3802,14 @@ elapsed = "voice.seconds"
 
 
 
-                                             ? help  q quit
+                                : commands  ? help  q quit
 ```
 
 160x40:
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ listening · voice note ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ listening · voice note ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
 │                                                               ▁▁▂▂▂▁▂▂▃▃▃▂▂▂▃▄▄▃▂▂▂▂▃▃▂▂▁▁▂▂▁▁                                                               │
 │                                                                       ● recording 0:42                                                                       │
 ╰ listening · voice note · recording · level 57% · 42s at the fetch ───────────────────────────────────────────────────────────────────────────────────────────╯
@@ -3847,7 +3847,7 @@ elapsed = "voice.seconds"
 
 
 
-                                                                                                                                                 ? help  q quit
+                                                                                                                                    : commands  ? help  q quit
 ```
 
 <!-- end of captures -->

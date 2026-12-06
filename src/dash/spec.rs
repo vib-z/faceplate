@@ -34,10 +34,20 @@ pub struct Spec {
     pub panels: Vec<PanelSpec>,
     #[serde(default, rename = "action")]
     pub actions: Vec<ActionSpec>,
+    #[serde(default, rename = "page")]
+    pub pages: Vec<PageSpec>,
     #[serde(default)]
     pub theme: ThemeSpec,
     /// `motion = false` rests every animation on its still frame.
     pub motion: Option<bool>,
+}
+
+/// A page of panels, named by id or title; digits and a tab row switch pages.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageSpec {
+    pub title: String,
+    pub panels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -178,6 +188,8 @@ pub struct PanelSpec {
     pub size: Option<Size>,
     pub height: Option<u16>,
     pub color: Option<String>,
+    /// 1 always shown, 2 the default, 3 first to fold when space runs out.
+    pub priority: Option<u8>,
     /// Collaboration panels: the rows (default: the first list in the result).
     pub items: Option<String>,
     /// Collaboration panels: a path per role (`{ state = "status" }`).
@@ -325,6 +337,8 @@ pub struct Panel {
     pub size: Size,
     pub height: Option<u16>,
     pub color: Option<Color>,
+    /// 1 always shown, 2 the default, 3 first to fold.
+    pub priority: u8,
     /// The rows every path of this panel walks (up to the first `[]`).
     pub rows: Option<Vec<Step>>,
     /// Collaboration panels (agents, tasks, log...): rows, roles and options.
@@ -361,13 +375,21 @@ pub struct Dashboard {
     pub sources: Vec<Source>,
     pub panels: Vec<Panel>,
     pub actions: Vec<Action>,
+    /// The spec's own pages; empty when it has none.
+    pub pages: Vec<Page>,
     pub theme: ThemeSpec,
     /// False rests every animation on its still frame (`motion = false`).
     pub motion: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub title: String,
+    pub panels: Vec<usize>,
+}
+
 /// Keys the dashboard uses itself; actions may not take them.
-pub const RESERVED_KEYS: &str = "qrR?jkhl/@";
+pub const RESERVED_KEYS: &str = "qrR?jkhlz:/@";
 
 fn via(
     what: &str,
@@ -546,6 +568,49 @@ impl Dashboard {
             }
         }
 
+        let mut pages: Vec<Page> = vec![];
+        for (k, pg) in spec.pages.iter().enumerate() {
+            let what = format!("page {} ({:?})", k + 1, pg.title);
+            let r = (|| {
+                if pg.title.trim().is_empty() {
+                    bail!("{what}: give it a title");
+                }
+                if pg.panels.is_empty() {
+                    bail!("{what}: list its panels by id or title");
+                }
+                let mut on = vec![];
+                for name in &pg.panels {
+                    let i = spec
+                        .panels
+                        .iter()
+                        .position(|p| p.id.as_deref() == Some(name.as_str()) || p.title == *name)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("{what}: no panel with id or title {name:?}")
+                        })?;
+                    if on.contains(&i) {
+                        bail!("{what}: {name:?} is listed twice");
+                    }
+                    on.push(i);
+                }
+                pages.push(Page {
+                    title: pg.title.clone(),
+                    panels: on,
+                });
+                Ok(())
+            })();
+            note(r);
+        }
+        if !spec.pages.is_empty() && pages.len() == spec.pages.len() {
+            for (i, p) in spec.panels.iter().enumerate() {
+                if !pages.iter().any(|pg| pg.panels.contains(&i)) {
+                    note(Err(anyhow::anyhow!(
+                        "panel {:?} is on no page: add it to a [[page]]",
+                        p.title
+                    )));
+                }
+            }
+        }
+
         let mut actions: Vec<Action> = vec![];
         for a in &spec.actions {
             let what = format!("action {:?}", a.label);
@@ -658,6 +723,7 @@ impl Dashboard {
             sources,
             panels,
             actions,
+            pages,
             theme: spec.theme,
             motion: spec.motion.unwrap_or(true),
         })
@@ -1007,6 +1073,10 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         .map(parse_color)
         .transpose()
         .map_err(|e| e.context(what.clone()))?;
+    let priority = p.priority.unwrap_or(2);
+    if !(1..=3).contains(&priority) {
+        bail!("{what}: priority is 1 (always shown), 2 (the default) or 3 (first to fold)");
+    }
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
@@ -1048,6 +1118,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         size,
         height: p.height,
         color,
+        priority,
         rows,
         collab,
         warn: p.warn,
@@ -1182,6 +1253,18 @@ label = "Needs a row"
 connector = "Gmail"
 tool = "create_draft"
 args = { to = "{sender}" }
+
+[[panel]]
+title = "Loud"
+kind = "text"
+text = "hi"
+priority = 4
+
+[[action]]
+key = "z"
+label = "Zap"
+connector = "Gmail"
+tool = "x"
 "#;
         let err = Dashboard::parse(bad).unwrap_err().to_string();
         for want in [
@@ -1194,7 +1277,9 @@ args = { to = "{sender}" }
             "no source \"zzz\"",
             "needs rows",
             "key 'q' is taken",
+            "key 'z' is taken",
             "name the panel",
+            "priority is 1 (always shown)",
         ] {
             assert!(err.contains(want), "missing {want:?} in:\n{err}");
         }
@@ -1204,6 +1289,50 @@ args = { to = "{sender}" }
                 .to_string()
                 .contains("bogus")
         );
+    }
+
+    #[test]
+    fn pages_name_panels_by_id_or_title() {
+        let spec = |pages: &str| {
+            format!(
+                r#"
+title = "Pages"
+[[source]]
+id = "s"
+file = "s.json"
+[[panel]]
+title = "One"
+source = "s"
+kind = "kpi"
+value = "a"
+[[panel]]
+id = "two"
+title = "Two"
+source = "s"
+kind = "kpi"
+value = "b"
+{pages}"#
+            )
+        };
+        let d = Dashboard::parse(&spec(
+            "[[page]]\ntitle = \"A\"\npanels = [\"One\", \"two\"]\n[[page]]\ntitle = \"B\"\npanels = [\"two\"]",
+        ))
+        .unwrap();
+        assert_eq!(d.pages[0].panels, vec![0, 1]);
+        assert_eq!(d.pages[1].panels, vec![1], "a panel may be on two pages");
+        assert!(Dashboard::parse(&spec("")).unwrap().pages.is_empty());
+
+        let err = |pages: &str| Dashboard::parse(&spec(pages)).unwrap_err().to_string();
+        assert!(
+            err("[[page]]\ntitle = \"A\"\npanels = [\"two\"]")
+                .contains("panel \"One\" is on no page")
+        );
+        let e = err("[[page]]\ntitle = \"A\"\npanels = [\"One\", \"One\", \"Six\"]");
+        assert!(e.contains("\"One\" is listed twice"), "{e}");
+        let e = err("[[page]]\ntitle = \"\"\npanels = []");
+        assert!(e.contains("give it a title"), "{e}");
+        let e = err("[[page]]\ntitle = \"A\"\npanels = [\"Six\", \"One\", \"two\"]");
+        assert!(e.contains("no panel with id or title \"Six\""), "{e}");
     }
 
     #[test]

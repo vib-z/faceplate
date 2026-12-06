@@ -46,6 +46,10 @@ struct Cli {
     /// Draw once as plain text and exit (non-interactive). Also used when stdout is not a terminal.
     #[arg(long, global = true)]
     print: bool,
+    /// With --print: JSON for agents (each panel's data, caption and error, and
+    /// each source's fetch time) instead of the drawn text. Implies --print.
+    #[arg(long, global = true)]
+    json: bool,
     /// Width for --print.
     #[arg(long, global = true, default_value_t = 100)]
     width: u16,
@@ -138,7 +142,7 @@ enum Mode {
 }
 
 fn mode(cli: &Cli) -> Mode {
-    if cli.print {
+    if cli.print || cli.json {
         Mode::Print
     } else if !cli.inline && std::env::var_os("REX_BLOCK").is_some() {
         Mode::Place
@@ -217,6 +221,7 @@ fn run(cli: Cli) -> Result<()> {
                 theme: cli.theme,
                 float: cli.float,
                 print: false,
+                json: false,
                 width: cli.width,
             }),
             (Some("save"), Some(t)) => {
@@ -236,6 +241,7 @@ fn run(cli: Cli) -> Result<()> {
                     theme: cli.theme,
                     float: cli.float,
                     print: mode == Mode::Print,
+                    json: cli.json,
                     width: cli.width,
                 },
             ),

@@ -12,7 +12,7 @@ use ratatui::{
 };
 use std::time::Duration;
 
-use super::spec::{Dashboard, Via};
+use super::spec::{Dashboard, Fetch, Via};
 use super::{Options, cached_states, dashboards_dir, spec_path};
 use crate::mcp::Target;
 use crate::theme::Palette;
@@ -44,10 +44,21 @@ pub fn entries() -> Vec<Entry> {
             Ok((name, dash)) => {
                 let mut sources: Vec<String> = vec![];
                 for s in &dash.sources {
-                    let who = match &s.via {
-                        Via::Connector(c) => c.clone(),
-                        Via::Mcp(Target::Stdio { command }) => command[0].clone(),
-                        Via::Mcp(Target::Http { url }) => url.clone(),
+                    let who = match &s.fetch {
+                        Fetch::Tool {
+                            via: Via::Connector(c),
+                            ..
+                        } => c.clone(),
+                        Fetch::Tool {
+                            via: Via::Mcp(Target::Stdio { command }),
+                            ..
+                        } => command[0].clone(),
+                        Fetch::Tool {
+                            via: Via::Mcp(Target::Http { url }),
+                            ..
+                        } => url.clone(),
+                        Fetch::File(p) => p.display().to_string(),
+                        Fetch::Exec(argv) => argv[0].clone(),
                     };
                     if !sources.contains(&who) {
                         sources.push(who);

@@ -74,6 +74,31 @@ impl PanelData {
         }
     }
 
+    /// The data for `--json`: values an agent can compute with, beside the
+    /// text a person sees. A new kind adds its arm here.
+    pub fn json(&self, fmt: &NumFmt) -> Value {
+        match self {
+            PanelData::Kpi(v) => json!({"value": v, "text": display(v, fmt)}),
+            PanelData::Gauge { value, max } => json!({
+                "value": value,
+                "max": max,
+                "text": format!("{} of {}", super::mapping::fmt_num(*value, fmt), super::mapping::fmt_num(*max, fmt)),
+            }),
+            PanelData::Series(pts) => json!({"points": pts.iter().map(|p| json!({
+                "label": p.label,
+                "value": p.value,
+                "text": super::mapping::fmt_num(p.value, fmt),
+                "rows": p.rows.len(),
+            })).collect::<Vec<_>>()}),
+            PanelData::Table { headers, cells, .. } => json!({"columns": headers, "rows": cells}),
+            PanelData::List(items) => json!({"items": items.iter().map(|(label, detail, _)| json!({
+                "label": label,
+                "detail": detail,
+            })).collect::<Vec<_>>()}),
+            PanelData::Text(t) => json!({"text": crate::translate::clean(t)}),
+        }
+    }
+
     /// One line for the panel's caption: the item and its exact value.
     pub fn caption(&self, i: usize, fmt: &NumFmt) -> Option<String> {
         match self {

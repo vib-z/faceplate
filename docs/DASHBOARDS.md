@@ -8,6 +8,7 @@ mcp-view dash check NAME     # validate, then dry-run every panel on the cached 
 mcp-view dash check NAME --seed calendar=result.json   # dry-run on a result you already have
 mcp-view dash save NAME FILE # check a spec, then keep it in the library (- reads stdin; --replace overwrites)
 mcp-view dash                # the library: pick one to open, q in it comes back (a plain list when piped)
+mcp-view --json dash NAME    # for agents: every panel's data as JSON, stale sources refreshed first
 ```
 
 Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail are in [RECIPES.md](RECIPES.md).
@@ -17,8 +18,9 @@ Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail
 ```toml
 title = "Inbox"
 stale_after = "30m"            # older results refresh on open and when you come back (s, m, h, d)
+refresh_every = "5m"           # optional: live, refetch on this interval while it is open
 
-[[source]]                     # one MCP tool call
+[[source]]                     # one MCP tool call (or file = "...", or exec = [...]: see below)
 id = "inbox"
 connector = "Gmail"            # a claude.ai connector, or command = ["./server", "--flag"], or url = "http://host/mcp"
 tool = "search_threads"
@@ -62,6 +64,69 @@ Panel fields:
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 
+## Files and commands
+
+A source can read a file or run a command instead of calling a tool. Either is read like a tool's text: JSON, or text the mapping reads (pipe tables become rows).
+
+```toml
+[[source]]
+id = "orders"
+file = "data/orders.json"      # relative to this spec's folder; ~ is your home
+
+[[source]]
+id = "prs"
+exec = ["gh", "pr", "list", "--json", "number,title,author"]
+```
+
+- `file` is read again on every refresh. A missing or unreadable file shows its error in the panel, and the last good data stays.
+- `exec` runs the program directly, never through a shell, from the spec's folder, with no input. It has 20 seconds; after that it is stopped. Its stdout is the data. When it exits with an error, the panel shows the end of its stderr.
+- `exec` only reads. A command that looks like it writes is refused when the spec loads: programs such as `rm`, `mv`, `cp`, `tee`, `kill` or `sudo`, and any word such as `push`, `delete`, `create`, `apply`, `post` or `run` (`--method=POST` counts too). The spec file is yours: anything it runs, you wrote.
+- A file or command source takes no `connector`, `command`, `url`, `tool` or `args`, and an `[[action]]` cannot reuse it.
+- `dash check` reads files and runs commands fresh (they only read), so a spec of local sources checks with no `--seed`.
+- `dash save` copies the spec into the library folder, and relative paths then start there. Give `~/...` or absolute paths for files kept elsewhere.
+
+## Live refresh
+
+`refresh_every = "5s"` on the dashboard refetches every source on that interval while the dashboard is open; a source's own `refresh_every` wins. Live fetches run in the background: keys, the mouse, drawing and actions carry on, and a fetch of one source never starts while the last is still running. The header shows `● live · 5s`; the dot lights for a second when live data lands. A failed fetch keeps the last good data, shows the error in the panel's caption, and tries again on the next interval.
+
+Connector sources refresh through a `claude -p` run that costs money, so they never refresh faster than every 5 minutes, whatever the spec says. A connector tool you have not confirmed as read-only never refreshes on a timer: press `r` once to be asked.
+
+A KPI's change line (`▲ +12 (+8.1%) since last change`) compares with the last result that differed, so it holds between live refetches until the data moves again.
+
+In `--print` and `--json`, a live source counts as stale once it is older than its interval.
+
+## For agents: `--json`
+
+```sh
+mcp-view --json dash NAME          # same as --print --json
+```
+
+Prints the dashboard as JSON after refreshing stale sources, the way `--print` prints it as text:
+
+```jsonc
+{
+  "title": "Shop, live",
+  "updated": 1796524909,             // the oldest source's fetch time (Unix seconds), or null
+  "age": "just now",
+  "live_every": 5,                   // the shortest live interval in seconds, or null
+  "panels": [
+    { "id": null, "title": "Revenue", "kind": "kpi",
+      "data": { "value": 1196.0, "text": "$1,196.00" },
+      "previous": 997.0, "caption": null, "error": null },
+    { "id": "orders", "title": "Orders", "kind": "table",
+      "data": { "columns": ["id", "customer", "total"], "rows": [["A-1001", "Ana Lima", "$49.00"]] },
+      "previous": null, "caption": null, "error": null }
+  ],
+  "sources": [
+    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "refresh_every": 5, "error": null }
+  ]
+}
+```
+
+`data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
+
+What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.
@@ -94,8 +159,8 @@ Roles: `text`, `muted`, `line`, `background`, `accent` (focus, selection), `good
 
 ## Safety
 
-- Sources only read. A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, and remembers a yes in `~/.config/rex-mcp-view/read-only.json`.
-- Actions run only from their key or button, never during a refresh, never in `--print` or without a terminal, and only after `y` on a confirm that shows the exact tool and final arguments.
+- Sources only read. An `exec` command that looks like it writes is refused (see Files and commands). A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, and remembers a yes in `~/.config/rex-mcp-view/read-only.json`.
+- Actions run only from their key or button, never during a refresh you started (a live fetch in the background does not block them), never in `--print` or without a terminal, and only after `y` on a confirm that shows the exact tool and final arguments.
 - Spec files never hold secrets: arguments, commands and URLs that look like keys or tokens are refused.
 - All connector sources refresh in one `claude -p` run (haiku), allowed only those tools. Each panel shows the tool's raw result, matched by its call id and checked against the arguments asked for. A connector action runs in its own `claude -p` allowed only that tool.
 

@@ -1450,8 +1450,17 @@ fn boxes(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<Box5>, Strin
                 groups.len() - 1
             }
         };
-        groups[g].1.extend(vals.into_iter().filter(|v| v.is_finite()));
+        groups[g].1.extend(vals);
         groups[g].2.push((*r).clone());
+    }
+    // A word is skipped, but a number that is NaN or infinite is a sample
+    // the box cannot place: dropping it would change n and every quartile.
+    for (label, vals, _) in &groups {
+        match vals.iter().filter(|v| !v.is_finite()).count() {
+            0 => {}
+            1 => return Err(format!("{label}: 1 sample is NaN or infinite, not a number a box can place")),
+            k => return Err(format!("{label}: {k} samples are NaN or infinite, not numbers a box can place")),
+        }
     }
     let mut out: Vec<Box5> = groups
         .into_iter()
@@ -1849,6 +1858,17 @@ mod tests {
         // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
         let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_box_skips_words_but_says_when_a_sample_is_not_finite() {
+        let spec = "kind = \"boxplot\"\nlabel = \"r[].g\"\nvalue = \"r[].ms\"";
+        // Review 18: [1, "NaN", "inf"] read as n = 1 and a normal box.
+        let e = eval(spec, json!({"r": [{"g": "api", "ms": [1, "NaN", "inf"]}]})).unwrap_err();
+        assert!(e.contains("api") && e.contains("2 samples") && e.contains("NaN or infinite"), "{e}");
+        // A word is still skipped, as documented.
+        let Data::Boxes(b) = c2(spec, json!({"r": [{"g": "api", "ms": [1, "oops", 3]}]})) else { panic!() };
+        assert_eq!(b[0].n, 2);
     }
 
     #[test]

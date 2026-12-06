@@ -100,11 +100,14 @@ format = "money"
 size = "medium"
 
 [[panel]]
-title = "gauge · p95 ms against target"
+title = "gauge · p95 ms as a dial: lower is better, target 250 ms"
 source = "metrics"
 kind = "gauge"
 value = "now.p95_ms"
-max = "targets.p95_ms"
+max = 1000
+target = "targets.p95_ms"
+bands = [500, 300]
+dial = true
 format = "int"
 suffix = " ms"
 size = "large"

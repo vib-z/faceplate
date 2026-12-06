@@ -447,6 +447,7 @@ impl Dash {
             PanelData::Histogram { edges, bins } => self.draw_histogram(f, i, r, edges, bins, color, hovered),
             PanelData::Scatter(dots) => self.draw_scatter(f, i, r, dots, color, hovered),
             PanelData::Candles(cs) => self.draw_candles(f, i, r, cs, hovered),
+            PanelData::Bullets(bs) if kind == Kind::Gauge && bs.len() == 1 => self.draw_target_gauge(f, i, r, &bs[0], color),
             PanelData::Bullets(bs) => self.draw_bullets(f, i, r, bs, color, hovered),
             PanelData::Scorecard(sc) => self.draw_scorecard(f, i, r, sc, color, hovered),
             PanelData::Image { src, alt } => self.draw_image(f, i, r, src, alt),
@@ -1384,7 +1385,7 @@ impl Dash {
         let texts: Vec<String> = bs
             .iter()
             .map(|b| match b.target {
-                Some(t) if b.value >= t => format!("{} / {} ✓", axis(b.value, fmt), axis(t, fmt)),
+                Some(t) if b.met() == Some(true) => format!("{} / {} ✓", axis(b.value, fmt), axis(t, fmt)),
                 Some(t) => format!("{} / {}", axis(b.value, fmt), axis(t, fmt)),
                 None => axis(b.value, fmt),
             })
@@ -1410,7 +1411,7 @@ impl Dash {
             let at = |v: f64| (v / b.max.max(f64::EPSILON) * f64::from(bar_w)).clamp(0.0, f64::from(bar_w));
             let band = |cell: u16| {
                 let v = (f64::from(cell) + 0.5) / f64::from(bar_w) * b.max;
-                let region = b.bands.iter().filter(|e| **e <= v).count();
+                let region = b.band(v);
                 if b.bands.is_empty() {
                     "─"
                 } else {
@@ -1434,10 +1435,169 @@ impl Dash {
                     put(buf, tx, y, "┃", 1, self.st(pal.text));
                 }
             }
-            let met = b.target.is_some_and(|t| b.value >= t);
+            let met = b.met() == Some(true);
             put(buf, r.right().saturating_sub(tw), ymid, &format!("{:>w$}", texts[k], w = tw as usize), tw, self.st(if met { pal.good } else { pal.text }));
             self.hit(Rect::new(r.x, y0, r.width, bh), Hit::Item(i, k));
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Gauge with a target, bands or a dial
+    // -----------------------------------------------------------------------
+
+    /// The gauge's words: the value, the scale, and a status line (share,
+    /// band, target) that sheds parts to fit `w`: the band name first, then
+    /// the long target words, then the share. Always printed, whatever the shape.
+    fn gauge_words(&self, i: usize, b: &BulletRow, w: u16) -> (String, String, String) {
+        let fmt = &self.dash.panels[i].fmt;
+        let value = fmt_num(b.value, fmt);
+        let of = format!(" of {}", fmt_num(b.max, fmt));
+        let pct = format!("{:.0}%", b.value / b.max.max(f64::EPSILON) * 100.0);
+        // A value already in percent of 100 says the share itself.
+        let pct = (pct != value).then_some(pct);
+        let band = (!b.bands.is_empty()).then(|| {
+            ["poor", "fair", "good"][b.band(b.value).min(2)].to_string()
+        });
+        let gap = b.target.map(|t| (t - b.value).abs());
+        let (long, short) = match (b.met(), b.target, gap) {
+            (Some(true), Some(t), _) => (Some(format!("target {} ✓", fmt_num(t, fmt))), Some("target ✓".to_string())),
+            (Some(false), Some(t), Some(g)) if b.lower_is_better() => (
+                Some(format!("{} over target {}", fmt_num(g, fmt), fmt_num(t, fmt))),
+                Some(format!("{} over", axis(g, fmt))),
+            ),
+            (Some(false), Some(t), Some(g)) => (
+                Some(format!("{} to target {}", fmt_num(g, fmt), fmt_num(t, fmt))),
+                Some(format!("{} to go", axis(g, fmt))),
+            ),
+            _ => (None, None),
+        };
+        let join = |parts: [&Option<String>; 3]| parts.into_iter().flatten().cloned().collect::<Vec<_>>().join(" · ");
+        let status = [
+            join([&pct, &band, &long]),
+            join([&pct, &None, &long]),
+            join([&pct, &None, &short]),
+            join([&None, &None, &short]),
+        ]
+        .into_iter()
+        .find(|t| width(t) <= w)
+        .unwrap_or_else(|| join([&None, &None, &short]));
+        (value, of, status)
+    }
+
+    fn draw_target_gauge(&self, f: &mut Frame, i: usize, r: Rect, b: &BulletRow, color: Color) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let (value, of, status) = self.gauge_words(i, b, r.width);
+        self.hit(r, Hit::Item(i, 0));
+        let met = b.met() == Some(true);
+        let status_st = self.st(if met { pal.good } else { pal.muted });
+        let centred = |f: &mut Frame, y: u16, spans: Vec<Span>| {
+            f.render_widget(Paragraph::new(Line::from(spans)).alignment(ratatui::layout::Alignment::Center), Rect::new(r.x, y, r.width, 1));
+        };
+        let big = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        let value_line = |w: u16| {
+            let mut v = vec![Span::styled(value.clone(), big)];
+            if width(&value) + width(&of) <= w {
+                v.push(Span::styled(of.clone(), self.st(pal.muted)));
+            }
+            v
+        };
+        if r.height == 1 {
+            // One line: the bar, then the words.
+            let (_, _, status) = self.gauge_words(i, b, r.width.saturating_sub(width(&value) + 2) * 2 / 3);
+            let words = format!(" {value} {status}");
+            let bar_w = r.width.saturating_sub(width(&words)).max(r.width / 3);
+            self.gauge_bar(f, Rect::new(r.x, r.y, bar_w, 1), b, color);
+            put(f.buffer_mut(), r.x + bar_w, r.y, &words, r.width - bar_w, self.st(pal.text));
+            return;
+        }
+        let dial = self.dash.panels[i].chart.dial && r.height >= 5 && r.width >= 10;
+        if dial {
+            let dh = r.height - 2;
+            self.gauge_dial(f, Rect::new(r.x, r.y, r.width, dh), b, color);
+            centred(f, r.y + dh, value_line(r.width));
+            centred(f, r.y + dh + 1, vec![Span::styled(trunc(&status, r.width as usize), status_st)]);
+            return;
+        }
+        let top = r.y + r.height.saturating_sub(3) / 2;
+        centred(f, top, value_line(r.width));
+        self.gauge_bar(f, Rect::new(r.x + 1, top + 1, r.width.saturating_sub(2), 1), b, color);
+        if r.height >= 3 {
+            centred(f, top + 2, vec![Span::styled(trunc(&status, r.width as usize), status_st)]);
+        }
+    }
+
+    /// The bar: the bands as shades along the track, the value in eighths,
+    /// the target as ┃.
+    fn gauge_bar(&self, f: &mut Frame, r: Rect, b: &BulletRow, color: Color) {
+        let pal = &self.palette;
+        let w = r.width;
+        if w == 0 {
+            return;
+        }
+        let at = |v: f64| (v / b.max.max(f64::EPSILON) * f64::from(w)).clamp(0.0, f64::from(w));
+        let buf = f.buffer_mut();
+        for cell in 0..w {
+            let v = (f64::from(cell) + 0.5) / f64::from(w) * b.max;
+            let region = b.band(v);
+            let track = if b.bands.is_empty() { "━" } else { ["▓", "▒", "░"][region.min(2)] };
+            put(buf, r.x + cell, r.y, track, 1, self.st(pal.line));
+        }
+        put(buf, r.x, r.y, &hbar(at(b.value)), w, self.st(color));
+        if let Some(t) = b.target {
+            put(buf, r.x + (at(t) as u16).min(w - 1), r.y, "┃", 1, self.st(pal.text));
+        }
+    }
+
+    /// A half-circle dial in braille: the value fills the arc from the left,
+    /// band edges are gaps in it, a needle points at the value and a tick
+    /// marks the target.
+    fn gauge_dial(&self, f: &mut Frame, r: Rect, b: &BulletRow, color: Color) {
+        let pal = &self.palette;
+        let (w, h) = (f64::from(r.width) * 2.0, f64::from(r.height) * 4.0);
+        let (cx, cy) = (w / 2.0, 0.0);
+        let rad = (h - 0.5).min(cx - 0.5);
+        let thick = (rad * 0.25).max(1.5);
+        let frac = |v: f64| (v / b.max.max(f64::EPSILON)).clamp(0.0, 1.0);
+        let ratio = frac(b.value);
+        let edges: Vec<f64> = b.bands.iter().map(|e| frac(*e)).collect();
+        let (mut fill, mut track) = (vec![], vec![]);
+        for yy in 0..h as usize {
+            for xx in 0..w as usize {
+                let (x, y) = (xx as f64 + 0.5, yy as f64 + 0.5);
+                let d = (x - cx).hypot(y - cy);
+                if d > rad || d < rad - thick {
+                    continue;
+                }
+                // 0 at the left end of the arc, 1 at the right.
+                let at = 1.0 - (y - cy).atan2(x - cx) / std::f64::consts::PI;
+                if edges.iter().any(|e| (at - e).abs() * std::f64::consts::PI * d < 0.9) {
+                    continue;
+                }
+                if at <= ratio { &mut fill } else { &mut track }.push((x, y));
+            }
+        }
+        let point = |a: f64, d: f64| {
+            let t = (1.0 - a) * std::f64::consts::PI;
+            (cx + d * t.cos(), cy + d * t.sin())
+        };
+        let needle = point(ratio, rad - thick - 1.0);
+        let tick = b.target.map(|t| (point(frac(t), rad - thick - 1.5), point(frac(t), rad)));
+        let canvas = Canvas::default()
+            .marker(symbols::Marker::Braille)
+            .x_bounds([0.0, w])
+            .y_bounds([0.0, h])
+            .paint(move |ctx| {
+                ctx.draw(&Points { coords: &track, color: pal.line });
+                ctx.draw(&Points { coords: &fill, color });
+                ctx.draw(&ratatui::widgets::canvas::Line::new(cx, cy + 0.5, needle.0, needle.1, pal.text));
+                if let Some((a, z)) = tick {
+                    ctx.draw(&ratatui::widgets::canvas::Line::new(a.0, a.1, z.0, z.1, pal.accent));
+                }
+            });
+        f.render_widget(canvas, r);
     }
 
     // -----------------------------------------------------------------------
@@ -2018,7 +2178,8 @@ mod tests {
     }
 
     /// Text each chart shows at every size, so an agent reading the screen gets it.
-    const NEEDLES: [(&str, &str); 16] = [
+    const NEEDLES: [(&str, &str); 17] = [
+        ("gauge · p95 ms as a dial: lower is better, target 250 ms", "570 ms"),
         ("histogram · p95 latency over the last minute (ms)", "p50"),
         ("stacked · signups by day and plan", "Free"),
         ("grouped · signups by weekday and plan", "Mon"),

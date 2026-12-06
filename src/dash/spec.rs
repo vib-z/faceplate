@@ -218,6 +218,8 @@ pub struct PanelSpec {
     pub bands: Vec<f64>,
     /// A picture: a file path, an http(s) URL or a data: URI (image).
     pub src: Option<String>,
+    /// Gauge: draw a dial instead of a bar.
+    pub dial: Option<bool>,
     /// Collaboration panels: the rows (default: the first list in the result).
     pub items: Option<String>,
     /// Collaboration panels: a path per role (`{ state = "status" }`).

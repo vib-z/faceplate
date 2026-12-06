@@ -974,6 +974,7 @@ impl Dash {
         let n = self.len(i) as u16;
         match p.kind {
             Kind::Kpi => 6,
+            Kind::Gauge if p.chart.dial => 10,
             Kind::Gauge => 6,
             Kind::Sparkline => 6,
             Kind::Line => 12,

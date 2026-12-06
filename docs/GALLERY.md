@@ -157,11 +157,14 @@ file = "data/metrics.json"
 refresh_every = "2s"
 
 [[panel]]
-title = "gauge · p95 ms against target"
+title = "gauge · p95 ms as a dial: lower is better, target 250 ms"
 source = "metrics"
 kind = "gauge"
 value = "now.p95_ms"
-max = "targets.p95_ms"
+max = 1000
+target = "targets.p95_ms"
+bands = [500, 300]
+dial = true
 format = "int"
 suffix = " ms"
 size = "large"
@@ -171,10 +174,10 @@ size = "large"
 
 ```text
 ● live · 2s  updated just now
-╭ gauge · p95 ms against targ╮
-│      570 ms of 250 ms      │
-│  ━━━━━━━━━━━━━━━━━━━━━━━━━ │
-╰────────────────────────────╯
+╭ gauge · p95 ms as a dial: l╮
+│     570 ms of 1,000 ms     │
+│ ██████┃███████▊▓▓▓▓▓▓▓▓▓▓▓ │
+╰ gauge · p95 ms as a dial ──╯
                ? help  q quit
 ```
 
@@ -182,16 +185,16 @@ size = "large"
 
 ```text
  ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
-╭ gauge · p95 ms against target ───────────────────────────╮
-│                     570 ms of 250 ms                     │
-│  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-│                           100%                           │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-
-
-
-
+╭ gauge · p95 ms as a dial: lower is better, target 250 ms ╮
+│                       ⢀⣠⣴⣶⣶⡆⢰⣶⣶⣦⣄⡀                       │
+│                    ⢀⣤⡈⢿⣿⣿⠿⠿⠃⠘⢿⠿⣿⣿⣿⣷⣤⡀                    │
+│                   ⣠⣿⣿⣿⠄⠉     ⡜  ⠉⠻⣿⣿⣿⣄                   │
+│                  ⣰⣿⣿⡟⠁⠁      ⡇    ⠈⢻⣿⣿⣆                  │
+│                 ⢰⣿⣿⡟        ⢸       ⢻⣿⣿⡆                 │
+│                 ⢸⣿⣿⠃        ⡎       ⠘⣿⣿⡇                 │
+│                    570 ms of 1,000 ms                    │
+│          57% · poor · 320 ms over target 250 ms          │
+╰ gauge · p95 ms as a dial: lower is better, target 250  ──╯
 
 
 
@@ -207,16 +210,16 @@ size = "large"
 
 ```text
  ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
-╭ gauge · p95 ms against target ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│                                                                       570 ms of 250 ms                                                                       │
-│  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-│                                                                             100%                                                                             │
-│                                                                                                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-
-
-
-
+╭ gauge · p95 ms as a dial: lower is better, target 250 ms ────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                         ⢀⣠⣴⣶⣶⡆⢰⣶⣶⣦⣄⡀                                                                         │
+│                                                                      ⢀⣤⡈⢿⣿⣿⠿⠿⠃⠘⢿⠿⣿⣿⣿⣷⣤⡀                                                                      │
+│                                                                     ⣠⣿⣿⣿⠄⠉     ⡜  ⠉⠻⣿⣿⣿⣄                                                                     │
+│                                                                    ⣰⣿⣿⡟⠁⠁      ⡇    ⠈⢻⣿⣿⣆                                                                    │
+│                                                                   ⢰⣿⣿⡟        ⢸       ⢻⣿⣿⡆                                                                   │
+│                                                                   ⢸⣿⣿⠃        ⡎       ⠘⣿⣿⡇                                                                   │
+│                                                                      570 ms of 1,000 ms                                                                      │
+│                                                            57% · poor · 320 ms over target 250 ms                                                            │
+╰ gauge · p95 ms as a dial: lower is better, target 250 ms · 570 ms of target 250 ms (228%) ───────────────────────────────────────────────────────────────────╯
 
 
 

@@ -25,6 +25,8 @@ pub struct Chart {
     pub compare: Option<Max>,
     pub bands: Vec<f64>,
     pub src: Option<String>,
+    /// A gauge drawn as a dial.
+    pub dial: bool,
 }
 
 impl Chart {
@@ -97,6 +99,7 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
         compare: max(&p.compare)?,
         bands: p.bands.clone(),
         src: p.src.clone(),
+        dial: p.dial.unwrap_or(false),
     };
 
     let k = p.kind;
@@ -121,9 +124,10 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
     only(chart.bins.is_some(), "bins", &[Histogram], "histogram")?;
     only(chart.x.is_some() || chart.y.is_some(), "x and y", &[Scatter], "scatter")?;
     only(given > 0, "open, high, low and close", &[Candles], "candles")?;
-    only(chart.target.is_some(), "target", &[Bullet, Scorecard, Line], "line, bullet and scorecard")?;
+    only(chart.target.is_some(), "target", &[Bullet, Scorecard, Line, Gauge], "line, gauge, bullet and scorecard")?;
     only(chart.compare.is_some(), "compare", &[Scorecard], "scorecard")?;
-    only(!chart.bands.is_empty(), "bands", &[Bullet], "bullet")?;
+    only(!chart.bands.is_empty(), "bands", &[Bullet, Gauge], "bullet and gauge")?;
+    only(chart.dial, "dial", &[Gauge], "gauge")?;
     only(chart.src.is_some(), "src", &[Image], "image")?;
     if chart.split_by.is_some() {
         need(
@@ -138,8 +142,8 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
     if chart.bins == Some(0) {
         bail!("{what}: bins must be at least 1");
     }
-    if chart.bands.windows(2).any(|w| w[0] > w[1]) {
-        bail!("{what}: bands must go up, e.g. bands = [50, 80]");
+    if chart.bands.windows(2).any(|w| w[0] > w[1]) && chart.bands.windows(2).any(|w| w[0] < w[1]) {
+        bail!("{what}: bands must go one way: up, e.g. bands = [50, 80], or down when lower is better, e.g. [80, 50]");
     }
     let one = p.value.is_some() || p.group_by.is_some();
     match k {
@@ -198,6 +202,11 @@ pub fn needs_rows(k: Kind, c: &Chart) -> bool {
 }
 
 /// A line, area, stacked, grouped or multiples chart with several series.
+/// A gauge that needs more than value and max: drawn by ui/charts.rs.
+pub fn is_gauge_v2(p: &Panel) -> bool {
+    p.kind == Kind::Gauge && (p.chart.target.is_some() || !p.chart.bands.is_empty() || p.chart.dial)
+}
+
 pub fn is_multi(p: &Panel) -> bool {
     !p.chart.series.is_empty() || p.chart.split_by.is_some() || p.chart.target.is_some()
 }
@@ -296,9 +305,27 @@ pub struct BulletRow {
     pub target: Option<f64>,
     /// The scale's end.
     pub max: f64,
-    /// Qualitative band edges, ascending.
+    /// Qualitative band edges: rising, or falling when lower is better.
     pub bands: Vec<f64>,
     pub row: Value,
+}
+
+impl BulletRow {
+    /// Bands that fall mean a lower value is better, for the target too.
+    pub fn lower_is_better(&self) -> bool {
+        self.bands.len() >= 2 && self.bands[0] > self.bands[self.bands.len() - 1]
+    }
+
+    /// The band a value sits in: 0 poor, 1 fair, 2 good (with two edges).
+    pub fn band(&self, v: f64) -> usize {
+        let down = self.lower_is_better();
+        self.bands.iter().filter(|e| if down { **e >= v } else { **e <= v }).count()
+    }
+
+    /// Whether the value meets its target, when it has one.
+    pub fn met(&self) -> Option<bool> {
+        self.target.map(|t| if self.lower_is_better() { self.value <= t } else { self.value >= t })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -343,7 +370,8 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
         }
         Kind::Scatter => PanelData::Scatter(scatter(panel, rows, skip)),
         Kind::Candles => PanelData::Candles(candles(panel, rows, skip)),
-        Kind::Bullet => PanelData::Bullets(bullets(panel, rows, skip)?),
+        // A gauge with a target, bands or a dial is a one-row bullet.
+        Kind::Bullet | Kind::Gauge => PanelData::Bullets(bullets(panel, rows, skip)?),
         Kind::Scorecard => PanelData::Scorecard(scorecard(panel, rows, skip)?),
         Kind::Image => {
             let src = match &panel.chart.src {
@@ -831,7 +859,7 @@ fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Candle> {
 fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>, String> {
     let c = &panel.chart;
     let finish = |label: String, value: f64, target: Option<f64>, max: Option<f64>, row: Value| {
-        let top = [Some(value), target, c.bands.last().copied()]
+        let top = [Some(value), target, c.bands.iter().copied().reduce(f64::max)]
             .into_iter()
             .flatten()
             .fold(0.0, f64::max);
@@ -1233,11 +1261,31 @@ mod tests {
     }
 
     #[test]
+    fn bands_that_fall_mean_lower_is_better() {
+        let row = |value: f64, target: Option<f64>, bands: Vec<f64>| BulletRow {
+            label: String::new(),
+            value,
+            target,
+            max: 100.0,
+            bands,
+            row: Value::Null,
+        };
+        let up = row(60.0, Some(80.0), vec![50.0, 75.0]);
+        assert_eq!((up.band(40.0), up.band(60.0), up.band(90.0)), (0, 1, 2));
+        assert_eq!(up.met(), Some(false));
+        let down = row(60.0, Some(80.0), vec![75.0, 50.0]);
+        assert!(down.lower_is_better());
+        assert_eq!((down.band(90.0), down.band(60.0), down.band(40.0)), (0, 1, 2));
+        assert_eq!(down.met(), Some(true), "60 is under a target of 80");
+        assert_eq!(row(1.0, None, vec![]).met(), None);
+    }
+
+    #[test]
     fn specs_name_what_each_kind_needs() {
         assert!(bad("kind = \"scatter\"\nx = \"r[].a\"").contains("needs x and y"));
         assert!(bad("kind = \"candles\"\nopen = \"r[].o\"").contains("open, high, low and close"));
         assert!(bad("kind = \"bar\"\nvalue = \"r[].v\"\nbins = 4").contains("bins works on histogram"));
-        assert!(bad("kind = \"bullet\"\nvalue = \"v\"\nbands = [9, 3]").contains("bands must go up"));
+        assert!(bad("kind = \"bullet\"\nvalue = \"v\"\nbands = [3, 9, 5]").contains("bands must go one way"));
         assert!(bad("kind = \"heatmap\"\ngroup_by = \"r[].a\"").contains("heatmap needs"));
         assert!(bad("kind = \"stacked\"\nsplit_by = \"r[].a\"").contains("needs group_by"));
         assert!(bad("kind = \"candles\"\nopen = \"o\"\nhigh = \"h\"\nlow = \"l\"\nclose = \"c\"").contains("needs rows"));

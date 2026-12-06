@@ -349,9 +349,10 @@ Chart fields, on top of the panel fields above:
 | `bins` | histogram | how many bins; without it the bins are picked on round edges |
 | `x`, `y` | scatter | the two numbers per point (`value` sizes the dot, `label` names it) |
 | `open`, `high`, `low`, `close` | candles | the four prices per row |
-| `target` | line, bullet, scorecard | a number or a path: a threshold line, the bullet's marker, the scorecard's goal |
+| `target` | line, gauge, bullet, scorecard | a number or a path: a threshold line, the gauge's and bullet's marker, the scorecard's goal |
 | `compare` | scorecard | what the change is measured against: a number or a path (default: the previous point) |
-| `bands` | bullet | the edges of the poor, fair and good ranges, rising: `bands = [70, 90]` |
+| `bands` | gauge, bullet | the edges of the poor, fair and good ranges: rising, `bands = [70, 90]`, or falling when lower is better, `bands = [500, 300]` (the target then counts as met at or below it) |
+| `dial` | gauge | `true` draws a half-circle dial instead of a bar |
 | `src` | image | a file (from the spec's folder), an `https://` URL or a `data:` URI |
 
 Series show their own glyph as well as their colour: stacked bars fill with `█ ▓ ▒ ░`, the others mark with `■ ● ▲ ◆ ▼ ★`. Click a legend entry, or press its number 1 to 9, to hide or show that series. A spec action on the same key wins.
@@ -470,6 +471,23 @@ value = "goals[].pct"
 target = "goals[].target"
 max = 120
 bands = [70, 90]
+```
+
+### gauge with a target, bands or a dial
+
+A gauge with `target`, `bands` or `dial = true` draws the bands as shades along its bar (`▓` poor, `▒` fair, `░` good), the value in eighths, and the target as `┃`. With `dial = true` and five rows or more, it is a half-circle in braille: the value fills the arc from the left, band edges are gaps in it, a needle points at the value and a tick marks the target. The words are always printed under it: `570 ms of 1,000 ms`, then `57% · poor · 320 ms over target 250 ms`. When the panel is narrow that line drops the band, then the long target words (`320 ms over`), so it is never cut mid-word. In one row the gauge is a short bar followed by the value and its status.
+
+```toml
+[[panel]]
+title = "p95 latency"
+source = "metrics"
+kind = "gauge"
+value = "now.p95_ms"
+max = 1000
+target = "targets.p95_ms"
+bands = [500, 300]             # falling: lower is better
+dial = true
+suffix = " ms"
 ```
 
 ### waffle

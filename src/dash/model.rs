@@ -332,6 +332,9 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
             &rows,
             skip,
         )),
+        Kind::Gauge if super::charts_model::is_gauge_v2(panel) => {
+            super::charts_model::evaluate(panel, &rows, skip)?
+        }
         Kind::Gauge => {
             let value = to_number(&reduce(
                 panel,

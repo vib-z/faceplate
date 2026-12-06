@@ -66,6 +66,7 @@ impl Dash {
             Kind::DivergingBar => (n + 3).clamp(5, 16),
             Kind::Combo => 14,
             Kind::Waterfall => 14,
+            Kind::Depth => 14,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -84,6 +85,7 @@ impl Dash {
             PanelData::Series(pts) if kind == Kind::DivergingBar => self.draw_diverging(f, i, r, pts, hovered),
             PanelData::Charts2(Data::Combo(c)) => self.draw_combo(f, i, r, c, hovered),
             PanelData::Charts2(Data::Waterfall(w)) => self.draw_waterfall(f, i, r, w, hovered),
+            PanelData::Charts2(Data::Depth(b)) => self.draw_depth(f, i, r, b, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -187,6 +189,24 @@ impl Dash {
                     vec![Span::styled(short(best), tone(best))],
                 ])
             }
+            PanelData::Charts2(Data::Depth(b)) => {
+                let plain = |v: f64| fmt_num(v, &NumFmt::default());
+                let (bids, asks) = depth_totals(b);
+                let mid = b.mid().map_or("—".into(), n);
+                let core = vec![
+                    Span::styled(format!("bid {} ", plain(bids)), self.st(pal.good)),
+                    Span::styled("◀ ", muted),
+                    Span::styled(mid, strong),
+                    Span::styled(" ▶", muted),
+                    Span::styled(format!(" {} ask", plain(asks)), self.st(pal.bad)),
+                ];
+                let spread = match b.spread() {
+                    Some(s) if s < 0.0 => Span::styled(" · ✕ crossed", self.st(pal.bad)),
+                    Some(s) => Span::styled(format!(" · spread {}", n(s)), muted),
+                    None => Span::raw(""),
+                };
+                ladder(vec![[core.clone(), vec![spread]].concat(), core, vec![Span::styled(format!("mid {}", b.mid().map_or("—".into(), n)), strong)]])
+            }
             PanelData::Charts2(Data::Waterfall(wf)) => {
                 let (first, last) = (wf.steps.first()?, wf.steps.last()?);
                 let start = if first.total { first.to } else { first.from };
@@ -259,6 +279,7 @@ impl Dash {
             Some(Kind::DivergingBar) => vec![("↑ ↓", "walk the rows; the edge gives the exact signed value")],
             Some(Kind::Combo) => vec![("← →", "walk the columns; the edge gives both series at the one picked")],
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
+            Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
             _ => vec![],
         }
     }
@@ -477,8 +498,7 @@ impl Dash {
         let last = totals.len() - 1;
         let word = self.tone(i, totals[last]).map_or(String::new(), |t| format!(" {}", t.1));
         format!(
-            "{} columns · last {} {}{word} · total {} · max {} {} · min {} {}",
-            totals.len(),
+            "last {} {}{word} · total {} · max {} {} · min {} {} · {} columns",
             m.labels[last],
             n(totals[last]),
             n(totals.iter().sum()),
@@ -486,6 +506,7 @@ impl Dash {
             n(totals[hi]),
             m.labels[lo],
             n(totals[lo]),
+            totals.len(),
         )
     }
 
@@ -905,10 +926,134 @@ impl Dash {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Depth
+    // -----------------------------------------------------------------------
+
+    fn draw_depth(&self, f: &mut Frame, i: usize, r: Rect, b: &c2::Book, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let plain = |v: f64| fmt_num(v, &NumFmt::default());
+        let summary = depth_summary(b);
+        let (Some(mid), Some(half)) = (b.mid(), depth_half(b)) else {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Depth(b.clone())), &summary);
+        };
+        if r.height < 7 || r.width < 24 {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Depth(b.clone())), &summary);
+        }
+        let motion = self.chart_motion(i);
+        let old = match motion {
+            Motion::Settle(PanelData::Charts2(Data::Depth(o)), _) => Some(o),
+            _ => None,
+        };
+        let few = old.is_some_and(|o| o.bids.len() + o.asks.len() > 0);
+        // The header: mid, spread in price and basis points, and each side's size.
+        let mut head = vec![Span::styled("mid ", self.st(pal.muted))];
+        head.extend(self.flash(i, old.and_then(|o| o.mid()).map(|m| fmt_num(m, fmt)).as_deref().filter(|_| few), &fmt_num(mid, fmt), self.st(pal.text).add_modifier(Modifier::BOLD)));
+        match b.spread() {
+            Some(s) if s < 0.0 => head.push(Span::styled(" · ✕ crossed: the best bid is over the best ask", self.st(pal.bad))),
+            Some(s) => {
+                head.push(Span::styled(" · spread ", self.st(pal.muted)));
+                head.extend(self.flash(i, old.and_then(|o| o.spread()).map(|x| fmt_num(x, fmt)).as_deref().filter(|_| few), &fmt_num(s, fmt), self.st(pal.text)));
+                head.push(Span::styled(format!(" ({} bp)", fmt_num(s / mid.abs().max(f64::EPSILON) * 1e4, &NumFmt::default())), self.st(pal.muted)));
+            }
+            None => {}
+        }
+        let (bids, asks) = depth_totals(b);
+        let imb = imbalance(b);
+        // Either way: the lines apply to the imbalance's size.
+        let alarm = imb
+            .and_then(|v| self.tone(i, v.abs()))
+            .map(|(c, w)| (c, w, self.alarm(i, imb.map(f64::abs), old.and_then(imbalance).map(f64::abs), self.tick())));
+        head.push(Span::styled(" · bids ", self.st(pal.muted)));
+        head.push(Span::styled(plain(bids), self.st(pal.good)));
+        head.push(Span::styled(" · asks ", self.st(pal.muted)));
+        head.push(Span::styled(plain(asks), self.st(pal.bad)));
+        if let Some((c, word, m)) = alarm {
+            head.push(Span::styled(format!(" · imbalance {}% {word}", c2::signed(imb.unwrap_or(0.0).round(), &NumFmt::default())), self.st(c).add_modifier(m)));
+        }
+        let head = Line::from(head);
+        f.buffer_mut().set_line(r.x, r.y, &Line::from(fit_spans(head.spans, r.width)), r.width);
+        // The plot: price across, the mid in the middle; cumulative size up.
+        let left_size = depth_at(b, mid - half, true).0;
+        let right_size = depth_at(b, mid + half, false).0;
+        let ymax = cm::nice_ceil(left_size.max(right_size));
+        let ticks = [plain(ymax), plain(ymax / 2.0), plain(0.0)];
+        let yw = ticks.iter().map(|t| width(t)).max().unwrap_or(1);
+        let g = Rect::new(r.x + yw + 1, r.y + 1, r.width - yw - 1, r.height - 3);
+        let ph = usize::from(g.height);
+        let halfw = f64::from(g.width.saturating_sub(1)) / 2.0;
+        let midx = g.x + halfw.round() as u16;
+        let buf = f.buffer_mut();
+        for (t, l) in ticks.iter().enumerate() {
+            let y = [g.y, g.y + g.height / 2, g.bottom() - 1][t];
+            put(buf, r.x, y, &format!("{l:>w$}", w = yw as usize), yw, self.st(pal.muted));
+            put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
+        }
+        // In: both sides trace outward from the mid.
+        let reach = grow::sweep(motion.entering()) * halfw;
+        let (sel, hov) = self.picks(i, hovered);
+        let price = |x: u16| mid + (f64::from(x) - f64::from(midx - g.x)) / halfw.max(1.0) * half;
+        for x in 0..g.width {
+            let gx = g.x + x;
+            if gx == midx {
+                continue;
+            }
+            if (f64::from(gx) - f64::from(midx)).abs() > reach + 0.5 {
+                continue;
+            }
+            let p = price(x);
+            let bid = gx < midx;
+            let (now, level) = depth_at(b, p, bid);
+            let v = motion.settle(old.map(|o| depth_at(o, p, bid).0), now);
+            let e = ((v / ymax) * (ph * 8) as f64).round() as usize;
+            let (fill, style) = if bid { ("█", self.st(pal.good)) } else { ("▓", self.st(pal.bad)) };
+            for (row, glyph) in vspan(0, e, ph, fill) {
+                put(buf, gx, g.y + (ph - 1 - row) as u16, glyph, 1, style);
+            }
+            if let Some(k) = level {
+                self.hit(Rect::new(gx, g.y, 1, g.height + 1), Hit::Item(i, k));
+            }
+        }
+        for y in g.y..g.bottom() {
+            put(buf, midx, y, "┊", 1, self.st(pal.line));
+        }
+        // Prices under the plot: the window's ends and the mid; the picked level marked.
+        let ly = g.bottom();
+        // The picked level first; the window's ends and the mid where they leave it room.
+        let mut taken: Option<(u16, u16)> = None;
+        if let Some((bid, l)) = hov.or(sel).and_then(|k| b.level(k)) {
+            let x = (midx as f64 + (l.price - mid) / half * halfw).round();
+            if x >= f64::from(g.x) && x < f64::from(g.right()) {
+                let side = if bid { "bid" } else { "ask" };
+                let t = format!("▲ {side} {}", fmt_num(l.price, fmt));
+                let tx = (x as u16).min(g.right().saturating_sub(width(&t))).max(g.x);
+                put(buf, tx, ly, &t, width(&t), self.label_style(hov.or(sel).unwrap_or(0), sel, hov));
+                taken = Some((tx.saturating_sub(1), tx + width(&t) + 1));
+            }
+        }
+        let (lo_t, mid_t, hi_t) = (fmt_num(mid - half, fmt), fmt_num(mid, fmt), fmt_num(mid + half, fmt));
+        for (x, t) in [(g.x, lo_t), (midx.saturating_sub(width(&mid_t) / 2), mid_t.clone()), (g.right().saturating_sub(width(&hi_t)), hi_t)] {
+            let free = taken.is_none_or(|(a, z)| x + width(&t) <= a || x >= z);
+            if free {
+                put(buf, x, ly, &t, width(&t), self.st(pal.muted));
+            }
+        }
+        let line = Line::from(Span::styled(fit_parts(&summary, r.width), self.st(pal.muted)));
+        f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
+    }
+
     /// What a charts2 panel watches for crossings: (label, now, before).
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
         let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Depth(b))) => {
+                let was = match before {
+                    Some(PanelData::Charts2(Data::Depth(o))) => imbalance(o),
+                    _ => None,
+                };
+                vec![("imbalance ".into(), imbalance(b).map(f64::abs), was.map(f64::abs))]
+            }
             Ok(PanelData::Charts2(Data::Waterfall(w))) if !w.steps.is_empty() => {
                 let was = match before {
                     Some(PanelData::Charts2(Data::Waterfall(b))) => b.steps.last().map(|s| s.to),
@@ -962,7 +1107,7 @@ fn combo_change(c: &c2::Combo, s: usize) -> Option<(&'static str, Role, String)>
 fn combo_summary(c: &c2::Combo) -> String {
     let m = &c.m;
     let n = m.labels.len();
-    let mut parts = vec![format!("{n} columns")];
+    let mut parts = vec![];
     for s in 0..m.series.len() {
         let vals: Vec<f64> = m.values.iter().filter_map(|r| r[s]).collect();
         if vals.is_empty() {
@@ -977,6 +1122,7 @@ fn combo_summary(c: &c2::Combo) -> String {
     }
     let last: Vec<String> = (0..m.series.len()).map(|s| m.values[n - 1][s].map_or("—".into(), |v| fmt_num(v, c.fmt(s)))).collect();
     parts.push(format!("last {} {}", m.labels[n - 1], last.join(" · ")));
+    parts.push(format!("{n} columns"));
     parts.join(" · ")
 }
 
@@ -994,6 +1140,58 @@ fn waterfall_summary(w: &c2::Waterfall, fmt: &NumFmt) -> String {
     if let Some((k, sum, stated)) = w.mismatch {
         parts.insert(0, format!("✕ the steps add up to {}, {} says {}", fmt_num(sum, fmt), w.steps[k].label, fmt_num(stated, fmt)));
     }
+    parts.join(" · ")
+}
+
+/// The price range a depth chart shows either side of the mid: `window`
+/// percent of it, else the farthest level.
+fn depth_half(b: &c2::Book) -> Option<f64> {
+    let mid = b.mid()?;
+    let far = b.bids.last().map_or(0.0, |l| mid - l.price).max(b.asks.last().map_or(0.0, |l| l.price - mid));
+    let half = match b.window {
+        Some(w) => mid.abs() * w / 100.0,
+        None => far,
+    };
+    (half > 0.0 && half.is_finite()).then_some(half)
+}
+
+/// Size on each side within the window.
+fn depth_totals(b: &c2::Book) -> (f64, f64) {
+    let (Some(mid), Some(half)) = (b.mid(), depth_half(b)) else {
+        return (b.bid_total(), b.ask_total());
+    };
+    let bids = b.bids.iter().filter(|l| l.price >= mid - half).map(|l| l.size).sum();
+    let asks = b.asks.iter().filter(|l| l.price <= mid + half).map(|l| l.size).sum();
+    (bids, asks)
+}
+
+/// Bids against asks in the window, in percent: + when bids lead.
+fn imbalance(b: &c2::Book) -> Option<f64> {
+    let (bids, asks) = depth_totals(b);
+    (bids + asks > 0.0).then(|| (bids - asks) / (bids + asks) * 100.0)
+}
+
+/// Cumulative size at price `p`: bids at or above it, or asks at or below
+/// it, and the deepest level counted.
+fn depth_at(b: &c2::Book, p: f64, bid: bool) -> (f64, Option<usize>) {
+    let side = if bid { &b.bids } else { &b.asks };
+    let k = side.iter().take_while(|l| if bid { l.price >= p } else { l.price <= p }).count();
+    match k {
+        0 => (0.0, None),
+        k => (side[k - 1].cum, Some(if bid { k - 1 } else { b.bids.len() + k - 1 })),
+    }
+}
+
+/// `bids 312.4 within 0.08% · asks 287.1 · imbalance +4%`.
+fn depth_summary(b: &c2::Book) -> String {
+    let plain = |v: f64| fmt_num(v, &NumFmt::default());
+    let (bids, asks) = depth_totals(b);
+    let within = b.window.map_or(String::new(), |w| format!(" within {}%", plain(w)));
+    let mut parts = vec![format!("bids {}{within}", plain(bids)), format!("asks {}", plain(asks))];
+    if let Some(imb) = imbalance(b) {
+        parts.push(format!("imbalance {}%", c2::signed(imb.round(), &NumFmt::default())));
+    }
+    parts.push(format!("{} levels", b.bids.len() + b.asks.len()));
     parts.join(" · ")
 }
 
@@ -1050,6 +1248,25 @@ fn vspan(lo: usize, hi: usize, rows: usize, fill: &'static str) -> Vec<(usize, &
             (row, glyph)
         })
         .collect()
+}
+
+/// Spans cut to `w` cells, whole spans first, the last one cut with `…`.
+fn fit_spans(spans: Vec<Span<'static>>, w: u16) -> Vec<Span<'static>> {
+    let mut out = vec![];
+    let mut used = 0usize;
+    for s in spans {
+        let sw = s.width();
+        if used + sw > usize::from(w) {
+            let room = usize::from(w).saturating_sub(used);
+            if room > 1 {
+                out.push(Span::styled(trunc(&s.content, room), s.style));
+            }
+            break;
+        }
+        used += sw;
+        out.push(s);
+    }
+    out
 }
 
 /// `4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%`.
@@ -1511,6 +1728,62 @@ pub(crate) mod tests {
         at(&d, 203);
         assert_eq!(body(&draw(&d, 60, 14)), body(&after));
         let still = one(spec, data(-4.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 14)), body(&rest));
+    }
+
+    #[test]
+    fn depth_draws_both_sides_around_a_marked_mid_with_its_numbers() {
+        let d = gallery("depth · BTC-USD order book");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("62,874.5"), "{w}x{h}:\n{s}");
+        }
+        let s = draw(&d, 70, 14);
+        for needle in ["mid 62,874.5", "spread 0.5", "bids 230.4", "asks 208.81", "imbalance +5%", "62,824.2", "62,924.8"] {
+            assert!(s.contains(needle), "{needle}:\n{s}");
+        }
+        assert!(s.contains('┊') && count(&s, "█") > 30 && count(&s, "▓") > 30, "{s}");
+        assert!(draw(&d, 60, 3).contains("bid 230.4 ◀ 62,874.5 ▶ 208.81 ask · spread 0.5"), "{}", draw(&d, 60, 3));
+        // A crossed book says so; one side, empty and odd books never panic.
+        let spec = "kind = \"depth\"";
+        let crossed = one(spec, json!({"bids": [[101, 1]], "asks": [[100, 2]]}));
+        assert!(draw(&crossed, 70, 12).contains("✕ crossed"), "{}", draw(&crossed, 70, 12));
+        assert!(draw(&one(spec, json!({"bids": [], "asks": []})), 40, 10).contains("nothing to show"));
+        assert!(draw(&one(spec, json!({"bids": [[1, -2]], "asks": []})), 40, 10).contains("✕"));
+        let odd = one(spec, json!({"bids": [["100", "1e300"], [99, 1]], "asks": []}));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            let s = draw(&odd, w, h);
+            assert!(!s.contains("NaN"), "{s}");
+        }
+    }
+
+    #[test]
+    fn depth_traces_out_from_the_mid_and_settles() {
+        let spec = "kind = \"depth\"";
+        let book = |top: f64| json!({"bids": [[99.5, top], [99, 2], [98, 3]], "asks": [[100.5, 1], [101, 2], [102, 3]]});
+        let mut d = one(spec, book(1.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 14);
+        let edge = |s: &str| s.lines().nth(9).map(|l| l.chars().nth(5).unwrap_or(' ')).unwrap_or(' ');
+        at(&d, 100);
+        let first = draw(&d, 60, 14);
+        assert_eq!(edge(&first), ' ', "the far bids wait: {first}");
+        assert_ne!(edge(&rest), ' ', "{rest}");
+        let filled: Vec<usize> = (100..=106).map(|f| { at(&d, f); count(&draw(&d, 60, 14), "█▓▁▂▃▄▅▆▇") }).collect();
+        assert!(filled.windows(2).all(|w| w[0] <= w[1]) && filled[0] < filled[6], "{filled:?}");
+        at(&d, 106);
+        assert_eq!(draw(&d, 60, 14), rest);
+        at(&d, 200);
+        feed(&mut d, book(4.0));
+        at(&d, 1200);
+        let after = draw(&d, 60, 14);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 14)), body(&after));
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 14)), body(&after));
+        let still = one(spec, book(1.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 14)), body(&rest));
     }

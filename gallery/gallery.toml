@@ -762,3 +762,14 @@ items = "mrr"
 format = "compact"
 prefix = "$"
 size = "large"
+
+[[panel]]
+title = "depth · BTC-USD order book"
+source = "charts2"
+kind = "depth"
+items = "book"
+format = "number"
+window = 0.08
+warn = 25
+bad = 50
+size = "large"

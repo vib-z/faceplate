@@ -5832,7 +5832,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ column_chart · revenue by m╮
 │Dec $48.2k · max Nov $52.1k │
-│12 columns · …              │
+│total $506.1k · …           │
 ╰ Jan · revenue $38.4k ──────╯
   : commands  ? help  q quit
 ```
@@ -5853,7 +5853,7 @@ size = "large"
 │        ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
 │     $0┤███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███   │
 │        Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec   │
-│12 columns · last Dec $48.2k · total $506.1k · …          │
+│last Dec $48.2k · total $506.1k · max Nov $52.1k · …      │
 ╰ Jan · revenue $38.4k ────────────────────────────────────╯
 
 
@@ -5878,7 +5878,7 @@ size = "large"
 │                                  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
 │                               $0┤██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████  ██████                              │
 │                                  Jan     Feb     Mar     Apr     May     Jun     Jul     Aug     Sep     Oct     Nov     Dec                                 │
-│12 columns · last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31k                                                                                  │
+│last Dec $48.2k · total $506.1k · max Nov $52.1k · min Feb $31k · 12 columns                                                                                  │
 ╰ Jan · revenue $38.4k ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
@@ -6037,7 +6037,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ combo · revenue and margin ╮
 │revenue $48.2k · margin 31% │
-│12 columns · …              │
+│revenue total $506.1k · …   │
 ╰ Jan · revenue $38.4k… ─────╯
   : commands  ? help  q quit
 ```
@@ -6058,7 +6058,7 @@ size = "large"
 │      ▓▓⠑⢄▓▓⡰⠁▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓     │
 │   $0┤▓▓▓ ⠣⡰⠁ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓ ▓▓▓├27% │
 │      Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec     │
-│12 columns · revenue total $506.1k · margin avg 31% · …   │
+│revenue total $506.1k · margin avg 31% · …                │
 ╰ Jan · revenue $38.4k · margin 29% ───────────────────────╯
 
 
@@ -6083,7 +6083,7 @@ size = "large"
 │                                ▓▓▓▓⠈⠑⠢⣀▓▓▓▓⢀⠔⠁ ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓                                │
 │                             $0┤▓▓▓▓▓▓  ⠑⠢⢄⠔⠁▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓  ▓▓▓▓▓▓├27%                            │
 │                                Jan     Feb     Mar     Apr     May     Jun     Jul     Aug     Sep     Oct     Nov     Dec                                   │
-│12 columns · revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31%                                                                                   │
+│revenue total $506.1k · margin avg 31% · last Dec $48.2k · 31% · 12 columns                                                                                   │
 ╰ Jan · revenue $38.4k · margin 29% ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
@@ -6184,6 +6184,107 @@ size = "large"
 │                                                            start   new     expans… contra… churn   end                                                       │
 │start $40k · end $48.2k · net +$8.2k · 4 steps                                                                                                                │
 ╰ start $40k ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### depth
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "depth · BTC-USD order book"
+source = "charts2"
+kind = "depth"
+items = "book"
+format = "number"
+window = 0.08
+warn = 25
+bad = 50
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ depth · BTC-USD order book ╮
+│mid 62,874.5                │
+│bids 230.4 within 0.08% · … │
+╰ bid 62,874.25 · size… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ depth · BTC-USD order book ──────────────────── just now ╮
+│mid 62,874.5 · spread 0.5 (0.08 bp) · bids 230.4 · asks 2…│
+│250┤▂                          ┊                          │
+│    █▅                         ┊                          │
+│    ██▅▅                       ┊                       ▃▃▓│
+│    █████▄                     ┊                      ▓▓▓▓│
+│125┤████████▃                  ┊                   ▃▃▓▓▓▓▓│
+│    ██████████▂▂               ┊               ▁▁▄▓▓▓▓▓▓▓▓│
+│    █████████████▃             ┊             ▁▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ████████████████▅▃▁        ┊         ▂▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│  0┤█████████████████████▄▃▂▂▁▁┊▁▁▂▂▃▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    62,824.2                   ▲ bid 62,874.25    62,924.8│
+│bids 230.4 within 0.08% · asks 208.81 · imbalance +5% · … │
+╰ bid 62,874.25 · size 1.2 · bids to here 1.2 · 0.25… ─────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ depth · BTC-USD order book ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│mid 62,874.5 · spread 0.5 (0.08 bp) · bids 230.4 · asks 208.81                                                                                                │
+│250┤▂                                                                            ┊                                                                            │
+│    █▅▅▅▅                                                                        ┊                                                                            │
+│    █████▅▅▅▅                                                                    ┊                                                                    ▃▃▃▃▓▓▓▓│
+│    ████████████▄▄▄▄                                                             ┊                                                                 ▓▓▓▓▓▓▓▓▓▓▓│
+│125┤████████████████████▃▃▃▃                                                     ┊                                                         ▃▃▃▃▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ████████████████████████████▂▂▂                                              ┊                                              ▁▁▁▄▄▄▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ███████████████████████████████████▃▃▃▃                                      ┊                                      ▁▁▁▁▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    ███████████████████████████████████████████▅▅▅▅▃▃▃▃▁▁▁                       ┊                          ▂▂▂▂▄▄▄▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│  0┤██████████████████████████████████████████████████████████▄▄▄▄▃▃▃▃▂▂▂▂▁▁▁▁▁▁▁┊▁▁▁▁▁▁▁▂▂▂▂▃▃▃▃▄▄▄▄▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+│    62,824.2                                                                     ▲ bid 62,874.25                                                      62,924.8│
+│bids 230.4 within 0.08% · asks 208.81 · imbalance +5% · 48 levels                                                                                             │
+╰ bid 62,874.25 · size 1.2 · bids to here 1.2 · 0.25 from mid ─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

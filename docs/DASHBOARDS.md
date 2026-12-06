@@ -417,6 +417,7 @@ Chart fields, on top of the panel fields above:
 | `stack` | column_chart | `true` stacks the series in one column, with the total over it |
 | `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
 | `target` | combo | a number or a path read once: a threshold on the line's axis |
+| `window` | depth | the price range either side of the mid, in percent of it (default: out to the farthest level) |
 
 A chart's summary line (`22 points · x 19–111 · y 1,000–95.6k · r 0.95`) keeps its parts whole. Where it does not fit, parts drop from the end and the line ends in `· …`, or the parts wrap onto the next row when the box has one, so a number is never cut.
 
@@ -811,6 +812,23 @@ kind = "waterfall"
 items = "mrr"                   # rows such as { step = "new", amount = 12100 }
 format = "compact"
 prefix = "$"
+```
+
+### depth
+
+An order book's depth: price across with the mid in the middle, cumulative size up. Bids fill a stepped area to the left in the good role (`█`), asks to the right in the bad role (`▓`), in vertical eighths so each level's step stays crisp. A `┊` marks the mid. The header gives `mid 62,874.5 · spread 0.5 (0.08 bp) · bids 230.4 · asks 208.81`, each side's size within the window; a crossed book (best bid over best ask) says `✕ crossed` there instead of a spread. `window = 0.08` shows the prices within 0.08% of the mid; without it the chart reaches the farthest level. The window's ends and the mid sit under the plot, and the last line reads `bids 230.4 within 0.08% · asks 208.81 · imbalance +5% · 48 levels`. The book reads by role, as the `orderbook` kind does: `items` names the book (or the result is the book), `bids` (`bids`, `buy`, `buys`) and `asks` (`asks`, `sell`, `sells`) are lists of levels, and each level gives `price` (`price`, `px`, `p`, or the first of a pair) and `size` (`size`, `qty`, `quantity`, `amount`, `volume`, `q`, or the second of a pair), so exchange feeds of `[price, size]` pairs read as they come. In one row: `bid 230.4 ◀ 62,874.5 ▶ 208.81 ask · spread 0.5`, then without the spread, then `mid 62,874.5`. Arrows walk the levels, bids from the best down and then asks; hovering a column or picking a level gives `bid 62,874.25 · size 1.2 · bids to here 1.2 · 0.25 from mid` and marks its price under the plot. `warn` and `bad` apply to the imbalance, in percent, which the header then names.
+
+Motion: while the first data loads, a skeleton in shades with the scan. Then both sides trace outward from the mid, bids to the left and asks to the right, within 600 ms. On a change each column settles to its new depth in eighths within 300 ms, and the mid and spread go bold from their first changed digit. An imbalance crossing `warn` or `bad` pulses the header reversed twice, then holds bold, with a toast. At rest both sides and the header numbers read on their own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "BTC-USD depth"
+source = "exchange"
+kind = "depth"
+items = "book"                  # { bids = [[price, size], ...], asks = [...] }
+format = "number"
+window = 0.08
+warn = 25                       # an imbalance of 25% either way
 ```
 
 ## Mapping language

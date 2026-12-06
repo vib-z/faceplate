@@ -71,11 +71,10 @@ sort = "desc"
 limit = 12
 
 [[panel]]
-title = "Retention: people active N weeks after their first visit"
+title = "Retention by cohort week"
 source = "retention"
 kind = "table"
 size = "large"
-height = 16
 columns = [
   { path = "results[].cohort", title = "Cohort (week of)" },
   { path = "results[].week", title = "Week", format = "int" },

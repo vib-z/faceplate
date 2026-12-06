@@ -75,7 +75,6 @@ source = "diff"
 kind = "diff"
 items = "patch"
 size = "full"
-height = 20
 
 # Approve and deny only echo, so the y/N flow shows and nothing changes.
 # Point exec at your agents' own approve command to use it for real.

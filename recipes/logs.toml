@@ -66,5 +66,4 @@ source = "logs"
 kind = "log"
 items = "lines"
 size = "full"
-height = 18
 

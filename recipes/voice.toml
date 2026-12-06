@@ -54,5 +54,4 @@ source = "notes"
 kind = "typewriter"
 value = "result"   # Letterly answers with one string of prose under result
 size = "large"
-height = 16
 

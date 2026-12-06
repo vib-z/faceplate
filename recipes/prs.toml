@@ -76,7 +76,6 @@ columns = [
   { path = "[].number", title = "#" },
   { path = "[].title", title = "Title" },
   { path = "[].author.login", title = "Author" },
-  { path = "[].reviewDecision ?? \"-\"", title = "Review" },
   { path = "[].additions", title = "+", format = "int" },
   { path = "[].deletions", title = "-", format = "int" },
   { path = "[].createdAt | day", title = "Opened" },

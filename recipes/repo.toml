@@ -71,4 +71,3 @@ source = "git"
 kind = "diff"
 items = "latest_patch"
 size = "large"
-height = 20

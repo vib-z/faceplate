@@ -81,7 +81,6 @@ title = "Unread, newest first · a archive · m mark read · d draft reply"
 source = "unread"
 kind = "table"
 size = "full"
-height = 16
 columns = [
   { path = "threads[].messages[0].sender", title = "From" },
   { path = "threads[].messages[0].subject ?? \"(no subject)\"", title = "Subject" },

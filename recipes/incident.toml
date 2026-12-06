@@ -92,7 +92,6 @@ source = "logs"
 kind = "log"
 items = "lines"
 size = "large"
-height = 14
 
 [[panel]]
 title = "Events, newest first"
@@ -100,5 +99,4 @@ source = "events"
 kind = "feed"
 items = "events"
 size = "large"
-height = 14
 

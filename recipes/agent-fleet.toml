@@ -97,7 +97,6 @@ source = "fleet"
 kind = "log"
 items = "log"
 size = "full"
-height = 12
 
 # Actions only echo here, so the y/N flow shows and nothing changes. For a
 # real fleet, point exec at the command that answers or approves: the

@@ -20,7 +20,7 @@ exec = ["python3", "../gallery/sim.py", "deploys"]
 refresh_every = "30s"
 
 [[panel]]
-title = "Build"
+title = "Now running"
 source = "job"
 kind = "kpi"
 value = "job"
@@ -88,4 +88,3 @@ source = "diff"
 kind = "diff"
 items = "patch"
 size = "full"
-height = 20

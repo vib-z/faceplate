@@ -70,12 +70,8 @@ kind = "table"
 size = "full"
 columns = [
   { path = "ad_entities[].name", title = "Ad" },
-  { path = "ad_entities[].effective_status", title = "Status" },
   { path = "ad_entities[].amount_spent.value", title = "Spend", format = "money" },
   { path = "ad_entities[].ctr ?? \"-\"", title = "CTR %" },
-  { path = "ad_entities[].cpc.value ?? \"-\"", title = "CPC", format = "money" },
   { path = "ad_entities[].cpm.value ?? \"-\"", title = "CPM", format = "money" },
-  { path = "ad_entities[].frequency", title = "Freq.", format = "number" },
   { path = "ad_entities[].purchase_roas ?? \"-\"", title = "ROAS" },
-  { path = "ad_entities[].campaign_name", title = "Campaign" },
 ]

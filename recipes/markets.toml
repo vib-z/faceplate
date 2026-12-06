@@ -26,7 +26,7 @@ tool = "data_get_ohlcv"
 args = { count = 120 }
 
 [[panel]]
-title = "Chart · last close"
+title = "Last close"
 source = "chart"
 kind = "kpi"
 size = "medium"
@@ -35,7 +35,7 @@ agg = "last"
 format = "number"
 
 [[panel]]
-title = "Chart · range high"
+title = "Range high"
 source = "chart"
 kind = "kpi"
 size = "medium"
@@ -44,7 +44,7 @@ agg = "max"
 format = "number"
 
 [[panel]]
-title = "Chart · range low"
+title = "Range low"
 source = "chart"
 kind = "kpi"
 size = "medium"
@@ -66,6 +66,7 @@ title = "Chart · close, last 120 bars"
 source = "chart"
 kind = "line"
 value = "bars[].close"
+label = "bars[].time | time"
 size = "full"
 
 [[panel]]
@@ -76,8 +77,7 @@ kind = "table"
 columns = [
   { path = "symbols[].symbol", title = "Symbol" },
   { path = "symbols[].last", title = "Last" },
-  { path = "symbols[].change", title = "Change" },
-  { path = "symbols[].change_percent", title = "Change %" },
+  { path = "symbols[].change_percent", title = "Chg %" },
   { path = "symbols[].volume", title = "Volume" },
 ]
 

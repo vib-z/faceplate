@@ -133,7 +133,9 @@ A path walks the tool's result: `structuredContent` when the server sends it, el
 
 - `a.b` reads a key, `a[0]` an index, `a[]` every item. The part up to the first `[]` is the panel's rows: one table row, list item or bar input each.
 - `x ?? y` takes the first that is not missing. Every path in it walks the same rows. A literal can come last: `resultCountEstimate ?? 0`.
-- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12) and `| len` transform the value. The date ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204") count as numbers.
+- `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
+- A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
+- A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
 - In action `args`, `{path}` reads the selected row. A string that is only `{path}` keeps the value's type; inside other text it is written out.
 
 `dash check` names the first step of a path that finds nothing and the keys that are there instead.

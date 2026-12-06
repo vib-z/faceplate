@@ -83,7 +83,7 @@ size = "full"
 limit = 12
 columns = [
   { path = "events[].start.dateTime ?? events[].start.date | day", title = "Day" },
-  { path = "events[].start.dateTime ?? \"all day\"", title = "Starts (UTC)" },
+  { path = "events[].start.dateTime ?? \"all day\" | time", title = "UTC" },
   { path = "events[].summary ?? \"(no title)\"", title = "Event" },
   { path = "events[].status", title = "Status" },
 ]

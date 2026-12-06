@@ -1,0 +1,95 @@
+# My day: the next meetings, unread primary mail, what is in progress and
+# the latest deploy. Read-only. Replace <team-slug> with your Vercel team.
+# Times are UTC, as the tools send them.
+title = "My day"
+stale_after = "15m"
+
+[[source]]
+id = "next"
+connector = "Wispr Flow"
+tool = "list_upcoming_meetings"
+args = { window_hours = 24, limit = 25 }
+
+[[source]]
+id = "mail"
+connector = "Gmail"
+tool = "search_threads"
+args = { query = "is:unread in:inbox category:primary", pageSize = 20, view = "THREAD_VIEW_SUMMARY" }
+
+[[source]]
+id = "doing"
+connector = "Linear"
+tool = "list_issues"
+args = { assignee = "me", state = "started", limit = 50, fields = ["title", "status", "priority", "project", "url"] }
+
+[[source]]
+id = "deploys"
+connector = "Vercel"
+tool = "list_deployments"
+args = { slug = "<team-slug>", limit = 10 }
+
+[[panel]]
+title = "Meetings · next 24h"
+source = "next"
+kind = "kpi"
+value = "events[]"
+
+[[panel]]
+title = "Unread · Primary"
+source = "mail"
+kind = "kpi"
+value = "resultCountEstimate ?? 0"
+format = "int"
+
+[[panel]]
+title = "In progress"
+source = "doing"
+kind = "kpi"
+value = "issues[]"
+
+[[panel]]
+title = "Latest deploy"
+source = "deploys"
+kind = "kpi"
+value = "result.deployments.deployments[0].state"
+
+[[panel]]
+title = "Next meetings"
+source = "next"
+kind = "table"
+size = "large"
+columns = [
+  { path = "events[].start | time", title = "UTC" },
+  { path = "events[].title", title = "Meeting" },
+  { path = "events[].attendee_count", title = "People", format = "int" },
+]
+
+[[panel]]
+title = "In progress"
+source = "doing"
+kind = "table"
+size = "large"
+columns = [
+  { path = "issues[].id", title = "Issue" },
+  { path = "issues[].title", title = "Title" },
+  { path = "issues[].status", title = "Status" },
+]
+
+[[panel]]
+title = "Unread, Primary"
+source = "mail"
+kind = "list"
+label = "threads[].messages[0].subject ?? \"(no subject)\""
+value = "threads[].messages[0].sender"
+size = "large"
+
+[[panel]]
+title = "Latest deploys"
+source = "deploys"
+kind = "table"
+size = "large"
+columns = [
+  { path = "result.deployments.deployments[].name", title = "Project" },
+  { path = "result.deployments.deployments[].state", title = "State" },
+  { path = "result.deployments.deployments[].meta.githubCommitRef ?? \"-\"", title = "Branch" },
+]

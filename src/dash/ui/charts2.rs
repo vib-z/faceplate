@@ -38,7 +38,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -65,6 +65,7 @@ impl Dash {
             Kind::ColumnChart => 14,
             Kind::DivergingBar => (n + 3).clamp(5, 16),
             Kind::Combo => 14,
+            Kind::Waterfall => 14,
             _ => (n + 3).clamp(6, 16),
         }
     }
@@ -82,6 +83,7 @@ impl Dash {
             PanelData::Matrix(m) if kind == Kind::ColumnChart => self.draw_columns(f, i, r, m, hovered),
             PanelData::Series(pts) if kind == Kind::DivergingBar => self.draw_diverging(f, i, r, pts, hovered),
             PanelData::Charts2(Data::Combo(c)) => self.draw_combo(f, i, r, c, hovered),
+            PanelData::Charts2(Data::Waterfall(w)) => self.draw_waterfall(f, i, r, w, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -106,10 +108,18 @@ impl Dash {
     /// parts on the rows left, whole parts only.
     fn draw_short(&self, f: &mut Frame, i: usize, r: Rect, d: &PanelData, summary: &str) {
         let pal = &self.palette;
+        let mut shown = String::new();
         if let Some(line) = self.charts2_line(i, d, r.width as usize) {
+            shown = line.iter().map(|s| s.content.as_ref()).collect();
             f.buffer_mut().set_line(r.x, r.y, &Line::from(line), r.width);
         }
-        let rows = super::charts::part_rows(summary, r.width as usize, r.height.saturating_sub(1) as usize);
+        // The summary's parts the first line does not already say.
+        let said = |p: &str| {
+            let bare = p.split_once(' ').map_or(p, |(_, rest)| rest);
+            shown.contains(p) || (p.starts_with("last ") || p.starts_with("start ") || p.starts_with("end ")) && shown.contains(bare)
+        };
+        let rest: Vec<&str> = summary.split(" · ").filter(|p| !said(p)).collect();
+        let rows = super::charts::part_rows(&rest.join(" · "), r.width as usize, r.height.saturating_sub(1) as usize);
         for (k, row) in rows.iter().enumerate() {
             put(f.buffer_mut(), r.x, r.y + 1 + k as u16, row, r.width, self.st(pal.muted));
         }
@@ -177,6 +187,27 @@ impl Dash {
                     vec![Span::styled(short(best), tone(best))],
                 ])
             }
+            PanelData::Charts2(Data::Waterfall(wf)) => {
+                let (first, last) = (wf.steps.first()?, wf.steps.last()?);
+                let start = if first.total { first.to } else { first.from };
+                let ends = vec![Span::styled(format!("{} → ", n(start)), text), Span::styled(n(last.to), strong)];
+                let steps: Vec<&c2::Step> = wf.steps.iter().filter(|s| !s.total).collect();
+                let rise = steps.iter().filter(|s| s.delta() > 0.0).max_by(|a, b| a.delta().total_cmp(&b.delta()));
+                let fall = steps.iter().filter(|s| s.delta() < 0.0).min_by(|a, b| a.delta().total_cmp(&b.delta()));
+                let mut movers = ends.clone();
+                for s in [rise, fall].into_iter().flatten() {
+                    movers.push(Span::styled(" · ", self.st(pal.line)));
+                    movers.push(Span::styled(format!("{} {}", c2::signed(s.delta(), fmt), s.label), self.st(updown(s.delta()).1.pick(pal))));
+                }
+                let net = [ends.clone(), vec![Span::styled(format!(" · net {}", c2::signed(last.to - start, fmt)), muted)]].concat();
+                let mut forms = vec![movers, net, ends];
+                if let Some((k, sum, stated)) = wf.mismatch {
+                    let warn = Span::styled(format!(" · ✕ steps sum {} not {}", n(sum), n(stated)), self.st(pal.bad));
+                    let _ = k;
+                    forms = forms.into_iter().map(|f| [f, vec![warn.clone()]].concat()).collect();
+                }
+                ladder(forms)
+            }
             PanelData::Charts2(Data::Combo(c)) => {
                 let m = &c.m;
                 let last = m.labels.len() - 1;
@@ -227,6 +258,7 @@ impl Dash {
             Some(Kind::ColumnChart) => vec![("← →", "walk the columns; the edge shows every series at the one picked")],
             Some(Kind::DivergingBar) => vec![("↑ ↓", "walk the rows; the edge gives the exact signed value")],
             Some(Kind::Combo) => vec![("← →", "walk the columns; the edge gives both series at the one picked")],
+            Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             _ => vec![],
         }
     }
@@ -406,9 +438,16 @@ impl Dash {
     /// counted from the newest, and the picked one always.
     #[allow(clippy::too_many_arguments)]
     fn x_labels(&self, f: &mut Frame, g: Rect, labels: &[String], start: usize, view: usize, gw: u16, sel: Option<usize>, hov: Option<usize>, limit: u16) {
+        self.x_labels_by(f, g, labels, start, view, gw, sel, hov, limit, true)
+    }
+
+    /// X labels, thinned, or with `thin` false each cut to its column.
+    #[allow(clippy::too_many_arguments)]
+    fn x_labels_by(&self, f: &mut Frame, g: Rect, labels: &[String], start: usize, view: usize, gw: u16, sel: Option<usize>, hov: Option<usize>, limit: u16, thin: bool) {
         let pal = &self.palette;
         let buf = f.buffer_mut();
         let lw = (start..start + view).map(|l| width(&labels[l])).max().unwrap_or(1);
+        let lw = if thin { lw } else { lw.min(gw.saturating_sub(1).max(1)) };
         let stride = usize::from((lw + 1).div_ceil(gw)).max(1);
         let ly = g.bottom();
         let picked = hov.or(sel).filter(|p| (start..start + view).contains(p));
@@ -719,10 +758,164 @@ impl Dash {
         f.buffer_mut().set_line(r.x, r.bottom() - 1, &line, r.width);
     }
 
+    // -----------------------------------------------------------------------
+    // Waterfall
+    // -----------------------------------------------------------------------
+
+    /// A step's ends as drawn this frame: settling from where it was, or
+    /// growing out of the running total before it.
+    fn step_now(&self, motion: Motion, before: Option<&PanelData>, k: usize, n: usize, s: &c2::Step) -> (f64, f64) {
+        let was = match before {
+            Some(PanelData::Charts2(Data::Waterfall(b))) => b.steps.iter().find(|x| x.label == s.label && x.total == s.total),
+            _ => None,
+        };
+        let from = motion.settle(was.map(|x| x.from), s.from);
+        let to = motion.settle(was.map(|x| x.to), s.to);
+        let u = grow::wave(motion.entering(), k, n);
+        (from, from + (to - from) * u)
+    }
+
+    fn draw_waterfall(&self, f: &mut Frame, i: usize, r: Rect, w: &c2::Waterfall, hovered: Option<usize>) {
+        let pal = &self.palette;
+        let fmt = &self.dash.panels[i].fmt;
+        let steps = &w.steps;
+        let n = steps.len();
+        let summary = waterfall_summary(w, fmt);
+        if r.height < 5 || r.width < 24 {
+            return self.draw_short(f, i, r, &PanelData::Charts2(Data::Waterfall(w.clone())), &summary);
+        }
+        let motion = self.chart_motion(i);
+        let before = match motion {
+            Motion::Settle(b, _) => Some(b),
+            _ => None,
+        };
+        let (lo, hi) = bridge_scale(steps);
+        let broken = lo > 0.0;
+        let (sel, hov) = self.picks(i, hovered);
+        let style_of = |s: &c2::Step| -> (Style, &'static str) {
+            if s.total {
+                (self.st(self.panel_color(i)), "▒")
+            } else if s.delta() >= 0.0 {
+                (self.st(pal.good), "█")
+            } else {
+                (self.st(pal.bad), "▓")
+            }
+        };
+        let words = |s: &c2::Step| if s.total { fmt_num(s.to, fmt) } else { c2::signed(s.delta(), fmt) };
+        let summary_row = |f: &mut Frame| {
+            let style = if w.mismatch.is_some() { self.st(pal.bad) } else { self.st(pal.muted) };
+            f.buffer_mut().set_line(r.x, r.bottom() - 1, &Line::from(Span::styled(fit_parts(&summary, r.width), style)), r.width);
+        };
+        // Columns when the box is tall and the steps fit two cells wide; rows otherwise.
+        let yw = [hi, lo].iter().map(|v| width(&axis(*v, fmt))).max().unwrap_or(1) + u16::from(broken);
+        let room = Rect::new(r.x + yw + 1, r.y, r.width.saturating_sub(yw + 1), r.height.saturating_sub(2));
+        let lay = slots(n, 1, room, sel);
+        if r.height >= 9 && lay.cw >= 2 && lay.view == n {
+            let Slots { cw, gw, g, .. } = lay;
+            self.visible.borrow_mut()[i] = n;
+            let ph = usize::from(g.height);
+            let span = (hi - lo).max(f64::EPSILON);
+            let e = |v: f64| (((v - lo) / span) * (ph * 8) as f64).round() as usize;
+            let row_y = |eighths: usize| g.y + (ph - 1 - (eighths / 8).min(ph - 1)) as u16;
+            let buf = f.buffer_mut();
+            for (t, v) in [hi, (hi + lo) / 2.0, lo].iter().enumerate() {
+                let y = [g.y, g.y + g.height / 2, g.bottom() - 1][t];
+                let tick = if t == 2 && broken { format!("≈{}", axis(*v, fmt)) } else { axis(*v, fmt) };
+                put(buf, g.x - yw - 1, y, &format!("{tick:>w$}", w = yw as usize), yw, self.st(pal.muted));
+                put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
+            }
+            for (k, s) in steps.iter().enumerate() {
+                let x = g.x + k as u16 * gw;
+                let (a, b) = self.step_now(motion, before, k, n, s);
+                let (style, fill) = style_of(s);
+                let (e0, e1) = (e(a.min(b).max(lo)), e(a.max(b).max(lo)));
+                let buf = f.buffer_mut();
+                for (row, glyph) in vspan(e0, e1, ph, fill) {
+                    // A total that starts below a broken axis says so at its foot.
+                    let glyph = if broken && s.total && row == 0 { "≈" } else { glyph };
+                    for dx in 0..cw {
+                        put(buf, x + dx, g.y + (ph - 1 - row) as u16, glyph, 1, style);
+                    }
+                }
+                // Landed: the connector to the next step at the running total, and the change over the column.
+                let landed = grow::wave(motion.entering(), k, n) >= 1.0;
+                if landed && k + 1 < n && !steps[k + 1].total {
+                    let y = row_y(e(s.to).saturating_sub(usize::from(e(s.to) % 8 == 0 && e(s.to) > 0)));
+                    for gx in x + cw..x + gw {
+                        super::charts::mark(buf, gx, y, "┈", self.st(pal.line));
+                    }
+                }
+                // The change over a rise and under a fall, else wherever there is room.
+                let label = words(s);
+                if landed && width(&label) <= gw - 1 {
+                    let (top, foot) = (e1.div_ceil(8), (e0 / 8).checked_sub(1));
+                    let row = match (s.total || s.delta() >= 0.0, top < ph, foot) {
+                        (true, true, _) => Some(top),
+                        (false, _, Some(f)) => Some(f),
+                        (_, true, _) => Some(top),
+                        (_, _, f) => f,
+                    };
+                    if let Some(row) = row {
+                        let y = g.y + (ph - 1 - row) as u16;
+                        let tx = (x + cw / 2).saturating_sub(width(&label) / 2).max(x.saturating_sub(1));
+                        put(buf, tx, y, &label, width(&label), self.st(pal.text));
+                    }
+                }
+                self.hit(Rect::new(x, g.y, gw.min(g.right().saturating_sub(x)).max(1), g.height + 1), Hit::Item(i, k));
+            }
+            let labels: Vec<String> = steps.iter().map(|s| s.label.clone()).collect();
+            self.x_labels_by(f, g, &labels, 0, n, gw, sel, hov, r.right(), false);
+            return summary_row(f);
+        }
+        // Rows: a label, the bridge on one shared axis, the change, the running total.
+        // Every step before the summary line.
+        let sh = u16::from(usize::from(r.height) > n);
+        let view = usize::from(r.height - sh).min(n);
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(n - view);
+        let lw = steps.iter().map(|s| width(&s.label)).max().unwrap_or(3).clamp(3, (r.width / 4).max(3));
+        let vw = steps.iter().map(|s| width(&words(s))).max().unwrap_or(1);
+        let tw = steps.iter().filter(|s| !s.total).map(|s| width(&fmt_num(s.to, fmt))).max().unwrap_or(0);
+        let bw = r.width.saturating_sub(lw + vw + tw + 3);
+        let x0 = r.x + lw + 1;
+        let cell = |v: f64| (v - lo) / (hi - lo).max(f64::EPSILON) * f64::from(bw);
+        for (slot, k) in (offset..offset + view).enumerate() {
+            let s = &steps[k];
+            let y = r.y + slot as u16;
+            let (a, b) = self.step_now(motion, before, slot, view, s);
+            let (style, fill) = style_of(s);
+            let buf = f.buffer_mut();
+            put(buf, r.x, y, &format!("{:<w$}", trunc(&s.label, lw as usize), w = lw as usize), lw, self.label_style(k, sel, hov));
+            if (b - a).abs() > 0.0 || s.total {
+                for (c, glyph) in hspan(cell(a.min(b).max(lo)), cell(a.max(b).max(lo)), fill) {
+                    let glyph = if broken && s.total && c == 0 { "≈" } else { glyph };
+                    put(buf, x0 + c.min(bw.saturating_sub(1)), y, glyph, 1, style);
+                }
+            }
+            let v = words(s);
+            put(buf, x0 + bw + 1 + vw - width(&v), y, &v, vw, if s.total { self.st(pal.text).add_modifier(Modifier::BOLD) } else { style });
+            if !s.total && tw > 0 {
+                let t = fmt_num(s.to, fmt);
+                put(buf, r.right() - width(&t), y, &t, tw, self.st(pal.muted));
+            }
+            self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
+        }
+        if sh > 0 && usize::from(r.height) > view {
+            summary_row(f);
+        }
+    }
+
     /// What a charts2 panel watches for crossings: (label, now, before).
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
         let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Waterfall(w))) if !w.steps.is_empty() => {
+                let was = match before {
+                    Some(PanelData::Charts2(Data::Waterfall(b))) => b.steps.last().map(|s| s.to),
+                    _ => None,
+                };
+                vec![("end ".into(), w.steps.last().map(|s| s.to), was)]
+            }
             Ok(PanelData::Charts2(Data::Combo(c))) if c.m.series.len() > 1 && !c.m.labels.is_empty() => {
                 let l = c.m.labels.len() - 1;
                 let s = &c.m.series[1];
@@ -785,6 +978,78 @@ fn combo_summary(c: &c2::Combo) -> String {
     let last: Vec<String> = (0..m.series.len()).map(|s| m.values[n - 1][s].map_or("—".into(), |v| fmt_num(v, c.fmt(s)))).collect();
     parts.push(format!("last {} {}", m.labels[n - 1], last.join(" · ")));
     parts.join(" · ")
+}
+
+/// `start $40k · end $48.2k · net +8.2k · 4 steps`, and a mismatch in words.
+fn waterfall_summary(w: &c2::Waterfall, fmt: &NumFmt) -> String {
+    let (Some(first), Some(last)) = (w.steps.first(), w.steps.last()) else { return String::new() };
+    let start = if first.total { first.to } else { first.from };
+    let steps = w.steps.iter().filter(|s| !s.total).count();
+    let mut parts = vec![
+        format!("start {}", fmt_num(start, fmt)),
+        format!("end {}", fmt_num(last.to, fmt)),
+        format!("net {}", c2::signed(last.to - start, fmt)),
+        format!("{steps} steps"),
+    ];
+    if let Some((k, sum, stated)) = w.mismatch {
+        parts.insert(0, format!("✕ the steps add up to {}, {} says {}", fmt_num(sum, fmt), w.steps[k].label, fmt_num(stated, fmt)));
+    }
+    parts.join(" · ")
+}
+
+/// A bridge's scale: from zero, or, when every running total sits well
+/// above zero, from a round number under the lowest so the steps read; the
+/// totals then start at a break (`≈`).
+fn bridge_scale(steps: &[c2::Step]) -> (f64, f64) {
+    let lo = steps.iter().flat_map(|s| [s.from, s.to]).fold(0.0, f64::min);
+    let hi = steps.iter().flat_map(|s| [s.from, s.to]).fold(0.0, f64::max);
+    let floor = steps.iter().flat_map(|s| if s.total { vec![s.to] } else { vec![s.from, s.to] }).fold(f64::INFINITY, f64::min);
+    if lo < 0.0 || !floor.is_finite() || floor <= 0.4 * hi || hi <= 0.0 {
+        return (lo, hi);
+    }
+    let step = cm::nice_step((hi - floor) / 2.0);
+    let base = ((floor - step) / step).floor() * step;
+    (base.max(0.0), hi)
+}
+
+/// A float from cell `a` to cell `b` (fractions of cells) in a row: the
+/// cells it covers and the glyph each takes, its ends in eighths.
+fn hspan(a: f64, b: f64, fill: &'static str) -> Vec<(u16, &'static str)> {
+    let (a, b) = (a.max(0.0), b.max(a.max(0.0)));
+    let (c0, c1) = (a.floor() as u16, b.ceil() as u16);
+    (c0..c1.max(c0 + 1))
+        .map(|c| {
+            let (l, r) = (f64::from(c).max(a), f64::from(c + 1).min(b));
+            // Three quarters of a cell or more takes the fill, so a texture keeps its look.
+            let glyph = if r - l >= 0.75 {
+                fill
+            } else if l <= f64::from(c) + 1e-9 {
+                crate::motion::EIGHTHS_H[((r - l) * 8.0).round().clamp(1.0, 8.0) as usize]
+            } else {
+                lean(((r - l) * 8.0).round().max(1.0) as usize)
+            };
+            (c, glyph)
+        })
+        .collect()
+}
+
+/// A float from `lo` to `hi` eighths up a column `rows` tall: the rows it
+/// covers (from the bottom) and the glyph each takes, half rows at a
+/// hanging end.
+fn vspan(lo: usize, hi: usize, rows: usize, fill: &'static str) -> Vec<(usize, &'static str)> {
+    let hi = hi.max(lo + 1).min(rows * 8);
+    (lo / 8..hi.div_ceil(8).min(rows))
+        .map(|row| {
+            let (b, t) = ((row * 8).max(lo) - row * 8, (row * 8 + 8).min(hi) - row * 8);
+            let glyph = match (b, t) {
+                (b, t) if t - b >= 6 => fill,
+                (0, t) => VB[t],
+                (b, 8) => hang(8 - b),
+                (b, t) => VB[(t - b).max(1)],
+            };
+            (row, glyph)
+        })
+        .collect()
 }
 
 /// `4 up · 2 down · best INITC +15.34% · worst HOOLI −4.3%`.
@@ -1189,6 +1454,65 @@ pub(crate) mod tests {
         let still = one(spec, rows(9.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 50, 14)), body(&rest));
+    }
+
+    #[test]
+    fn a_waterfall_bridges_in_columns_or_rows_and_names_a_mismatch() {
+        let d = gallery("waterfall · MRR movement this month");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("$48.2k"), "{w}x{h}:\n{s}");
+        }
+        let cols = draw(&d, 70, 14);
+        for needle in ["+$12.1k", "−$3.9k", "start", "churn", "≈$30k┤", "net +$8.2k"] {
+            assert!(cols.contains(needle), "{needle}:\n{cols}");
+        }
+        assert!(cols.contains('┈') && cols.contains('▓') && cols.contains('█'), "{cols}");
+        let rows = draw(&d, 60, 8);
+        for needle in ["contraction", "−$2.4k $52.1k", "end", "≈▒"] {
+            assert!(rows.contains(needle), "{needle}:\n{rows}");
+        }
+        assert!(draw(&d, 70, 3).contains("$40k → $48.2k · +$12.1k new · −$3.9k churn"), "{}", draw(&d, 70, 3));
+        // The data disagrees with itself: said in words, in the bad role.
+        let spec = "kind = \"waterfall\"";
+        let bad = one(spec, json!([{"name": "start", "value": 10, "total": true}, {"name": "a", "value": 5}, {"name": "end", "value": 14, "total": true}]));
+        assert!(draw(&bad, 80, 12).contains("✕ the steps add up to 15, end says 14"), "{}", draw(&bad, 80, 12));
+        assert!(draw(&bad, 80, 3).contains("✕ steps sum 15 not 14"), "{}", draw(&bad, 80, 3));
+        // Odd data: empty, a word for a value, below zero, huge, wide letters.
+        assert!(draw(&one(spec, json!([])), 40, 10).contains("nothing to show"));
+        assert!(draw(&one(spec, json!([{"name": "a", "value": "x"}])), 40, 10).contains("✕"));
+        let odd = one(spec, json!([{"name": "東京", "value": -5}, {"name": "b", "value": 1e300}, {"name": "c", "value": 2}]));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20), (40, 6)] {
+            let s = draw(&odd, w, h);
+            assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_bridge_builds_step_by_step_and_settles_what_changed() {
+        let spec = "kind = \"waterfall\"";
+        let data = |churn: f64| json!([{"name": "start", "value": 40, "total": true}, {"name": "new", "value": 12}, {"name": "churn", "value": churn}]);
+        let mut d = one(spec, data(-4.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 14);
+        let filled: Vec<usize> = (100..=106).map(|f| { at(&d, f); count(&draw(&d, 60, 14), "█▓▒▁▂▃▄▅▆▇▀▔≈") }).collect();
+        assert!(filled[0] < filled[6] && filled.windows(2).all(|w| w[0] <= w[1]), "{filled:?}");
+        at(&d, 100);
+        assert!(!draw(&d, 60, 14).contains('┈'), "connectors wait for their step to land");
+        at(&d, 106);
+        assert_eq!(draw(&d, 60, 14), rest);
+        at(&d, 200);
+        feed(&mut d, data(-9.0));
+        at(&d, 1200);
+        let after = draw(&d, 60, 14);
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 14)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 14)), body(&after));
+        let still = one(spec, data(-4.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 14)), body(&rest));
     }
 
     #[test]

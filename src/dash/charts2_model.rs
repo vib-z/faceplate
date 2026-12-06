@@ -625,7 +625,7 @@ impl Data {
                 Some(if s.total {
                     format!("{} {}{}", s.label, n(s.to), if s.computed { " (the steps' sum)" } else { "" })
                 } else {
-                    format!("{} {} · {} → {}", s.label, signed(s.delta(), fmt), n(s.from), n(s.to))
+                    format!("{} {} · running {}", signed(s.delta(), fmt), s.label, n(s.to))
                 })
             }
             Data::Depth(b) => {

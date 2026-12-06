@@ -797,6 +797,22 @@ series = [
 target = 30
 ```
 
+### waterfall
+
+A bridge from a start total through signed steps to an end total: MRR movement (new, expansion, contraction, churn), a P&L bridge, budget variance. Each step floats from the running total before it: rises `█` in the good role, falls `▓` in the bad role, totals `▒` in the panel's colour. A wide, tall box draws columns, with a dotted connector `┈` at each running total and every change written over a rise or under a fall (`+$12.1k`, `−$3.9k`); every step is named under its column, cut to fit. A narrow or short box draws a row per step on one shared axis, then the change and the running total: `churn ▓▓▓ −$3.9k $48.2k`. When every running total sits well above zero, the axis starts at a round number under the lowest, so the steps read, and the totals start at a break `≈`, on the axis too (`≈$30k┤`). Rows read by role, like timeline: `label` (`name`, `label`, `step`, `title`, `category`), `value` (`value`, `amount`, `delta`, `change`) and `total` (`total`, `is_total`, `subtotal`, `type`, `kind`: `true`, or a word such as `total`, `subtotal`, `start` or `end`). A total resets the running total. When the data has no end total, one named `end` closes the bridge with the steps' sum. When a total disagrees with the steps before it, the last line says so in the bad role: `✕ the steps add up to $48.2k, end says $48.1k`. Otherwise it reads `start $40k · end $48.2k · net +$8.2k · 4 steps`. In one row: `$40k → $48.2k · +$12.1k new · −$3.9k churn`, then `$40k → $48.2k · net +$8.2k`, then the ends. Hovering or picking a step gives `+$12.1k new · running $52.1k`. With `warn` or `bad`, the end total alarms when it crosses a line.
+
+Motion: while the first data loads, a skeleton of columns in shades with the scan. Then the bridge builds: each step grows from the running total in eighths, one after another, its connector drawn as it lands, the end total last, within 600 ms. On a change the steps that moved settle within 300 ms, the rest stay still. The end total crossing `warn` or `bad` pulses reversed twice, then holds bold, with a toast. At rest every step is signed and every total plain; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "MRR movement"
+source = "billing"
+kind = "waterfall"
+items = "mrr"                   # rows such as { step = "new", amount = 12100 }
+format = "compact"
+prefix = "$"
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

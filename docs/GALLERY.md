@@ -6112,4 +6112,103 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### waterfall
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "waterfall · MRR movement this month"
+source = "charts2"
+kind = "waterfall"
+items = "mrr"
+format = "compact"
+prefix = "$"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ waterfall · MRR movement th╮
+│$40k → $48.2k · net +$8.2k  │
+│4 steps                     │
+╰ start $40k ────────────────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ waterfall · MRR movement this month ─────────── just now ╮
+│   $54.5k┤        +$12.1k ██████┈┈▓▓▓▓▓▓                  │
+│                  ██████┈┈+$2.4k  −$2.4k┈┈▓▓▓▓▓▓  $48.2k  │
+│                  ██████                  ▀▀▀▀▀▀  ▃▃▃▃▃▃  │
+│                  ██████                  −$3.9k  ▒▒▒▒▒▒  │
+│           $40k   ██████                          ▒▒▒▒▒▒  │
+│   $42.2k┤▁▁▁▁▁▁┈┈██████                          ▒▒▒▒▒▒  │
+│          ▒▒▒▒▒▒                                  ▒▒▒▒▒▒  │
+│          ▒▒▒▒▒▒                                  ▒▒▒▒▒▒  │
+│          ▒▒▒▒▒▒                                  ▒▒▒▒▒▒  │
+│    ≈$30k┤≈≈≈≈≈≈                                  ≈≈≈≈≈≈  │
+│          start   new     expans… contra… churn   end     │
+│start $40k · end $48.2k · net +$8.2k · 4 steps            │
+╰ start $40k ──────────────────────────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ waterfall · MRR movement this month ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│                                                     $54.5k┤        +$12.1k ██████┈┈▓▓▓▓▓▓                                                                    │
+│                                                                    ██████┈┈+$2.4k  −$2.4k┈┈▓▓▓▓▓▓  $48.2k                                                    │
+│                                                                    ██████                  ▀▀▀▀▀▀  ▃▃▃▃▃▃                                                    │
+│                                                                    ██████                  −$3.9k  ▒▒▒▒▒▒                                                    │
+│                                                             $40k   ██████                          ▒▒▒▒▒▒                                                    │
+│                                                     $42.2k┤▁▁▁▁▁▁┈┈██████                          ▒▒▒▒▒▒                                                    │
+│                                                            ▒▒▒▒▒▒                                  ▒▒▒▒▒▒                                                    │
+│                                                            ▒▒▒▒▒▒                                  ▒▒▒▒▒▒                                                    │
+│                                                            ▒▒▒▒▒▒                                  ▒▒▒▒▒▒                                                    │
+│                                                      ≈$30k┤≈≈≈≈≈≈                                  ≈≈≈≈≈≈                                                    │
+│                                                            start   new     expans… contra… churn   end                                                       │
+│start $40k · end $48.2k · net +$8.2k · 4 steps                                                                                                                │
+╰ start $40k ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

@@ -753,3 +753,12 @@ target = 30
 warn = 28
 bad = 25
 size = "large"
+
+[[panel]]
+title = "waterfall · MRR movement this month"
+source = "charts2"
+kind = "waterfall"
+items = "mrr"
+format = "compact"
+prefix = "$"
+size = "large"

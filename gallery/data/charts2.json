@@ -122,5 +122,33 @@
       "symbol": "HOOLI",
       "change": -4.3
     }
+  ],
+  "mrr": [
+    {
+      "step": "start",
+      "amount": 40000,
+      "type": "start"
+    },
+    {
+      "step": "new",
+      "amount": 12100
+    },
+    {
+      "step": "expansion",
+      "amount": 2400
+    },
+    {
+      "step": "contraction",
+      "amount": -2400
+    },
+    {
+      "step": "churn",
+      "amount": -3900
+    },
+    {
+      "step": "end",
+      "amount": 48200,
+      "type": "end"
+    }
   ]
 }

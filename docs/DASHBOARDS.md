@@ -234,6 +234,8 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A `status` row that says working and has no value to show thinks: three dots roll, `●•·`. Reduced motion shows `◐`.
 - A flipped switch moves its knob across in four steps.
 - A recording's bars rise and fall three times a second, as tall as its level.
+- A meter reading, or a level's newest sample, that crosses into warn or bad shows reversed twice in two seconds, then stays bold beside its word, and a toast says so. Only the crossing pulses: a reading already past the line stays bold and still.
+- A running progress row shows its pace once a second result has come: `~3m` left at the rate between the last two results, counting down between fetches, or `stalled` once nothing has moved for 30 seconds. A single progress panel says `about 3m left` or `stalled 2m`.
 - A panel whose data changes pings once in its title (`· ∘ ○ ◌`). A feed that changes on every refresh pings once, then stays quiet until ten seconds pass without a change.
 - A KPI, a bar or a meter settles on its new value in eighths within 300 ms.
 - A changed price on a tape goes bold from its first changed digit for 300 ms. Its `▲` or `▼` stays until the next change. When over a quarter of the values change at once, none flash.
@@ -242,7 +244,7 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - A panel with no data yet shows its shape in shade glyphs with a scan across it, and the word `loading`.
 - Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `@` opens the log of every toast so far.
 
-`motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. New rows arrive at once. Numbers, ages, countdowns and recording times stay live. Every `--print` snapshot is drawn still.
+`motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. New rows arrive at once, and a crossing goes straight to bold. Numbers, ages, countdowns and recording times stay live. Every `--print` snapshot is drawn still.
 
 ## Panels for people and agents
 

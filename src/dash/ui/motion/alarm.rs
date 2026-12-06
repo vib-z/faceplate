@@ -39,6 +39,16 @@ impl Dash {
         }
     }
 
+    /// A one-off event, such as a new high: reversed twice at 1 Hz after
+    /// the change that made it, then bold. Reduced motion goes straight to
+    /// bold.
+    pub(in crate::dash::ui) fn event_pulse(&self, i: usize) -> Modifier {
+        match self.since(i, self.tick()) {
+            Some(s) if s < 3 * PULSE && (s / PULSE) % 2 == 0 => Modifier::REVERSED,
+            _ => Modifier::BOLD,
+        }
+    }
+
     /// A KPI past its `warn` or `bad`: the tone, the word and the alarm's
     /// style, for core's KPI.
     pub(in crate::dash::ui) fn kpi_alarm(&self, i: usize) -> Option<(Color, &'static str, Modifier)> {
@@ -95,7 +105,8 @@ impl Dash {
             _ if p.kind.is_charts2() => self.charts2_watch(i),
             _ => return,
         };
-        let mut news = vec![];
+        // A charts2 kind's own events, such as a new high.
+        let mut news = if p.kind.is_charts2() { self.charts2_news(i) } else { vec![] };
         for (label, now, was) in pairs {
             let r = self.rank(i, now);
             if r > self.rank(i, was) && was.is_some() {

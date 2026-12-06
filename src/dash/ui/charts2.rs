@@ -26,6 +26,7 @@ use crate::motion::EIGHTHS_V as VB;
 
 mod radar;
 mod radial;
+mod range_bar;
 mod sankey;
 mod share_area;
 
@@ -43,7 +44,7 @@ fn hang(eighths: usize) -> &'static str {
 
 /// Kinds whose rows the wheel scrolls.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar)
+    matches!(k, Kind::DivergingBar | Kind::Waterfall | Kind::Sankey | Kind::Radial | Kind::Radar | Kind::RangeBar)
 }
 
 /// Marks for a combo's lines, so they read without colour.
@@ -99,6 +100,7 @@ impl Dash {
             PanelData::Charts2(Data::Depth(b)) => self.draw_depth(f, i, r, b, hovered),
             PanelData::Charts2(Data::Sankey(s)) => self.draw_sankey(f, i, r, s, hovered),
             PanelData::Charts2(Data::Rings(rings)) => self.draw_radial(f, i, r, rings, hovered),
+            PanelData::Charts2(Data::Ranges(rows)) => self.draw_range_bars(f, i, r, rows, hovered),
             _ => self.draw_captions(f, i, r, d, hovered),
         }
     }
@@ -242,6 +244,7 @@ impl Dash {
                 ladder(forms)
             }
             PanelData::Matrix(m) if p.kind == Kind::Radar => self.radar_line(i, m, w),
+            PanelData::Charts2(Data::Ranges(rows)) => self.range_line(i, rows, w),
             PanelData::Matrix(m) if p.kind == Kind::ShareArea => {
                 let first = self.share_legend(i, m, false, true).into_iter().take(4).collect();
                 ladder(vec![self.share_legend(i, m, false, true), self.share_legend(i, m, false, false), first])
@@ -326,6 +329,12 @@ impl Dash {
                 let rank = pts.iter().filter(|o| o.value > x.value).count() + 1;
                 Some(format!("{} {} {} · {} of {} by change", x.label, updown(x.value).0, c2::signed(x.value, &p.fmt), ordinal(rank), pts.len()))
             }
+            PanelData::Charts2(Data::Ranges(rows)) => {
+                let x = rows.get(item)?;
+                let n = |v: f64| fmt_num(v, &p.fmt);
+                let mark = x.mark.map_or(String::new(), |m| format!(" · {} from {}", updown(x.value - m).0, n(m)));
+                Some(format!("{} {} · range {}–{} · {}{mark}", x.label, n(x.value), n(x.low), n(x.high), x.place()))
+            }
             PanelData::Matrix(m) if p.kind == Kind::Radar => {
                 let label = m.labels.get(item)?;
                 let parts: Vec<String> = self.shown(i, m).iter().map(|s| format!("{} {}", m.series[*s], m.values[item][*s].map_or("—".into(), |v| fmt_num(v, &p.fmt)))).collect();
@@ -351,6 +360,7 @@ impl Dash {
             Some(Kind::Waterfall) => vec![("← → / ↑ ↓", "walk the steps; the edge gives each one's change and running total")],
             Some(Kind::Depth) => vec![("← → / ↑ ↓", "walk the levels, bids then asks; the edge gives each one's price and depth")],
             Some(Kind::ShareArea) => vec![("← →", "walk the points; the edge gives every series' share there and the whole")],
+            Some(Kind::RangeBar) => vec![("↑ ↓", "walk the rows; the edge gives each one's range, where it sits and its move from the mark")],
             Some(Kind::Radar) => vec![("← → / ↑ ↓", "walk the axes, clockwise from the top; the edge gives every series there")],
             Some(Kind::Radial) => vec![("↑ ↓", "walk the rings, outer first; the edge gives each one's value, max and percent")],
             Some(Kind::Sankey) => vec![("↑ ↓", "walk the flows, biggest first; the picked one draws in the accent")],
@@ -1121,6 +1131,16 @@ impl Dash {
     pub(super) fn charts2_watch(&self, i: usize) -> Vec<(String, Option<f64>, Option<f64>)> {
         let before = self.panels[i].before.as_ref();
         match &self.panels[i].data {
+            Ok(PanelData::Charts2(Data::Ranges(rows))) => rows
+                .iter()
+                .map(|x| {
+                    let was = match before {
+                        Some(PanelData::Charts2(Data::Ranges(o))) => o.iter().find(|y| y.label == x.label).map(|y| y.value),
+                        _ => None,
+                    };
+                    (format!("{} ", x.label), Some(x.value), was)
+                })
+                .collect(),
             Ok(PanelData::Charts2(Data::Rings(rings))) => rings
                 .iter()
                 .map(|x| {
@@ -2128,6 +2148,69 @@ pub(crate) mod tests {
         let still = one(spec, data(8.0));
         still.hold_still();
         assert_eq!(body(&draw(&still, 60, 16)), body(&rest));
+    }
+
+    #[test]
+    fn range_bars_place_each_value_between_its_low_and_high_in_words() {
+        let d = gallery("range_bar · 52-week range, last price");
+        for (w, h) in [(30, 6), (60, 20), (160, 40)] {
+            let s = draw(&d, w, h);
+            assert!(s.contains("176.8"), "{w}x{h}:\n{s}");
+        }
+        let wide = draw(&d, 90, 10);
+        for needle in ["ACME  176.8 124.2 ├", "┤ 198.2 71% of range  ▲ +1.2%", "▼ −2.1%", "100% of range", "INITC at its high 88.4"] {
+            assert!(wide.contains(needle), "{needle}:\n{wide}");
+        }
+        assert!(wide.contains('┊') && wide.contains('●'), "{wide}");
+        assert!(draw(&d, 60, 3).contains("ACME 176.8 ├─────●──┤ 71% of range ▲ +1.2%"), "{}", draw(&d, 60, 3));
+        // Shared: one axis over every row; bands shade the track.
+        let spec = "kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"";
+        let rows = json!({"r": [{"k": "a", "v": 5, "lo": 0, "hi": 10}, {"k": "b", "v": 25, "lo": 20, "hi": 40}]});
+        let shared = one(&format!("{spec}\nshared = true\nbands = [10, 30]"), rows.clone());
+        at(&shared, 1000);
+        let s = draw(&shared, 70, 6);
+        assert!(s.lines().nth(1).is_some_and(|l| l.contains(" 0 ") && l.contains("40")), "{s}");
+        assert!(s.contains('┄') || s.contains('═'), "{s}");
+        // Odd data: low over high, past the high, a flat range, empty, wide letters.
+        assert!(draw(&one(spec, json!({"r": [{"k": "a", "v": 1, "lo": 5, "hi": 2}]})), 60, 6).contains("✕"));
+        let odd = one(spec, json!({"r": [{"k": "東京", "v": 12, "lo": 0, "hi": 10}, {"k": "b", "v": 3, "lo": 3, "hi": 3}, {"k": "c", "lo": 0, "hi": 1}]}));
+        assert!(draw(&one(spec, json!({"r": [{"k": "c", "v": "x", "lo": 0, "hi": 1}]})), 60, 6).contains("value x is not a number"));
+        let s = draw(&odd, 70, 6);
+        assert!(s.contains("above range") && s.contains("flat range"), "{s}");
+        assert!(draw(&one(spec, json!({"r": []})), 40, 6).contains("nothing to show"));
+        odd.hold_still();
+        for (w, h) in [(20, 3), (30, 6), (60, 20)] {
+            assert!(!draw(&odd, w, h).contains("NaN"));
+        }
+    }
+
+    #[test]
+    fn range_tracks_trace_then_markers_slide_and_a_new_high_pulses_and_toasts() {
+        let spec = "kind = \"range_bar\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nlow = \"r[].lo\"\nhigh = \"r[].hi\"";
+        let data = |v: f64| json!({"r": [{"k": "a", "v": v, "lo": 0, "hi": 10}, {"k": "b", "v": 4, "lo": 0, "hi": 10}]});
+        let mut d = one(spec, data(6.0));
+        at(&d, 1000);
+        let rest = draw(&d, 60, 6);
+        at(&d, 100);
+        assert!(!draw(&d, 60, 6).contains('●'), "markers wait for their tracks");
+        let track: Vec<usize> = (100..=104).map(|f| { at(&d, f); count(&draw(&d, 60, 6), "─├┤●") }).collect();
+        assert!(track.windows(2).all(|w| w[0] <= w[1]) && track[0] < track[2], "{track:?}");
+        at(&d, 104);
+        assert_eq!(draw(&d, 60, 6), rest);
+        // Past its high: the marker settles there, the words say it, a toast says it.
+        at(&d, 200);
+        feed(&mut d, data(11.0));
+        assert!(d.toasts.iter().any(|t| t.text == "p: a 11 new high"), "{:?}", d.toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
+        at(&d, 1200);
+        let after = draw(&d, 60, 6);
+        assert!(after.contains("new high"), "{after}");
+        at(&d, 201);
+        assert_ne!(body(&draw(&d, 60, 6)), body(&after), "settling");
+        at(&d, 203);
+        assert_eq!(body(&draw(&d, 60, 6)), body(&after));
+        let still = one(spec, data(6.0));
+        still.hold_still();
+        assert_eq!(body(&draw(&still, 60, 6)), body(&rest));
     }
 
     #[test]

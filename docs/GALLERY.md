@@ -6709,4 +6709,105 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### range_bar
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "range_bar · 52-week range, last price"
+source = "charts2"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+format = "number"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ range_bar · 52-week range, ╮
+│ACME  176.8 ├─────────┊●───┤│
+│GLOBX  42.1 ├───────────●┊─┤│
+╰ ACME 176.8 · range… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ range_bar · 52-week range, last price ───────── just now ╮
+│ACME  176.8 124.2 ├───────●──┤ 198.2 71% of range  ▲ +1.2%│
+│GLOBX  42.1    31 ├────────●─┤ 44.9  79% of range  ▼ −2.1%│
+│INITC  88.4  60.2 ├─────────┊● 88.4  100% of range ▲ +2.9%│
+│UMBRL  12.3  11.8 ●┊─────────┤ 25.4  3% of range   ▼ −4.7%│
+│WAYNE 310.5   250 ├───────●──┤ 330   75% of range  ▲ +1.8%│
+│HOOLI  61.2    58 ├●─────────┤ 96.3  8% of range   ▲ +1.8%│
+│INITC at its high 88.4 · lowest UMBRL 3% of range · 6 rows│
+╰ ACME 176.8 · range 124.2–198.2 · 71% of range · ▲… ──────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ range_bar · 52-week range, last price ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│ACME  176.8 124.2 ├───────────────────────────────┊●─────────────┤ 198.2 71% of range  ▲ +1.2%                                                                │
+│GLOBX  42.1    31 ├─────────────────────────────────────●──┊─────┤ 44.9  79% of range  ▼ −2.1%                                                                │
+│INITC  88.4  60.2 ├──────────────────────────────────────────┊───● 88.4  100% of range ▲ +2.9%                                                                │
+│UMBRL  12.3  11.8 ├─●─┊──────────────────────────────────────────┤ 25.4  3% of range   ▼ −4.7%                                                                │
+│WAYNE 310.5   250 ├───────────────────────────────┊───●──────────┤ 330   75% of range  ▲ +1.8%                                                                │
+│HOOLI  61.2    58 ├──┊●──────────────────────────────────────────┤ 96.3  8% of range   ▲ +1.8%                                                                │
+│INITC at its high 88.4 · lowest UMBRL 3% of range · 6 rows                                                                                                    │
+╰ ACME 176.8 · range 124.2–198.2 · 71% of range · ▲ from 174.7 ────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

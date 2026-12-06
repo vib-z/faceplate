@@ -810,3 +810,14 @@ series = ["scores[].ours", "scores[].rival"]
 max = 10
 format = "int"
 size = "large"
+
+[[panel]]
+title = "range_bar · 52-week range, last price"
+source = "charts2"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+format = "number"

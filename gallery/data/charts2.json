@@ -551,5 +551,49 @@
       "ours": 8,
       "rival": 6
     }
+  ],
+  "stocks": [
+    {
+      "sym": "ACME",
+      "last": 176.8,
+      "low52": 124.2,
+      "high52": 198.2,
+      "prev": 174.7
+    },
+    {
+      "sym": "GLOBX",
+      "last": 42.1,
+      "low52": 31.0,
+      "high52": 44.9,
+      "prev": 43.0
+    },
+    {
+      "sym": "INITC",
+      "last": 88.4,
+      "low52": 60.2,
+      "high52": 88.4,
+      "prev": 85.9
+    },
+    {
+      "sym": "UMBRL",
+      "last": 12.3,
+      "low52": 11.8,
+      "high52": 25.4,
+      "prev": 12.9
+    },
+    {
+      "sym": "WAYNE",
+      "last": 310.5,
+      "low52": 250.0,
+      "high52": 330.0,
+      "prev": 305.0
+    },
+    {
+      "sym": "HOOLI",
+      "last": 61.2,
+      "low52": 58.0,
+      "high52": 96.3,
+      "prev": 60.1
+    }
   ]
 }

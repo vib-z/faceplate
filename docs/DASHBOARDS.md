@@ -98,7 +98,7 @@ In `--print` and `--json`, a live source counts as stale once it is older than i
 
 ## Motion panels
 
-Eleven more kinds show work in flight. Each one reads as text: a glyph plus the data's own word, a number or a time, never colour alone. `gallery/motion.toml` shows every kind, two ways each, on the frozen sim feeds in `gallery/data`; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move. `docs/GALLERY.md` has captures of each kind at three sizes.
+Eleven more kinds show work in flight. Each one reads as text: a glyph plus the data's own word, a number or a time, never colour alone. `gallery/motion.toml` shows every kind on the frozen sim feeds in `gallery/data`; run `python3 gallery/sim.py --watch gallery/data` beside it to see them move. `docs/GALLERY.md` has captures of each kind at three sizes.
 
 | Kind | Shows | Fields |
 |---|---|---|

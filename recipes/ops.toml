@@ -1,7 +1,8 @@
 # Service health: requests, latency, errors, health checks and deploys, live.
 # Made-up data from gallery/sim.py (metrics every second, checks every 30 s).
 # To use it for real, swap each exec source for a command or MCP tool that
-# prints the same fields (rps, p95_ms, errors, cpu; name, status, latency_ms).
+# prints the same fields (rps, p95_ms, errors, cpu; name, status, latency_ms,
+# a history of daily uptime; regions with lat and lon).
 title = "Service health"
 stale_after = "10s"
 
@@ -100,6 +101,22 @@ title = "Health checks"
 source = "checks"
 kind = "checks"
 items = "checks"
+size = "large"
+
+[[panel]]
+title = "Uptime · 90 days"
+source = "checks"
+kind = "uptime"
+items = "checks"   # each check's history: a day's date and uptime %
+size = "large"
+
+[[panel]]
+title = "p95 by region"
+source = "checks"
+kind = "map"
+items = "regions"   # name, lat, lon, status, p95_ms
+fields = { value = "p95_ms" }
+suffix = " ms"
 size = "large"
 
 [[panel]]

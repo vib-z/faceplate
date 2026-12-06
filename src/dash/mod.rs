@@ -897,8 +897,9 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     result
 }
 
-/// The dashboard for agents: every panel's data as values and as the text a
-/// person sees, its caption and error, and when each source was fetched.
+/// The dashboard for agents: every panel's data as values, its summary (the
+/// line it draws when folded), its caption and error, and when each source
+/// was fetched.
 pub fn json_view(d: &Dash) -> Value {
     let panels: Vec<Value> = d
         .dash
@@ -936,6 +937,7 @@ pub fn json_view(d: &Dash) -> Value {
                 "kind": p.kind.name(),
                 "data": data,
                 "previous": ps.prev_number,
+                "summary": d.panel_summary(i),
                 "caption": d.caption_text(i),
                 "error": error,
                 "source_error": source_error,
@@ -1733,6 +1735,9 @@ kind = "text"
         assert_eq!(p[1]["data"]["text"], "$1,196.00");
         assert_eq!(p[2]["data"], Value::Null);
         assert_eq!(p[2]["error"], "reading local/latency.txt: gone");
+        assert_eq!(p[0]["summary"], "4");
+        assert_eq!(p[2]["summary"], "✕ reading local/latency.txt: gone", "a failure as glyph plus words");
+        assert_eq!(p[3]["summary"], "paid 2 · open 1 · refunded 1");
         assert_eq!(p[3]["data"]["points"][0]["label"], "paid");
         assert_eq!(
             p[3]["caption"], "paid · 2 (2 rows)",

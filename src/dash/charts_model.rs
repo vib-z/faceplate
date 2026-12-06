@@ -464,7 +464,8 @@ fn parts(panel: &Panel, pts: Vec<Point>) -> Result<Vec<Point>, String> {
 /// A part's share of a whole: rounded, but a part above nothing never says
 /// 0% and a part short of the whole never says 100%. "—" without a whole.
 pub fn share_text(v: f64, total: f64) -> String {
-    if !(total > 0.0) || !v.is_finite() {
+    // A total past f64 (values that overflowed adding up) gives no share.
+    if !(total > 0.0) || !total.is_finite() || !v.is_finite() {
         return "—".into();
     }
     match v.max(0.0) / total * 100.0 {
@@ -1252,7 +1253,8 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
                             None => format!("{name} —"),
                         }),
                 );
-                if m.series.len() > 1 {
+                // A total of nothing is no total, not 0.
+                if m.series.len() > 1 && m.values[l].iter().any(Option::is_some) {
                     let t = m.total(l);
                     parts.push(if t.is_finite() { format!("total {}", n(t)) } else { "total too large to add up".into() });
                 }

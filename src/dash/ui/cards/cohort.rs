@@ -243,6 +243,38 @@ cohort = true
         d.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
+    /// Review finding 3: long-form rows that name a later period first.
+    #[test]
+    fn periods_run_in_their_own_order_so_the_first_is_the_baseline() {
+        let d = fed(SPEC, json!({"rows": [
+            {"cohort": "Alpha", "week": "W1", "active": 25},
+            {"cohort": "Alpha", "week": "W0", "active": 100},
+            {"cohort": "Beta", "week": "W0", "active": 20},
+            {"cohort": "Beta", "week": "W1", "active": 10},
+            {"cohort": "Gamma", "week": "W1", "active": 5},
+        ]}), 100);
+        let c = cohort(&d);
+        assert_eq!(c.periods, ["W0", "W1"]);
+        assert_eq!((c.share(0, 1), c.share(1, 1)), (Some(25.0), Some(50.0)));
+        let j = d.panels[0].data.as_ref().unwrap().json(&Default::default());
+        assert_eq!(j["average"], json!([100.0, 29.2]));
+        // Without its baseline a cohort has no share, and says so.
+        assert_eq!((c.size(2), c.share(2, 1)), (None, None));
+        assert_eq!(c.caption(5, &Default::default()).unwrap(), "Gamma · W1 · 5 · no W0 count to compare with");
+        // Dates order by date; labels that are not one kind keep their order.
+        let d = fed(SPEC, json!({"rows": [
+            {"cohort": "A", "week": "2026-11-09", "active": 5},
+            {"cohort": "A", "week": "2026-11-02", "active": 10},
+        ]}), 100);
+        assert_eq!(cohort(&d).periods, ["2026-11-02", "2026-11-09"]);
+        let d = fed(SPEC, json!({"rows": [
+            {"cohort": "A", "week": "start", "active": 10},
+            {"cohort": "A", "week": "W2", "active": 5},
+            {"cohort": "A", "week": "W1", "active": 6},
+        ]}), 100);
+        assert_eq!(cohort(&d).periods, ["start", "W2", "W1"]);
+    }
+
     #[test]
     fn a_cohort_reads_each_cell_as_a_share_of_its_first_period() {
         let d = fed(SPEC, rows(250, true), 100);

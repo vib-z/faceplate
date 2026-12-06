@@ -245,6 +245,14 @@ impl Dash {
             self.status = Some(("a refresh is running; choose again when it lands".into(), false));
             return None;
         }
+        // The values filled in are checked as the source is; one that fails
+        // is not chosen.
+        let mut list = self.dash.filters.list.clone();
+        list[fi].active = k;
+        if let Err(e) = self.dash.filters.check(&list) {
+            self.status = Some((format!("{} {:?} not chosen: {e:#}", list[fi].title, list[fi].value()), true));
+            return None;
+        }
         self.dash.filters.list[fi].active = k;
         for s in b::apply(&mut self.dash, Some(fi)) {
             crate::dash::prepare(&mut self.dash.sources[s], &self.dash.dir);
@@ -325,6 +333,35 @@ value = "n"
             d.set_fetched(s, Fetched { at: crate::views::now(), result });
         }
         d
+    }
+
+    /// A board of one exec source `s` that takes `filters`, read by a KPI.
+    fn exec_board(filters: &str, exec: &str) -> String {
+        format!("title = \"t\"\n{filters}\n[[source]]\nid = \"s\"\nexec = {exec}\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n")
+    }
+
+    /// Review finding 1: the read-only and secret checks run on the values
+    /// filled in, not only on the template.
+    #[test]
+    fn a_value_that_makes_a_source_write_is_refused_at_load_on_restore_and_on_a_choice() {
+        let one = exec_board("[[filter]]\nid = \"verb\"\noptions = [\"pr\", \"delete\"]", r#"["gh", "{filter.verb}", "list"]"#);
+        let e = format!("{:#}", Dashboard::parse(&one).unwrap_err());
+        assert!(e.contains(r#"filter "verb" = "delete": source "s": "delete" looks like it writes or changes something"#), "{e}");
+        // Each value reads with the other's default; together they write.
+        let two = exec_board(
+            "[[filter]]\nid = \"a\"\noptions = [\"x\", \"del\"]\n[[filter]]\nid = \"b\"\noptions = [\"y\", \"ete\"]",
+            r#"["tool", "{filter.a}{filter.b}"]"#,
+        );
+        let mut d = board(&two);
+        assert!(d.choose_filter(0, 1).is_some(), "del with y reads");
+        assert!(d.choose_filter(1, 1).is_none(), "del with ete writes");
+        assert_eq!(d.dash.filters.list[1].value(), "y", "the chip keeps its value");
+        let (msg, bad) = d.status.clone().unwrap();
+        assert!(bad && msg.contains(r#"B "ete" not chosen: source "s": "delete" looks like it writes"#), "{msg}");
+        let mut dash = Dashboard::parse(&two).unwrap();
+        let saved = [("a".to_string(), "del".to_string()), ("b".to_string(), "ete".to_string())].into();
+        dash.filters.restore(&saved);
+        assert_eq!(dash.filters.saved(), [("a".to_string(), "x".to_string()), ("b".to_string(), "y".to_string())].into(), "a saved pair that writes is not restored");
     }
 
     fn line(d: &Dash, w: u16, h: u16, y: usize) -> String {

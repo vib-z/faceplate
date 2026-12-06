@@ -894,6 +894,12 @@ columns = [
 ]
 
 [[panel]]
+title = "changelog · releases and incidents"
+source = "cards"
+kind = "changelog"
+items = "changes"
+
+[[panel]]
 title = "month_grid · net sales by day"
 source = "cards"
 kind = "calendar"

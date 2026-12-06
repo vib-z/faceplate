@@ -11,6 +11,7 @@ pub mod tree;
 pub mod cohort;
 pub mod month;
 pub mod compare;
+pub mod changelog;
 pub mod groups;
 pub use board::Entry;
 
@@ -23,14 +24,14 @@ use super::spec::{Kind, Max, Panel, PanelSpec, Size};
 impl Kind {
     /// The kinds this module evaluates and `ui::cards` draws.
     pub fn is_card(self) -> bool {
-        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree)
+        matches!(self, Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog)
     }
 }
 
 pub fn default_size(kind: Kind) -> Size {
     match kind {
         Kind::StatCard => Size::Small,
-        Kind::TokenMeter | Kind::Tree => Size::Medium,
+        Kind::TokenMeter | Kind::Tree | Kind::Changelog => Size::Medium,
         _ => Size::Large,
     }
 }
@@ -50,6 +51,14 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("output_cost", "output_cost ?? costs.output"),
             ("reasoning_cost", "reasoning_cost ?? costs.reasoning"),
             ("cache_cost", "cache_cost ?? costs.cache_read ?? costs.cache"),
+        ],
+        Kind::Changelog => &[
+            ("version", "version ?? tag_name ?? release"),
+            ("date", "date ?? published_at ?? at ?? created_at ?? time"),
+            ("tag", "tag ?? label ?? type ?? kind"),
+            ("title", "title ?? name ?? summary"),
+            ("body", "body ?? notes ?? text ?? description"),
+            ("status", "status ?? state"),
         ],
         _ => &[],
     }
@@ -232,6 +241,7 @@ pub enum Card {
     Month(month::Month),
     /// A compare table: a table with `versus = true`.
     Compare(compare::Compare),
+    Changelog(Vec<changelog::Entry>),
 }
 
 /// The four kinds of token a context holds, in the bar's order.
@@ -476,6 +486,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Bar if cfg.rank => Ok(Card::Board(board::evaluate(panel, rows, skip, cfg.fields.get("detail")))),
         Kind::Heatmap if cfg.cohort => Ok(Card::Cohort(cohort::evaluate(panel, rows, skip))),
         Kind::Tree => Ok(Card::Tree(tree::evaluate(panel, rows, skip, &cfg.fields))),
+        Kind::Changelog => Ok(Card::Changelog(changelog::evaluate(items(cfg.items.as_ref(), root), &cfg.fields))),
         Kind::Calendar if cfg.month => Ok(Card::Month(month::evaluate(panel, rows, skip))),
         Kind::Table if cfg.versus => Ok(Card::Compare(compare::evaluate(panel, rows, skip, cfg.recommend.as_deref()))),
         k => Err(format!("{} is not a card", k.name())),
@@ -543,6 +554,7 @@ impl Card {
             Card::Tree(t) => t.len(),
             Card::Month(m) => m.len(),
             Card::Compare(c) => c.len(),
+            Card::Changelog(e) => e.len(),
         }
     }
 
@@ -556,6 +568,7 @@ impl Card {
             Card::Tree(t) => t.first().map(|n| n.value),
             Card::Month(m) => Some(m.total()).filter(|_| m.len() > 0),
             Card::Compare(_) => None,
+            Card::Changelog(_) => None,
         }
     }
 
@@ -585,6 +598,7 @@ impl Card {
                 let ft = c.features.get(f)?;
                 Some(json!({"option": c.options.get(o)?, "feature": ft.name, "value": ft.cells.get(o)?.text(), "best": ft.best.contains(&o), "note": ft.notes.get(o)?}))
             }
+            Card::Changelog(e) => e.get(i).map(|x| x.row.clone()),
         }
     }
 
@@ -604,6 +618,7 @@ impl Card {
                 let (f, o) = c.at(k);
                 Some(format!("{} {}", c.features.get(f)?.name, c.options.get(o)?))
             }
+            Card::Changelog(e) => e.get(k).map(changelog::Entry::key),
         }
     }
 
@@ -644,6 +659,7 @@ impl Card {
             Card::Tree(t) => tree::caption(t, i, fmt),
             Card::Month(m) => m.caption(i, fmt),
             Card::Compare(c) => c.caption(i),
+            Card::Changelog(e) => changelog::caption(e, i),
         }
     }
 
@@ -666,6 +682,7 @@ impl Card {
             Card::Tree(t) => tree::summary(t, fmt),
             Card::Month(m) => m.summary(fmt),
             Card::Compare(c) => c.parts().join(" · "),
+            Card::Changelog(e) => changelog::summary(e),
         }
     }
 
@@ -700,6 +717,7 @@ impl Card {
             Card::Tree(t) => tree::json(t),
             Card::Month(m) => m.json(),
             Card::Compare(c) => c.json(),
+            Card::Changelog(e) => changelog::json(e),
         }
     }
 }

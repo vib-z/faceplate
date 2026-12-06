@@ -334,6 +334,22 @@ pub fn level(word: &str) -> Level {
 
 /// Unix seconds from epoch seconds or milliseconds, RFC 3339, or a civil
 /// date-time without an offset (read in the local time zone).
+/// `epoch` to the millisecond, for ordering: two events in one second
+/// keep the order their times give.
+pub fn epoch_ms(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => {
+            let n = n.as_f64()?;
+            (n > 1e8).then(|| if n > 1e11 { n } else { n * 1000.0 } as i64)
+        }
+        Value::String(s) => match s.trim().parse::<Timestamp>() {
+            Ok(t) => Some(t.as_millisecond()),
+            Err(_) => epoch(v).map(|t| t * 1000),
+        },
+        _ => None,
+    }
+}
+
 pub fn epoch(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => {
@@ -883,22 +899,18 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                 .collect(),
         ),
         Kind::Feed => {
-            let mut ev: Vec<Event> = rows(items(cfg, root))
+            let mut ev: Vec<(Option<i64>, Event)> = rows(items(cfg, root))
                 .into_iter()
                 .map(|r| {
                     let at = f("at", &r);
-                    Event {
-                        at: epoch(&at),
-                        when: text(&at),
-                        who: s("who", &r),
-                        what: s("what", &r),
-                        row: r,
-                    }
+                    let ms = epoch_ms(&at);
+                    (ms, Event { at: epoch(&at), when: text(&at), who: s("who", &r), what: s("what", &r), row: r })
                 })
                 .collect();
-            // Newest first; events without a time keep their order at the end.
-            ev.sort_by_key(|e| std::cmp::Reverse(e.at.unwrap_or(i64::MIN)));
-            Collab::Feed(ev)
+            // Newest first, to the millisecond; events without a time keep
+            // their order at the end.
+            ev.sort_by_key(|(ms, _)| std::cmp::Reverse(ms.unwrap_or(i64::MIN)));
+            Collab::Feed(ev.into_iter().map(|(_, e)| e).collect())
         }
         Kind::Kanban => {
             let mut lanes = cfg.lanes.clone();
@@ -2009,6 +2021,20 @@ mod tests {
         assert_eq!((l[2].level, l[2].text.as_str()), (Level::None, "plain line"));
         assert_eq!(l[3].level, Level::Error);
         assert_eq!(c.summary(0), "4 lines · 1 error");
+    }
+
+    /// Review finding 4: two events in one second, sent oldest first.
+    #[test]
+    fn feed_orders_events_in_one_second_by_their_milliseconds() {
+        let c = data(
+            "feed",
+            "",
+            json!([{"at": "2026-12-05T05:00:00.100Z", "who": "ci", "what": "started"}, {"at": "2026-12-05T05:00:00.900Z", "who": "ci", "what": "passed"}]),
+        );
+        let Collab::Feed(e) = &c else { panic!() };
+        assert_eq!(e[0].what, "passed");
+        assert_eq!(c.summary(0), "2 events · latest: ci · passed");
+        assert_eq!((epoch_ms(&json!(1796500000.25)), epoch_ms(&json!(1796500000250i64))), (Some(1796500000250), Some(1796500000250)));
     }
 
     #[test]

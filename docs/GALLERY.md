@@ -6814,6 +6814,102 @@ columns = [
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### changelog
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "changelog · releases and incidents"
+source = "cards"
+kind = "changelog"
+items = "changes"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ changelog · releases and in╮
+│▲ Search results slow       │
+││ monitoring 3/4            │
+╰ Search results slow… ──────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ changelog · releases and incidents ──────────── just now ╮
+│▲ Search results slow · 5 Dec                     just now│
+││ investigating → identified → monitoring → resolved      │
+││ Search takes up to 8 s for some workspaces.             │
+││ • Updates follow here                                   │
+││                                                         │
+│● v4.2 · 4 Dec · [New]                              1d ago│
+││ Saved views and a faster board                          │
+││ • Saved views: keep a filter and its columns under a    │
+││   name                                                  │
+││ … 5 more lines                                          │
+││                                                         │
+│✓ Webhook deliveries delayed · 1 Dec                4d ago│
+││ investigating → identified → monitoring → resolved      │
+││ Deliveries ran up to 12 minutes late from 09:10 to 09:52│
+││ UTC.                                                    │
+││ … 3 more lines                                          │
+╰ Search results slow · Sat 5 Dec 2026 · monitoring… ──────╯
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ changelog · releases and incidents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│▲ Search results slow · 5 Dec                                                                                                                         just now│
+││ investigating → identified → monitoring → resolved                                                                                                          │
+││ Search takes up to 8 s for some workspaces.                                                                                                                 │
+││ • Updates follow here                                                                                                                                       │
+││                                                                                                                                                             │
+│● v4.2 · 4 Dec · [New]                                                                                                                                  1d ago│
+││ Saved views and a faster board                                                                                                                              │
+││ • Saved views: keep a filter and its columns under a name                                                                                                   │
+││ • Boards open in half the time                                                                                                                              │
+││ … 4 more lines                                                                                                                                              │
+││                                                                                                                                                             │
+│✓ Webhook deliveries delayed · 1 Dec                                                                                                                    4d ago│
+││ investigating → identified → monitoring → resolved                                                                                                          │
+││ Deliveries ran up to 12 minutes late from 09:10 to 09:52 UTC.                                                                                               │
+││ • A queue worker stalled after a deploy                                                                                                                     │
+││ … 2 more lines                                                                                                                                              │
+││                                                                                                                                                             │
+│● v4.1.3 · 29 Nov · [Fix]                                                                                                                               6d ago│
+││ • Sparklines no longer drop the last point                                                                                                                  │
+││ • A tree keeps its selection across a refresh                                                                                                               │
+││                                                                                                                                                             │
+│● v4.1 · 18 Nov · [Improved]                                                                                                                           17d ago│
+╰ Search results slow · Sat 5 Dec 2026 · monitoring · just now ────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 ### month_grid
 
 ```toml

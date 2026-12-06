@@ -773,6 +773,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `calls` with an `input` | tool calls: a card per call with its state, name, time, input and first line of output (see [tool_calls](#tool_calls)) | `input` among the calls roles |
 | `tree` | rows as a tree, from paths or id and parent: guides, folds, a state glyph per node, a size bar in eighths and the value, folders adding up (see [tree](#tree)) | `label`, `value`, `fields` (`id`, `parent`, `state`), `format` |
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
+| `changelog` | releases and incidents newest first along a rail: a header with the version, day, tag and age, the title, notes in Markdown, an incident's stage (see [changelog](#changelog)) | `items`, `fields` (`version`, `date`, `tag`, `title`, `body`, `status`) |
 
 ### stat_card
 
@@ -888,7 +889,7 @@ W50 · 1,110  █100  ▓ 58
 avg          █100  ▓ 60  ▒ 40  ░ 18
 ```
 
-Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. A cohort's size is its first period's value. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
+Each cell is the period's `value` as a share of the cohort's first period, so counts (people still active) and percentages (100, 62, 41) both work. The shade before the number says the same at a glance: `█` from 80%, `▓` from 50%, `▒` from 25%, `░` above 0. Periods run in their own order, whatever order the rows name them in: by the number in each label when every label is the same words around one number (`W0`, `W1`, `week 12`), by date when every label is a date, else as the rows name them. The first period is the baseline, and a cohort's size is its value there; a cohort with no count in it has no shares, and hover says `no W0 count to compare with`. Periods a cohort has not reached stay blank, which makes the triangle. The `avg` row weights each cohort by its size: everyone still there over everyone who started, across the cohorts that reached that period. Narrow, the sizes go first, then the gaps narrow, then the later periods, with `+3` in the header.
 
 It is a heatmap option rather than a kind of its own: it reads its data the way a heatmap does, long (`group_by`, `split_by`, `value`) or wide (`series`).
 
@@ -1075,6 +1076,40 @@ kind = "token_meter"
 items = "agents"
 max = 200000
 fields = { label = "name", cost = "spend.usd" }
+
+### changelog
+
+After shadcn's changelog and status-page blocks. A `changelog` puts its entries newest first along a rail, a `●` at each and a `│` between:
+
+```text
+▲ Search slow · 5 Dec                              46m ago
+│ investigating → identified → monitoring → resolved
+│ Search takes up to 8 s.
+│
+● v4.2 · 4 Dec · [New]                              1d ago
+│ Saved views
+│ • Saved views keep a filter
+│ • Faster boards
+│ … 4 more lines
+│
+✓ Webhooks delayed · 1 Dec                          4d ago
+```
+
+An entry is a row of `items` (the first array when unset). Its header is the version (else the title), the day (with the year when not this year), the tag in brackets in the panel's colour, and the age at the right. The title follows when there is a version. The notes are Markdown, as in a `text` panel, wrapped with bullets hanging; the list shows three lines of each and counts the rest. An entry with a `status` is an incident: its stages `investigating → identified → monitoring → resolved` with the one reached bold, `▲` on the rail while it is open and `✓` once resolved. A status outside the four shows as written. The header drops its age, then its tag, then its day as the box narrows, and the stages shorten to `identified 2/4`. The role names default to `version`, `date` (or `published_at`, `at`, `created_at`, `time`), `tag` (or `label`, `type`, `kind`), `title` (or `name`, `summary`), `body` (or `notes`, `text`, `description`) and `status` (or `state`); `fields` sets any of them.
+
+- Keys: `↑↓` an entry; `Enter` opens the whole entry, its notes as written. A click selects an entry.
+- One line: an open incident first, else the newest entry: `v4.2 · 4 Dec · 6 changes · 1d ago`, dropping whole parts from the right.
+- Hover an entry: `v4.2 · Fri 4 Dec 2026 · 6 changes · 1d ago`.
+- `--print` shows the newest entries in full and counts the rest: `+2 older`. `--json`: per entry its `version`, `date`, `tag`, `title`, `body`, `status` and `changes`.
+- **Motion**: in, the rail traces down and the entries arrive along it. Update: a new entry opens at the top two rows a frame, pushing the rail down, and the title pings. Attention: a newly opened incident's `▲` pulses once (bold, hollow, steady, 0.4 s a step) and a toast names it. Rest: the list.
+
+```toml
+[[panel]]
+title = "Releases"
+source = "status"
+kind = "changelog"
+items = "changes"
+```
 
 ## Things that move
 

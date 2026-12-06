@@ -324,7 +324,12 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Plot, String> 
             ps.sort_by(|a, b| b.value.unwrap_or(f64::MIN).total_cmp(&a.value.unwrap_or(f64::MIN)));
             ps
         }),
-        Kind::Flow => Plot::Flow(flow(&rows, &f)),
+        Kind::Flow => {
+            if rows.len() > MAX_STEPS {
+                return Err(format!("a flow of {} steps is more than a panel lays out: at most {MAX_STEPS}", rows.len()));
+            }
+            Plot::Flow(flow(&rows, &f)?)
+        }
         _ => return Err(format!("{kind:?} is not a plot")),
     })
 }
@@ -506,7 +511,11 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
     Uptime { services, width, window }
 }
 
-fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
+/// Steps a flow lays out, and the edge pieces its long edges may need.
+pub const MAX_STEPS: usize = 2000;
+const MAX_SLOTS: usize = 50_000;
+
+fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Result<Flow, String> {
     let mut nodes: Vec<Node> = vec![];
     let mut wants: Vec<Vec<String>> = vec![];
     for (k, r) in rows.iter().enumerate() {
@@ -537,30 +546,37 @@ fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
     // Layers: the longest path from a step with no needs. An edge that
     // closes a loop is left out.
     let n = nodes.len();
+    // A depth-first walk on a stack of its own, so a long chain cannot
+    // overflow the thread's.
     let mut layer: Vec<Option<usize>> = vec![None; n];
-    let mut on_stack = vec![false; n];
-    fn place(k: usize, nodes: &mut [Node], layer: &mut [Option<usize>], on: &mut [bool]) -> usize {
-        if let Some(l) = layer[k] {
-            return l;
+    let mut on = vec![false; n];
+    let mut kept: Vec<Vec<usize>> = vec![vec![]; n];
+    for root in 0..n {
+        if layer[root].is_some() {
+            continue;
         }
-        on[k] = true;
-        let mut l = 0;
-        let needs = nodes[k].needs.clone();
-        let mut kept = vec![];
-        for p in needs {
-            if on[p] {
-                continue;
+        let mut stack = vec![(root, 0)];
+        on[root] = true;
+        while let Some(&mut (k, ref mut next)) = stack.last_mut() {
+            if let Some(&p) = nodes[k].needs.get(*next) {
+                *next += 1;
+                if on[p] {
+                    continue; // closes a loop: left out
+                }
+                kept[k].push(p);
+                if layer[p].is_none() {
+                    on[p] = true;
+                    stack.push((p, 0));
+                }
+            } else {
+                layer[k] = Some(kept[k].iter().map(|&p| layer[p].unwrap_or(0) + 1).max().unwrap_or(0));
+                on[k] = false;
+                stack.pop();
             }
-            l = l.max(place(p, nodes, layer, on) + 1);
-            kept.push(p);
         }
-        nodes[k].needs = kept;
-        on[k] = false;
-        layer[k] = Some(l);
-        l
     }
-    for k in 0..n {
-        place(k, &mut nodes, &mut layer, &mut on_stack);
+    for (node, needs) in nodes.iter_mut().zip(kept) {
+        node.needs = needs;
     }
     for (k, node) in nodes.iter_mut().enumerate() {
         node.layer = layer[k].unwrap_or(0);
@@ -570,6 +586,10 @@ fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
     let mut layers: Vec<Vec<Slot>> = vec![vec![]; depth];
     for (k, node) in nodes.iter().enumerate() {
         layers[node.layer].push(Slot::Node(k));
+    }
+    let passes: usize = nodes.iter().flat_map(|node| node.needs.iter().map(|&p| node.layer - nodes[p].layer - 1)).sum();
+    if passes > MAX_SLOTS {
+        return Err(format!("this flow's edges skip {passes} stages in all, more than a panel routes: at most {MAX_SLOTS}"));
     }
     for (k, node) in nodes.iter().enumerate() {
         for &p in &node.needs {
@@ -654,7 +674,7 @@ fn flow(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Flow {
         at = best[k].1;
     }
     longest.reverse();
-    Flow { nodes, layers, longest }
+    Ok(Flow { nodes, layers, longest })
 }
 
 // ---------------------------------------------------------------------------

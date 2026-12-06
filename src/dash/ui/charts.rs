@@ -2809,6 +2809,36 @@ mod tests {
     }
 
     #[test]
+    fn histogram_bins_are_capped_and_unbinnable_ranges_are_errors() {
+        let spec = |bins: &str| {
+            format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\n{bins}")
+        };
+        let err = Dashboard::parse(&spec("bins = 1000000000")).unwrap_err().to_string();
+        assert!(err.contains("bins must be 1 to 200"), "{err}");
+        assert!(Dashboard::parse(&spec("bins = 200")).is_ok());
+        // Finite values whose span is not: an error, not a billion bins.
+        let d = adhoc("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\n", serde_json::json!({"v": [-1e308, 1e308]}));
+        let err = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(err.contains("too far apart"), "{err}");
+    }
+
+    #[test]
+    fn flows_past_the_step_cap_are_errors_and_long_chains_lay_out() {
+        let flow = |jobs: Vec<serde_json::Value>| adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"flow\"\n", serde_json::json!({ "jobs": jobs }));
+        // 20,000 steps side by side: a panel error, not a u16 overflow.
+        let d = flow((0..20_000).map(|k| serde_json::json!({"name": format!("s{k}")})).collect());
+        let err = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(err.contains("20000 steps") && err.contains("at most 2000"), "{err}");
+        let _ = text(&panel(&d, 0, 60, 20));
+        // A chain at the cap lays out column by column and draws as a list.
+        let d = flow((0..2000).map(|k| serde_json::json!({"name": format!("s{k}"), "needs": if k > 0 { vec![format!("s{}", k - 1)] } else { vec![] }})).collect());
+        let Ok(PanelData::Plot(crate::dash::plots::Plot::Flow(fl))) = &d.panels[0].data else { panic!() };
+        assert_eq!(fl.layers.len(), 2000);
+        assert!(text(&panel(&d, 0, 60, 20)).contains("s1 ← s0"));
+        assert!((6..=30).contains(&d.plot_height(0)));
+    }
+
+    #[test]
     fn tiny_panels_never_panic() {
         let d = gallery(&[]);
         for i in 0..d.dash.panels.len() {

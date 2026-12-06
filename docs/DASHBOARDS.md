@@ -398,7 +398,7 @@ Chart fields, on top of the panel fields above:
 |---|---|---|
 | `series` | line, bar, area, stacked, grouped, heatmap, multiples | several numbers per row: paths, or `{ path, title }`. A bar with several series draws as grouped |
 | `split_by` | the same | long data: one series per distinct value of this path; needs `group_by` or `label` for the other axis |
-| `bins` | histogram | how many bins; without it the bins are picked on round edges |
+| `bins` | histogram | how many bins, 1 to 200; without it the bins are picked on round edges |
 | `x`, `y` | scatter | the two numbers per point (`value` sizes the dot, `label` names it) |
 | `open`, `high`, `low`, `close` | candles | the four prices per row |
 | `target` | line, gauge, bullet, scorecard | a number or a path: a threshold line, the gauge's and bullet's marker, the scorecard's goal |
@@ -710,7 +710,7 @@ suffix = " ms"
 
 #### flow
 
-A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A needs loop is cut, not drawn. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`.
+A pipeline: each step a box, a column per stage, and an edge to each step from what it needs. The stage is the longest chain of needs before a step, so steps that can run together share a column, and an edge that skips stages runs through them on a lane of its own. Within a column, steps are ordered to keep edges from crossing. Each box holds the state glyph, the name and the time it took. Where boxes do not fit, the times go first, then the borders and the spacing; where bare names do not fit, the flow becomes a list: `✕ e2e 4m 12s ← build, lint`. A needs loop is cut, not drawn. A flow of more than 2,000 steps is a panel error. Arrows walk the steps column by column, and the selected step's edges light up in the accent. The last line counts states and names the longest chain: `✕ 1 error · ◐ 1 working · ○ 2 todo · ✓ 5 done · longest checkout → build → e2e → package → deploy 6m 40s`.
 
 ```toml
 [[panel]]

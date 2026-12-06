@@ -61,13 +61,13 @@ impl Dash {
         match self.panels[i].data.as_ref().ok() {
             Some(PanelData::Plot(Plot::Spans(s))) => {
                 let rows = if s.lanes.is_empty() { s.spans.len() } else { s.lanes.len() };
-                (rows as u16 + 4).clamp(5, 30)
+                rows.saturating_add(4).clamp(5, 30) as u16
             }
-            Some(PanelData::Plot(Plot::Uptime(u))) => (u.services.len() as u16 + 3).clamp(4, 24),
+            Some(PanelData::Plot(Plot::Uptime(u))) => u.services.len().saturating_add(3).clamp(4, 24) as u16,
             Some(PanelData::Plot(Plot::Map(_))) => 20,
             Some(PanelData::Plot(Plot::Flow(fl))) => {
-                let most = fl.layers.iter().map(Vec::len).max().unwrap_or(1) as u16;
-                (most * 4 + 2).clamp(6, 30)
+                let most = fl.layers.iter().map(Vec::len).max().unwrap_or(1);
+                most.saturating_mul(4).saturating_add(2).clamp(6, 30) as u16
             }
             _ => 8,
         }

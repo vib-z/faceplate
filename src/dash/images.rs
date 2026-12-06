@@ -122,15 +122,6 @@ pub fn settle(limit: Duration) {
     }
 }
 
-/// Load `key` now and keep it: for `data:` URIs, which read no file and no
-/// network, and for tests.
-pub fn load_now(key: &str) -> (Loaded, u64) {
-    let before = stamp(key);
-    let loaded = load(key);
-    let generation = keep(key, loaded.clone(), before);
-    (loaded, generation)
-}
-
 fn load(key: &str) -> Loaded {
     match bytes(key).and_then(|b| {
         image::load_from_memory(&b).map_err(|e| format!("not a picture: {e}"))
@@ -264,7 +255,8 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD.decode(PNG).unwrap();
         std::fs::write(dir.join("dot.png"), bytes).unwrap();
         let key = resolve(&dir, "dot.png");
-        assert!(matches!(load_now(&key).0, Loaded::Ready(_)));
+        start(&key, false);
+        settle(Duration::from_secs(5));
         assert!(matches!(get(&key), Some((Loaded::Ready(_), _))));
         assert!(matches!(load(&resolve(&dir, "missing.png")), Loaded::Failed(_)));
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();

@@ -87,6 +87,8 @@ mod tests {
             let result = json!({"content": [{"type": "text", "text": text}]});
             d.set_fetched(i, Fetched { at: crate::views::now(), result });
         }
+        crate::dash::images::prefetch(&d, false);
+        crate::dash::images::settle(std::time::Duration::from_secs(5));
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("backend");
         term.draw(|f| d.draw(f)).expect("draw");
         crate::dash::print_buffer(term.backend().buffer())

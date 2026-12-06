@@ -259,7 +259,7 @@ pub struct Node {
     pub row: Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
     Node(usize),
     /// The edge `from` → `to` crossing this layer.

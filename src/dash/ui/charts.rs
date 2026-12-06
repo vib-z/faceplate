@@ -19,8 +19,10 @@ use ratatui::{
         canvas::{Canvas, Points},
     },
 };
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::{Dash, Hit, nice_bounds};
 use crate::dash::charts_model::{
@@ -58,6 +60,26 @@ pub struct ChartsState {
     /// Histogram bins per drawn column at the last draw, by panel, so the
     /// caption of a merged column names all of its bins.
     merged: RefCell<HashMap<usize, usize>>,
+    /// Layout a panel's draw made from its data at a size, by panel: the
+    /// data revision and rect it was made for, and the work.
+    memo: RefCell<HashMap<usize, (u64, Rect, Rc<dyn Any>)>>,
+}
+
+impl Dash {
+    /// Work a draw does from a panel's data and size alone, made once per
+    /// data revision and size: hovers and ticks redraw from it.
+    pub(super) fn memo<T: 'static>(&self, i: usize, r: Rect, make: impl FnOnce() -> T) -> Rc<T> {
+        let rev = self.panels[i].rev;
+        if let Some((k, at, v)) = self.charts.memo.borrow().get(&i)
+            && (*k, *at) == (rev, r)
+            && let Ok(v) = v.clone().downcast::<T>()
+        {
+            return v;
+        }
+        let v = Rc::new(make());
+        self.charts.memo.borrow_mut().insert(i, (rev, r, v.clone()));
+        v
+    }
 }
 
 /// Kinds whose items scroll with the wheel.
@@ -2332,12 +2354,11 @@ impl Dash {
         }
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        let mut order: Vec<usize> = (0..pts.len()).filter(|k| pts[*k].value > 0.0).collect();
-        order.sort_by(|a, b| pts[*b].value.total_cmp(&pts[*a].value));
+        let geo = self.memo(i, r, || treemap_layout(pts, r));
+        let (order, total, area, tiles) = (&geo.0, geo.1, geo.2, &geo.3);
         if order.is_empty() {
             return self.nothing(f, r);
         }
-        let total: f64 = order.iter().map(|k| pts[*k].value).sum();
         let (sel, hov) = self.picks(i, hovered);
         if r.height < 6 {
             let mut spans = vec![];
@@ -2353,32 +2374,12 @@ impl Dash {
             }
             return self.text_lines(f, r, vec![Line::from(spans)]);
         }
-        let layout = |area: Rect| -> Vec<Rect> {
-            let vals: Vec<f64> = order.iter().map(|k| pts[*k].value).collect();
-            // Cells are about twice as tall as wide: lay out in square units.
-            squarify(&vals, f64::from(area.width), f64::from(area.height) * 2.0)
-                .into_iter()
-                .map(|(x, y, w, h)| {
-                    let x0 = area.x + x.round() as u16;
-                    let x1 = area.x + (x + w).round() as u16;
-                    let y0 = area.y + (y / 2.0).round() as u16;
-                    let y1 = area.y + ((y + h) / 2.0).round() as u16;
-                    Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
-                })
-                .collect()
-        };
         let labelled = |t: &Rect| t.width >= 5 && t.height >= 2;
-        let mut area = r;
-        let mut tiles = layout(area);
-        let unlabelled = tiles.iter().any(|t| !labelled(t));
-        if unlabelled && r.height >= 6 {
-            area.height -= 1;
-            tiles = layout(area);
-        }
-        let mut missing: Vec<String> = vec![];
-        for (rank, (k, t)) in order.iter().zip(&tiles).enumerate() {
+        // Parts too small to name, said in words under the map.
+        let mut missing: Vec<usize> = vec![];
+        for (rank, (k, t)) in order.iter().zip(tiles).enumerate() {
             if t.width == 0 || t.height == 0 {
-                missing.push(format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
+                missing.push(*k);
                 continue;
             }
             let picked = hov == Some(*k) || sel == Some(*k);
@@ -2397,7 +2398,7 @@ impl Dash {
                 if width(&foot) + 2 <= t.width {
                     block = block.title_bottom(Line::from(Span::styled(foot, self.st(pal.muted))).right_aligned());
                 } else {
-                    missing.push(format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
+                    missing.push(*k);
                 }
                 f.render_widget(block, *t);
             } else {
@@ -2405,12 +2406,20 @@ impl Dash {
                 for y in t.y..t.bottom() {
                     put(buf, t.x, y, &"▒".repeat(t.width as usize), t.width, self.st(c));
                 }
-                missing.push(format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
+                missing.push(*k);
             }
             self.hit(*t, Hit::Item(i, *k));
         }
         if area.height < r.height && !missing.is_empty() {
-            let text = format!("also: {}", missing.join(" · "));
+            // Only as many as the line can show.
+            let mut text = String::from("also:");
+            for (n, k) in missing.iter().enumerate() {
+                if cells(&text) > r.width as usize {
+                    break;
+                }
+                text.push_str(if n == 0 { " " } else { " · " });
+                text.push_str(&format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
+            }
             put(f.buffer_mut(), r.x, r.bottom() - 1, &text, r.width, self.st(pal.muted));
         }
     }
@@ -2582,14 +2591,8 @@ impl Dash {
         use crate::dash::images::{self, Loaded};
         let pal = &self.palette;
         let key = images::resolve(&self.dash.dir, src);
-        let (state, generation) = match images::get(&key) {
-            None if key.starts_with("data:") => {
-                let (l, g) = images::load_now(&key);
-                (Some(l), g)
-            }
-            Some((l, g)) => (Some(l), g),
-            None => (None, 0),
-        };
+        // Drawing never loads or decodes: prefetch does, off the frame.
+        let (state, generation) = images::get(&key).map_or((None, 0), |(l, g)| (Some(l), g));
         let name = if alt.is_empty() { cm::short_src(src) } else { alt.to_string() };
         let info_y = r.bottom() - 1;
         let img = match &state {
@@ -2654,6 +2657,38 @@ impl Dash {
     }
 }
 
+/// A treemap's parts biggest first, their total, the area the tiles fill
+/// (a row less when some need naming under it) and each part's tile.
+fn treemap_layout(pts: &[Point], r: Rect) -> (Vec<usize>, f64, Rect, Vec<Rect>) {
+    let mut order: Vec<usize> = (0..pts.len()).filter(|k| pts[*k].value > 0.0).collect();
+    order.sort_by(|a, b| pts[*b].value.total_cmp(&pts[*a].value));
+    let total: f64 = order.iter().map(|k| pts[*k].value).sum();
+    if order.is_empty() || r.height < 6 {
+        return (order, total, r, vec![]);
+    }
+    let vals: Vec<f64> = order.iter().map(|k| pts[*k].value).collect();
+    let layout = |area: Rect| -> Vec<Rect> {
+        // Cells are about twice as tall as wide: lay out in square units.
+        squarify(&vals, f64::from(area.width), f64::from(area.height) * 2.0)
+            .into_iter()
+            .map(|(x, y, w, h)| {
+                let x0 = area.x + x.round() as u16;
+                let x1 = area.x + (x + w).round() as u16;
+                let y0 = area.y + (y / 2.0).round() as u16;
+                let y1 = area.y + ((y + h) / 2.0).round() as u16;
+                Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+            })
+            .collect()
+    };
+    let mut area = r;
+    let mut tiles = layout(area);
+    if tiles.iter().any(|t| t.width < 5 || t.height < 2) {
+        area.height -= 1;
+        tiles = layout(area);
+    }
+    (order, total, area, tiles)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2681,6 +2716,8 @@ mod tests {
             let result = serde_json::json!({"content": [{"type": "text", "text": text}]});
             d.set_fetched(k, Fetched { at: crate::views::now(), result });
         }
+        crate::dash::images::prefetch(&d, false);
+        crate::dash::images::settle(std::time::Duration::from_secs(5));
         d
     }
 
@@ -3239,6 +3276,52 @@ mod tests {
         );
         let e = d.panels[0].data.as_ref().unwrap_err().to_string();
         assert!(e.contains("2026-12-02") && e.contains("-2"), "{e}");
+    }
+
+    #[test]
+    fn redraws_reuse_their_layout_and_drawing_never_decodes() {
+        use crate::dash::images;
+        use serde_json::json;
+        // The least time a redraw at one size took: noise only adds.
+        let hot = |d: &Dash| {
+            let _ = panel(d, 0, 150, 50);
+            (0..7)
+                .map(|_| {
+                    let t0 = std::time::Instant::now();
+                    for _ in 0..4 {
+                        let _ = panel(d, 0, 150, 50);
+                    }
+                    t0.elapsed() / 4
+                })
+                .min()
+                .unwrap()
+        };
+        let flow = |n: usize| {
+            let jobs: Vec<serde_json::Value> = (0..n)
+                .map(|k| json!({"name": format!("job {k}"), "needs": if k == 0 { vec![] } else { vec![format!("job {}", (k - 1) / 2)] }, "status": "success", "duration": k % 90}))
+                .collect();
+            adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"flow\"\n", json!({ "jobs": jobs }))
+        };
+        let table = |n: usize| {
+            let rows: Vec<serde_json::Value> = (0..n).map(|k| json!({"name": format!("row {k}"), "note": "a note", "cost": (k * 13 % 1000) as f64 / 10.0})).collect();
+            adhoc(
+                "[[panel]]\ntitle = \"tb\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].note\", title = \"Note\" }, { path = \"r[].cost\", title = \"Cost\", format = \"money\", meter = true }]\n",
+                json!({ "r": rows }),
+            )
+        };
+        // A hover or a tick redraws what is on screen: a screenful costs the
+        // same however much data is behind it.
+        for (name, small, big) in [("flow", flow(300), flow(2000)), ("table", table(300), table(5000))] {
+            let (s, b) = (hot(&small), hot(&big));
+            assert!(b * 2 <= s * 3, "{name}: a redraw took {b:?} for the big input, {s:?} for the small one");
+        }
+        // A data: picture is decoded off the draw, like a file or a URL.
+        let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAADklEQVR4nGP4z8DAAMYADvsC/gkcFjQAAAAASUVORK5CYII=";
+        let d = adhoc(&format!("[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"{src}\"\n"), json!({}));
+        assert!(text(&panel(&d, 0, 30, 6)).contains("loading image…"), "{}", text(&panel(&d, 0, 30, 6)));
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        assert!(text(&panel(&d, 0, 60, 6)).contains("3×1"), "{}", text(&panel(&d, 0, 60, 6)));
     }
 
     #[test]

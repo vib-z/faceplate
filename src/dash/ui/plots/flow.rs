@@ -153,11 +153,22 @@ impl Dash {
         let summary = r.height >= 4;
         let area = Rect { height: r.height - u16::from(summary), ..r };
         let line_spans = summary.then(|| self.flow_line(i, fl, r.width as usize));
-        // Times go before borders, borders before the spacing, and that
-        // before the picture.
-        let plan = [(true, true, 1), (true, false, 1), (false, true, 1), (false, false, 1), (false, true, 0), (false, false, 0)]
-            .into_iter()
-            .find_map(|(tall, secs, vgap)| self.plan(fl, area, tall, secs, vgap));
+        // The plan, each slot's place in its layer and how far a bare name
+        // reaches, made once for this data at this size.
+        let geo = self.memo(i, r, || {
+            // Times go before borders, borders before the spacing, and that
+            // before the picture.
+            let plan = [(true, true, 1), (true, false, 1), (false, true, 1), (false, false, 1), (false, true, 0), (false, false, 0)]
+                .into_iter()
+                .find_map(|(tall, secs, vgap)| self.plan(fl, area, tall, secs, vgap));
+            let pos: Vec<HashMap<Slot, usize>> = fl.layers.iter().map(|ls| ls.iter().enumerate().map(|(k, s)| (*s, k)).collect()).collect();
+            let names: Vec<u16> = match &plan {
+                Some(p) if !p.tall => (0..fl.nodes.len()).map(|k| 2 + width(&self.step_text(fl, k, p.secs).1)).collect(),
+                _ => vec![],
+            };
+            (plan, pos, names)
+        });
+        let (plan, slots, names) = (&geo.0, &geo.1, &geo.2);
         let Some(plan) = plan else {
             self.draw_step_list(f, i, area, fl, hovered);
             if let Some(spans) = line_spans {
@@ -168,7 +179,7 @@ impl Dash {
         let (sel, hov) = self.picks(i, hovered);
         let focused = i == self.focus;
         let picked = sel.filter(|_| focused).or(hov);
-        let pos = |slot: Slot, l: usize| fl.layers[l].iter().position(|s| *s == slot).unwrap_or(0);
+        let pos = |slot: Slot, l: usize| slots[l].get(&slot).copied().unwrap_or(0);
         // Edges, layer gap by layer gap; the picked step's edges are lit.
         let mut lines = Lines::default();
         let mut arrows = vec![];
@@ -184,7 +195,7 @@ impl Dash {
                     let exit = plan.xs[la] + plan.ws[la];
                     // A bare name shorter than its column reaches the exit by line.
                     if let (false, Slot::Node(q)) = (plan.tall, from.0) {
-                        let end = plan.xs[la] + 2 + width(&self.step_text(fl, q, plan.secs).1);
+                        let end = plan.xs[la] + names[q];
                         if end < exit {
                             lines.h(end, exit, ya, lit);
                         }

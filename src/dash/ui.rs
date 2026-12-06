@@ -74,6 +74,15 @@ pub struct PanelState {
     /// The frame of the last change that came after ten quiet seconds: the
     /// ping marks only news, not a feed that changes every refresh.
     pub pinged: Option<u64>,
+    /// New whenever `data` is set, never reused: drawing work kept for the
+    /// panel holds until it changes.
+    pub rev: u64,
+}
+
+/// A data revision no panel has had.
+pub(super) fn next_rev() -> u64 {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -244,6 +253,7 @@ impl Dash {
                     changed: None,
                     before: None,
                     pinged: None,
+                    rev: next_rev(),
                 })
                 .collect(),
             dash,
@@ -293,6 +303,7 @@ impl Dash {
             let ps = &mut self.panels[i];
             let data = evaluate(p, now).map(|d| table::arrange(&mut self.charts.arrange, i, p, d));
             let old = std::mem::replace(&mut ps.data, data);
+            ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
                 // The first data is not news; a change after a quiet spell is.

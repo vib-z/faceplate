@@ -23,6 +23,9 @@ tap = "vib-z/homebrew-tap"
 formula = "faceplate"
 # Publish jobs to run in CI
 publish-jobs = ["homebrew"]
+# Release only on tag pushes. CI already tests pull requests, and a PR plan
+# would otherwise run with the workflow's contents: write token.
+pr-run-mode = "skip"
 
 # The gnu build links against the runner's glibc (ubuntu-22.04: 2.35). Older
 # systems get the static musl build from the installer instead.

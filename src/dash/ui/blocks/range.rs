@@ -288,6 +288,19 @@ range_by = "days[].date"
 range = "30d"
 "#;
 
+    /// Review finding 7: a span too long to count is a spec error, and the
+    /// longest one that loads windows without overflowing.
+    #[test]
+    fn a_span_too_long_to_count_is_refused_and_the_longest_still_windows() {
+        let panel = |span: &str| format!("[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"rows[].day\"\nvalue = \"rows[].n\"\nranges = [\"{span}\", \"all\"]\nrange = \"{span}\"\nrange_by = \"rows[].date\"\n");
+        let e = super::super::tests::problem(&panel("584942417356y"));
+        assert!(e.contains("range \"584942417356y\" is longer than a dashboard can count"), "{e}");
+        let rows = json!({"rows": [{"day": "a", "date": "2026-01-05", "n": 4}, {"day": "b", "date": "2026-02-05", "n": 6}]});
+        let d = fed(&panel("292000000y"), rows, 100);
+        let o = &crate::dash::json_view(&d)["panels"][0];
+        assert_eq!((&o["range"]["total"], &o["range"]["prior"]), (&json!(10.0), &Value::Null), "{o}");
+    }
+
     /// Review finding 6: trades never saw the window, so ranges are refused
     /// there; combo and a summed gauge give their window's total.
     #[test]

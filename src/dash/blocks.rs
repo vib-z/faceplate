@@ -152,7 +152,11 @@ pub fn parse_span(s: &str) -> Result<Span> {
     if n == 0 {
         bail!("range {s:?} is empty");
     }
-    Ok(Span { name: t.into(), secs: Some(n * unit) })
+    // A window is measured in milliseconds, so a span must count in them.
+    match n.checked_mul(unit).filter(|&secs| secs <= i64::MAX as u64 / 1000) {
+        Some(secs) => Ok(Span { name: t.into(), secs: Some(secs) }),
+        None => bail!("range {s:?} is longer than a dashboard can count"),
+    }
 }
 
 pub fn compile(what: &str, p: &PanelSpec) -> Result<PanelCfg> {
@@ -402,9 +406,10 @@ pub fn window<'a>(cfg: &PanelCfg, rows: Vec<&'a Value>, skip: usize, at: At) -> 
     let at: Vec<Option<i64>> = rows.iter().map(|row| super::collab::epoch_ms(&r.by.at(row, skip))).collect();
     let Some(newest) = at.iter().flatten().max().copied() else { return vec![] };
     let span = secs as i64 * 1000;
+    // Edges past the clock's range clamp: no time lies beyond them.
     let inside = |back: u32, t: &Option<i64>| {
-        let end = newest - span * i64::from(back);
-        t.is_some_and(|t| t > end - span && t <= end)
+        let end = newest.saturating_sub(span.saturating_mul(i64::from(back)));
+        t.is_some_and(|t| t > end.saturating_sub(span) && t <= end)
     };
     if back > 0 && at.iter().filter(|t| inside(back, t)).count() < at.iter().filter(|t| inside(0, t)).count() {
         return vec![];

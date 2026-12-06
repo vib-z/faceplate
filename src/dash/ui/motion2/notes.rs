@@ -264,6 +264,23 @@ mod tests {
     }
 
     #[test]
+    fn the_selection_stays_on_its_card_when_a_newer_one_arrives() {
+        let card = |id: &str, title: &str, k: i64| json!({"id": id, "title": title, "detail": "d", "at": NOW - 60 * k, "type": "payment"});
+        let mut d = board(NOTES);
+        d.hold_still();
+        feed(&mut d, 0, list(vec![card("one", "A newest", 1), card("two", "B selected", 2), card("three", "C oldest", 3)]));
+        d.panels[0].selected = 1;
+        assert!(shot(&d, 10, 80, 16).contains("B selected · "), "the bottom edge names B");
+        feed(&mut d, 100, list(vec![card("zero", "N newer", 0), card("one", "A newest", 1), card("two", "B selected", 2), card("three", "C oldest", 3)]));
+        assert_eq!(d.panels[0].selected, 2, "still B, now third");
+        let edge = shot(&d, 110, 80, 16);
+        assert!(edge.lines().any(|l| l.starts_with('╰') && l.contains("B selected")), "{edge}");
+        // B leaves: the selection falls to the card that followed it.
+        feed(&mut d, 200, list(vec![card("zero", "N newer", 0), card("one", "A newest", 1), card("three", "C oldest", 3)]));
+        assert_eq!(d.panels[0].selected, 2, "C, which followed B");
+    }
+
+    #[test]
     fn the_entrance_cascades_top_down_and_reduced_motion_draws_all() {
         let mut d = board(NOTES);
         let ns: Vec<Value> = (0..4).map(|k| note(k, &format!("Card {k}"), false)).collect();

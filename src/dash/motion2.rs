@@ -1128,6 +1128,29 @@ impl Data {
         }
     }
 
+    /// What tells item `i` from the others across refreshes, so a selection
+    /// stays on it: the row's own `id` when it has one, else what the kind
+    /// tells its items by.
+    pub fn key(&self, i: usize) -> Option<String> {
+        if let Some(id) = self.row(i).and_then(|r| r.get("id").filter(|v| !v.is_null()).map(Value::to_string)) {
+            return Some(id);
+        }
+        match self {
+            Data::Book(b) => b.level(i).map(|(side, l)| format!("{side:?} {}", l.price)),
+            Data::Notes(n) => n.get(i).map(Note::key),
+            Data::Thought(t) => match i {
+                0 => Some(String::new()),
+                k => t.steps.get(k - 1).map(|s| s.label.clone()),
+            },
+            Data::Globe(g) => g.places.get(i).map(|p| p.label.clone()),
+            Data::Routes(g) => g.routes.get(i).map(|r| format!("{} → {}", g.places[r.from].label, g.places[r.to].label)),
+            Data::Tape(t) => t.prints.get(i).map(Print::key),
+            Data::Beam(b) => b.edges.get(i).map(|e| format!("{:?}", e.key())),
+            Data::Deck(d) => d.get(i).map(|c| c.label.clone()),
+            Data::Orbit(o) => o.sats.get(i).map(|s| s.name.clone()),
+        }
+    }
+
     pub fn row(&self, i: usize) -> Option<Value> {
         match self {
             Data::Book(b) => b.level(i).map(|(_, l)| l.row.clone()),

@@ -218,9 +218,22 @@ mod tests {
     #[test]
     fn every_kind_is_in_the_gallery() {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
-        let kinds: std::collections::BTreeSet<String> =
+        let shown: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 77, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        // Every variant of Kind, read from its source, so no count needs updating.
+        let src = include_str!("spec.rs");
+        let body = &src[src.find("pub enum Kind {").expect("enum Kind")..];
+        let body = &body[..body.find("\n}").expect("end of enum Kind")];
+        // Declared ahead of their lane's work; remove each as its panel lands.
+        const PENDING: &[&str] = &["RangeBar", "Bump", "Boxplot", "Icicle"];
+        let missing: Vec<&str> = body
+            .lines()
+            .filter_map(|l| l.trim().strip_suffix(','))
+            .filter(|v| v.starts_with(|c: char| c.is_ascii_uppercase()))
+            .filter(|v| v.chars().all(|c| c.is_ascii_alphanumeric()))
+            .filter(|v| !shown.contains(*v) && !PENDING.contains(v))
+            .collect();
+        assert!(missing.is_empty(), "add these kinds to gallery/gallery.toml: {missing:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

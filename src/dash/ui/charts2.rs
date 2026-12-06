@@ -1152,8 +1152,12 @@ impl Dash {
         }
         let g = Rect::new(r.x + yw + 1, r.y + 1, r.width - yw - 1, r.height - 3);
         let ph = usize::from(g.height);
-        let halfw = f64::from(g.width.saturating_sub(1)) / 2.0;
-        let midx = g.x + halfw.round() as u16;
+        // The mid takes a column of its own. Each side maps its own cells out
+        // to its edge: the k-th cell from the mid holds the depth to
+        // mid ∓ half·k/cells, so the outermost cell reaches mid ∓ half exactly.
+        let midx = g.x + (g.width - 1) / 2;
+        let cells = |bid: bool| if bid { midx - g.x } else { g.right() - midx - 1 };
+        let edge = |k: u16, bid: bool| if bid { mid - half * f64::from(k) / f64::from(cells(true)) } else { mid + half * f64::from(k) / f64::from(cells(false)) };
         let buf = f.buffer_mut();
         for (t, l) in ticks.iter().enumerate() {
             let y = [g.y, g.y + g.height / 2, g.bottom() - 1][t];
@@ -1161,25 +1165,27 @@ impl Dash {
             put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
         }
         // In: both sides trace outward from the mid.
-        let reach = grow::sweep(motion.entering()) * halfw;
+        let reach = grow::sweep(motion.entering());
         let (sel, hov) = self.picks(i, hovered);
-        let price = |x: u16| mid + (f64::from(x) - f64::from(midx - g.x)) / halfw.max(1.0) * half;
-        for x in 0..g.width {
-            let gx = g.x + x;
+        for gx in g.x..g.right() {
             if gx == midx {
                 continue;
             }
-            if (f64::from(gx) - f64::from(midx)).abs() > reach + 0.5 {
+            let bid = gx < midx;
+            let k = gx.abs_diff(midx);
+            if f64::from(k) > reach * f64::from(cells(bid)) + 0.5 {
                 continue;
             }
-            let p = price(x);
-            let bid = gx < midx;
+            let p = edge(k, bid);
             let (now, level) = depth_at(b, p, bid);
             let v = motion.settle(old.map(|o| depth_at(o, p, bid).0), now);
             let e = ((v / ymax) * (ph * 8) as f64).round() as usize;
             let (fill, style) = if bid { ("█", self.st(pal.good)) } else { ("▓", self.st(pal.bad)) };
-            for (row, glyph) in vspan(0, e, ph, fill) {
-                put(buf, gx, g.y + (ph - 1 - row) as u16, glyph, 1, style);
+            // No depth, no mark: an empty price stays empty.
+            if v > 0.0 {
+                for (row, glyph) in vspan(0, e, ph, fill) {
+                    put(buf, gx, g.y + (ph - 1 - row) as u16, glyph, 1, style);
+                }
             }
             if let Some(k) = level {
                 self.hit(Rect::new(gx, g.y, 1, g.height + 1), Hit::Item(i, k));
@@ -1195,11 +1201,13 @@ impl Dash {
         // edges and the mid, each whole and clear of the others, or left out.
         let mut taken: Vec<(u16, u16)> = vec![];
         if let Some((bid, l)) = hov.or(sel).and_then(|k| b.level(k)) {
-            let x = (midx as f64 + (l.price - mid) / half * halfw).round();
+            // The first cell from the mid whose depth takes the level in.
+            let k = (1..=cells(bid)).find(|&k| if bid { l.price >= edge(k, true) } else { l.price <= edge(k, false) });
             let side = if bid { "bid" } else { "ask" };
             let t = format!("▲ {side} {}", fmt_num(l.price, fmt));
-            if x >= f64::from(g.x) && x < f64::from(g.right()) && width(&t) <= g.width {
-                let tx = (x as u16).min(g.right() - width(&t)).max(g.x);
+            if let Some(k) = k.filter(|_| width(&t) <= g.width) {
+                let x = if bid { midx - k } else { midx + k };
+                let tx = x.min(g.right() - width(&t)).max(g.x);
                 put(buf, tx, ly, &t, width(&t), self.label_style(hov.or(sel).unwrap_or(0), sel, hov));
                 taken.push((tx.saturating_sub(1), tx + width(&t) + 1));
             }
@@ -2080,6 +2088,21 @@ pub(crate) mod tests {
         for (w, h) in [(20, 3), (30, 6), (60, 20)] {
             let s = draw(&odd, w, h);
             assert!(!s.contains("NaN"), "{s}");
+        }
+    }
+
+    #[test]
+    fn depth_reaches_both_edges_and_draws_nothing_where_there_is_no_depth() {
+        // Review 6: at 60 wide the ask at the window's edge was never drawn,
+        // and every empty price showed a sliver of depth.
+        let d = one("kind = \"depth\"", json!({"bids": [[90, 5]], "asks": [[110, 8]]}));
+        d.hold_still();
+        for w in [40, 59, 60, 61, 80, 121] {
+            let s = draw(&d, w, 14);
+            assert!(count(&s, "█") >= 4 && count(&s, "▓") >= 8, "a side is missing at {w}:\n{s}");
+            assert!(!s.contains('▁'), "depth drawn where there is none at {w}:\n{s}");
+            let cols: Vec<usize> = s.lines().filter_map(|l| l.chars().position(|c| c == '┊')).collect();
+            assert!(cols.len() >= 8 && cols.iter().all(|c| *c == cols[0]), "the mid keeps its own column at {w}:\n{s}");
         }
     }
 

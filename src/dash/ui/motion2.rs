@@ -88,7 +88,7 @@ impl Dash {
                 Data::Beam(b) => (2 * b.ins().max(b.edges.len() - b.ins())).max(6) as u16 + 1,
                 // `--print` lists every item; else the label, big digits,
                 // the change, the detail, the dots and the border.
-                Data::Deck(d) if self.print => d.len().min(20) as u16 + 2,
+                Data::Deck(d) if self.print => return (d.len() as u16 + 2).max(7),
                 Data::Deck(_) => 9,
                 // The counts and each ring's names, wrapped as a panel
                 // `PRINT_COLS` wide would; else rings that need the room.

@@ -822,8 +822,15 @@ fn orbit(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Orbit
 }
 
 fn deck(cfg: &Config, root: &Value, f: &dyn Fn(&str, &Value) -> Value) -> Vec<Card> {
-    // A number as a number; text that reads as one keeps how it was written.
-    let num = |v: &Value| (to_number(v).filter(|x| x.is_finite()), matches!(v, Value::String(_)).then(|| text(v)));
+    // A number as a number, a minus sign (−) as a minus; text that reads as
+    // one keeps how it was written.
+    let num = |v: &Value| {
+        let n = match v {
+            Value::String(s) => to_number(&Value::String(s.replace('\u{2212}', "-"))),
+            v => to_number(v),
+        };
+        (n.filter(|x| x.is_finite()), matches!(v, Value::String(_)).then(|| text(v)))
+    };
     super::plots::items(cfg.items.as_ref(), root)
         .into_iter()
         .filter(|r| r.is_object())

@@ -467,8 +467,8 @@ size = "large"
 ```text
 ● live · 2s  updated just now
 ╭ pie · log levels ──────────╮
-│⢠⠖⠲⡄ ● info          35  61%│
-│⠘⠦⠴⠃ ● debug         12  21%│
+│█████████████████▓▓▓▓▓▓▒▒▒░░│
+│█ info 61%  +3 more         │
 ╰ info · 35 (35 rows) ───────╯
                ? help  q quit
 ```

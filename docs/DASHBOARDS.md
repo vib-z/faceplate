@@ -65,6 +65,8 @@ Panel fields:
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 
+A pie is a donut with a legend of names, values and shares. When the panel is narrow the legend drops the share first, then the donut, before it cuts a name. Under five rows a donut cannot be read, so the pie draws as a composition bar: one bar split into its parts, each in its own fill (`█ ▓ ▒ ░`) as well as its colour, with the names and shares underneath (`█ info 61%  ▓ debug 21%  +2 more`). Give a pie `height = 4` to get the bar on purpose.
+
 ### Tables
 
 The header stays put while the rows scroll. Number columns sit at the right edge, and long text ends in `…`.

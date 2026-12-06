@@ -1205,6 +1205,8 @@ impl Dash {
             PanelData::Gauge { value, max } => self.draw_gauge(f, i, inner, *value, *max, color),
             PanelData::Series(pts) => match p.kind {
                 Kind::Bar => self.draw_bars(f, i, inner, pts, color, hovered),
+                // Under five rows a donut cannot be read: a composition bar.
+                Kind::Pie if inner.height < 5 => self.draw_parts(f, i, inner, pts, hovered),
                 Kind::Pie => self.draw_pie(f, i, inner, pts, hovered),
                 Kind::Line => self.draw_line(f, i, inner, pts, color),
                 Kind::Calendar => self.draw_calendar(f, i, inner, pts, color, hovered),

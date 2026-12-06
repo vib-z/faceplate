@@ -167,6 +167,24 @@ fn interp(vals: &[f64], t: f64) -> f64 {
     }
 }
 
+/// Share `cells` among values by largest remainder, so the counts add up
+/// exactly; negative values count as nothing.
+fn split(vals: &[f64], cells: usize) -> Vec<usize> {
+    let total: f64 = vals.iter().map(|v| v.max(0.0)).sum();
+    if total <= 0.0 {
+        return vec![0; vals.len()];
+    }
+    let exact: Vec<f64> = vals.iter().map(|v| v.max(0.0) / total * cells as f64).collect();
+    let mut counts: Vec<usize> = exact.iter().map(|e| e.floor() as usize).collect();
+    let mut rest: Vec<usize> = (0..vals.len()).collect();
+    rest.sort_by(|a, b| (exact[*b] - exact[*b].floor()).total_cmp(&(exact[*a] - exact[*a].floor())));
+    let short = cells.saturating_sub(counts.iter().sum());
+    for k in rest.into_iter().take(short) {
+        counts[k] += 1;
+    }
+    counts
+}
+
 /// Squarified treemap (Bruls, Huizing, van Wijk) of `vals` (largest first)
 /// into a w x h box in square units. Returns (x, y, w, h) per value.
 fn squarify(vals: &[f64], w: f64, h: f64) -> Vec<(f64, f64, f64, f64)> {
@@ -1442,6 +1460,80 @@ impl Dash {
     }
 
     // -----------------------------------------------------------------------
+    // Composition bar: a pie's form when a donut has no room
+    // -----------------------------------------------------------------------
+
+    /// One bar split into the parts of a whole, each in its own colour and
+    /// fill (`█ ▓ ▒ ░`), with the names and shares wrapped underneath.
+    pub(super) fn draw_parts(&self, f: &mut Frame, i: usize, r: Rect, pts: &[Point], hovered: Option<usize>) {
+        let pal = &self.palette;
+        let total: f64 = pts.iter().map(|x| x.value.max(0.0)).sum();
+        if pts.is_empty() || total <= 0.0 || r.width < 4 || r.height == 0 {
+            return self.nothing(f, r);
+        }
+        let (sel, hov) = self.picks(i, hovered);
+        let other = |k: usize| pts[k].label == "Other" && k + 1 == pts.len();
+        let fill = |k: usize| if other(k) { "·" } else { FILLS[k % FILLS.len()] };
+        let style = |k: usize| {
+            self.st(if hov == Some(k) || sel == Some(k) {
+                pal.accent
+            } else if other(k) {
+                pal.muted
+            } else {
+                pal.series(k)
+            })
+        };
+        let pct = |k: usize| format!("{:.0}%", pts[k].value.max(0.0) / total * 100.0);
+        let entry = |k: usize| format!("{} {} {}", fill(k), trunc(&pts[k].label, 24), pct(k));
+        // One row: a short bar and the largest part in words.
+        let (bar_w, words) = if r.height == 1 {
+            let words = format!(" {}{}", entry(0), if pts.len() > 1 { format!(" +{}", pts.len() - 1) } else { String::new() });
+            (r.width.saturating_sub(width(&words)).max(r.width / 3), Some(words))
+        } else {
+            (r.width, None)
+        };
+        let counts = split(&pts.iter().map(|x| x.value).collect::<Vec<_>>(), bar_w as usize);
+        let buf = f.buffer_mut();
+        let mut x = r.x;
+        for (k, n) in counts.iter().enumerate() {
+            put(buf, x, r.y, &fill(k).repeat(*n), *n as u16, style(k));
+            if *n > 0 {
+                self.hit(Rect::new(x, r.y, *n as u16, 1), Hit::Item(i, k));
+            }
+            x += *n as u16;
+        }
+        if let Some(w) = words {
+            put(buf, r.x + bar_w, r.y, &w, r.width - bar_w, self.st(pal.text));
+            return;
+        }
+        // The legend flows under the bar; what does not fit is counted.
+        let (mut lx, mut ly) = (r.x, r.y + 1 + u16::from(r.height >= 4));
+        for k in 0..pts.len() {
+            let e = entry(k);
+            let w = width(&e);
+            if lx > r.x && lx + w > r.right() {
+                lx = r.x;
+                ly += 1;
+            }
+            let last_row = ly + 1 >= r.bottom();
+            let more = format!("+{} more", pts.len() - k);
+            if ly >= r.bottom() || (last_row && k + 1 < pts.len() && lx + w + 2 + width(&more) > r.right()) {
+                if ly < r.bottom() {
+                    put(buf, lx, ly, &more, r.right().saturating_sub(lx), self.st(pal.muted));
+                }
+                break;
+            }
+            put(buf, lx, ly, fill(k), 1, style(k));
+            let label_st = self.label_style(k, sel, hov);
+            put(buf, lx + 2, ly, &trunc(&pts[k].label, 24), r.right().saturating_sub(lx + 2), label_st);
+            let px = lx + 2 + width(&trunc(&pts[k].label, 24)) + 1;
+            put(buf, px, ly, &pct(k), r.right().saturating_sub(px), self.st(pal.muted));
+            self.hit(Rect::new(lx, ly, w.min(r.right() - lx), 1), Hit::Item(i, k));
+            lx += w + 2;
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Gauge with a target, bands or a dial
     // -----------------------------------------------------------------------
 
@@ -1667,15 +1759,7 @@ impl Dash {
         };
         let (rows, cols, cw) = Self::waffle_grid(grid_box);
         let cells = usize::from(rows) * usize::from(cols);
-        // Largest remainder: every cell belongs to one category.
-        let exact: Vec<f64> = pts.iter().map(|p| p.value.max(0.0) / total * cells as f64).collect();
-        let mut counts: Vec<usize> = exact.iter().map(|e| e.floor() as usize).collect();
-        let mut rest: Vec<usize> = (0..pts.len()).collect();
-        rest.sort_by(|a, b| (exact[*b] - exact[*b].floor()).total_cmp(&(exact[*a] - exact[*a].floor())));
-        let short = cells.saturating_sub(counts.iter().sum());
-        for k in rest.into_iter().take(short) {
-            counts[k] += 1;
-        }
+        let counts = split(&pts.iter().map(|p| p.value).collect::<Vec<_>>(), cells);
         let mark = |k: usize| if pts[k].label == "Other" && k + 1 == pts.len() { "·" } else { MARKS[k % MARKS.len()] };
         let col = |k: usize| {
             if picked == Some(k) {
@@ -2328,10 +2412,23 @@ value = "status"
         // 22 wide: the donut goes too.
         let s = text(&panel(&d, 0, 22, 8));
         assert!(s.contains("● Refunds        120│") && !s.contains('⣿'), "{s}");
+        // Under five rows: a composition bar, its parts named underneath.
+        let s = text(&panel(&d, 0, 40, 5));
+        assert!(s.contains(&format!("{}{}", "█".repeat(30), "▓".repeat(8))) && s.contains("█ Refunds 80%  ▓ Errors 20%"), "{s}");
+        let s = text(&panel(&d, 0, 40, 3));
+        assert!(s.contains("█ Refunds 80% +1"), "{s}");
         let s = text(&panel(&d, 1, 30, 6));
         assert!(s.contains("src/dash…"), "{s}");
         let s = text(&panel(&d, 2, 30, 6));
         assert!(s.contains("ERROR"), "a word is plain text: {s}");
+    }
+
+    #[test]
+    fn split_shares_cells_exactly() {
+        assert_eq!(split(&[1.0, 1.0, 1.0], 10), [4, 3, 3]);
+        assert_eq!(split(&[120.0, 30.0], 38), [30, 8]);
+        assert_eq!(split(&[5.0, -2.0], 4), [4, 0]);
+        assert_eq!(split(&[0.0], 4), [0]);
     }
 
     #[test]

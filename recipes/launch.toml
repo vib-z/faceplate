@@ -57,10 +57,9 @@ size = "small"
 [[panel]]
 title = "Funnel"
 source = "funnel"
-kind = "bar"
-value = "steps[].people"
+kind = "funnel"
 label = "steps[].step"
-format = "int"
+value = "steps[].people"
 
 [[panel]]
 title = "Requests/s · last minute"

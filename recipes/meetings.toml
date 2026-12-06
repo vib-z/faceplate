@@ -69,19 +69,17 @@ label = "events[].title"
 size = "large"
 
 [[panel]]
-title = "Events by weekday"
+title = "When meetings fall"
 source = "events"
-kind = "pie"
-group_by = "events[].start.dateTime ?? events[].start.date | weekday"
-size = "large"
+kind = "heatmap"
+group_by = "events[].start.dateTime | hour"
+split_by = "events[].start.dateTime | weekday"
 
 [[panel]]
 title = "Coming up"
 source = "events"
-kind = "countdown"
+kind = "agenda"
 label = "events[].summary ?? \"(no title)\""
 value = "events[].start.dateTime ?? events[].start.date"
-max = "24h"
 size = "full"
-limit = 12
 

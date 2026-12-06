@@ -53,10 +53,10 @@ sort = "desc"
 [[panel]]
 title = "Most read · 30d"
 source = "reads"
-kind = "bar"
+kind = "treemap"
 value = "results[].views"
 label = "results[].page"
-limit = 10
+size = "full"
 
 [[panel]]
 title = "In the pipeline"

@@ -43,9 +43,8 @@ color = "red"
 [[panel]]
 title = "By state"
 source = "mine"
-kind = "pie"
+kind = "waffle"
 group_by = "issues[].statusType"
-size = "small"
 
 [[panel]]
 title = "By status"
@@ -55,11 +54,12 @@ group_by = "issues[].status"
 sort = "desc"
 
 [[panel]]
-title = "By priority"
+title = "By project and priority"
 source = "mine"
-kind = "bar"
-group_by = "issues[].priority.name"
-sort = "desc"
+kind = "stacked"
+group_by = "issues[].project ?? \"no project\""
+split_by = "issues[].priority.name"
+size = "full"
 
 [[panel]]
 title = "In progress"
@@ -68,13 +68,6 @@ kind = "kanban"
 items = "issues"
 fields = { owner = "project" }
 size = "full"
-
-[[panel]]
-title = "By project"
-source = "mine"
-kind = "pie"
-group_by = "issues[].project ?? \"no project\""
-size = "large"
 
 [[panel]]
 title = "Urgent issues"

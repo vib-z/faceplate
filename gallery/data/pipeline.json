@@ -5,126 +5,144 @@
    "stage": "Lead",
    "amount": 41510,
    "owner": "raj",
-   "close_date": "2026-12-19"
+   "close_date": "2026-12-19",
+   "days_to_close": 14
   },
   {
    "name": "Deal B",
    "stage": "Demo",
    "amount": 28975,
    "owner": "raj",
-   "close_date": "2026-12-17"
+   "close_date": "2026-12-17",
+   "days_to_close": 12
   },
   {
    "name": "Deal C",
    "stage": "Qualified",
    "amount": 2726,
    "owner": "ana",
-   "close_date": "2027-01-13"
+   "close_date": "2027-01-13",
+   "days_to_close": 39
   },
   {
    "name": "Deal D",
    "stage": "Proposal",
    "amount": 3813,
    "owner": "mei",
-   "close_date": "2027-01-20"
+   "close_date": "2027-01-20",
+   "days_to_close": 46
   },
   {
    "name": "Deal E",
    "stage": "Negotiation",
    "amount": 43189,
    "owner": "ana",
-   "close_date": "2027-01-11"
+   "close_date": "2027-01-11",
+   "days_to_close": 37
   },
   {
    "name": "Deal F",
    "stage": "Won",
    "amount": 3796,
    "owner": "mei",
-   "close_date": "2027-01-31"
+   "close_date": "2027-01-31",
+   "days_to_close": 57
   },
   {
    "name": "Deal G",
    "stage": "Qualified",
    "amount": 25727,
    "owner": "ana",
-   "close_date": "2027-01-22"
+   "close_date": "2027-01-22",
+   "days_to_close": 48
   },
   {
    "name": "Deal H",
    "stage": "Qualified",
    "amount": 2015,
    "owner": "raj",
-   "close_date": "2027-01-31"
+   "close_date": "2027-01-31",
+   "days_to_close": 57
   },
   {
    "name": "Deal I",
    "stage": "Won",
    "amount": 42027,
    "owner": "ana",
-   "close_date": "2026-12-30"
+   "close_date": "2026-12-30",
+   "days_to_close": 25
   },
   {
    "name": "Deal J",
    "stage": "Negotiation",
    "amount": 2898,
    "owner": "mei",
-   "close_date": "2027-01-28"
+   "close_date": "2027-01-28",
+   "days_to_close": 54
   },
   {
    "name": "Deal K",
    "stage": "Negotiation",
    "amount": 18476,
    "owner": "ana",
-   "close_date": "2026-12-19"
+   "close_date": "2026-12-19",
+   "days_to_close": 14
   },
   {
    "name": "Deal L",
    "stage": "Lead",
    "amount": 18886,
    "owner": "ana",
-   "close_date": "2027-01-30"
+   "close_date": "2027-01-30",
+   "days_to_close": 56
   },
   {
    "name": "Deal M",
    "stage": "Proposal",
    "amount": 2266,
    "owner": "raj",
-   "close_date": "2026-12-11"
+   "close_date": "2026-12-11",
+   "days_to_close": 6
   },
   {
    "name": "Deal N",
    "stage": "Won",
    "amount": 9033,
    "owner": "mei",
-   "close_date": "2026-12-30"
+   "close_date": "2026-12-30",
+   "days_to_close": 25
   },
   {
    "name": "Deal O",
    "stage": "Lead",
    "amount": 8185,
    "owner": "mei",
-   "close_date": "2026-12-31"
+   "close_date": "2026-12-31",
+   "days_to_close": 26
   },
   {
    "name": "Deal P",
    "stage": "Lead",
    "amount": 33215,
    "owner": "raj",
-   "close_date": "2027-01-03"
+   "close_date": "2027-01-03",
+   "days_to_close": 29
   },
   {
    "name": "Deal Q",
    "stage": "Negotiation",
    "amount": 23455,
    "owner": "ana",
-   "close_date": "2026-12-16"
+   "close_date": "2026-12-16",
+   "days_to_close": 11
   },
   {
    "name": "Deal R",
    "stage": "Negotiation",
    "amount": 41204,
    "owner": "ana",
-   "close_date": "2026-12-19"
+   "close_date": "2026-12-19",
+   "days_to_close": 14
   }
  ],
  "stages": [

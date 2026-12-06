@@ -67,19 +67,20 @@ size = "large"
 [[panel]]
 title = "Deploy outcome"
 source = "deploys"
-kind = "pie"
+kind = "waffle"
 group_by = "deployments[].state"
 
 [[panel]]
 title = "Deploys by service"
 source = "deploys"
-kind = "pie"
+kind = "stacked"
 group_by = "deployments[].name"
+split_by = "deployments[].state"
 
 [[panel]]
-title = "Builds · seconds per deploy"
+title = "Build seconds"
 source = "deploys"
-kind = "sparkline"
+kind = "histogram"
 value = "deployments[].duration_s"
 
 [[panel]]

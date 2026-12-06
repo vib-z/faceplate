@@ -69,11 +69,10 @@ sort = "desc"
 limit = 12
 
 [[panel]]
-title = "Threads by length"
+title = "Messages per thread"
 source = "unread"
-kind = "pie"
-group_by = "threads[].messageCount"
-size = "large"
+kind = "histogram"
+value = "threads[].messageCount"
 
 [[panel]]
 id = "triage"

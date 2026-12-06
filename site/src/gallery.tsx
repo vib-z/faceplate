@@ -1,18 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Copy, Lightbox, Screen, type Kind, type Recipe, type Shot } from "./ui";
 
-const CLIP = 13; // rows a gallery card shows; taller captures fade out and open whole in the large view
+const CLIP = 10; // rows a gallery card shows; taller captures fade out and open whole in the large view
 
-function Card({ k, open }: { k: Kind; open: () => void }) {
+/**
+ * One kind, in faceplate's minimal mode: at rest the bare capture and a dim name. Hover or focus draws the
+ * chrome in: the border, with the name and Copy set into its bottom edge, and the kind's one line.
+ * On a touch screen the first tap draws the chrome and the second opens the large view.
+ */
+function Card({ k, on, wake, open }: { k: Kind; on: boolean; wake: () => void; open: () => void }) {
+  const tap = () => { if (!on && matchMedia("(hover: none)").matches) wake(); else open(); };
   return (
-    <article class="card">
-      <button type="button" class="card__scr" onClick={open} aria-label={`Show ${k.kind} larger`}>
+    <article class="card" data-on={on || undefined}>
+      <button type="button" class="card__scr" onClick={tap} aria-label={`Show ${k.kind} larger`} aria-describedby={`k-${k.kind}`}>
         <Screen html={k.html} cols={60} rows={k.rows} clip={CLIP} />
       </button>
-      <div class="card__meta">
+      <p class="card__line" id={`k-${k.kind}`}>{k.line}</p>
+      <div class="card__edge">
         <h4 class="mono">{k.kind}</h4>
-        <Copy text={k.toml} label="Copy TOML" cls="btn--quiet" />
-        <p>{k.line}</p>
+        <i />
+        <Copy text={k.toml} label="copy toml" cls="btn--edge" />
       </div>
     </article>
   );
@@ -22,6 +29,7 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const [group, setGroup] = useState("All");
   const [q, setQ] = useState("");
   const [at, setAt] = useState(-1);
+  const [woke, wake] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => { // "/" finds, as it does in faceplate
@@ -70,7 +78,7 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
       {sections.map(([g, ks]) => !!ks.length && (
         <section class="group" key={g}>
           {g && <h3>{g} <span class="mono">{ks.length}</span></h3>}
-          <div class="grid">{ks.map((k) => <Card key={k.kind} k={k} open={() => setAt(shown.indexOf(k))} />)}</div>
+          <div class="grid">{ks.map((k) => <Card key={k.kind} k={k} on={woke === k.kind} wake={() => wake(k.kind)} open={() => setAt(shown.indexOf(k))} />)}</div>
         </section>
       ))}
       {at >= 0 && shots[at] && <Lightbox shots={shots} at={at} go={setAt} close={() => setAt(-1)} />}

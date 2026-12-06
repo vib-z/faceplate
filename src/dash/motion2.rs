@@ -457,7 +457,8 @@ impl Tape {
         let mut out = vec![];
         if let Some(b) = buy {
             // abs: a sum of no sizes is -0.
-            out.push(format!("buy {}%", (b * 100.0).round().abs()));
+            // Short of the whole never reads 100%, above nothing never 0%.
+            out.push(format!("buy {}", super::charts2_model::pct_cut(b.abs(), 1.0)));
         }
         if let Some(r) = rate {
             out.push(format!("{}/s", fixed(r, if r < 10.0 { 1 } else { 0 }, true)));

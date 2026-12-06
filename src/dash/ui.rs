@@ -1284,7 +1284,7 @@ impl Dash {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ => None,
         };
-        if let Some((c, color)) = self.caption(i, r.width) {
+        if let Some((c, color)) = self.caption_sized(i, r.width, r.height) {
             let max = r.width.saturating_sub(4) as usize;
             let c = compact::cut_words(&c, max.saturating_sub(2));
             block = block.title_bottom(Line::from(Span::styled(format!(" {c} "), self.st(color))));
@@ -1378,6 +1378,12 @@ impl Dash {
     /// value, a KPI's exact number when its big digits had to shorten, a failed
     /// refresh, or the focused panel's selected item.
     fn caption(&self, i: usize, width: u16) -> Option<(String, Color)> {
+        self.caption_sized(i, width, u16::MAX)
+    }
+
+    /// The caption for a box `width` by `height`: a KPI gives its exact value
+    /// only when its big digits show a shorter form.
+    fn caption_sized(&self, i: usize, width: u16, height: u16) -> Option<(String, Color)> {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
         let ps = &self.panels[i];
@@ -1386,7 +1392,10 @@ impl Dash {
             _ => None,
         };
         let kpi_exact = match &ps.data {
-            Ok(PanelData::Kpi(v)) => self.kpi_text(i, v, width.saturating_sub(2)).1,
+            Ok(PanelData::Kpi(v)) => {
+                let (rows, exact) = self.kpi_text(i, v, width.saturating_sub(2));
+                exact.filter(|_| self.kpi_big(i, rows.len(), height.saturating_sub(2)))
+            }
             _ => None,
         };
         let error = p.source.and_then(|s| self.sources[s].error.as_ref());
@@ -1502,6 +1511,13 @@ impl Dash {
         Line::from(spans)
     }
 
+    /// Big digits draw in `h` rows when they fit with the change line, or
+    /// fill the rows exactly when there is no alarm word to show.
+    fn kpi_big(&self, i: usize, rows: usize, h: u16) -> bool {
+        let h = usize::from(h);
+        rows > 1 && (h > rows || (h == rows && self.kpi_alarm(i).is_none()))
+    }
+
     fn draw_kpi(&self, f: &mut Frame, i: usize, r: Rect, v: &Value, color: Color) {
         // Past `warn` or `bad`: that tone and word; a crossing pulses (motion).
         let alarm = self.kpi_alarm(i);
@@ -1509,9 +1525,10 @@ impl Dash {
             .fg(alarm.map_or(color, |a| a.0))
             .add_modifier(Modifier::BOLD | alarm.map_or(Modifier::empty(), |a| a.2));
         let (rows, _) = self.kpi_text(i, v, r.width);
-        let mut lines: Vec<Line> = if r.height >= 4 || rows.len() == 1 {
-            rows.into_iter()
-                .map(|l| Line::from(Span::styled(l, style)))
+        let big = self.kpi_big(i, rows.len(), r.height);
+        let mut lines: Vec<Line> = if big || rows.len() == 1 {
+            rows.iter()
+                .map(|l| Line::from(Span::styled(l.clone(), style)))
                 .collect()
         } else {
             vec![Line::from(Span::styled(
@@ -1519,11 +1536,17 @@ impl Dash {
                 style,
             ))]
         };
-        let mut change = self.change_line(i, to_number(v), r.width);
-        if let Some((c, word, m)) = alarm {
-            change.spans.push(Span::styled(format!("  {word}"), self.st(c).add_modifier(m)));
+        // Big digits that fill the box go without the change line.
+        if !big || usize::from(r.height) > rows.len() {
+            let mut change = self.change_line(i, to_number(v), r.width);
+            if let Some((c, word, m)) = alarm {
+                change.spans.push(Span::styled(
+                    format!("  {word}"),
+                    self.st(c).add_modifier(m),
+                ));
+            }
+            lines.push(change);
         }
-        lines.push(change);
         let top = r.y + r.height.saturating_sub(lines.len() as u16) / 2;
         let area = Rect::new(r.x, top, r.width, r.bottom() - top);
         f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);

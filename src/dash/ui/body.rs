@@ -704,6 +704,23 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_kpi_draws_big_digits_where_they_fit_and_says_its_value_once() {
+        let d = board();
+        for (w, h) in [(40, 12), (60, 20), (80, 24), (120, 40), (200, 50)] {
+            let s = screen(&d, w, h);
+            assert!(s.matches("$12,873.50").count() <= 1, "{w}x{h}:\n{s}");
+        }
+        // Four KPI boxes with three rows inside: big digits, not "12" alone.
+        let s = screen(&d, 120, 40);
+        let rows: Vec<&str> = s.lines().collect();
+        assert!(
+            rows[2].contains("▀█  ▀▀█") && !rows[2].contains(" 12 "),
+            "{s}"
+        );
+        assert!(rows[5].contains("╰ $12,873.50 "), "{s}");
+    }
+
+    #[test]
     fn a_failed_or_running_fetch_keeps_the_data_on_screen() {
         let mut d = board();
         d.set_failed(0, "board.json: gone".into());

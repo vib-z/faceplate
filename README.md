@@ -4,8 +4,7 @@ Lost track of which of your coding agents is working, stuck or waiting on you? f
 
 Then put any live data beside them, from MCP tools, commands and files, on one board your agents read back as JSON and act on, within the limits you set. It is the live board you and your agents both work from.
 
-<!-- When the agents lane lands, docs/media/agents.gif (recorded from `faceplate agents --demo`) replaces this GIF or sits beside it. -->
-<img src="docs/media/hero.gif" width="640" alt="The motion gallery opening, then updating live">
+<img src="docs/media/agents.gif" width="640" alt="faceplate agents: one session needs you, one waits for your reply, five are working, with today's cost and the latest tool calls (made-up sessions from --demo)">
 
 ```sh
 brew install vib-z/tap/faceplate
@@ -18,13 +17,13 @@ faceplate dash gallery   # every panel kind on made-up data
 
 ## Install
 
-With Homebrew:
+On macOS, with Homebrew:
 
 ```sh
 brew install vib-z/tap/faceplate
 ```
 
-With the shell installer (macOS and Linux):
+On Linux, with the shell installer (use brew on a Mac: this installer skips its checksum check where `sha256sum` is missing, as on a stock Mac):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/vib-z/faceplate/releases/latest/download/faceplate-installer.sh | sh

@@ -2339,6 +2339,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_ring_whose_percent_overflows_says_out_of_range() {
+        // Verify 6: 1e308 of 1e-308 drew inf% beside a full ring.
+        let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"", json!({"r": [{"k": "Move", "v": 1e308, "max": 1e-308}]}));
+        d.hold_still();
+        for (w, h) in [(60, 12), (60, 3), (30, 1)] {
+            let s = draw(&d, w, h);
+            assert!(!s.contains("inf") && s.contains("out of range"), "{w}x{h}\n{s}");
+        }
+    }
+
+    #[test]
     fn a_ring_past_its_max_can_cross_a_line_past_full() {
         // Review 17: the alarm read the fill, capped at 100%, so 150 of 100 never crossed warn = 120.
         let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"\nwarn = 120", json!({"r": [{"k": "Move", "v": 150, "max": 100}]}));

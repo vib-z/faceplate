@@ -424,6 +424,9 @@ mod tests {
         d.hold_still();
         let text = panel(&d, 70, 8);
         assert!(text.contains("MCP App: its HTML is not drawn here") && text.contains("Sunny, 21°C"), "{text}");
+        // Its URI was only in `_meta`: the note says it, in the panel and in `--json`.
+        assert!(text.contains("uri: ui://weather/app.html"), "{text}");
+        assert!(Value::from(ui(&d).messages).to_string().contains("ui://weather/app.html"));
     }
 
     #[test]
@@ -710,4 +713,3 @@ mod tests {
         assert!(bad(&format!("{list}path = \"x\"\n")).contains("path works on a2ui panels"));
     }
 }
-

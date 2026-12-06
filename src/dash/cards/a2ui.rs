@@ -53,7 +53,10 @@ pub fn evaluate(result: &Value, path: Option<&Expr>) -> Result<Ui, String> {
     };
     let app = is_app(result) || is_app(&data);
     let mut messages = crate::translate::translate_untitled(&data)?;
-    panel_safe(&mut messages, app);
+    // A URI only in `_meta` is in no text the panel draws: the note says it.
+    let uri = [result, &data].into_iter().find_map(|v| v.pointer("/_meta/ui/resourceUri")?.as_str().filter(|u| u.starts_with("ui://")).map(clean));
+    let note = app.then(|| uri.map_or(APP_NOTE.to_string(), |u| format!("{APP_NOTE}\nuri: {u}")));
+    panel_safe(&mut messages, note);
     // Checked again as drawn: the App note above changes the tree.
     crate::translate::check_tree(&messages)?;
     let surface = crate::ui::Surface::new(&messages).map_err(|e| format!("{e:#}"))?;
@@ -78,8 +81,8 @@ fn is_app(v: &Value) -> bool {
 
 /// What a panel draws that the full screen may not: an image as its words
 /// (no terminal image protocol inside a box, no file or URL read), and an
-/// App's note on top.
-fn panel_safe(messages: &mut [Value], app: bool) {
+/// App's `note` on top.
+fn panel_safe(messages: &mut [Value], note: Option<String>) {
     // Every component list: inline in createSurface, or an update.
     let lists = messages.iter_mut().flat_map(|m| {
         let o = m.as_object_mut().into_iter().flat_map(|o| o.iter_mut());
@@ -92,9 +95,11 @@ fn panel_safe(messages: &mut [Value], app: bool) {
                 *c = json!({"id": c["id"], "component": "Text", "text": format!("[image{}]", what.map(|w| format!(": {w}")).unwrap_or_default()), "variant": "caption"});
             }
         }
-        if app && let Some(root) = comps.iter_mut().find(|c| c.get("id").and_then(Value::as_str) == Some("root")) {
+        if let Some(note) = &note
+            && let Some(root) = comps.iter_mut().find(|c| c.get("id").and_then(Value::as_str) == Some("root"))
+        {
             root["id"] = json!("faceplate-body");
-            comps.push(json!({"id": "faceplate-note", "component": "Text", "text": APP_NOTE, "variant": "caption"}));
+            comps.push(json!({"id": "faceplate-note", "component": "Text", "text": note, "variant": "caption"}));
             comps.push(json!({"id": "root", "component": "Column", "children": ["faceplate-note", "faceplate-body"]}));
         }
     }

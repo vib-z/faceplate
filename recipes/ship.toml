@@ -71,10 +71,12 @@ kind = "waffle"
 group_by = "result.deployments.deployments[].state"
 
 [[panel]]
-title = "CI · last 50 runs"
+title = "CI · last 50 runs by workflow"
 source = "runs"
-kind = "pie"
-group_by = "workflow_runs[].conclusion ?? workflow_runs[].status"
+kind = "uptime"   # a cell per run, newest on the right: █ passed, ▁ failed
+items = "workflow_runs"
+fields = { status = "conclusion ?? status", at = "created_at" }
+size = "large"
 
 [[panel]]
 title = "Deploys per day"

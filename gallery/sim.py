@@ -264,6 +264,20 @@ def deploys(n=20):
 
 
 CHECKS = ["api", "web", "db", "queue", "auth", "search", "cdn", "mail"]
+# Edge regions at their real coordinates, with a usual p95 in ms.
+REGIONS = [("Frankfurt", 50.11, 8.68, 38), ("London", 51.51, -0.13, 41), ("Virginia", 38.95, -77.45, 52),
+           ("Oregon", 45.84, -119.7, 64), ("São Paulo", -23.55, -46.63, 118), ("Mumbai", 19.08, 72.88, 97),
+           ("Singapore", 1.35, 103.82, 88), ("Tokyo", 35.68, 139.69, 74), ("Sydney", -33.87, 151.21, 142)]
+
+
+def day_uptime(name, d):
+    """A day's uptime %: most days whole, some a little short, a few with an outage."""
+    r = noise("day", name, d)
+    if r < 0.7:
+        return 100.0
+    if r < 0.97:
+        return round(100 - 0.08 * noise("dip", name, d), 3)
+    return round(100 - 6 * noise("out", name, d), 3)
 
 
 def checks():
@@ -271,14 +285,25 @@ def checks():
     for name in CHECKS:
         r = noise("chk", name, int(NOW // 30))
         status = "down" if r > 0.95 else "degraded" if r > 0.85 else "up"
+        # 90 days of uptime, today's day short when the check is not up now.
+        today = int(NOW // 86400)
+        history = [{"date": iso(d * 86400)[:10], "uptime": day_uptime(name, d)} for d in range(today - 89, today + 1)]
+        cap = {"down": 97.0, "degraded": 99.5}.get(status, 100.0)
+        history[-1]["uptime"] = min(history[-1]["uptime"], cap)
         out.append({"name": name, "status": status,
                     "latency_ms": None if status == "down" else int(20 + 400 * noise("lat", name, int(NOW // 10)) ** 2),
-                    "uptime": round(99.0 + 0.99 * noise("up", name), 2), "checked": iso(int(NOW // 10) * 10)})
+                    "uptime": round(sum(h["uptime"] for h in history) / len(history), 2),
+                    "checked": iso(int(NOW // 10) * 10), "history": history})
     # The open conditions, worst first, for an alert banner.
     alerts = [{"severity": "critical" if c["status"] == "down" else "warning",
                "message": f'{c["name"]} is {c["status"]}', "since": c["checked"]}
               for c in sorted(out, key=lambda c: c["status"] != "down") if c["status"] != "up"]
-    return {"checks": out, "up": sum(c["status"] == "up" for c in out), "total": len(out), "alerts": alerts}
+    regions = [{"name": name, "lat": lat, "lon": lon,
+                "status": "down" if noise("reg", name, int(NOW // 30)) > 0.96 else "up",
+                "p95_ms": int(base * (0.8 + 0.6 * noise("rlat", name, int(NOW // 10))))}
+               for name, lat, lon, base in REGIONS]
+    return {"checks": out, "up": sum(c["status"] == "up" for c in out), "total": len(out), "alerts": alerts,
+            "regions": regions}
 
 
 def funnel():
@@ -331,6 +356,73 @@ def jobs():
     done = sum(s["state"] == "done" for s in out)
     return {"job": f"build #{run % 1000}", "started": iso(run * period), "steps": out,
             "done": done, "total": len(out), "elapsed": int(cycle)}
+
+
+# A CI run as a graph: name, seconds and what each job needs.
+CI_JOBS = [("checkout", 8, []), ("lint", 20, ["checkout"]), ("build", 90, ["checkout"]),
+           ("unit", 45, ["build"]), ("snapshot", 70, ["build"]), ("e2e", 110, ["build"]),
+           ("package", 15, ["unit", "snapshot", "lint"]), ("deploy", 30, ["package", "e2e"])]
+
+
+def build():
+    """The CI run going now. A job starts when what it needs is done. Some
+    runs fail halfway through e2e, and what needs e2e is skipped. Times are
+    seconds from the run's start."""
+    ends, plan = {}, []
+    for name, secs, needs in CI_JOBS:
+        start = max((ends[n] for n in needs), default=0)
+        ends[name] = start + secs
+        plan.append((name, secs, needs, start))
+    period = max(ends.values()) + 30
+    run, t = int(NOW // period), NOW % period
+    fails = noise("cifail", run) > 0.75
+    out, failed = [], set()
+    for name, secs, needs, start in plan:
+        breaks = fails and name == "e2e"
+        end = start + (secs // 2 if breaks else secs)
+        if failed & set(needs):
+            state, s, e = "skipped", None, None
+            failed.add(name)
+        elif t >= end:
+            state, s, e = ("failure" if breaks else "success"), start, end
+            if breaks:
+                failed.add(name)
+        elif t >= start:
+            state, s, e = "in_progress", start, int(t)
+        else:
+            state, s, e = "queued", None, None
+        out.append({"name": name, "needs": needs, "status": state, "start": s, "end": e,
+                    "duration": None if s is None else e - s})
+    return {"run": f"CI run #{run % 1000}", "started": iso(run * period), "jobs": out,
+            "done": sum(j["status"] == "success" for j in out), "total": len(out), "elapsed": int(t)}
+
+
+def request():
+    """The slowest request of the last half minute as a trace: spans with
+    parents, in ms from its start. When payments is slow, the call times out."""
+    k = int(NOW // 30)
+    slow = noise("req", k)
+    timeout = slow > 0.75
+    spans = []
+
+    def span(i, parent, name, start, took, status="ok"):
+        spans.append({"span_id": str(i), "parent_id": parent, "name": name, "start": start,
+                      "end": start + took, "status": status})
+        return start + took
+
+    t = span(2, "1", "auth.check", 2, int(8 + 22 * noise("auth", k)))
+    span(4, "3", "db.pool.acquire", t + 2, int(1 + 9 * noise("pool", k)))
+    t = span(3, "1", "db.query orders", t + 1, int(30 + 90 * noise("db", k)))
+    pay = 1500 if timeout else int(90 + 500 * slow)
+    bad = "error" if timeout else "ok"
+    span(6, "5", "http POST /charge", t + 4, pay - 6, bad)
+    t = span(5, "1", "payments.charge", t + 2, pay, bad)
+    if not timeout:
+        t = span(7, "1", "cache.set", t + 1, int(2 + 6 * noise("cache", k)))
+    t = span(8, "1", "render json", t + 1, int(5 + 15 * noise("render", k)))
+    spans.insert(0, {"span_id": "1", "parent_id": None, "name": "GET /api/orders", "start": 0, "end": t + 2,
+                     "status": bad})
+    return {"trace_id": "%016x" % int(noise("tid", k) * 2 ** 63), "spans": spans}
 
 
 def approvals():
@@ -440,7 +532,8 @@ def motion():
 
 
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
-                                  funnel, activity, jobs, approvals, pipeline, thread, diff, fleet, motion]}
+                                  funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
+                                  fleet, motion]}
 
 
 def write_all(folder):
@@ -467,6 +560,17 @@ def check():
     assert prices()["bars"]["ACME"][-2] == p["bars"]["ACME"][-2], "history is stable between calls"
     assert len(logs()["lines"]) > 10 and metrics()["series"][-1]["t"].endswith("Z")
     assert sum(s["state"] == "running" for s in jobs()["steps"]) <= 1
+    # Across whole CI runs, a job starts only after what it needs succeeded,
+    # and some runs fail.
+    seen = set()
+    for t in range(1796500000, 1796500000 + 3000, 7):
+        NOW = t
+        by = {j["name"]: j for j in build()["jobs"]}
+        for j in by.values():
+            seen.add(j["status"])
+            if j["start"] is not None:
+                assert all(by[n]["status"] == "success" for n in j["needs"]), (t, j)
+    assert {"success", "failure", "skipped", "in_progress", "queued"} <= seen, seen
     print(f"ok: {len(FEEDS)} feeds")
 
 

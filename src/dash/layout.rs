@@ -87,6 +87,9 @@ pub struct Need {
     pub min: u16,
     /// The most rows it can use when the screen has room.
     pub max: u16,
+    /// Rows that show every one of its items; fewer cut some. 0 for a kind
+    /// that does not cut items.
+    pub whole: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,26 +278,32 @@ pub fn plan(needs: &[Need], focus: usize, h: u16, mode: Mode) -> Plan {
 }
 
 /// Give spare rows to the panels that can use them, a row at a time from
-/// the top; then one-line panels take a second row, for the whole title.
+/// the top: first to boxes that cut items until they show them all, then
+/// to any that can grow; then one-line panels take a second row, for the
+/// whole title.
 fn grow(plan: &mut Plan, needs: &[Need], mut spare: u16) {
-    let cap = |r: &Row| {
+    let most = |r: &Row, rows: fn(&Need) -> u16| {
         r.panels
             .iter()
-            .map(|(i, _)| needs[*i].max)
+            .map(|(i, _)| rows(&needs[*i]))
             .max()
             .unwrap_or(0)
     };
-    while spare > 0 {
-        let mut gave = false;
-        for r in plan.rows.iter_mut().filter(|r| r.height > 1) {
-            if spare > 0 && r.height < cap(r) {
-                r.height += 1;
-                spare -= 1;
-                gave = true;
+    let cut: fn(&Need) -> u16 = |n| n.whole.min(n.max);
+    let any: fn(&Need) -> u16 = |n| n.max;
+    for rows in [cut, any] {
+        while spare > 0 {
+            let mut gave = false;
+            for r in plan.rows.iter_mut().filter(|r| r.height > 1) {
+                if spare > 0 && r.height < most(r, rows) {
+                    r.height += 1;
+                    spare -= 1;
+                    gave = true;
+                }
             }
-        }
-        if !gave {
-            break;
+            if !gave {
+                break;
+            }
         }
     }
     for r in plan.rows.iter_mut().filter(|r| r.height == 1) {
@@ -318,6 +327,7 @@ mod tests {
             natural,
             min,
             max,
+            whole: 0,
         }
     }
 

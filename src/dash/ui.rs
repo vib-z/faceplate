@@ -1718,29 +1718,8 @@ impl Dash {
             );
             return;
         }
-        // Bars that do not all fit give their last row to "+2 more".
-        let view = match r.height as usize {
-            h if h >= 2 && pts.len() > h => h - 1,
-            h => h,
-        };
-        self.visible.borrow_mut()[i] = view.max(1);
-        let offset = ps.offset.min(pts.len().saturating_sub(view));
+        let (offset, view) = self.cut_items(f, i, r, pts.len());
         let shown = &pts[offset..(offset + view).min(pts.len())];
-        let (above, below) = (offset, pts.len() - offset - shown.len());
-        if above + below > 0 && view < r.height as usize {
-            let more = match (above, below) {
-                (0, b) => format!("+{b} more"),
-                (a, 0) => format!("+{a} above"),
-                (a, b) => format!("+{a} above · +{b} more"),
-            };
-            f.buffer_mut().set_stringn(
-                r.x,
-                r.bottom() - 1,
-                more,
-                r.width as usize,
-                self.st(pal.muted),
-            );
-        }
         let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
         let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1) as u16;
         let longest = pts.iter().map(|x| x.label.chars().count()).max().unwrap_or(1);
@@ -2095,6 +2074,34 @@ impl Dash {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Where `n` items start in `r` and how many show. When they do not all
+    /// fit, the last row says what is left out: "+2 more", "+3 above".
+    fn cut_items(&self, f: &mut Frame, i: usize, r: Rect, n: usize) -> (usize, usize) {
+        let view = match r.height as usize {
+            h if h >= 2 && n > h => h - 1,
+            h => h,
+        };
+        self.visible.borrow_mut()[i] = view.max(1);
+        let offset = self.panels[i].offset.min(n.saturating_sub(view));
+        let shown = view.min(n - offset);
+        let (above, below) = (offset, n - offset - shown);
+        if above + below > 0 && view < r.height as usize {
+            let more = match (above, below) {
+                (0, b) => format!("+{b} more"),
+                (a, 0) => format!("+{a} above"),
+                (a, b) => format!("+{a} above · +{b} more"),
+            };
+            f.buffer_mut().set_stringn(
+                r.x,
+                r.bottom() - 1,
+                more,
+                r.width as usize,
+                self.st(self.palette.muted),
+            );
+        }
+        (offset, view)
+    }
+
     fn draw_list(
         &self,
         f: &mut Frame,
@@ -2106,8 +2113,7 @@ impl Dash {
     ) {
         let pal = &self.palette;
         let ps = &self.panels[i];
-        let view = r.height as usize;
-        let offset = ps.offset.min(items.len().saturating_sub(view));
+        let (offset, view) = self.cut_items(f, i, r, items.len());
         let focused = i == self.focus;
         let arriving = self.arriving(i);
         for (k, (label, detail, _)) in items.iter().skip(offset).take(view).enumerate() {

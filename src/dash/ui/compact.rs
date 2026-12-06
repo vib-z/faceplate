@@ -108,6 +108,23 @@ impl Dash {
         }
     }
 
+    /// Rows that show every item (border included); fewer cut some, so
+    /// these boxes get spare rows first. 0 for a kind that does not cut.
+    pub(super) fn whole_height(&self, i: usize) -> u16 {
+        let p = &self.dash.panels[i];
+        let n = self.len(i).min(u16::MAX as usize - 3) as u16;
+        match p.kind {
+            Kind::Bar if crate::dash::charts_model::is_multi(p) => 0,
+            Kind::List | Kind::Bar | Kind::Log | Kind::Diff => n + 2,
+            Kind::Table => n + 3,
+            Kind::Text | Kind::Typewriter => match &self.panels[i].data {
+                Ok(PanelData::Text(t)) => t.lines().count().min(u16::MAX as usize - 2) as u16 + 2,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
     /// Whether `h` rows (border included) still draw the full form readably;
     /// below this the panel draws its compact form.
     pub(super) fn full_form_fits(&self, i: usize, h: u16) -> bool {
@@ -569,6 +586,43 @@ mod tests {
                 "{kind}: no blank rows above the footer:\n{s}"
             );
         }
+    }
+
+    #[test]
+    fn a_list_cut_short_says_how_many_more_and_gets_spare_rows_first() {
+        // Made-up issues shaped like triage's: one state, two statuses, one
+        // project, so the boxes above have little to show.
+        let mine: Vec<_> = (0..4)
+            .map(|k| {
+                let status = ["Doing", "Review"][k % 2];
+                json!({"title": format!("Issue {k}"), "status": status, "state": "started", "project": "P0", "priority": "High"})
+            })
+            .collect();
+        let urgent: Vec<_> = (0..4)
+            .map(|k| json!({"title": format!("Urgent issue {k}"), "status": "Todo"}))
+            .collect();
+        let d = fed(
+            "[[panel]]\ntitle = \"Assigned\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"mine[]\"\n\
+             [[panel]]\ntitle = \"Urgent\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"urgent[]\"\n\
+             [[panel]]\ntitle = \"By state\"\nsource = \"s\"\nkind = \"waffle\"\ngroup_by = \"mine[].state\"\n\
+             [[panel]]\ntitle = \"By status\"\nsource = \"s\"\nkind = \"bar\"\ngroup_by = \"mine[].status\"\n\
+             [[panel]]\ntitle = \"By project\"\nsource = \"s\"\nkind = \"stacked\"\ngroup_by = \"mine[].project\"\nsplit_by = \"mine[].priority\"\nsize = \"full\"\n\
+             [[panel]]\ntitle = \"Board\"\nsource = \"s\"\nkind = \"kanban\"\nitems = \"mine\"\nsize = \"full\"\n\
+             [[panel]]\ntitle = \"Urgent issues\"\nsource = \"s\"\nkind = \"list\"\nlabel = \"urgent[].title\"\nvalue = \"urgent[].status\"\nsize = \"large\"\n",
+            json!({"mine": mine, "urgent": urgent}),
+        );
+        d.hold_still();
+        // The spare row goes to the list that cuts an issue, not to a box
+        // with nothing more to show.
+        let s = screen(&d, 80, 24);
+        assert!(s.contains("Urgent issue 3"), "{s}");
+        // A row shorter, the list says what it leaves out.
+        let s = screen(&d, 80, 23);
+        let list: Vec<&str> = s
+            .lines()
+            .skip_while(|l| !l.contains("Urgent issues"))
+            .collect();
+        assert!(list.iter().any(|l| l.contains("+2 more")), "{s}");
     }
 
     #[test]

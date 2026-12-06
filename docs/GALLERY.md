@@ -566,7 +566,7 @@ size = "large"
  ◆ Gallery · eve…  ⟳ refresh
 ╭ list · checklist ──────────╮
 │• Read the brief        done│
-│• Port the generators   done│
+│+9 more                     │
 ╰ Read the brief · done ─────╯
   : commands  ? help  q quit
 ```

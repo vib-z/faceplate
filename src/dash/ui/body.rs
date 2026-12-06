@@ -29,6 +29,7 @@ impl Dash {
             natural,
             min: self.min_height(i),
             max: self.max_height(i).max(natural),
+            whole: self.whole_height(i),
         }
     }
 
@@ -734,14 +735,23 @@ pub(super) mod tests {
             let s = screen(&d, w, h);
             assert!(s.matches("$12,873.50").count() <= 1, "{w}x{h}:\n{s}");
         }
-        // Four KPI boxes with three rows inside: big digits, not "12" alone.
-        let s = screen(&d, 120, 40);
+        // Four KPI boxes with three rows inside: big digits, not "12" alone,
+        // and the exact value on the border when the digits are short.
+        let (_, mut dash) = crate::dash::load(&format!("{DIR}dash_board.toml")).unwrap();
+        dash.panels
+            .retain(|p| p.kind == crate::dash::spec::Kind::Kpi);
+        dash.actions.clear();
+        let mut kpis = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        kpis.sources[0] = d.sources[0].clone();
+        kpis.recompute(None);
+        let s = screen(&kpis, 120, 12);
         let rows: Vec<&str> = s.lines().collect();
         assert!(
             rows[2].contains("▀█  ▀▀█") && !rows[2].contains(" 12 "),
             "{s}"
         );
-        assert!(rows[5].contains("╰ $12,873.50 "), "{s}");
+        let border = rows.iter().find(|r| r.starts_with('╰')).unwrap();
+        assert!(border.contains("╰ $12,873.50 "), "{s}");
     }
 
     #[test]

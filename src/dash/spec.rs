@@ -45,6 +45,9 @@ pub struct Spec {
     /// `nav = "sidebar"`: the pages in a rail down the left, not a tab row.
     #[serde(default)]
     pub nav: super::blocks::Nav,
+    /// A bento grid, a letter a cell: `["abb", "acd"]`.
+    #[serde(default)]
+    pub layout: Vec<String>,
 }
 
 /// A page of panels, named by id or title; digits and a tab row switch pages.
@@ -609,6 +612,8 @@ pub struct Dashboard {
     pub filters: super::blocks::Filters,
     /// How the pages are named: a tab row, or the sidebar.
     pub nav: super::blocks::Nav,
+    /// The bento grid of `layout`, when it has one.
+    pub bento: Option<super::blocks::Bento>,
 }
 
 #[derive(Debug, Clone)]
@@ -849,6 +854,11 @@ impl Dashboard {
             })();
             note(r);
         }
+        let titles: Vec<String> = spec.panels.iter().map(|p| p.title.clone()).collect();
+        let bento = super::blocks::bento(&spec.layout, &titles, !spec.pages.is_empty()).unwrap_or_else(|e| {
+            note(Err(e));
+            None
+        });
         if spec.nav == super::blocks::Nav::Sidebar && spec.pages.is_empty() {
             note(Err(anyhow::anyhow!("nav = \"sidebar\" lists the board's pages: add [[page]] blocks")));
         }
@@ -991,6 +1001,7 @@ impl Dashboard {
             motion: spec.motion.unwrap_or(true),
             filters,
             nav: spec.nav,
+            bento,
         })
     }
 }

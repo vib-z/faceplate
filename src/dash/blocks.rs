@@ -497,6 +497,89 @@ pub fn glyph(title: &str, given: Option<&str>) -> Result<char> {
 }
 
 // ---------------------------------------------------------------------------
+// Bento layout
+// ---------------------------------------------------------------------------
+
+/// `layout`: the board's panels on a grid, each a rectangle of cells.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bento {
+    pub cols: u16,
+    pub rows: u16,
+    /// Each panel's rectangle, in reading order (its first cell's).
+    pub areas: Vec<Area>,
+}
+
+/// A panel's cells on the grid: from column `x` and row `y`, `w` by `h`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub panel: usize,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// A board's `layout` rows, a letter a cell: `a` is the first panel, `b`
+/// the second, and `.` an empty cell. None without a layout.
+pub fn bento(layout: &[String], titles: &[String], pages: bool) -> Result<Option<Bento>> {
+    if layout.is_empty() {
+        return Ok(None);
+    }
+    if pages {
+        bail!("layout places every panel; a board with [[page]] blocks has no layout");
+    }
+    if titles.len() > 26 {
+        bail!("layout places up to 26 panels, a to z; this board has {}", titles.len());
+    }
+    let grid: Vec<Vec<char>> = layout.iter().map(|r| r.trim().chars().collect()).collect();
+    let cols = grid[0].len();
+    if cols == 0 || grid.iter().any(|r| r.len() != cols) {
+        bail!("layout: every row is as long, a letter a cell, such as [\"abb\", \"acd\"]");
+    }
+    if cols > 12 || grid.len() > 12 {
+        bail!("layout: at most 12 columns and 12 rows");
+    }
+    let letter = |k: usize| (b'a' + k as u8) as char;
+    let mut areas: Vec<Area> = vec![];
+    for (y, row) in grid.iter().enumerate() {
+        for (x, &c) in row.iter().enumerate() {
+            if c == '.' {
+                continue;
+            }
+            if !c.is_ascii_lowercase() {
+                bail!("layout: {c:?} is not a panel; a is the first panel, b the second, and . an empty cell");
+            }
+            let k = (c as u8 - b'a') as usize;
+            if k >= titles.len() {
+                bail!("layout: {c:?} is panel {}, and the board has {}", k + 1, titles.len());
+            }
+            if areas.iter().any(|a| a.panel == k) {
+                continue;
+            }
+            let w = row[x..].iter().take_while(|&&d| d == c).count();
+            let h = grid[y..].iter().take_while(|r| r[x] == c).count();
+            areas.push(Area { panel: k, x: x as u16, y: y as u16, w: w as u16, h: h as u16 });
+        }
+    }
+    for a in &areas {
+        let c = letter(a.panel);
+        for (y, row) in grid.iter().enumerate() {
+            for (x, &d) in row.iter().enumerate() {
+                let (x, y) = (x as u16, y as u16);
+                let inside = (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y);
+                if (d == c) != inside {
+                    bail!("layout: {c:?} ({:?}) is not a rectangle", titles[a.panel]);
+                }
+            }
+        }
+    }
+    if let Some(k) = (0..titles.len()).find(|k| !areas.iter().any(|a| a.panel == *k)) {
+        bail!("layout: panel {} {:?} has no cells; give it some as {:?}", k + 1, titles[k], letter(k));
+    }
+    Ok(Some(Bento { cols: cols as u16, rows: grid.len() as u16, areas }))
+}
+
+// ---------------------------------------------------------------------------
 // Board filters
 // ---------------------------------------------------------------------------
 

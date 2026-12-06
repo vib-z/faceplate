@@ -120,7 +120,7 @@ impl Dash {
     }
 
     fn split_tabs(&self, w: u16, h: u16, mode: Mode) -> Vec<Tab> {
-        let all = self.places(0..self.dash.panels.len());
+        let all = self.places(self.board_order());
         let fits = |ids: &[usize], h: u16| {
             let plan = self.plan_of(ids, h, mode);
             plan.height() <= h && self.out_of_sight(&plan, w, h) == 0

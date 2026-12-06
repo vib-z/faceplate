@@ -1,0 +1,99 @@
+# Incident room: what is down, the errors as they come, who did what, and
+# latency against its target. Made-up data from gallery/sim.py; swap the
+# exec sources for your checks, log tail and event feed.
+title = "Incident room"
+stale_after = "10s"
+
+[[source]]
+id = "checks"
+exec = ["python3", "../gallery/sim.py", "checks"]
+refresh_every = "5s"
+
+[[source]]
+id = "logs"
+exec = ["python3", "../gallery/sim.py", "logs"]
+refresh_every = "2s"
+
+[[source]]
+id = "events"
+exec = ["python3", "../gallery/sim.py", "events"]
+refresh_every = "5s"
+
+[[source]]
+id = "metrics"
+exec = ["python3", "../gallery/sim.py", "metrics"]
+refresh_every = "1s"
+
+[[panel]]
+title = "Errors · last 60 lines"
+source = "logs"
+kind = "kpi"
+value = "counts.error"
+color = "red"
+
+[[panel]]
+title = "Warnings"
+source = "logs"
+kind = "kpi"
+value = "counts.warn"
+color = "yellow"
+
+[[panel]]
+title = "p95 against target"
+source = "metrics"
+kind = "gauge"
+value = "now.p95_ms"
+max = "targets.p95_ms"
+suffix = " ms"
+format = "int"
+
+[[panel]]
+title = "Checks by status"
+source = "checks"
+kind = "pie"
+group_by = "checks[].status"
+size = "small"
+
+[[panel]]
+title = "Log levels"
+source = "logs"
+kind = "bar"
+group_by = "lines[].level"
+sort = "desc"
+size = "medium"
+
+[[panel]]
+title = "Checks"
+source = "checks"
+kind = "list"
+label = "checks[].name"
+value = "checks[].status"
+size = "medium"
+
+[[panel]]
+title = "Latency ms · last minute"
+source = "metrics"
+kind = "line"
+value = "series[].p95_ms"
+label = "series[].t | time"
+size = "medium"
+
+[[panel]]
+title = "Log tail"
+source = "logs"
+kind = "text"
+value = "text"
+size = "large"
+height = 14
+
+[[panel]]
+title = "Events, newest first"
+source = "events"
+kind = "table"
+size = "large"
+height = 14
+columns = [
+  { path = "events[].time | time", title = "At" },
+  { path = "events[].who", title = "Who" },
+  { path = "events[].what", title = "What" },
+]

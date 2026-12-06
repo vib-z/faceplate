@@ -1,0 +1,134 @@
+# Ads: one Meta ad account at a glance. Spend, clicks, ROAS, CTR by day, and
+# every campaign. Read-only. Replace <ad-account-id> with the numeric id
+# ads_get_ad_accounts gives (is_queryable must be true).
+#
+# Meta's tools ask each call for client_conversation_id and advertiser_job.
+# They are in args so the call Claude makes matches the spec exactly (the
+# dashboard only shows a result whose arguments match).
+title = "Ads · Meta"
+stale_after = "1h"
+
+[[source]]
+id = "campaigns"
+connector = "Meta Ads"
+tool = "ads_get_ad_entities"
+args = { ad_account_id = "<ad-account-id>", level = "campaign", date_preset = "last_30d", fields = ["id", "name", "effective_status", "amount_spent", "impressions", "clicks", "ctr", "purchase_roas"], sort = "amount_spent_descending", limit = 25, include_additional_context = false, client_conversation_id = "mcpviewdashboard0001", advertiser_job = "report_measure_or_look_up" }
+
+[[source]]
+id = "daily"
+connector = "Meta Ads"
+tool = "ads_get_ad_entities"
+args = { ad_account_id = "<ad-account-id>", level = "ad_account", date_preset = "last_14d", time_increment = "1", fields = ["amount_spent", "impressions", "clicks", "ctr", "purchase_roas"], include_additional_context = false, client_conversation_id = "mcpviewdashboard0001", advertiser_job = "report_measure_or_look_up" }
+
+[[source]]
+id = "anomalies"
+connector = "Meta Ads"
+tool = "ads_insights_anomaly_signal"
+args = { ad_account_id = "<ad-account-id>", client_conversation_id = "mcpviewdashboard0001", advertiser_job = "report_measure_or_look_up" }
+
+# Row 1: the numbers
+
+[[panel]]
+title = "Spend · 30d"
+source = "campaigns"
+kind = "kpi"
+value = "ad_entities[].amount_spent.value"
+format = "money"
+
+[[panel]]
+title = "Spend · latest day"
+source = "daily"
+kind = "kpi"
+value = "ad_entities[].amount_spent.value"
+agg = "last"
+format = "money"
+
+[[panel]]
+title = "Clicks · 30d"
+source = "campaigns"
+kind = "kpi"
+value = "ad_entities[].clicks"
+format = "int"
+
+[[panel]]
+title = "ROAS · 14d average"
+source = "daily"
+kind = "kpi"
+value = "ad_entities[].purchase_roas"
+agg = "avg"
+format = "number"
+suffix = "x"
+
+# Row 2: by day
+
+[[panel]]
+title = "Spend per day"
+source = "daily"
+kind = "bar"
+value = "ad_entities[].amount_spent.value"
+label = "ad_entities[].date_start | day"
+format = "money"
+
+[[panel]]
+title = "CTR per day"
+source = "daily"
+kind = "line"
+value = "ad_entities[].ctr"
+label = "ad_entities[].date_start | day"
+format = "number"
+suffix = "%"
+
+# Row 3: by campaign
+
+[[panel]]
+title = "Spend by campaign"
+source = "campaigns"
+kind = "pie"
+value = "ad_entities[].amount_spent.value"
+label = "ad_entities[].name"
+format = "money"
+
+[[panel]]
+title = "ROAS by campaign"
+source = "campaigns"
+kind = "bar"
+value = "ad_entities[].purchase_roas"
+label = "ad_entities[].name"
+sort = "desc"
+format = "number"
+suffix = "x"
+size = "medium"
+
+[[panel]]
+title = "Campaigns by status"
+source = "campaigns"
+kind = "pie"
+group_by = "ad_entities[].effective_status"
+
+# Row 4: every campaign
+
+[[panel]]
+id = "campaign_table"
+title = "Campaigns · 30d"
+source = "campaigns"
+kind = "table"
+size = "full"
+columns = [
+  { path = "ad_entities[].name", title = "Campaign" },
+  { path = "ad_entities[].effective_status", title = "Status" },
+  { path = "ad_entities[].amount_spent.value", title = "Spend", format = "money" },
+  { path = "ad_entities[].impressions", title = "Impr.", format = "compact" },
+  { path = "ad_entities[].clicks", title = "Clicks", format = "int" },
+  { path = "ad_entities[].ctr ?? \"-\"", title = "CTR %" },
+  { path = "ad_entities[].purchase_roas ?? \"-\"", title = "ROAS" },
+]
+
+# Row 5: what Meta flags
+
+[[panel]]
+title = "Anomalies"
+source = "anomalies"
+kind = "text"
+value = "result"
+size = "full"
+height = 4

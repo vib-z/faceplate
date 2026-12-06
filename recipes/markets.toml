@@ -1,0 +1,86 @@
+# Markets: your TradingView watchlist and the chart you have open, straight
+# from the local TradingView MCP server (stdio, no claude -p), every 15 s.
+# Needs TradingView Desktop running with its debug port, as the server's
+# own docs describe. Replace <tradingview-mcp> with the server's folder.
+#
+# watchlist_get opens the watchlist panel if it is closed; data_get_ohlcv
+# reads the chart in front of you. Neither switches symbols.
+#
+# Dashboards only call server tools marked readOnlyHint: true. The
+# TradingView server does not mark any tool yet, so until it does these
+# sources show "not marked readOnlyHint: true". Try the same board on
+# simulated prices with recipes/market-board.toml.
+title = "Markets · TradingView"
+stale_after = "1m"
+refresh_every = "15s"
+
+[[source]]
+id = "watchlist"
+command = ["node", "<tradingview-mcp>/src/server.js"]
+tool = "watchlist_get"
+
+[[source]]
+id = "chart"
+command = ["node", "<tradingview-mcp>/src/server.js"]
+tool = "data_get_ohlcv"
+args = { count = 120 }
+
+[[panel]]
+title = "Chart · last close"
+source = "chart"
+kind = "kpi"
+value = "bars[].close"
+agg = "last"
+format = "number"
+
+[[panel]]
+title = "Chart · range high"
+source = "chart"
+kind = "kpi"
+value = "bars[].high"
+agg = "max"
+format = "number"
+
+[[panel]]
+title = "Chart · range low"
+source = "chart"
+kind = "kpi"
+value = "bars[].low"
+agg = "min"
+format = "number"
+
+[[panel]]
+title = "Symbols"
+source = "watchlist"
+kind = "kpi"
+value = "count"
+
+[[panel]]
+title = "Chart · close, last 120 bars"
+source = "chart"
+kind = "line"
+value = "bars[].close"
+size = "full"
+
+[[panel]]
+id = "watch"
+title = "Watchlist"
+source = "watchlist"
+kind = "table"
+columns = [
+  { path = "symbols[].symbol", title = "Symbol" },
+  { path = "symbols[].last", title = "Last" },
+  { path = "symbols[].change", title = "Change" },
+  { path = "symbols[].change_percent", title = "Change %" },
+  { path = "symbols[].volume", title = "Volume" },
+]
+
+[[panel]]
+title = "Movers · change %"
+source = "watchlist"
+kind = "bar"
+value = "symbols[].change_percent"
+label = "symbols[].symbol"
+sort = "desc"
+suffix = "%"
+format = "number"

@@ -1,0 +1,154 @@
+{
+ "events": [
+  {
+   "time": "2026-12-05T19:46:38Z",
+   "who": "raj",
+   "kind": "incident",
+   "what": "opened incident INC-463"
+  },
+  {
+   "time": "2026-12-05T19:46:01Z",
+   "who": "mei",
+   "kind": "incident",
+   "what": "opened incident INC-432"
+  },
+  {
+   "time": "2026-12-05T19:44:47Z",
+   "who": "raj",
+   "kind": "signup",
+   "what": "new signup from the pricing page"
+  },
+  {
+   "time": "2026-12-05T19:42:56Z",
+   "who": "kai",
+   "kind": "merge",
+   "what": "merged #337 into main"
+  },
+  {
+   "time": "2026-12-05T19:41:05Z",
+   "who": "raj",
+   "kind": "approve",
+   "what": "approved run #889"
+  },
+  {
+   "time": "2026-12-05T19:40:28Z",
+   "who": "deploy-bot",
+   "kind": "incident",
+   "what": "opened incident INC-688"
+  },
+  {
+   "time": "2026-12-05T19:39:51Z",
+   "who": "deploy-bot",
+   "kind": "alert",
+   "what": "p95 over 250ms for 2m"
+  },
+  {
+   "time": "2026-12-05T19:39:14Z",
+   "who": "sam",
+   "kind": "alert",
+   "what": "p95 over 250ms for 2m"
+  },
+  {
+   "time": "2026-12-05T19:38:00Z",
+   "who": "ana",
+   "kind": "comment",
+   "what": "commented on #445"
+  },
+  {
+   "time": "2026-12-05T19:36:46Z",
+   "who": "ana",
+   "kind": "deploy",
+   "what": "deployed web to production"
+  },
+  {
+   "time": "2026-12-05T19:34:18Z",
+   "who": "ana",
+   "kind": "deploy",
+   "what": "deployed web to production"
+  },
+  {
+   "time": "2026-12-05T19:33:41Z",
+   "who": "deploy-bot",
+   "kind": "approve",
+   "what": "approved run #571"
+  },
+  {
+   "time": "2026-12-05T19:33:04Z",
+   "who": "mei",
+   "kind": "alert",
+   "what": "p95 over 250ms for 2m"
+  },
+  {
+   "time": "2026-12-05T19:32:27Z",
+   "who": "ana",
+   "kind": "incident",
+   "what": "opened incident INC-230"
+  },
+  {
+   "time": "2026-12-05T19:31:50Z",
+   "who": "mei",
+   "kind": "merge",
+   "what": "merged #889 into main"
+  },
+  {
+   "time": "2026-12-05T19:31:13Z",
+   "who": "raj",
+   "kind": "incident",
+   "what": "opened incident INC-132"
+  },
+  {
+   "time": "2026-12-05T19:30:36Z",
+   "who": "kai",
+   "kind": "merge",
+   "what": "merged #919 into main"
+  },
+  {
+   "time": "2026-12-05T19:28:45Z",
+   "who": "sam",
+   "kind": "merge",
+   "what": "merged #422 into main"
+  },
+  {
+   "time": "2026-12-05T19:28:08Z",
+   "who": "raj",
+   "kind": "deploy",
+   "what": "deployed web to production"
+  },
+  {
+   "time": "2026-12-05T19:26:17Z",
+   "who": "sam",
+   "kind": "approve",
+   "what": "approved run #624"
+  },
+  {
+   "time": "2026-12-05T19:24:26Z",
+   "who": "kai",
+   "kind": "alert",
+   "what": "p95 over 250ms for 2m"
+  },
+  {
+   "time": "2026-12-05T19:23:49Z",
+   "who": "agent:core",
+   "kind": "deploy",
+   "what": "deployed web to production"
+  },
+  {
+   "time": "2026-12-05T19:23:12Z",
+   "who": "sam",
+   "kind": "comment",
+   "what": "commented on #486"
+  },
+  {
+   "time": "2026-12-05T19:22:35Z",
+   "who": "raj",
+   "kind": "signup",
+   "what": "new signup from the pricing page"
+  },
+  {
+   "time": "2026-12-05T19:21:58Z",
+   "who": "deploy-bot",
+   "kind": "comment",
+   "what": "commented on #355"
+  }
+ ]
+}

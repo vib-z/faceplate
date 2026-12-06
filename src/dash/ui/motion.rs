@@ -1599,6 +1599,35 @@ mod tests {
     }
 
     #[test]
+    fn hover_click_and_keys_reach_motion_rows() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut d = sample(3);
+        let at = |d: &Dash, needle: &str| -> (u16, u16) {
+            let text = screen(d, 160, 120);
+            let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap();
+            let x = line[..line.find(needle).unwrap()].chars().count();
+            (x as u16, y as u16)
+        };
+        let ev = |kind, (column, row): (u16, u16)| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        let i = d.dash.panels.iter().position(|p| p.title == "Agents").unwrap();
+        let p = at(&d, "agent-2");
+        d.mouse(ev(MouseEventKind::Moved, p));
+        assert_eq!(d.hover, Some(Hit::Item(i, 1)));
+        assert!(screen(&d, 160, 120).contains("agent-2 · waiting"), "the caption names it");
+        d.mouse(ev(MouseEventKind::Down(MouseButton::Left), p));
+        assert_eq!((d.focus, d.panels[i].selected), (i, 1));
+        d.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(d.panels[i].selected, 2);
+        d.key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(&d.popup, Some(crate::dash::ui::Popup::Detail { title, lines, .. }) if title == "agent-3 · done" && lines.contains(&"state: done".to_string())), "{:?}", d.popup);
+    }
+
+    #[test]
     fn every_size_draws_without_panicking() {
         let d = sample(9);
         for w in [1, 2, 5, 12, 20, 25, 39, 40, 59, 79, 80, 120] {

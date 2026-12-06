@@ -404,8 +404,10 @@ impl Dash {
                 let label = m.labels.get(item)?;
                 let shown = self.shown(i, m);
                 let total: f64 = shown.iter().filter_map(|s| m.values[item][*s]).sum();
-                let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], cm::share_text(m.values[item][*s].unwrap_or(0.0), total))).collect();
-                Some(format!("{label} · {} · of {}", parts.join(" · "), fmt_num(total, &p.fmt)))
+                let sh = share_area::shares(m, &shown, |l, s| m.values[l][s].unwrap_or(0.0));
+                let parts: Vec<String> = shown.iter().map(|s| format!("{} {}", m.series[*s], share_area::pct(sh[item][*s]))).collect();
+                let of = if total.is_finite() { fmt_num(total, &p.fmt) } else { "a total too large to add up".into() };
+                Some(format!("{label} · {} · of {of}", parts.join(" · ")))
             }
             _ => None,
         }
@@ -2289,16 +2291,16 @@ pub(crate) mod tests {
         let d = gallery("share_area · visits by channel, share");
         for (w, h) in [(30, 6), (60, 20), (160, 40)] {
             let s = draw(&d, w, h);
-            assert!(s.contains("37%"), "{w}x{h}:\n{s}");
+            assert!(s.contains("36%"), "{w}x{h}:\n{s}");
         }
         let s = draw(&d, 80, 14);
-        for needle in ["█ organic 37% ▼", "▓ paid 30% ▲", "░ referral 8% ▼", "100%┤", "W1", "W12", "organic ▼ −15 pts since W1"] {
+        for needle in ["█ organic 36% ▼", "▓ paid 30% ▲", "░ referral 7% ▼", "100%┤", "W1", "W12", "organic ▼ −15 pts since W1"] {
             assert!(s.contains(needle), "{needle}:\n{s}");
         }
         // Every column is full: no blank cell inside the plot.
         let plot: Vec<&str> = s.lines().skip(3).take(8).collect();
         assert!(plot.iter().all(|l| !l.chars().skip(6).take(70).any(|c| c == ' ')), "{s}");
-        assert!(draw(&d, 80, 3).contains("organic 37% ▼ · paid 30% ▲ · social 25% ▲ · referral 8% ▼"), "{}", draw(&d, 80, 3));
+        assert!(draw(&d, 80, 3).contains("organic 36% ▼ · paid 30% ▲ · social 24% ▲ · referral 7% ▼"), "{}", draw(&d, 80, 3));
         // Odd data: a negative part, a point with nothing, one point, empty.
         let spec = "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]";
         assert!(draw(&one(spec, json!({"r": [{"k": "x", "a": -1, "b": 2}]})), 60, 10).contains("✕"));
@@ -2312,6 +2314,28 @@ pub(crate) mod tests {
             let s = draw(&gap, w, h);
             assert!(!s.contains("NaN"), "{s}");
         }
+    }
+
+    #[test]
+    fn a_share_area_splits_a_huge_whole_and_cuts_its_shares() {
+        let spec = "kind = \"share_area\"\nlabel = \"r[].k\"\nseries = [\"r[].a\", \"r[].b\"]";
+        // Review 7: two parts of 1e308 overflowed the whole to ∞ and drew as 0% and 0%.
+        let d = one(spec, json!({"r": [{"k": "W1", "a": 1e308, "b": 1e308}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 12);
+        assert!(s.contains("a 50%") && s.contains("b 50%") && count(&s, "█") > 20 && count(&s, "▓") > 20, "{s}");
+        let data = d.panels[0].data.clone().unwrap();
+        let cap = d.data_caption(0, &data, 0).unwrap();
+        assert_eq!(cap, "W1 · a 50% · b 50% · of a total too large to add up");
+        let json = crate::dash::charts_model::json(&data, &NumFmt::default());
+        assert!(!json.to_string().contains('∞'), "{json}");
+        // Review 7: 29.9 and 70.1 read 30% and 70%; shares are cut, never rounded up.
+        let d = one(spec, json!({"r": [{"k": "W1", "a": 29.9, "b": 70.1}]}));
+        d.hold_still();
+        let s = draw(&d, 60, 12);
+        assert!(s.contains("a 29%") && s.contains("b 70%") && s.contains("largest b 70%"), "{s}");
+        let data = d.panels[0].data.clone().unwrap();
+        assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 29% · b 70% · of 100");
     }
 
     #[test]

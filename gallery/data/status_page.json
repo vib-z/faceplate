@@ -6252,37 +6252,58 @@
   {
    "at": "2026-12-05T19:46:40Z",
    "who": "mail",
-   "what": "Investigating \u00b7 mail is degraded"
+   "what": "Investigating \u00b7 mail is degraded",
+   "status": "investigating",
+   "title": "mail is degraded",
+   "body": "mail: checks report degraded; we are looking into it."
   },
   {
    "at": "2026-12-02T17:24:44Z",
    "who": "api",
-   "what": "Resolved \u00b7 Elevated error rate on writes \u00b7 42 min"
+   "what": "Resolved \u00b7 Elevated error rate on writes \u00b7 42 min",
+   "status": "resolved",
+   "title": "Elevated error rate on writes",
+   "body": "api: resolved after 42 min."
   },
   {
    "at": "2026-11-21T04:13:34Z",
    "who": "mail",
-   "what": "Resolved \u00b7 Delayed delivery to one provider \u00b7 95 min"
+   "what": "Resolved \u00b7 Delayed delivery to one provider \u00b7 95 min",
+   "status": "resolved",
+   "title": "Delayed delivery to one provider",
+   "body": "mail: resolved after 95 min."
   },
   {
    "at": "2026-11-10T01:06:32Z",
    "who": "search",
-   "what": "Resolved \u00b7 Slow queries after an index rebuild \u00b7 28 min"
+   "what": "Resolved \u00b7 Slow queries after an index rebuild \u00b7 28 min",
+   "status": "resolved",
+   "title": "Slow queries after an index rebuild",
+   "body": "search: resolved after 28 min."
   },
   {
    "at": "2026-10-30T18:38:25Z",
    "who": "web",
-   "what": "Resolved \u00b7 Static assets failed in one region \u00b7 12 min"
+   "what": "Resolved \u00b7 Static assets failed in one region \u00b7 12 min",
+   "status": "resolved",
+   "title": "Static assets failed in one region",
+   "body": "web: resolved after 12 min."
   },
   {
    "at": "2026-10-19T11:13:40Z",
    "who": "db",
-   "what": "Resolved \u00b7 Failover to the replica \u00b7 7 min"
+   "what": "Resolved \u00b7 Failover to the replica \u00b7 7 min",
+   "status": "resolved",
+   "title": "Failover to the replica",
+   "body": "db: resolved after 7 min."
   },
   {
    "at": "2026-10-08T10:58:45Z",
    "who": "auth",
-   "what": "Resolved \u00b7 Sign-in errors for SSO accounts \u00b7 33 min"
+   "what": "Resolved \u00b7 Sign-in errors for SSO accounts \u00b7 33 min",
+   "status": "resolved",
+   "title": "Sign-in errors for SSO accounts",
+   "body": "auth: resolved after 33 min."
   }
  ],
  "regions": [

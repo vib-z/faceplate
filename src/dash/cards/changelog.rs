@@ -17,6 +17,8 @@ pub struct Entry {
     pub version: Option<String>,
     /// Unix seconds.
     pub at: Option<i64>,
+    /// Unix milliseconds, for `--json`: entries in one second stay apart.
+    pub at_ms: Option<i64>,
     pub tag: Option<String>,
     pub title: Option<String>,
     /// Markdown.
@@ -37,6 +39,7 @@ pub fn evaluate(items: Vec<Value>, fields: &BTreeMap<&'static str, Expr>) -> Vec
         .map(|(ms, r)| (ms, Entry {
             version: text("version", &r).map(|s| s.replace('\n', " ")),
             at: fields.get("date").and_then(|e| epoch(&e.at(&r, 0))),
+            at_ms: ms,
             tag: text("tag", &r).map(|s| s.replace('\n', " ")),
             title: text("title", &r).map(|s| s.replace('\n', " ")),
             body: fields.get("body").map(|e| e.at(&r, 0)).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
@@ -148,6 +151,7 @@ pub fn json(e: &[Entry]) -> Value {
             let (y, m, d) = civil_from_days(day_of(t));
             format!("{y:04}-{m:02}-{d:02}")
         }),
+        "at_ms": x.at_ms,
         "tag": x.tag,
         "title": x.title,
         "body": x.body,

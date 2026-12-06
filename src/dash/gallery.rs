@@ -226,6 +226,26 @@ mod tests {
         }
     }
 
+    /// Verify round, finding 4: the status page's incident history is a
+    /// changelog, the open incident first with its stage, the rest resolved.
+    #[test]
+    fn the_status_page_keeps_its_incidents_in_a_changelog() {
+        use crate::dash::cards::{Card, changelog};
+        use crate::dash::model::{PanelData, evaluate};
+        use crate::dash::spec::Kind;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dash = Dashboard::parse(&std::fs::read_to_string(root.join("recipes/status-page.toml")).expect("read")).expect("parse");
+        let p = dash.panels.iter().find(|p| p.title == "Incident history").expect("Incident history");
+        assert_eq!(p.kind, Kind::Changelog);
+        let text = std::fs::read_to_string(root.join("gallery/data/status_page.json")).expect("data");
+        let result = json!({"content": [{"type": "text", "text": text}]});
+        let Ok(PanelData::Card(Card::Changelog(e))) = evaluate(p, Some(&result)) else { panic!("not a changelog") };
+        assert_eq!((e[0].status.as_deref(), e[0].tag.as_deref(), e[0].title.as_deref()), (Some("investigating"), Some("mail"), Some("mail is degraded")));
+        assert!(e[1..].iter().all(|x| x.status.as_deref() == Some("resolved")), "{e:#?}");
+        let j = changelog::json(&e);
+        assert!(j["entries"].as_array().unwrap().iter().all(|x| x["at_ms"].is_i64()), "{j:#}");
+    }
+
     /// Every recipe parses and draws at the three sizes. The simulated ones
     /// read the frozen feeds in gallery/data, and every panel must find data.
     #[test]

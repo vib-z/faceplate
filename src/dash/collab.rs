@@ -590,7 +590,10 @@ pub struct LogLine {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
+    /// Whole seconds, as before; `at_ms` keeps the milliseconds, so two
+    /// events in one second still read apart in `--json`.
     pub at: Option<i64>,
+    pub at_ms: Option<i64>,
     pub when: String,
     pub who: String,
     pub what: String,
@@ -921,7 +924,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
                 .map(|r| {
                     let at = f("at", &r);
                     let ms = epoch_ms(&at);
-                    (ms, Event { at: epoch(&at), when: text(&at), who: s("who", &r), what: s("what", &r), row: r })
+                    (ms, Event { at: epoch(&at), at_ms: ms, when: text(&at), who: s("who", &r), what: s("what", &r), row: r })
                 })
                 .collect();
             // Newest first, to the millisecond; events without a time keep
@@ -2065,6 +2068,9 @@ mod tests {
         let Collab::Feed(e) = &c else { panic!() };
         assert_eq!(e[0].what, "passed");
         assert_eq!(c.summary(0), "2 events · latest: ci · passed");
+        // Verify round, finding 4: --json gave both the same numeric time.
+        let j = c.json(0);
+        assert_eq!((j["items"][0]["at_ms"].clone(), j["items"][1]["at_ms"].clone()), (json!(1796446800900i64), json!(1796446800100i64)));
         assert_eq!((epoch_ms(&json!(1796500000.25)), epoch_ms(&json!(1796500000250i64))), (Some(1796500000250), Some(1796500000250)));
     }
 

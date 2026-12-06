@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(caption(&e, 0).unwrap(), "Search slow · Sat 5 Dec 2026 · identified");
         assert_eq!(summary(&e), "4 entries, the newest Search slow");
         let j = d.panels[0].data.as_ref().unwrap().json(&Default::default());
-        assert_eq!(j["entries"][1], json!({"version": "v4.2", "date": "2026-12-04", "tag": "New", "title": "Saved views",
+        assert_eq!(j["entries"][1], json!({"version": "v4.2", "date": "2026-12-04", "at_ms": 1796413600000i64, "tag": "New", "title": "Saved views",
             "body": "- **Saved views** keep a filter\n- Faster boards\n- CSV export\n- Keyboard help\n- Fewer redraws\n- Smaller binary",
             "status": null, "changes": 6}));
         // Another year names its year; an entry without a date goes last.
@@ -453,6 +453,9 @@ mod tests {
             {"title": "Search slow", "date": "2026-12-05T05:00:00.900Z", "status": "identified"},
         ]}), 100);
         assert_eq!(entries(&d).iter().map(|e| e.status.clone().unwrap()).collect::<Vec<_>>(), ["identified", "investigating"]);
+        // Verify round, finding 4: --json tells the two apart too.
+        let j = crate::dash::cards::changelog::json(&entries(&d));
+        assert_eq!((j["entries"][0]["at_ms"].clone(), j["entries"][1]["at_ms"].clone()), (json!(1796446800900i64), json!(1796446800100i64)));
     }
 
     #[test]

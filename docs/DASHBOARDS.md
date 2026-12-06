@@ -313,7 +313,7 @@ fields = { name = "label", state = "conclusion", secs = "took" }
 | `jobprogress` | one job's steps with times, `step 2 of 6`, a bar for the whole job, elapsed and ETA | `name`, `state`, `started`, `ended`, `secs`, `expected` |
 | `calls` | the commands and tools an agent ran: `✓ Ran cargo build  ok · 4.2s`, then the last three lines of output | `command`, `verb`, `exit`, `duration`, `output`, `at` |
 | `log` | log lines with their level; follows the newest until you move up | `time`, `level`, `msg` (plain text lines work too) |
-| `feed` | who did what, newest first, under day headings | `at`, `who`, `what` |
+| `feed` | who did what, newest first, under day headings; `--json` gives each event's `at` in seconds and `at_ms` in milliseconds | `at`, `who`, `what` |
 | `thread` | a conversation, oldest first, under day headings; follows the newest | `who`, `text`, `at` |
 | `kanban` | cards in lanes; columns when wide, one lane with tabs when narrow | `status`, `title`, `owner`; `lanes = [...]` sets the order |
 | `approvals` | requests waiting on you, pending first, with risk and age | `what`, `who`, `risk`, `at`, `status` |
@@ -1134,7 +1134,7 @@ An entry is a row of `items` (the first array when unset). Its header is the ver
 - Keys: `↑↓` an entry; `Enter` opens the whole entry, its notes as written. A click selects an entry.
 - One line: an open incident first, else the newest entry: `v4.2 · 4 Dec · 6 changes · 1d ago`, dropping whole parts from the right.
 - Hover an entry: `v4.2 · Fri 4 Dec 2026 · 6 changes · 1d ago`.
-- `--print` shows the newest entries in full and counts the rest: `+2 older`. `--json`: per entry its `version`, `date`, `tag`, `title`, `body`, `status` and `changes`.
+- `--print` shows the newest entries in full and counts the rest: `+2 older`. `--json`: per entry its `version`, `date`, `at_ms` (Unix milliseconds, so entries in one second stay apart), `tag`, `title`, `body`, `status` and `changes`.
 - **Motion**: in, the rail traces down and the entries arrive along it. Update: a new entry opens at the top two rows a frame, pushing the rail down, and the title pings. Attention: a newly opened incident's `▲` pulses once (bold, hollow, steady, 0.4 s a step) and a toast names it. Rest: the list.
 
 ```toml

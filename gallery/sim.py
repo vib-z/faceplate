@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Made-up live data for the gallery and demos. Python 3 standard library only.
+
+    python3 gallery/sim.py FEED        print one feed as JSON
+    python3 gallery/sim.py             list the feeds
+    python3 gallery/sim.py --check     check every feed (the test)
+
+Every feed is a pure function of the clock: no state files, and two calls a
+few seconds apart read like the same live system a moment later. Set
+SIM_NOW=<epoch seconds> to freeze the clock (tests, captures).
+"""
+
+import json
+import math
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+NOW = float(os.environ.get("SIM_NOW") or time.time())
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def noise(*key):
+    """A stable number in [0, 1) for a key: the same key, the same number."""
+    h = 2166136261
+    for ch in ":".join(map(str, key)):
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * 0x5BD1E995) & 0xFFFFFFFF
+    return (h ^ (h >> 15)) / 2**32
+
+
+def pick(seq, *key):
+    return seq[int(noise(*key) * len(seq))]
+
+
+# --- prices: a random walk per symbol, 1-minute OHLC bars --------------------
+
+SYMBOLS = {  # symbol: (name, base price, volatility)
+    "ACME": ("Acme Corp", 182.0, 1.0),
+    "GLOBX": ("Globex", 64.5, 1.6),
+    "INITC": ("Initech", 23.1, 2.2),
+    "UMBR": ("Umbrella", 412.0, 0.7),
+    "HOOLI": ("Hooli", 97.8, 1.3),
+    "BTC": ("Bitcoin (sim)", 61250.0, 2.0),
+}
+TICK = 2  # seconds per price tick
+BAR = 60  # seconds per bar
+
+
+def price(sym, i):
+    _, base, vol = SYMBOLS[sym]
+    p1, p2, p3 = (noise(sym, n) * 6.283 for n in "abc")
+    walk = (
+        0.030 * math.sin(i / 900 + p1)
+        + 0.012 * math.sin(i / 170 + p2)
+        + 0.004 * math.sin(i / 40 + p3)
+        + 0.003 * (noise(sym, i) - 0.5)
+    )
+    return round(base * math.exp(walk * vol), 2)
+
+
+def bars(sym, n=40):
+    now_i = int(NOW // TICK)
+    per = BAR // TICK
+    last_bar = now_i // per
+    out = []
+    for b in range(last_bar - n + 1, last_bar + 1):
+        ticks = [price(sym, i) for i in range(b * per, min((b + 1) * per, now_i + 1))]
+        out.append({
+            "time": b * BAR,
+            "open": ticks[0],
+            "high": max(ticks),
+            "low": min(ticks),
+            "close": ticks[-1],
+            "volume": int(2000 + 8000 * noise(sym, "v", b)),
+        })
+    return out
+
+
+def prices():
+    day_start = int(NOW // 86400) * 86400 // TICK
+    now_i = int(NOW // TICK)
+    symbols, all_bars = [], {}
+    for sym, (name, _, _) in SYMBOLS.items():
+        last, open_ = price(sym, now_i), price(sym, day_start)
+        day = [price(sym, i) for i in range(day_start, now_i + 1, 30)] + [last]
+        all_bars[sym] = bars(sym)
+        symbols.append({
+            "symbol": sym,
+            "name": name,
+            "last": last,
+            "open": open_,
+            "high": max(day),
+            "low": min(day),
+            "change": round(last - open_, 2),
+            "change_percent": round((last - open_) / open_ * 100, 2),
+            "volume": sum(b["volume"] for b in all_bars[sym]),
+            "trend": day[-20:],
+        })
+    return {"updated": iso(NOW), "symbols": symbols, "bars": all_bars}
+
+
+# --- agents: a fleet whose states change ------------------------------------
+
+AGENTS = ["research", "core", "motion", "charts", "agents", "recipes", "review"]
+STATES = ["working", "working", "working", "idle", "blocked", "done", "error"]
+LINES = {
+    "working": ["running cargo test", "editing src/dash/ui.rs", "reading the brief",
+                "rendering at 60x20", "writing docs/GALLERY.md", "calling list_issues"],
+    "idle": ["waiting for input", "> "],
+    "blocked": ["QUESTION.md: which colour for warn?", "needs a merge from main"],
+    "done": ["REPORT.md written", "all tests pass"],
+    "error": ["error[E0308]: mismatched types", "test dash::ui::tests failed"],
+}
+
+
+def agent_state(name, t):
+    period = 40 + int(noise(name, "p") * 80)
+    seg = int(t // period)
+    state = pick(STATES, name, seg)
+    return state, seg * period
+
+
+def agents():
+    out = []
+    for n, name in enumerate(AGENTS):
+        state, since = agent_state(name, NOW)
+        out.append({
+            "block": f"block:sim-{n:02d}",
+            "label": name,
+            "window": "night" if n < 6 else "review",
+            "state": state,
+            "since": iso(since),
+            "for_secs": int(NOW - since),
+            "last_line": pick(LINES[state], name, int(NOW // 7)),
+            "tokens": int(20000 + (NOW % 3600) * (5 + 20 * noise(name, "t"))),
+        })
+    counts = {s: sum(a["state"] == s for a in out) for s in dict.fromkeys(STATES)}
+    return {"updated": iso(NOW), "agents": out, "counts": counts}
+
+
+# --- tasks: a checklist that fills up over ten minutes ----------------------
+
+TASK_TITLES = ["Read the brief", "Port the generators", "Add the kinds to spec.rs",
+               "Draw at three sizes", "Write the render tests", "Gallery spec",
+               "Docs entry", "Merge main", "Review on another model", "Write REPORT.md"]
+
+
+def tasks():
+    cycle = NOW % 600
+    out = []
+    for j, title in enumerate(TASK_TITLES):
+        done = cycle > (j + 1) * 55
+        status = "done" if done else ("doing" if cycle > j * 55 else "todo")
+        out.append({"title": title, "done": done, "status": status,
+                    "owner": pick(AGENTS[:6], "owner", j)})
+    return {"tasks": out, "done": sum(t["done"] for t in out), "total": len(out)}
+
+
+# --- logs: a tail, newest last ----------------------------------------------
+
+LEVELS = ["info"] * 6 + ["debug"] * 2 + ["warn", "error"]
+SOURCES = ["api", "worker", "db", "auth", "cache"]
+MESSAGES = {
+    "info": ["GET /api/items 200 in {ms}ms", "job {id} finished", "user {id} signed in",
+             "cache warmed: {ms} keys"],
+    "debug": ["pool size {ms}", "retrying job {id}"],
+    "warn": ["slow query took {ms}ms", "rate limit at 80% for key {id}"],
+    "error": ["timeout calling payments after {ms}ms", "job {id} failed: connection reset"],
+}
+
+
+def log_line(i):
+    level = pick(LEVELS, "lvl", i)
+    msg = pick(MESSAGES[level], "msg", i).format(
+        ms=int(5 + 900 * noise("ms", i) ** 3), id=1000 + int(9000 * noise("id", i)))
+    return {"time": iso(i), "level": level, "source": pick(SOURCES, "src", i), "message": msg}
+
+
+def logs(n=60):
+    now = int(NOW)
+    rows = [log_line(i) for i in range(now - 3 * n, now + 1) if noise("emit", i) < 0.34][-n:]
+    text = "\n".join(f"{r['time'][11:19]} {r['level'].upper():5} {r['source']:6} {r['message']}" for r in rows)
+    return {"lines": rows, "text": text,
+            "counts": {lv: sum(r["level"] == lv for r in rows) for lv in ["error", "warn", "info", "debug"]}}
+
+
+# --- metrics: one sample per second, the last minute -------------------------
+
+def sample(t):
+    rps = 120 + 40 * math.sin(t / 50) + 25 * (noise("rps", t) - 0.5)
+    spike = 1 + 2.5 * (noise("spike", t // 20) > 0.92)
+    return {
+        "t": iso(t),
+        "rps": round(rps, 1),
+        "p50_ms": round(38 + 6 * noise("p50", t), 1),
+        "p95_ms": round((140 + 30 * math.sin(t / 30) + 40 * noise("p95", t)) * spike, 1),
+        "errors": int(3 * noise("err", t) ** 4 * spike * 4),
+        "cpu": round(35 + 20 * math.sin(t / 80) + 10 * noise("cpu", t), 1),
+        "mem": round(61 + 4 * math.sin(t / 400), 1),
+    }
+
+
+def metrics(n=60):
+    now = int(NOW)
+    series = [sample(t) for t in range(now - n + 1, now + 1)]
+    last = series[-1]
+    prev = sample(now - 60)
+    return {"now": {**last, "error_rate": round(100 * sum(s["errors"] for s in series) /
+                                                  max(1, sum(s["rps"] for s in series)), 3)},
+            "prev": prev, "series": series,
+            "targets": {"p95_ms": 250, "error_rate": 1.0, "cpu": 80}}
+
+
+# --- events: who did what, newest first -------------------------------------
+
+WHO = ["ana", "raj", "sam", "mei", "kai", "agent:core", "agent:charts", "deploy-bot"]
+WHAT = [("deploy", "deployed web to production"), ("merge", "merged #{n} into main"),
+        ("comment", "commented on #{n}"), ("alert", "p95 over 250ms for 2m"),
+        ("signup", "new signup from the pricing page"), ("approve", "approved run #{n}"),
+        ("incident", "opened incident INC-{n}")]
+
+
+def events(n=25):
+    out, i = [], int(NOW // 37)
+    while len(out) < n:
+        if noise("ev", i) < 0.6:
+            kind, text = pick(WHAT, "what", i)
+            out.append({"time": iso(i * 37), "who": pick(WHO, "who", i), "kind": kind,
+                        "what": text.format(n=100 + int(900 * noise("n", i)))})
+        i -= 1
+    return {"events": out}
+
+
+# --- deploys, checks, funnel, activity, jobs, approvals, pipeline, thread, diff
+
+def deploys(n=20):
+    out, i = [], int(NOW // 900)
+    while len(out) < n:
+        if noise("dep", i) < 0.55:
+            t = i * 900
+            state = "BUILDING" if NOW - t < 120 else pick(["READY"] * 8 + ["ERROR", "CANCELED"], "st", i)
+            out.append({"name": pick(["web", "api", "docs", "admin"], "proj", i), "state": state,
+                        "target": pick(["production", None, None], "tgt", i),
+                        "branch": pick(["main", "feat/charts", "fix/login", "night/recipes"], "br", i),
+                        "created": t * 1000, "duration_s": int(40 + 200 * noise("dur", i))})
+        i -= 1
+    return {"deployments": out}
+
+
+CHECKS = ["api", "web", "db", "queue", "auth", "search", "cdn", "mail"]
+
+
+def checks():
+    out = []
+    for name in CHECKS:
+        r = noise("chk", name, int(NOW // 30))
+        status = "down" if r > 0.95 else "degraded" if r > 0.85 else "up"
+        out.append({"name": name, "status": status,
+                    "latency_ms": None if status == "down" else int(20 + 400 * noise("lat", name, int(NOW // 10)) ** 2),
+                    "uptime": round(99.0 + 0.99 * noise("up", name), 2), "checked": iso(int(NOW // 10) * 10)})
+    return {"checks": out, "up": sum(c["status"] == "up" for c in out), "total": len(out)}
+
+
+def funnel():
+    j = noise("fun", int(NOW // 60))
+    n = 12000 + int(800 * j)
+    steps = []
+    for name, rate in [("Visited", 1), ("Viewed pricing", 0.31), ("Started signup", 0.42),
+                       ("Verified email", 0.71), ("Created project", 0.55), ("Paid", 0.18)]:
+        n = int(n * rate * (0.97 + 0.06 * noise("rate", name, int(NOW // 60))))
+        steps.append({"step": name, "people": n})
+    return {"steps": steps}
+
+
+def activity(days=182):
+    today = int(NOW // 86400)
+    daily = [{"date": iso(d * 86400)[:10],
+              "count": 0 if noise("day", d) < 0.25 else int(12 * noise("cnt", d) ** 2 * (1.4 if (d + 4) % 7 < 5 else 0.5))}
+             for d in range(today - days + 1, today + 1)]
+    hours = [{"weekday": wd, "hour": h,
+              "count": int(40 * noise("h", wd, h) * (1.0 if 8 <= h <= 19 else 0.2) * (1.0 if wd not in ("Sat", "Sun") else 0.4))}
+             for wd in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] for h in range(24)]
+    return {"daily": daily, "hourly": hours, "total": sum(d["count"] for d in daily)}
+
+
+JOB_STEPS = [("fetch sources", 20), ("parse", 15), ("evaluate panels", 40), ("render", 30),
+             ("snapshot tests", 60), ("publish", 25)]
+
+
+def jobs():
+    period = sum(s for _, s in JOB_STEPS) + 30
+    run, cycle = int(NOW // period), NOW % period
+    fails = noise("fail", run) > 0.8
+    out, t = [], 0
+    for k, (name, secs) in enumerate(JOB_STEPS):
+        if cycle >= t + secs:
+            state, took = "done", secs
+        elif cycle >= t:
+            state, took = "running", int(cycle - t)
+            if fails and k == 4 and cycle - t > secs / 2:
+                state = "failed"
+        else:
+            state, took = "pending", None
+        out.append({"name": name, "state": state, "seconds": took, "expected": secs})
+        if state in ("running", "failed"):
+            out += [{"name": n2, "state": "skipped" if state == "failed" else "pending", "seconds": None, "expected": s2}
+                    for n2, s2 in JOB_STEPS[k + 1:]]
+            break
+        t += secs
+    done = sum(s["state"] == "done" for s in out)
+    return {"job": f"build #{run % 1000}", "started": iso(run * period), "steps": out,
+            "done": done, "total": len(out), "elapsed": int(cycle)}
+
+
+def approvals():
+    base = int(NOW // 45)
+    asks = [("Deploy api to production", "agent:core", "high"), ("Send weekly digest to 2,400 users", "agent:recipes", "high"),
+            ("Merge night/charts into main", "agent:charts", "medium"), ("Delete 14 stale preview deploys", "deploy-bot", "medium"),
+            ("Raise ad budget to $300/day", "agent:ads", "high"), ("Add label to 30 Linear issues", "agent:agents", "low")]
+    out = []
+    for k in range(base - 5, base + 1):
+        if noise("ask", k) < 0.7:
+            what, who, risk = pick(asks, "a", k)
+            out.append({"id": f"req-{k % 10000}", "what": what, "who": who, "risk": risk, "asked": iso(k * 45)})
+    return {"approvals": out[::-1]}
+
+
+STAGES = [("Lead", 0.9), ("Qualified", 0.6), ("Demo", 0.45), ("Proposal", 0.3), ("Negotiation", 0.2), ("Won", 0.12)]
+
+
+def pipeline():
+    deals = []
+    for k in range(18):
+        stage = pick([s for s, _ in STAGES], "stage", k, int(NOW // 600))
+        deals.append({"name": f"Deal {chr(65 + k)}", "stage": stage, "amount": int(2000 + 48000 * noise("amt", k) ** 2),
+                      "owner": pick(["ana", "raj", "mei"], "own", k),
+                      "close_date": iso((int(NOW // 86400) + int(60 * noise("cd", k))) * 86400)[:10]})
+    by_stage = [{"stage": s, "deals": sum(d["stage"] == s for d in deals),
+                 "amount": sum(d["amount"] for d in deals if d["stage"] == s)} for s, _ in STAGES]
+    return {"deals": deals, "stages": by_stage, "total": sum(d["amount"] for d in deals)}
+
+
+def thread():
+    lines = [("owner", "Can you add a markets dashboard?"), ("agent:recipes", "Yes: watchlist, candles, movers. Checking shapes now."),
+             ("agent:recipes", "TradingView is not marked read-only, so it needs your yes."), ("owner", "ok, use the sim for the gallery"),
+             ("agent:charts", "candles kind landed on night/charts"), ("agent:recipes", "Switched the markets panel to candles.")]
+    n = 2 + int(NOW // 20) % (len(lines) - 1)
+    start = int(NOW // 20) * 20 - 20 * n
+    return {"messages": [{"time": iso(start + 20 * k), "who": w, "text": t} for k, (w, t) in enumerate(lines[:n])]}
+
+
+def diff():
+    files = ["src/dash/ui.rs", "src/dash/model.rs", "src/dash/spec.rs", "docs/GALLERY.md", "gallery/sim.py", "recipes/ads.toml"]
+    out = [{"path": f, "added": int(300 * noise("add", f, int(NOW // 120)) ** 2), "removed": int(80 * noise("rm", f, int(NOW // 120)) ** 2)} for f in files]
+    return {"files": out, "added": sum(f["added"] for f in out), "removed": sum(f["removed"] for f in out)}
+
+
+FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
+                                  funnel, activity, jobs, approvals, pipeline, thread, diff]}
+
+
+def check():
+    global NOW
+    for at in (1796500000, 1796500033.5, time.time()):
+        NOW = at
+        for name, f in FEEDS.items():
+            out = json.loads(json.dumps(f()))
+            assert out and isinstance(out, dict), name
+    NOW = 1796500000
+    p = prices()
+    assert all(s["low"] <= min(s["open"], s["last"]) and s["high"] >= max(s["open"], s["last"]) for s in p["symbols"])
+    assert all(b["low"] <= b["open"] <= b["high"] and b["low"] <= b["close"] <= b["high"] for s in p["bars"].values() for b in s)
+    NOW += 2
+    assert prices()["bars"]["ACME"][-2] == p["bars"]["ACME"][-2], "history is stable between calls"
+    assert len(logs()["lines"]) > 10 and metrics()["series"][-1]["t"].endswith("Z")
+    assert sum(s["state"] == "running" for s in jobs()["steps"]) <= 1
+    print(f"ok: {len(FEEDS)} feeds")
+
+
+if __name__ == "__main__":
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg == "--check":
+        check()
+    elif arg in FEEDS:
+        print(json.dumps(FEEDS[arg](), indent=1))
+    else:
+        print("feeds: " + " ".join(FEEDS) + "\n(python3 gallery/sim.py FEED prints one as JSON)",
+              file=sys.stderr if arg else sys.stdout)
+        sys.exit(2 if arg else 0)

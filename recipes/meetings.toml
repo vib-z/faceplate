@@ -1,0 +1,89 @@
+# Meetings: how loaded the next week is, how much focus time is booked,
+# and who is in the next few meetings. Google Calendar and Wispr Flow,
+# read-only. No IDs needed: the primary calendar and your own account.
+title = "Meetings · next 7 days"
+stale_after = "30m"
+
+[[source]]
+id = "events"
+connector = "Google Calendar"
+tool = "list_events"
+args = { orderBy = "startTime", pageSize = 100 }   # no time range: now to 7 days ahead
+
+[[source]]
+id = "focus"
+connector = "Google Calendar"
+tool = "list_events"
+args = { orderBy = "startTime", pageSize = 100, eventType = ["FOCUS_TIME"] }
+
+[[source]]
+id = "upcoming"
+connector = "Wispr Flow"
+tool = "list_upcoming_meetings"
+args = { window_hours = 72, limit = 25 }
+
+[[panel]]
+title = "Events · 7 days"
+source = "events"
+kind = "kpi"
+value = "events[]"
+
+[[panel]]
+title = "Focus blocks · 7 days"
+source = "focus"
+kind = "kpi"
+value = "events[] ?? 0"
+
+[[panel]]
+title = "Meetings · next 72h"
+source = "upcoming"
+kind = "kpi"
+value = "events[]"
+
+[[panel]]
+title = "Biggest meeting"
+source = "upcoming"
+kind = "kpi"
+value = "events[].attendee_count"
+agg = "max"
+suffix = " people"
+
+[[panel]]
+title = "Meeting load by day"
+source = "events"
+kind = "bar"
+group_by = "events[].start.dateTime ?? events[].start.date | day"   # all-day events have only a date
+
+[[panel]]
+title = "Focus time by day"
+source = "focus"
+kind = "bar"
+group_by = "events[].start.dateTime | day"
+
+[[panel]]
+title = "Who is in the next meetings"
+source = "upcoming"
+kind = "bar"
+value = "events[].attendee_count"
+label = "events[].title"
+size = "large"
+
+[[panel]]
+title = "Events by weekday"
+source = "events"
+kind = "pie"
+group_by = "events[].start.dateTime ?? events[].start.date | weekday"
+size = "large"
+
+[[panel]]
+title = "Coming up"
+source = "events"
+kind = "table"
+size = "full"
+limit = 12
+columns = [
+  { path = "events[].start.dateTime ?? events[].start.date | day", title = "Day" },
+  { path = "events[].start.dateTime ?? \"all day\"", title = "Starts (UTC)" },
+  { path = "events[].summary ?? \"(no title)\"", title = "Event" },
+  { path = "events[].status", title = "Status" },
+]

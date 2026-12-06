@@ -74,12 +74,12 @@ pub enum PanelData {
 
 /// Where a selection goes when the data refreshes: to its item, found by
 /// `identity` (the nth of equal ones stays the nth). When the item left, to
-/// the nearest one after it that stayed, else the nearest before; with
-/// none, the same index.
-pub fn follow(old: Option<&PanelData>, new: Option<&PanelData>, sel: usize, key: Option<&super::mapping::Expr>) -> usize {
-    let (Some(o), Some(n)) = (old, new) else { return sel };
+/// the nearest one after it that stayed, else the nearest before. With none
+/// left at all, `None`: no item the owner picked is there to act on.
+pub fn follow(old: Option<&PanelData>, new: Option<&PanelData>, sel: usize, key: Option<&super::mapping::Expr>) -> Option<usize> {
+    let (Some(o), Some(n)) = (old, new) else { return Some(sel) };
     if sel >= o.len() || o.identity(sel, key).is_some_and(|k| n.identity(sel, key) == Some(k)) {
-        return sel;
+        return Some(sel);
     }
     let mut at: std::collections::HashMap<String, Vec<usize>> = Default::default();
     for j in 0..n.len() {
@@ -92,7 +92,6 @@ pub fn follow(old: Option<&PanelData>, new: Option<&PanelData>, sel: usize, key:
     (sel..o.len())
         .chain((0..sel).rev())
         .find_map(|j| at.get(was[j].as_ref()?)?.get(nth(j)).copied())
-        .unwrap_or(sel)
 }
 
 impl PanelData {

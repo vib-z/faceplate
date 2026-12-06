@@ -294,6 +294,7 @@ impl Dash {
             _ => return None,
         };
         self.panels[i].selected = go;
+        self.panels[i].unpicked = false;
         self.panels[i].rev = super::super::next_rev();
         Some(None)
     }

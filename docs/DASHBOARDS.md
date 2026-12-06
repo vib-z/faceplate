@@ -65,7 +65,7 @@ Panel fields:
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
 | `priority` | all | 1 always shown, 2 the default, 3 first to fold when the pane is small |
-| `key` | rows | the field that tells rows apart across refreshes when they have no `id` (`key = "name"`). A selection stays on its row when rows are added above it, change, or move. Without `id` or `key` it goes by the kind's own identity (a tree's path, a tool call's id), else the whole row. When its row is gone it falls to the next row that stayed, else the one before |
+| `key` | rows | the field that tells rows apart across refreshes when they have no `id` (`key = "name"`). A selection stays on its row when rows are added above it, change, or move. Without `id` or `key` it goes by the kind's own identity (a tree's path, a tool call's id), else the whole row. When its row is gone it falls to the next row that stayed, else the one before. When no row stayed, focus keeps its place but nothing is picked: an action on the panel asks for a fresh pick first |
 
 Without `agg`, a path that ends at the rows counts them (`events[]`), a path into rows sums (`data[].amount`), and a path with no `[]` takes the value.
 

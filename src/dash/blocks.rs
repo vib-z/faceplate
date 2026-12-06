@@ -679,14 +679,23 @@ impl Filters {
 
 const MAX_OPTIONS: usize = 20;
 
+/// Each `{filter.<id>}` a template holds, as its byte range and id, in order.
+fn placeholders(s: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    const OPEN: &str = "{filter.";
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(at) = s[from..].find(OPEN).map(|a| from + a) {
+        let id = at + OPEN.len();
+        let Some(end) = s[id..].find('}').map(|e| id + e) else { break };
+        out.push((at..end + 1, &s[id..end]));
+        from = end + 1;
+    }
+    out
+}
+
 /// The filter ids a string names, in order.
 fn named(s: &str) -> Vec<&str> {
-    s.match_indices("{filter.")
-        .filter_map(|(at, open)| {
-            let rest = &s[at + open.len()..];
-            rest.find('}').map(|end| &rest[..end])
-        })
-        .collect()
+    placeholders(s).into_iter().map(|p| p.1).collect()
 }
 
 fn strings(fetch: &Fetch) -> Vec<String> {
@@ -709,8 +718,19 @@ fn strings(fetch: &Fetch) -> Vec<String> {
     }
 }
 
+/// The template with each placeholder it holds replaced by its filter's
+/// value, as it is: a value is never read for placeholders.
 fn fill_str(s: &str, list: &[Filter]) -> String {
-    list.iter().fold(s.to_string(), |s, f| s.replace(&format!("{{filter.{}}}", f.id), f.wanted()))
+    let mut out = String::new();
+    let mut last = 0;
+    for (at, id) in placeholders(s) {
+        if let Some(f) = list.iter().find(|f| f.id == id) {
+            out.push_str(&s[last..at.start]);
+            out.push_str(f.wanted());
+            last = at.end;
+        }
+    }
+    out + &s[last..]
 }
 
 fn fill_value(v: &Value, list: &[Filter]) -> Value {
@@ -827,6 +847,41 @@ pub fn apply(dash: &mut Dashboard, f: Option<usize>) -> Vec<usize> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Review finding 4: a value that holds another filter's placeholder
+    /// goes in as it is, and adds no dependency on that filter.
+    #[test]
+    fn a_value_goes_in_as_it_is_and_names_no_other_filter() {
+        let spec = r#"title = "t"
+[[filter]]
+id = "a"
+options = ["x{filter.b}", "y"]
+[[filter]]
+id = "b"
+options = ["1", "2"]
+[[source]]
+id = "s"
+exec = ["echo", "{filter.a}"]
+[[source]]
+id = "u"
+exec = ["echo", "{filter.b}-{filter.a}"]
+[[panel]]
+title = "S"
+source = "s"
+kind = "text"
+[[panel]]
+title = "U"
+source = "u"
+kind = "text"
+"#;
+        let d = super::super::spec::Dashboard::parse(spec).unwrap();
+        let argv = |s: usize| match &d.sources[s].fetch {
+            Fetch::Exec(a) => a[1].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((argv(0), argv(1)), ("x{filter.b}".to_string(), "1-x{filter.b}".to_string()));
+        assert_eq!((d.filters.takers_of(0), d.filters.takers_of(1)), (vec![0, 1], vec![1]));
+    }
 
     fn cfg(ranges: &[&str], active: usize) -> PanelCfg {
         PanelCfg {

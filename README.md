@@ -233,6 +233,18 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps).
 - The recordings in `docs/media/` are made with [VHS](https://github.com/charmbracelet/vhs); the tapes are in `docs/media/tapes/`.
 
+## Made by
+
+[Vaibhav Rana](https://github.com/vib-z) · [@vib_z on X](https://x.com/vib_z) · [LinkedIn](https://www.linkedin.com/in/vaibhav-rana1)
+
+I'm working toward agents that run an always-on company by themselves, on any machine, acting on live feedback from the real world. Each project below is one piece of that.
+
+## More from the creator
+
+- [stampede](https://github.com/vib-z/stampede): send a task from your phone, and a Claude Code lead does it in Herdr on your Mac with other agents. By default nothing is merged, sent or spent until you say yes.
+- [tremor](https://github.com/vib-z/tremor): a calmer layout for the Herdr desktop app, with a live map of every agent, readable Claude Code and Codex chat, and usage per machine.
+- [herdr-layouts](https://github.com/vib-z/herdr-layouts): seven layouts for the Herdr app, each with its own mod, a recipe and a recorded demo.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

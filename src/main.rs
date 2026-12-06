@@ -27,15 +27,20 @@ use views::{Cache, Source, View};
     about = "MCP tool results and MCP App tools as terminal UI in Rex"
 )]
 struct Cli {
-    /// Run in this pane instead of opening a Rex floating layer.
+    /// Run in this pane instead of opening a Rex split pane beside it.
     #[arg(long, global = true)]
     inline: bool,
-    /// Keyboard focus for the floating layer: auto (only when launched from the
+    /// Open in a Rex floating layer instead of a split pane (painted with ANSI black).
+    #[arg(long, global = true)]
+    float: bool,
+    /// Keyboard focus for the new pane or layer: auto (only when launched from the
     /// pane the owner is typing in), true or false. Agents pass --focus=false.
     #[arg(long, global = true, value_enum, default_value_t = rex::Focus::Auto, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     focus: rex::Focus,
-    #[arg(long, global = true, value_enum, default_value_t = theme::Mode::Dark)]
-    theme: theme::Mode,
+    /// Colours: terminal (default: the terminal's own theme), tokens or tokens-light.
+    /// Overrides ~/.config/rex-mcp-view/theme.toml and a dashboard's [theme].
+    #[arg(long, global = true, value_enum)]
+    theme: Option<theme::Preset>,
     /// Draw once as plain text and exit (non-interactive). Also used when stdout is not a terminal.
     #[arg(long, global = true)]
     print: bool,
@@ -108,7 +113,8 @@ fn main() {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
-    Float,
+    /// Relaunch in a Rex split pane (or a floating layer with --float).
+    Place,
     Print,
     Tui,
 }
@@ -117,7 +123,7 @@ fn mode(cli: &Cli) -> Mode {
     if cli.print {
         Mode::Print
     } else if !cli.inline && std::env::var_os("REX_BLOCK").is_some() {
-        Mode::Float
+        Mode::Place
     } else if std::io::stdout().is_terminal() {
         Mode::Tui
     } else {
@@ -131,10 +137,10 @@ fn run(cli: Cli) -> Result<()> {
     } else {
         mode(&cli)
     };
-    let palette = theme::Palette::load(cli.theme);
-    if mode == Mode::Float {
-        return float(&cli);
+    if mode == Mode::Place {
+        return place(&cli);
     }
+    let palette = theme::Palette::resolve(cli.theme, &[&theme::user_config()?], cli.float)?;
     match &cli.cmd {
         Cmd::Render { file, title } => render(&cli, mode, palette, file.as_deref(), title.clone()),
         Cmd::Connect {
@@ -201,10 +207,10 @@ fn output(cli: &Cli, app: &App) {
 }
 
 // ---------------------------------------------------------------------------
-// Float into a Rex layer
+// Place in a Rex split pane or floating layer
 // ---------------------------------------------------------------------------
 
-fn float(cli: &Cli) -> Result<()> {
+fn place(cli: &Cli) -> Result<()> {
     let mut args: Vec<String> = std::env::args().collect();
     let exe = std::env::current_exe()?.display().to_string();
     args[0] = exe;
@@ -212,7 +218,7 @@ fn float(cli: &Cli) -> Result<()> {
     if let Cmd::Render { file, .. } = &cli.cmd
         && file.as_deref().is_none_or(|f| f == "-")
     {
-        // The layer has no stdin: hand the input over in a private temp file.
+        // The new pane has no stdin: hand the input over in a private temp file.
         let path = stdin_to_temp()?;
         let at = args.iter().position(|a| a == "render").unwrap_or(1);
         match args.iter().skip(at).position(|a| a == "-") {
@@ -221,7 +227,11 @@ fn float(cli: &Cli) -> Result<()> {
         }
         args.push("--delete-input".into());
     }
-    let out = rex::float(args, cli.focus)?;
+    let out = if cli.float {
+        rex::float(args, cli.focus)?
+    } else {
+        rex::split(args, cli.focus)?
+    };
     println!("{}", serde_json::to_string(&out)?);
     Ok(())
 }

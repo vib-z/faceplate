@@ -259,10 +259,10 @@ fn status_glyph(app: &App) -> (String, ratatui::style::Color) {
             let i = (app.started.elapsed().as_millis() / 100) as usize % frames.len().max(1);
             (
                 frames.get(i).cloned().unwrap_or_else(|| "…".into()),
-                p.working,
+                p.accent,
             )
         }
-        Status::Error(_) => ("✕".into(), p.error),
+        Status::Error(_) => ("✕".into(), p.bad),
     }
 }
 
@@ -283,7 +283,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Span::styled(" · ", Style::default().fg(p.line)),
         Span::styled(
             app.title.clone(),
-            Style::default().fg(p.ink).add_modifier(Modifier::BOLD),
+            Style::default().fg(p.text).add_modifier(Modifier::BOLD),
         ),
     ]);
     frame.render_widget(Paragraph::new(left), head);
@@ -323,9 +323,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Status::Idle(m) => (m.clone(), p.muted),
         Status::Working { msg, progress } => (
             progress.map_or_else(|| msg.clone(), |n| format!("{msg} {n}%")),
-            p.working,
+            p.accent,
         ),
-        Status::Error(m) => (m.clone(), p.error),
+        Status::Error(m) => (m.clone(), p.bad),
     };
     let footer = Line::from(vec![
         Span::styled(format!(" {msg}"), Style::default().fg(color)),
@@ -346,10 +346,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
         frame.render_widget(Clear, r);
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(p.blocked))
-            .title(Span::styled(" confirm ", Style::default().fg(p.blocked)));
+            .border_style(Style::default().fg(p.warn))
+            .title(Span::styled(" confirm ", Style::default().fg(p.warn)));
         let text = vec![
-            Line::from(Span::styled(question.clone(), Style::default().fg(p.ink))),
+            Line::from(Span::styled(question.clone(), Style::default().fg(p.text))),
             Line::from(""),
             Line::from(Span::styled(
                 "y run it · n cancel",
@@ -377,19 +377,19 @@ fn draw_items(frame: &mut Frame, app: &App, area: Rect) {
             ItemKind::Tool { read_only, app } => {
                 let mut spans = vec![Span::styled(
                     format!("  {}", it.label),
-                    Style::default().fg(p.ink),
+                    Style::default().fg(p.text),
                 )];
                 if *app {
-                    spans.push(Span::styled(" ◆app", Style::default().fg(p.blocked)));
+                    spans.push(Span::styled(" ◆app", Style::default().fg(p.warn)));
                 }
                 if *read_only {
-                    spans.push(Span::styled(" ro", Style::default().fg(p.done)));
+                    spans.push(Span::styled(" ro", Style::default().fg(p.good)));
                 }
                 ListItem::new(Line::from(spans))
             }
             ItemKind::Resource | ItemKind::Prompt => ListItem::new(Line::from(Span::styled(
                 format!("  {}", it.label),
-                Style::default().fg(p.ink),
+                Style::default().fg(p.text),
             ))),
         })
         .collect();
@@ -460,7 +460,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Mode;
+    use crate::theme::Preset;
     use crate::translate::translate;
     use serde_json::json;
 
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn renders_calendar_fixture() {
         let msgs = translate(&fixture("calendar_events.json"), "list_events", None);
-        let app = App::new(Palette::load(Mode::Dark), "list_events", &msgs).unwrap();
+        let app = App::new(Palette::preset(Preset::Terminal), "list_events", &msgs).unwrap();
         let text = print(&app, 72);
         assert!(text.contains("Team standup"));
         assert!(text.contains("location: Room 4"));
@@ -507,7 +507,7 @@ mod tests {
             "weather",
             app_link.as_ref(),
         );
-        let app = App::new(Palette::load(Mode::Dark), "weather", &msgs).unwrap();
+        let app = App::new(Palette::preset(Preset::Terminal), "weather", &msgs).unwrap();
         let text = print(&app, 72);
         assert!(text.contains("ui://weather/app.html"));
         assert!(text.contains("Open App (not in v1)"));
@@ -515,7 +515,7 @@ mod tests {
 
         let msgs = translate(&fixture("a2ui_passthrough.json"), "x", None);
         let text = print(
-            &App::new(Palette::load(Mode::Dark), "a2ui", &msgs).unwrap(),
+            &App::new(Palette::preset(Preset::Terminal), "a2ui", &msgs).unwrap(),
             72,
         );
         assert!(text.contains("Hello from A2UI"));
@@ -524,14 +524,14 @@ mod tests {
 
     #[test]
     fn whole_screen_is_in_the_palette() {
-        let p = Palette::load(Mode::Light);
+        let p = Palette::preset(Preset::TokensLight);
         let msgs = translate(&fixture("calendar_events.json"), "t", None);
         let app = App::new(p, "t", &msgs).unwrap();
         let mut term = Terminal::new(TestBackend::new(60, 30)).unwrap();
         term.draw(|f| draw(f, &app)).unwrap();
         let buf = term.backend().buffer();
         let allowed = [
-            p.ink, p.muted, p.line, p.paper, p.idle, p.working, p.done, p.blocked, p.error,
+            p.text, p.muted, p.line, p.background, p.idle, p.accent, p.good, p.warn, p.bad,
         ];
         for cell in buf.content.iter() {
             assert!(
@@ -548,9 +548,22 @@ mod tests {
     }
 
     #[test]
+    fn terminal_theme_leaves_every_background_at_reset() {
+        let p = Palette::preset(Preset::Terminal);
+        let msgs = translate(&fixture("calendar_events.json"), "t", None);
+        let app = App::new(p, "t", &msgs).unwrap();
+        let mut term = Terminal::new(TestBackend::new(60, 30)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        for cell in term.backend().buffer().content.iter() {
+            assert_eq!(cell.bg, ratatui::style::Color::Reset, "{:?}", cell.symbol());
+            assert!(!matches!(cell.fg, ratatui::style::Color::Rgb(..)));
+        }
+    }
+
+    #[test]
     fn confirm_keys() {
         let msgs = translate(&json!("x"), "t", None);
-        let mut app = App::new(Palette::load(Mode::Dark), "t", &msgs).unwrap();
+        let mut app = App::new(Palette::preset(Preset::Terminal), "t", &msgs).unwrap();
         app.items = vec![Item {
             label: "delete_note".into(),
             kind: ItemKind::Tool {

@@ -1,4 +1,5 @@
-//! Rex glue: open in a floating layer, decide focus, report OSC 7501 status.
+//! Rex glue: open in a split pane or a floating layer, decide focus, report
+//! OSC 7501 status.
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
@@ -70,10 +71,57 @@ fn rex_json(args: &[&str]) -> Result<Value> {
     serde_json::from_slice(&out.stdout).context("rex returned non-JSON")
 }
 
+fn resolve_focus(focus: Focus, block: &str, block_id: &str) -> Result<bool> {
+    Ok(match focus {
+        Focus::True => true,
+        Focus::False => false,
+        Focus::Auto => auto_focus(
+            &rex_json(&["api", "call", "-s", block, "session.view", "{}"])?,
+            block_id,
+        ),
+    })
+}
+
+fn rex_block() -> Result<String> {
+    std::env::var("REX_BLOCK").context("REX_BLOCK is not set")
+}
+
+/// Open `command` in a split pane to the right of `$REX_BLOCK`. In a pane,
+/// cells we leave at the default background show the user's theme and the
+/// pane's transparency. Returns Rex's creation result plus the focus used.
+pub fn split(command: Vec<String>, focus: Focus) -> Result<Value> {
+    let block = rex_block()?;
+    let focus = resolve_focus(focus, &block, &block)?;
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let mut args = vec![
+        "split".to_string(),
+        "-b".into(),
+        block,
+        "--split=right".into(),
+        format!("--focus={focus}"),
+        "--label".into(),
+        "mcp-view".into(),
+        "--env".into(),
+        "PATH".into(),
+        "--json".into(),
+    ];
+    if !cwd.is_empty() {
+        args.extend(["-c".into(), cwd]);
+    }
+    args.push("--".into());
+    args.extend(command);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut out = rex_json(&refs)?;
+    out["focus"] = json!(focus);
+    Ok(out)
+}
+
 /// Open `command` in a new floating layer of the window that holds
 /// `$REX_BLOCK`. Returns Rex's `{layer_id, block_ids}` plus the focus used.
 pub fn float(command: Vec<String>, focus: Focus) -> Result<Value> {
-    let block = std::env::var("REX_BLOCK").context("REX_BLOCK is not set")?;
+    let block = rex_block()?;
     // Rex 1.0.2 sets no REX_SESSION in a pane: whoami resolves it from REX_BLOCK.
     let me = rex_json(&["whoami", "--json"])?;
     let window_id = me["window_id"]
@@ -81,14 +129,7 @@ pub fn float(command: Vec<String>, focus: Focus) -> Result<Value> {
         .context("rex whoami: no window_id")?
         .to_string();
     let block_id = me["block_id"].as_str().unwrap_or(&block).to_string();
-    let focus = match focus {
-        Focus::True => true,
-        Focus::False => false,
-        Focus::Auto => auto_focus(
-            &rex_json(&["api", "call", "-s", &block, "session.view", "{}"])?,
-            &block_id,
-        ),
-    };
+    let focus = resolve_focus(focus, &block, &block_id)?;
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_default();

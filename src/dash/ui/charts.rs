@@ -295,13 +295,16 @@ fn split(vals: &[f64], cells: usize) -> Vec<usize> {
 /// Squarified treemap (Bruls, Huizing, van Wijk) of `vals` (largest first)
 /// into a w x h box in square units. Returns (x, y, w, h) per value.
 fn squarify(vals: &[f64], w: f64, h: f64) -> Vec<(f64, f64, f64, f64)> {
-    let total: f64 = vals.iter().sum();
+    // Shares of the largest first, so values at either end of f64 neither
+    // overflow the scale nor sum to infinity.
+    let top = vals.iter().copied().fold(0.0, f64::max);
+    let shares: Vec<f64> = vals.iter().map(|v| v / top).collect();
+    let total: f64 = shares.iter().sum();
     let mut out = vec![(0.0, 0.0, 0.0, 0.0); vals.len()];
-    if total <= 0.0 || w <= 0.0 || h <= 0.0 {
+    if !(total > 0.0) || w <= 0.0 || h <= 0.0 {
         return out;
     }
-    let scale = w * h / total;
-    let areas: Vec<f64> = vals.iter().map(|v| v * scale).collect();
+    let areas: Vec<f64> = shares.iter().map(|v| v / total * w * h).collect();
     let (mut x, mut y, mut rw, mut rh) = (0.0, 0.0, w, h);
     let worst = |row: &[f64], side: f64| {
         let s: f64 = row.iter().sum();

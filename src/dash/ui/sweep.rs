@@ -397,6 +397,21 @@ fn a_level_too_narrow_for_its_decoration_still_says_its_number() {
     assert!(shot(&d, 400, 40, 8).contains("142 per second"), "a label that fits keeps its suffix");
 }
 
+#[test]
+fn equal_parts_at_either_end_of_f64_get_equal_tiles_and_true_shares() {
+    // squarify scaled by w * h / total: at 1e-308 that overflowed and the
+    // tile edges with it; at 1e308 the total did, and each share read 0%.
+    use crate::dash::ui::motion2::kit::{board, feed, shot};
+    for (n, share) in [(1e-308, None), (1e308, Some("—")), (5.0, Some("33%"))] {
+        let mut d = board("kind = \"treemap\"\nvalue = \"r[].v\"\nlabel = \"r[].k\"");
+        feed(&mut d, 0, json!({"r": [{"k": "alpha", "v": n}, {"k": "beta", "v": n}, {"k": "gamma", "v": n}]}));
+        let s = shot(&d, 400, 40, 12);
+        let top = s.lines().find(|l| l.contains("╭alpha")).unwrap_or_else(|| panic!("tiles\n{s}"));
+        assert!(top.contains("──╮╭beta") && top.contains("──╮╭gamma"), "three tiles side by side\n{s}");
+        assert!(share.is_none_or(|p| s.matches(&format!(" {p}╯")).count() == 3), "each tile's share reads {share:?}\n{s}");
+    }
+}
+
 /// Known failures, by gallery title and hostile input: the sweep skips
 /// each, and each has an ignored test of its own that its owner turns on
 /// once it passes.
@@ -423,6 +438,5 @@ known! {
     waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;
     radar_long_decor: "radar · product scores, out of 10", LongDecor;
     range_bar_long_decor: "range_bar · 52-week range, last price", LongDecor;
-    treemap_tiny: "treemap · pipeline value by stage", Tiny;
     waterfall_tiny: "waterfall · MRR movement this month", Tiny;
 }

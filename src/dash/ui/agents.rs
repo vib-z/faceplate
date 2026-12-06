@@ -557,13 +557,13 @@ impl Dash {
     ) {
         let pal = &self.palette;
         // The counts are the legend: glyph, number, word, attention first.
+        // Unknown counts only in the total: its · reads as a separator.
         let parts: Vec<(State, Span<'static>)> = [
             State::Error,
             State::Blocked,
             State::Working,
             State::Idle,
             State::Done,
-            State::Unknown,
         ]
         .into_iter()
         .filter_map(|s| {

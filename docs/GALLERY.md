@@ -8290,4 +8290,302 @@ format = "money"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### range_bar
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "range_bar · 52-week range, last price"
+source = "charts2"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+format = "number"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ range_bar · 52-week range, ╮
+│ACME  176.8 ├─────────┊●───┤│
+│GLOBX  42.1 ├───────────●┊─┤│
+╰ ACME 176.8 · range… ───────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ range_bar · 52-week range, last price ───────── just now ╮
+│ACME  176.8 124.2 ├───────●──┤ 198.2 71% of range  ▲ +1.2%│
+│GLOBX  42.1    31 ├────────●─┤ 44.9  79% of range  ▼ −2.1%│
+│INITC  88.4  60.2 ├─────────┊● 88.4  100% of range ▲ +2.9%│
+│UMBRL  12.3  11.8 ●┊─────────┤ 25.4  3% of range   ▼ −4.7%│
+│WAYNE 310.5   250 ├───────●──┤ 330   75% of range  ▲ +1.8%│
+│HOOLI  61.2    58 ├●─────────┤ 96.3  8% of range   ▲ +1.8%│
+│INITC at its high 88.4 · lowest UMBRL 3% of range · 6 rows│
+╰ ACME 176.8 · range 124.2–198.2 · 71% of range · ▲… ──────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ range_bar · 52-week range, last price ───────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│ACME  176.8 124.2 ├───────────────────────────────┊●─────────────┤ 198.2 71% of range  ▲ +1.2%                                                                │
+│GLOBX  42.1    31 ├─────────────────────────────────────●──┊─────┤ 44.9  79% of range  ▼ −2.1%                                                                │
+│INITC  88.4  60.2 ├──────────────────────────────────────────┊───● 88.4  100% of range ▲ +2.9%                                                                │
+│UMBRL  12.3  11.8 ├─●─┊──────────────────────────────────────────┤ 25.4  3% of range   ▼ −4.7%                                                                │
+│WAYNE 310.5   250 ├───────────────────────────────┊───●──────────┤ 330   75% of range  ▲ +1.8%                                                                │
+│HOOLI  61.2    58 ├──┊●──────────────────────────────────────────┤ 96.3  8% of range   ▲ +1.8%                                                                │
+│INITC at its high 88.4 · lowest UMBRL 3% of range · 6 rows                                                                                                    │
+╰ ACME 176.8 · range 124.2–198.2 · 71% of range · ▲ from 174.7 ────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### bump
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "bump · top pages by visits, rank by week"
+source = "charts2"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup", "pages[].changelog"]
+format = "int"
+size = "large"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ bump · top pages by visits,╮
+│#1 signup ▲1                │
+│leader signup since W6 · …  │
+╰ docs · #3 → #4 in W8… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ bump · top pages by visits, rank by week ────── just now ╮
+│#1 ●⠤⠤⠤⠤●⡀   ⢀▲⠤⠤⠤⠤▲⠤⠤⠤⠤▲⡀   ⢀■⠤⠤⠤⠤■⠤⠤⠤⠤⠤■ ■ signup ▲1    │
+│         ⠈⠑⣤⠊⠁           ⠈⠑⣤⠊⠁                            │
+│#2 ▲⣀⣀⣀⣀▲⠔⠊ ⠑⠢●⣀⣀⣀⣀●    ■⠔⠊ ⠑⠢▲⣀⣀⣀⣀▲     ○ ○ changelog ▲2 │
+│                    ⠑⢄⣀⠔⠁           ⠑⠢⡀ ⡜                 │
+│                    ⡠⠊⠉⠢⡀             ⢈⠮⢄                 │
+│#3 ◆⠉⠉⠉⠉◆⠉⠉⠉⠉⠉◆⠤⡀⢀⠤■    ●⠉⠉⠉⠉⠉●⠉⠉⠉⠉●⠢⢤⠊  ▲ ▲ pricing ▼1   │
+│               ⣀⠜⠣⣀                 ⡰⠁⠑⢄⡀                 │
+│#4 ■⠒⠒⠒⠒■⠒⠒⠒⠒⠒■    ◆⠒⠒⠒⠒◆⢄⡀ ⢀⡠○⠒⠒⠒⠒○⠁   ⠈● ● docs ▼1      │
+│                          ⢈⠶⡁                             │
+│#5 ○⠤⠤⠤⠤○⠤⠤⠤⠤⠤○⠤⠤⠤⠤○⠤⠤⠤⠤○⠊⠁ ⠈⠑◆⠤⠤⠤⠤◆⠤⠤⠤⠤⠤◆ ◆ blog ▼1      │
+│   W1                                   W8                │
+│leader signup since W6 · …                                │
+╰ docs · #3 → #4 in W8 · W8 780 ───────────────────────────╯
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ bump · top pages by visits, rank by week ────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│#1 ●⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤●⠤⣀⣀             ⢀⣀⡠▲⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤▲⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤▲⢄⣀⡀            ⢀⣀⡠■⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤■⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤■ ■ signup ▲1    │
+│                          ⠉⠉⠑⠒⢢⣤⣤⣤⣤⠒⠒⠉⠉⠁                                             ⠈⠉⠑⠒⠒⣤⣤⣤⣤⠒⠒⠊⠉⠁                                                           │
+│#2 ▲⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀▲⣀⠤⠤⠒⠒⠊⠉⠁    ⠉⠉⠒⠒⠢⠤⢄●⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀●⡀                 ⣀■⡠⠤⠔⠒⠊⠉⠉    ⠉⠉⠑⠒⠢⠤⢄▲⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀▲⣀                 ⢀○ ○ changelog ▲2 │
+│                                                               ⠈⠉⠑⠒⠒⠤⠤⣀⣀⣀⣀⡠⠤⠔⠒⠒⠉⠉                                          ⠉⠉⠒⠒⠤⠤⢄⣀⡀    ⢀⡠⠔⠊⠁                 │
+│                                                               ⢀⣀⡠⠤⠤⠒⠒⠉⠉⠉⠉⠑⠒⠢⠤⠤⣀⣀                                                  ⠈⣉⠵⠒⠚⠥⠤⣀⣀                  │
+│#3 ◆⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉◆⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉◆⠉⠒⠒⠤⠤⣀⣀⡀   ⢀⣀⣀⠤⠤⠒⠒⠉■⠁                 ⠉●⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉●⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉●⠉⠒⠒⠤⠤⣀⣀⡤⠒⠉        ⠉▲ ▲ pricing ▼1   │
+│                                              ⣀⣀⠤⠤⠜⠛⠛⠛⠣⠤⠤⣀⣀                                                                ⢀⡠⠔⠊⠁ ⠈⠉⠑⠒⠢⠤⠤⣀⣀                    │
+│#4 ■⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒■⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒■⠒⠉⠉             ⠉⠉⠒◆⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒◆⠢⠤⢄⣀⡀        ⢀⣀⡠⠤⠔○⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒○⠊⠁              ⠉⠉⠒● ● docs ▼1      │
+│                                                                                       ⢈⣉⣉⠶⠶⠶⠶⣉⣉⡁                                                             │
+│#5 ○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤○⠔⠒⠊⠉⠁        ⠈⠉⠑⠒⠢◆⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤◆⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤◆ ◆ blog ▼1      │
+│   W1                                                                                                                                       W8                │
+│leader signup since W6 · biggest climb changelog ▲2 in W8 · 5 items over 8 periods                                                                            │
+╰ docs · #3 → #4 in W8 · W8 780 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### boxplot
+
+```toml
+[[source]]
+id = "charts2"
+file = "data/charts2.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "boxplot · request latency by service, ms"
+source = "charts2"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"
+format = "int"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ boxplot · request latency b╮
+│api p50 188 · IQR 157–203   │
+│…                           │
+╰ api · n 42 · p50 188… ─────╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ boxplot · request latency by service, ms ────── just now ╮
+│api         ├─▒▒│──┤       ·   ·     p50 188 · IQR 157–203│
+│auth     ├─│▒┤     ·                 p50 96 · IQR 76–107  │
+│search      ├───▒▒▒│▒▒─┤             p50 257 · IQR 196–306│
+│db     ·├▒│▒┤·       ·  ·            p50 66 · IQR 52–76   │
+│       0            300          600                      │
+│widest search IQR 196–306 · highest p50 search 257 · …    │
+╰ api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257… ──╯
+
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ boxplot · request latency by service, ms ────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│api                          ├──────────▒▒▒▒▒▒▒│▒▒▒───────────┤                                  ·                   ·                   p50 188 · IQR 157–203│
+│auth             ├─────▒▒▒▒│▒▒▒──┤                            ·                                                                          p50 96 · IQR 76–107  │
+│search                       ├───────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒│▒▒▒▒▒▒▒▒▒▒─────────┤                                                      p50 257 · IQR 196–306│
+│db      ·     ├───▒▒▒│▒▒──────┤  ·                                       ·         ·                                                     p50 66 · IQR 52–76   │
+│       0                                                              300                                                            600                      │
+│widest search IQR 196–306 · highest p50 search 257 · 8 outliers · 165 samples · 4 groups                                                                      │
+╰ api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257 · mean 193 · 2 outliers ───────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
 <!-- end of captures -->

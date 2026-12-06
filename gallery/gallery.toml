@@ -1016,3 +1016,31 @@ value = "leaders[].revenue"
 rank = true
 fields = { detail = "leaders[].domain" }
 format = "money"
+
+[[panel]]
+title = "range_bar · 52-week range, last price"
+source = "charts2"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+format = "number"
+
+[[panel]]
+title = "bump · top pages by visits, rank by week"
+source = "charts2"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup", "pages[].changelog"]
+format = "int"
+size = "large"
+
+[[panel]]
+title = "boxplot · request latency by service, ms"
+source = "charts2"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"
+format = "int"

@@ -433,6 +433,9 @@ Chart fields, on top of the panel fields above:
 | `stack` | column_chart | `true` stacks the series in one column, with the total over it |
 | `series` | combo | the first path draws columns on the left axis, each next one a line on the right; `{ path, title, format, prefix, suffix }` gives a series its own number format |
 | `target` | combo | a number or a path read once: a threshold on the line's axis |
+| `low`, `high` | range_bar | paths to each row's low and high (a 52-week range, a forecast band) |
+| `open`, `close` | range_bar | a path to a mark on the track, `┊`: the open, else the previous close; the move from it shows as `▲ +1.2%` |
+| `shared` | range_bar | `true` puts every row on one axis, from the lowest low to the highest high (default: each row's own range fills its track) |
 | `grid` | radar | the web behind the shapes: `polygon` (default), `circle` or `none` |
 | `window` | depth | the price range either side of the mid, in percent of it (default: out to the farthest level) |
 
@@ -1240,6 +1243,54 @@ kind = "radar"
 label = "scores[].axis"
 series = ["scores[].ours", "scores[].rival"]
 max = 10
+```
+
+### range_bar
+
+Where a value sits between a low and a high, a row each: a price in its 52-week range, a reading in its normal band, a forecast's range. It is the `bullet` kind's variant for a range instead of a target. Each row reads `ACME  176.8 124.2 ├───────────┊●──────┤ 198.2 71% of range  ▲ +1.2%`: the label, the value, the low, a track from `├` to `┤` with `●` at the value and `┊` at the mark (`open`, else `close`), the high, where the value sits in words and its move from the mark. A value past either end sits on that end and reads `above range` or `below range`; a low equal to its high reads `flat range`. `bands` shade the track between their edges (`─`, `┄`, `═`), on the value's scale as for `bullet`. With `shared = true` every row sits on one axis, from the lowest low to the highest high, labelled over the rows, so the rows compare. As the box narrows, the low and high go first, then the move, then the words; the value always stays. The last line reads `INITC at its high 88.4 · lowest UMBRL 3% of range · 6 rows`. Rows read `label`, `value`, `low` and `high` paths; a row missing one is left out, and a word where a number goes, or a low over its high, is a panel error. In one row: `ACME 176.8 ├─────●──┤ 71% of range ▲ +1.2%`, then without the track, then the value. Arrows walk the rows; hovering one gives `ACME 176.8 · range 124.2–198.2 · 71% of range · ▲ from 174.7`. `warn` and `bad` apply to each row's value.
+
+Motion: while the first data loads, a skeleton of tracks in shades with the scan. Then the tracks trace left to right, and the markers slide from the low to their values, on the board's entrance clock, within 500 ms. On a change a marker settles to its new place within 300 ms and its value goes bold from the first changed digit, unless most rows moved at once. A value that passes its high or its low reads `new high` or `new low` in the accent, pulses reversed twice, then holds bold, with a toast (`Stocks: ACME 199.1 new high`); a value crossing `warn` or `bad` does the same with its word. At rest every row reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "52-week range"
+source = "quotes"
+kind = "range_bar"
+label = "stocks[].sym"
+value = "stocks[].last"
+low = "stocks[].low52"
+high = "stocks[].high52"
+close = "stocks[].prev"
+```
+
+### bump
+
+Rank over time: top pages by visits each week, a league table, which product leads each month. Ranks are worked out per period from the values, highest first (`sort = "asc"` ranks the lowest first, for times and costs); a tie goes to the name first in order. #1 is the top row and the ranks run down the left (`#1` to `#5`). Each item is a braille line joining its ranks, with its own mark at every period (`● ▲ ◆ ■ ○ ◇`), so lines read apart without colour. At the right, by its last rank, each item gives its name and its last move in places: `■ signup ▲1`, `○ changelog ▲2`, `◆ blog ▼1`, or `=` when it never moved. The first and last periods sit under the plot. Picking an item draws it in the accent and mutes the rest. A box too small for a row per rank and two columns per period lists the standings: `#1 signup ▲1 · was #4 in W1`. The last line reads `leader signup since W6 · biggest climb changelog ▲2 in W8 · 5 items over 8 periods`. It reads data as `column_chart` does, with `label` for the periods and `series` (or `split_by`) for the items; an item with no value in a period is left out of that period's ranks and its line skips it. In one row: the standings as far as they fit, `#1 signup ▲1 · #2 changelog ▲2 · #3 pricing ▼1`. Arrows walk the items; hovering a line or a name gives `docs · #3 → #4 in W8 · W8 780`.
+
+Motion: while the first data loads, a skeleton of lines in shades with the scan. Then the lines trace in period by period, left to right, on the board's entrance clock, within 500 ms. On a change an item whose rank moved slides to its new row in dot steps within 300 ms, and the rest stay still. At rest every line and name reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Top pages"
+source = "analytics"
+kind = "bump"
+label = "pages[].week"
+series = ["pages[].docs", "pages[].pricing", "pages[].blog", "pages[].signup"]
+```
+
+### boxplot
+
+How samples spread, a group per row on one shared axis: request latency by service, build times by runner, order sizes by region. Each row reads `api ├────▒▒│▒────┤ ·  ·  p50 188 · IQR 157–203`: whiskers `├─` `─┤` out to the furthest samples within 1.5 IQR of the box, the box `▒` from p25 to p75, the median as a bold `│`, and every sample past the whiskers as `·`. The median and quartiles stand beside each row as numbers; in a narrow box they go first, and the hover keeps them. The axis under the rows runs between round numbers around every sample (`0`, `300`, `600`). Quartiles are nearest-rank values, so each is a real sample. The last line reads `widest search IQR 196–306 · highest p50 search 257 · 8 outliers · 165 samples · 4 groups`, or for one group its middle. `value` gives the samples: a number per row, or a list of numbers per row (`latency[].ms`), with `label` or `group_by` for the groups. A word among the samples is skipped; samples too far apart to share an axis are a panel error. In one row: `api p50 188 · IQR 157–203 · 2 outliers`, then shorter. Arrows walk the groups; hovering a row gives `api · n 42 · p50 188 · IQR 157–203 · whiskers 102–257 · mean 193 · 2 outliers`.
+
+Motion: while the first data loads, a skeleton of boxes in shades with the scan. Then each box opens out from its median, and its whiskers reach out after it, on the board's entrance clock, within 500 ms; the outliers land last. On a change the box, whiskers and median settle to their new places within 300 ms, and a median that changed goes bold from its first changed digit, unless most groups moved at once. At rest every row reads on its own; `motion = false`, `MCP_VIEW_REDUCED_MOTION=1` and `--print` draw the rest frame at once.
+
+```toml
+[[panel]]
+title = "Latency by service"
+source = "metrics"
+kind = "boxplot"
+label = "latency[].svc"
+value = "latency[].ms"          # a list of samples per service
 ```
 
 ## Mapping language

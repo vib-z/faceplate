@@ -12,28 +12,35 @@ refresh_every = "2s"
 [[panel]]
 title = "CPU"
 source = "sys"
-kind = "gauge"
+kind = "meter"
 value = "cpu.percent"
 max = 100
+warn = 70
+bad = 90
 suffix = "%"
+size = "small"
 
 [[panel]]
 title = "Memory"
 source = "sys"
-kind = "gauge"
-value = "memory.used_gb"
-max = "memory.total_gb"
-format = "number"
-suffix = " GB"
+kind = "meter"
+value = "memory.percent"
+max = 100
+warn = 80
+bad = 92
+suffix = "%"
+size = "small"
 
 [[panel]]
 title = "Disk"
 source = "sys"
-kind = "gauge"
-value = "disks[0].used_gb"
-max = "disks[0].total_gb"
-format = "number"
-suffix = " GB"
+kind = "meter"
+value = "disks[0].percent"
+max = 100
+warn = 85
+bad = 95
+suffix = "%"
+size = "small"
 
 [[panel]]
 title = "Load · 1 min"
@@ -45,9 +52,10 @@ format = "number"
 [[panel]]
 title = "CPU % · last 2 minutes"
 source = "sys"
-kind = "line"
+kind = "level"
 value = "history[].cpu"
-label = "history[].t"
+warn = 70
+bad = 90
 size = "large"
 
 [[panel]]
@@ -61,8 +69,10 @@ size = "large"
 [[panel]]
 title = "Memory % · last 2 minutes"
 source = "sys"
-kind = "sparkline"
+kind = "level"
 value = "history[].mem"
+warn = 80
+bad = 92
 size = "large"
 
 [[panel]]

@@ -11,7 +11,7 @@ exec = ["python3", "../gallery/sim.py", "activity"]
 refresh_every = "1h"
 
 [[panel]]
-title = "Events · 26 weeks"
+title = "Events · 26 wk"
 source = "act"
 kind = "kpi"
 value = "total"
@@ -33,7 +33,7 @@ agg = "avg"
 format = "number"
 
 [[panel]]
-title = "Days with activity"
+title = "Active days"
 source = "act"
 kind = "gauge"
 value = "daily[].count"

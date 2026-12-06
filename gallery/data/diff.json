@@ -32,5 +32,6 @@
   }
  ],
  "added": 544,
- "removed": 198
+ "removed": 198,
+ "patch": "diff --git a/src/dash/ui.rs b/src/dash/ui.rs\n--- a/src/dash/ui.rs\n+++ b/src/dash/ui.rs\n@@ -46,5 +46,7 @@ fn draw_panels(&self, f: &mut Frame, body: Rect) {\n     let rows = self.rows(body.width);\n-    let heights: Vec<u16> = rows.iter().map(|r| self.tallest(r)).collect();\n+    // Short screens squash every row to its compact form first.\n+    let heights: Vec<u16> = rows.iter().map(|r| self.fit(r, body.height)).collect();\n+    let squashed = heights.iter().sum::<u16>() > body.height;\n     let focus_row = self.focus_row(&rows);\n-    let mut page = self.page.get();\n+    let mut page = if squashed { 0 } else { self.page.get() };\n     let mut y = body.y;\ndiff --git a/src/dash/model.rs b/src/dash/model.rs\n--- a/src/dash/model.rs\n+++ b/src/dash/model.rs\n@@ -130,5 +130,7 @@ fn draw_panels(&self, f: &mut Frame, body: Rect) {\n     let rows = self.rows(body.width);\n-    let heights: Vec<u16> = rows.iter().map(|r| self.tallest(r)).collect();\n+    // Short screens squash every row to its compact form first.\n+    let heights: Vec<u16> = rows.iter().map(|r| self.fit(r, body.height)).collect();\n+    let squashed = heights.iter().sum::<u16>() > body.height;\n     let focus_row = self.focus_row(&rows);\n-    let mut page = self.page.get();\n+    let mut page = if squashed { 0 } else { self.page.get() };\n     let mut y = body.y;\n"
 }

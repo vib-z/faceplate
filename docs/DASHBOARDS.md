@@ -312,6 +312,14 @@ exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
 confirm = "Send this answer to the pane?"
 ```
 
+### A job folder
+
+`gallery/job.toml` shows a job folder of agent lanes: each subfolder with a `BRIEF.md`. It runs `gallery/job.py`, a small stdlib script. For each lane it shows the state of the Rex pane labelled after it (`charts`, or `night-charts`), whether it has a `REPORT.md`, an open `QUESTION*.md` (one whose name does not say `answered`) verbatim in a needs card, the newest commit of the worktree its brief names ("Worktree `path`, branch `name`"), and when anything in it last changed. The spec names no job. Give the folder in the environment, or add it after `job.py` in the spec:
+
+```sh
+MCP_VIEW_JOB=~/code/herdr-jobs/<job> mcp-view dash gallery/job.toml
+```
+
 ### Actions that run a command
 
 An action can run a program with `exec = [...]` in place of a tool. It runs without a shell, from the spec's folder, and has 20 seconds. `{field}` fills from the selected row, as in `args`. `input = "prompt"` asks for a line of text first and fills `{input}`. The y/N confirm shows the exact command, quoted, before anything runs. `exec` stands alone: no `connector`, `command`, `url`, `source`, `tool` or `args` beside it.
@@ -343,12 +351,14 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
       "previous": null, "caption": null, "error": null }
   ],
   "sources": [
-    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "refresh_every": 5, "error": null }
+    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "age": "just now", "refresh_every": 5, "error": null }
   ]
 }
 ```
 
 `data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
+
+`mcp-view --json --follow dash NAME` keeps running. It prints this as one line (`"event": "full"`), then a line with only the panels whose data or error changed (`"event": "change"`) each time a refresh changes them, until it is killed. `docs/AGENTS.md` says how an agent reads and answers a dashboard.
 
 What an agent should use: `--json` to read numbers and rows; `rex capture -b BLOCK --trim` to see what the person in the pane sees right now (their selection, an open popup); `--print --width 130` for the same layout as text.
 

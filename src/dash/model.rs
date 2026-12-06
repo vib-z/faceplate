@@ -558,5 +558,11 @@ mod tests {
             PanelData::Text(t) => assert!(t.starts_with("## Runtime Errors")),
             other => panic!("{other:?}"),
         }
+        // A typewriter reads its source the same way: prose types itself in.
+        let p = panel("kind = \"typewriter\"");
+        match evaluate(&p, Some(&md)).unwrap() {
+            PanelData::Text(t) => assert!(t.ends_with("None found.")),
+            other => panic!("{other:?}"),
+        }
     }
 }

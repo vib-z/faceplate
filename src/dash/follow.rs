@@ -1,0 +1,202 @@
+//! `--json --follow`: a dashboard for an agent that waits on changes. One
+//! JSON line with every panel, then one line each time panels change, until
+//! killed. Nothing is drawn.
+
+use super::model::PanelData;
+use super::ui::Dash;
+use super::{Msg, apply, json_view, spawn_refresh, start_refresh, unconfirmed, write_cache};
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+/// What the agent last saw of each panel: its data and its error.
+type Seen = Vec<(Result<PanelData, String>, Value)>;
+
+/// Follow `d`, writing lines to `out` while `more(change lines so far)`
+/// holds. `cache` names the dashboard whose cache each fetch updates.
+pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: impl FnMut(usize) -> bool) -> Result<()> {
+    let rt = tokio::runtime::Runtime::new()?;
+    let (tx, rx) = channel::<Msg>();
+    let stale = d.stale(crate::views::now());
+    start_refresh(d, &rt, &tx, stale, &mut vec![]);
+    while d.refreshing() {
+        match rx.recv_timeout(Duration::from_secs(300)) {
+            Ok(m) => apply(d, m),
+            Err(_) => break,
+        }
+    }
+    let mut seen = None;
+    let mut changes = 0;
+    if let Some(l) = line(d, &mut seen) {
+        if !emit(out, &l)? {
+            return Ok(());
+        }
+    }
+    while more(changes) {
+        let run = due(d);
+        if !run.is_empty() {
+            d.start_live(&run);
+            spawn_refresh(&rt, &d.dash, &run, &tx);
+        }
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(m) => apply(d, m),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+        while let Ok(m) = rx.try_recv() {
+            apply(d, m);
+        }
+        if let Some(name) = cache {
+            write_cache(name, &d.dash, &d.sources)?;
+        }
+        if let Some(l) = line(d, &mut seen) {
+            if !emit(out, &l)? {
+                return Ok(());
+            }
+            changes += 1;
+        }
+    }
+    Ok(())
+}
+
+/// One line and a flush; false once the reader has gone.
+fn emit(out: &mut dyn Write, v: &Value) -> Result<bool> {
+    match writeln!(out, "{v}").and_then(|_| out.flush()) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The first line has every panel; later ones only the panels whose data or
+/// error changed, or none when nothing did. A caption that moves with the
+/// clock ("blocked for 56m") is not a change.
+fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
+    let mut view = json_view(d);
+    let panels = view["panels"].as_array().cloned().unwrap_or_default();
+    let now: Seen = d.panels.iter().zip(&panels).map(|(ps, p)| (ps.data.clone(), p["error"].clone())).collect();
+    let event = match seen.replace(now) {
+        None => "full",
+        Some(before) => {
+            let after = seen.as_ref()?;
+            let changed: Vec<Value> = (0..after.len())
+                .filter(|&i| before.get(i) != after.get(i))
+                .map(|i| panels[i].clone())
+                .collect();
+            if changed.is_empty() {
+                return None;
+            }
+            view["panels"] = Value::Array(changed);
+            "change"
+        }
+    };
+    view["event"] = json!(event);
+    Some(view)
+}
+
+/// Sources to fetch again: live ones on their interval, the rest once they
+/// go stale. A failed fetch waits its interval too, so nothing hammers.
+fn due(d: &Dash) -> Vec<usize> {
+    let (now, wall) = (Instant::now(), crate::views::now());
+    let run: Vec<usize> = (0..d.sources.len())
+        .filter(|&i| {
+            let st = &d.sources[i];
+            let every = d.dash.sources[i].every.unwrap_or(d.dash.stale_after_secs);
+            let age = st
+                .done_at
+                .map(|t| now.saturating_duration_since(t).as_secs())
+                .or_else(|| st.now.as_ref().map(|f| (wall - f.at).max(0) as u64));
+            !st.refreshing && age.is_none_or(|a| a >= every)
+        })
+        .collect();
+    let ask = unconfirmed(&d.dash, &run);
+    run.into_iter().filter(|i| !ask.contains(i)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dash::spec::Dashboard;
+    use crate::dash::ui::Fetched;
+    use crate::theme::{Palette, Preset};
+
+    const SPEC: &str = r#"
+title = "t"
+[[source]]
+id = "a"
+file = "a.json"
+refresh_every = "1s"
+[[source]]
+id = "b"
+file = "b.json"
+[[panel]]
+title = "A"
+source = "a"
+kind = "kpi"
+value = "n"
+[[panel]]
+title = "B"
+source = "b"
+kind = "kpi"
+value = "n"
+"#;
+
+    fn result(n: i64) -> Fetched {
+        Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": format!("{{\"n\": {n}}}")}]}) }
+    }
+
+    fn titles(v: &Value) -> Vec<&str> {
+        v["panels"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_line_has_only_the_panels_whose_data_or_error_changed() {
+        let mut d = Dash::new(Dashboard::parse(SPEC).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, result(1));
+        d.set_fetched(1, result(2));
+        let mut seen = None;
+        let first = line(&d, &mut seen).unwrap();
+        assert_eq!((first["event"].as_str(), titles(&first)), (Some("full"), vec!["A", "B"]));
+        assert_eq!(first["sources"][0]["age"], "just now");
+        d.set_fetched(0, result(5));
+        let next = line(&d, &mut seen).unwrap();
+        assert_eq!((next["event"].as_str(), titles(&next)), (Some("change"), vec!["A"]));
+        assert_eq!(next["panels"][0]["data"]["value"], 5.0);
+        d.set_fetched(1, result(2));
+        assert!(line(&d, &mut seen).is_none(), "the same data again is not a change");
+        d.set_failed(1, "boom".into());
+        let failed = line(&d, &mut seen).unwrap();
+        assert_eq!(titles(&failed), ["B"]);
+        assert_eq!(failed["panels"][0]["error"], "refresh failed: boom");
+    }
+
+    #[test]
+    fn following_prints_a_line_when_a_file_changes() {
+        let dir = std::env::temp_dir().join(format!("mcp-view-follow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.json"), r#"{"n": 1}"#).unwrap();
+        std::fs::write(dir.join("b.json"), r#"{"n": 2}"#).unwrap();
+        std::fs::write(dir.join("t.toml"), SPEC).unwrap();
+        let (_, spec) = crate::dash::load(dir.join("t.toml").to_str().unwrap()).unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        let file = dir.join("a.json");
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1200));
+            std::fs::write(file, r#"{"n": 7}"#).unwrap();
+        });
+        let start = Instant::now();
+        let mut out = vec![];
+        run(&mut d, None, &mut out, |changes| changes == 0 && start.elapsed() < Duration::from_secs(10)).unwrap();
+        writer.join().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0]["event"], "full");
+        assert_eq!(lines[1]["event"], "change");
+        assert_eq!(titles(&lines[1]), ["A"], "b is not live and did not change");
+        assert_eq!(lines[1]["panels"][0]["data"]["value"], 7.0);
+    }
+}

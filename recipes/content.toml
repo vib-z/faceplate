@@ -61,11 +61,7 @@ limit = 10
 [[panel]]
 title = "In the pipeline"
 source = "pieces"
-kind = "table"
+kind = "kanban"
+items = "issues"
 size = "full"
-columns = [
-  { path = "issues[].id", title = "Issue" },
-  { path = "issues[].title", title = "Piece" },
-  { path = "issues[].status", title = "Status" },
-  { path = "issues[].createdAt | day", title = "Started" },
-]
+

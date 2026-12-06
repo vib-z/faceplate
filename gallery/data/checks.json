@@ -58,5 +58,12 @@
   }
  ],
  "up": 7,
- "total": 8
+ "total": 8,
+ "alerts": [
+  {
+   "severity": "warning",
+   "message": "mail is degraded",
+   "since": "2026-12-05T19:46:40Z"
+  }
+ ]
 }

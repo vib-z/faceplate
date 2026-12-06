@@ -35,7 +35,7 @@ kind = "kpi"
 value = "issues[]"
 
 [[panel]]
-title = "Deploys · latest 100"
+title = "Recent deploys"
 source = "deploys"
 kind = "kpi"
 value = "result.deployments.deployments[]"
@@ -81,13 +81,10 @@ label = "results[].day | day"
 [[panel]]
 title = "Done"
 source = "done"
-kind = "table"
+kind = "feed"
+items = "issues"
+fields = { at = "completedAt", who = "assignee" }
 size = "large"
-columns = [
-  { path = "issues[].id", title = "Issue" },
-  { path = "issues[].title", title = "Title" },
-  { path = "issues[].project ?? \"-\"", title = "Project" },
-]
 
 [[panel]]
 title = "Deploy outcome"

@@ -795,8 +795,11 @@ def agent_run():
               "question": "The export needs an exported_at column in the shared schema. OK to add it?"}] if blocked else []
     state = "done" if done else "blocked" if blocked else "working"
     reasoning = "Done. The PR is open as a draft." if done else RUN_STEPS[step][1]
+    thought = {"text": reasoning, "state": "done" if done or blocked else "working", "started": iso(start + 30 * step + 2)}
+    if done or blocked:
+        thought["ended"] = iso(start + 30 * step + 14)
     return {"agent": "builder", "task": "Add CSV export to the reports page", "state": state, "step": RUN_STEPS[step][0],
-            "thread": thread, "reasoning": reasoning, "calls": calls, "plan": plan, "queue": queue, "files": files,
+            "thread": thread, "reasoning": reasoning, "thought": thought, "calls": calls, "plan": plan, "queue": queue, "files": files,
             "added": sum(f["added"] for f in files), "removed": sum(f["removed"] for f in files),
             "checks": checks, "meters": meters, "needs": needs}
 
@@ -819,10 +822,8 @@ def desk(focus="ACME", levels=10):
     for k in range(24):
         t = int(NOW) - 3 * k - int(2 * noise("gap", k, int(NOW // 3)))
         buy = noise("side", t) > 0.45
-        trades.append({"at": iso(t), "who": "buy" if buy else "sell", "price": round(mid + (step if buy else -step) * noise("px", t), 2),
+        trades.append({"time": iso(t), "side": "buy" if buy else "sell", "price": round(mid + (step if buy else -step) * noise("px", t), 2),
                        "size": int(5 + 400 * noise("sz", t) ** 3)})
-    for tr in trades:
-        tr["what"] = f"{tr['size']} @ {tr['price']:.2f}"
     ranges = [{"symbol": x["symbol"], "where": round(100 * (x["last"] - x["low"]) / max(x["high"] - x["low"], 1e-9), 1),
                "open": round(100 * (x["open"] - x["low"]) / max(x["high"] - x["low"], 1e-9), 1)} for x in p["symbols"]]
     return {**p, "focus": focus, "book": book, "spread": round(asks[0][0] - bids[0][0], 2),

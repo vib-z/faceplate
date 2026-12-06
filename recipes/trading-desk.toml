@@ -49,14 +49,10 @@ size = "large"
 [[panel]]
 title = "Order book · ACME"
 source = "desk"
-kind = "table"
+kind = "orderbook"
+items = "levels"
+warn = 5
 size = "medium"
-columns = [
-  { path = "book[].bid_size", title = "Bid size", format = "int", meter = true },
-  { path = "book[].bid", title = "Bid", format = "number" },
-  { path = "book[].ask", title = "Ask", format = "number" },
-  { path = "book[].ask_size", title = "Ask size", format = "int", meter = true },
-]
 
 [[panel]]
 title = "Depth · ACME"
@@ -68,10 +64,11 @@ warn = 40
 size = "large"
 
 [[panel]]
-title = "Trades"
+title = "Trades · ACME"
 source = "desk"
-kind = "feed"
+kind = "trades"
 items = "trades"
+large = 250
 size = "medium"
 
 [[panel]]

@@ -31,6 +31,12 @@
   }
  ],
  "reasoning": "Exports should record when they ran, which needs an exported_at column in the shared schema. That is not mine to change without a yes.",
+ "thought": {
+  "text": "Exports should record when they ran, which needs an exported_at column in the shared schema. That is not mine to change without a yes.",
+  "state": "done",
+  "started": "2026-12-05T19:45:32Z",
+  "ended": "2026-12-05T19:45:44Z"
+ },
  "calls": [
   {
    "command": [

@@ -32,8 +32,8 @@ priority = 1
 [[panel]]
 title = "Thinking"
 source = "run"
-kind = "typewriter"
-value = "reasoning"
+kind = "reasoning"
+items = "thought"
 size = "large"
 
 [[panel]]

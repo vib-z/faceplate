@@ -4,6 +4,7 @@
 //! the cache, the refresh and action runs, `dash check`, and the event loop.
 
 pub mod collab;
+mod follow;
 pub mod gallery;
 pub mod library;
 pub mod mapping;
@@ -508,6 +509,8 @@ pub struct Options {
     pub print: bool,
     /// With `print`: JSON for agents instead of the drawn text.
     pub json: bool,
+    /// With `json`: keep running and print a line each time panels change.
+    pub follow: bool,
     pub width: u16,
 }
 
@@ -522,6 +525,9 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
     let mut d = Dash::new(dash, palette, cached);
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if o.follow {
+        return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), |_| true);
+    }
     let rt = tokio::runtime::Runtime::new()?;
     let (tx, rx) = channel::<Msg>();
     let mut pending: Vec<usize> = vec![];
@@ -669,6 +675,7 @@ pub fn json_view(d: &Dash) -> Value {
                 "id": s.id,
                 "from": s.fetch.describe(),
                 "fetched_at": st.now.as_ref().map(|f| f.at),
+                "age": st.now.as_ref().map(|f| views::ago(views::now() - f.at)),
                 "refresh_every": s.every,
                 "error": st.error,
             })

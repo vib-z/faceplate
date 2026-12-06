@@ -962,25 +962,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             let mut m = matrix(Pick::Series);
             finite(&m)?;
             time_order(&mut m);
-            // A whole number past 2^53 lands on its float neighbour, where
-            // two values that differ can read equal: a rank on it is a guess.
-            for l in 0..m.labels.len() {
-                let mut lost = vec![];
-                for r in &m.rows[l] {
-                    inexact("", r, &mut lost);
-                }
-                // The series it landed in: the one named for its field, else the first that holds it.
-                let landed = |key: &str, f: f64| {
-                    let holds: Vec<usize> = (0..m.series.len()).filter(|s| m.values[l][*s] == Some(f)).collect();
-                    holds.iter().copied().find(|s| m.series[*s] == key).or(holds.first().copied())
-                };
-                if let Some((given, s)) = lost.iter().find_map(|(key, given, f)| landed(key, *f).map(|s| (given, s))) {
-                    return Err(format!(
-                        "{} at {} is {given}, past the 2^53 a number holds exactly, so it cannot be ranked against values near it",
-                        m.series[s], m.labels[l]
-                    ));
-                }
-            }
+            unrankable(panel, &m, skip)?;
             let asc = panel.sort == Some(Sort::Asc);
             let ranks = (0..m.labels.len())
                 .map(|l| {
@@ -1097,53 +1079,80 @@ fn decimals(v: f64) -> usize {
 /// shared aggregate leaves it as a gap: a value there but not a finite
 /// number, or a cell whose rows add up past what a number holds.
 fn unreadable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
-    let c = &panel.chart;
-    let plain = NumFmt::default();
     let agg = panel.agg.unwrap_or(super::mapping::Agg::Sum);
     if agg == super::mapping::Agg::Count {
         return Ok(());
     }
+    samples(panel, m, skip, |l, s, vals| {
+        let mut sum = 0.0f64;
+        for v in vals {
+            match to_number(v).filter(|x| x.is_finite()) {
+                Some(x) => sum += x,
+                None => return Err(format!("{} at {} is {}, not a number a chart can draw", m.series[s], m.labels[l], text(v))),
+            }
+        }
+        if !sum.is_finite() && matches!(agg, super::mapping::Agg::Sum | super::mapping::Agg::Avg) {
+            return Err(format!("{} at {} adds up past what a number holds", m.series[s], m.labels[l]));
+        }
+        Ok(())
+    })
+}
+
+/// Each cell's samples as its series reads them from its rows, nulls left
+/// out: what a check of the data can trust, never a field the chart does
+/// not read.
+fn samples(panel: &Panel, m: &Matrix, skip: usize, mut each: impl FnMut(usize, usize, &[Value]) -> Result<(), String>) -> Result<(), String> {
+    let c = &panel.chart;
+    let plain = NumFmt::default();
     for (l, rows) in m.rows.iter().enumerate() {
         for (s, name) in m.series.iter().enumerate() {
             let e = if c.split_by.is_none() && !c.series.is_empty() { c.series.get(s).map(|x| &x.0) } else { panel.value.as_ref() };
             let Some(e) = e else { continue };
-            let mut sum = 0.0f64;
-            for r in rows {
-                if c.split_by.as_ref().is_some_and(|k| display(&k.at(r, skip), &plain) != *name) {
-                    continue;
-                }
-                let v = e.at(r, skip);
-                if v.is_null() {
-                    continue;
-                }
-                match to_number(&v).filter(|x| x.is_finite()) {
-                    Some(x) => sum += x,
-                    None => return Err(format!("{name} at {} is {}, not a number a chart can draw", m.labels[l], text(&v))),
-                }
-            }
-            if !sum.is_finite() && matches!(agg, super::mapping::Agg::Sum | super::mapping::Agg::Avg) {
-                return Err(format!("{name} at {} adds up past what a number holds", m.labels[l]));
-            }
+            let vals: Vec<Value> = rows
+                .iter()
+                .filter(|r| c.split_by.as_ref().is_none_or(|k| display(&k.at(r, skip), &plain) == *name))
+                .map(|r| e.at(r, skip))
+                .filter(|v| !v.is_null())
+                .collect();
+            each(l, s, &vals)?;
         }
     }
     Ok(())
 }
 
-/// Whole numbers in a row a float cannot hold exactly: the field each sat
-/// in, as the data gave it, and the float it becomes.
-fn inexact(key: &str, v: &Value, out: &mut Vec<(String, String, f64)>) {
-    let whole = match v {
+/// A sample given as a whole number, kept whole: a float may not hold it.
+fn whole(v: &Value) -> Option<i128> {
+    match v {
         Value::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)),
         Value::String(s) => s.trim().replace(',', "").parse::<i128>().ok(),
-        Value::Array(a) => return a.iter().for_each(|x| inexact(key, x, out)),
-        Value::Object(o) => return o.iter().for_each(|(k, x)| inexact(k, x, out)),
         _ => None,
-    };
-    if let Some(i) = whole
-        && (i as f64) as i128 != i
-    {
-        out.push((key.to_string(), i.to_string(), i as f64));
     }
+}
+
+/// Ranks need every value exact: a whole number past 2^53 lands on its
+/// float neighbour, where two that differ read equal. Each sample a cell
+/// reads is checked, and so is a sum of whole samples, worked out whole.
+fn unrankable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
+    use super::mapping::Agg;
+    let agg = panel.agg.unwrap_or(Agg::Sum);
+    if agg == Agg::Count {
+        return Ok(());
+    }
+    let exact = |i: i128| (i as f64) as i128 == i;
+    let past = "past the 2^53 a number holds exactly, so it cannot be ranked against values near it";
+    samples(panel, m, skip, |l, s, vals| {
+        let wholes: Vec<i128> = vals.iter().filter_map(whole).collect();
+        if let Some(i) = wholes.iter().find(|i| !exact(**i)) {
+            return Err(format!("{} at {} is {i}, {past}", m.series[s], m.labels[l]));
+        }
+        if matches!(agg, Agg::Sum | Agg::Avg) && wholes.len() > 1 && wholes.len() == vals.len() {
+            let sum: i128 = wholes.iter().sum();
+            if !exact(sum) {
+                return Err(format!("{} at {} adds up to {sum}, {past}", m.series[s], m.labels[l]));
+            }
+        }
+        Ok(())
+    })
 }
 
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
@@ -1858,6 +1867,15 @@ mod tests {
         assert!(e.contains("b at W1") && e.contains("9007199254740993") && e.contains("exactly"), "{e}");
         let e = eval(spec, json!({"m": [{"t": "W1", "a": 1, "b": "9007199254740993"}]})).unwrap_err();
         assert!(e.contains("b at W1"), "{e}");
+        // Verify 1: a field the chart never reads, past 2^53, blamed a.
+        let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": 9007199254740992u64, "b": 10, "reference": 9007199254740993u64}]})) else { panic!() };
+        assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+        // Verify 1: exact samples whose sum is not: b's 2^53 + 1 read as a's 2^53, and a won the tie.
+        let split = "kind = \"bump\"\nlabel = \"r[].t\"\nsplit_by = \"r[].k\"\nvalue = \"r[].v\"";
+        let two53 = 9007199254740992u64;
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": two53}, {"t": "W1", "k": "a", "v": 0}, {"t": "W1", "k": "b", "v": two53}, {"t": "W1", "k": "b", "v": 1}]});
+        let e = eval(split, rows).unwrap_err();
+        assert!(e.contains("b at W1") && e.contains("adds up to 9007199254740993") && e.contains("exactly"), "{e}");
         // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
         let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);

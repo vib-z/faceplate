@@ -777,7 +777,6 @@ impl Data {
     }
 
     pub fn json(&self, fmt: &NumFmt) -> Value {
-        let n = |v: f64| fmt_num(v, fmt);
         let text: Vec<String> = (0..self.len()).filter_map(|i| self.caption(i, fmt)).collect();
         let mut v = match self {
             Data::Combo(c) => json!({
@@ -790,7 +789,12 @@ impl Data {
                 })).collect::<Vec<_>>(),
                 "target": c.target,
             }),
-            Data::Waterfall(w) => json!({
+            Data::Waterfall(w) => {
+                let said = |k: usize, sum, stated| {
+                    let (a, b) = apart(sum, stated, fmt);
+                    format!("the steps add up to {a}, {} says {b}", w.steps[k].label)
+                };
+                json!({
                 "steps": w.steps.iter().map(|s| json!({
                     "label": s.label, "total": s.total, "computed": s.computed,
                     "delta": if s.total { Value::Null } else { json!(s.delta()) },
@@ -798,8 +802,9 @@ impl Data {
                 })).collect::<Vec<_>>(),
                 "start": w.steps.first().map(|s| s.to - if s.total { 0.0 } else { s.delta() }),
                 "end": w.steps.last().map(|s| s.to),
-                "mismatch": w.mismatch.map(|(k, sum, stated)| json!({"step": w.steps[k].label, "sum": sum, "stated": stated, "text": format!("the steps add up to {}, {} says {}", n(sum), w.steps[k].label, n(stated))})),
-            }),
+                "mismatch": w.mismatch.map(|(k, sum, stated)| json!({"step": w.steps[k].label, "sum": sum, "stated": stated, "text": said(k, sum, stated)})),
+                })
+            }
             Data::Depth(b) => json!({
                 "mid": b.mid(), "spread": b.spread(),
                 "spread_bp": b.spread().zip(b.mid()).map(|(s, m)| s / m * 1e4),
@@ -1227,6 +1232,16 @@ fn rankable(panel: &Panel, m: &mut Matrix, skip: usize) -> Result<Vec<Vec<Option
     Ok(exact)
 }
 
+/// Two totals that differ, as text that shows they differ: the panel's
+/// format, or where it reads both the same (1e16 and 1e16 + 2 are both
+/// 1.0e16), every digit.
+pub fn apart(a: f64, b: f64, fmt: &NumFmt) -> (String, String) {
+    match (fmt_num(a, fmt), fmt_num(b, fmt)) {
+        (x, y) if x == y => (format!("{a}"), format!("{b}")),
+        pair => pair,
+    }
+}
+
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
 fn is_total(v: &Value) -> bool {
     match v {
@@ -1282,7 +1297,10 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
             steps.push(Step { label, from: 0.0, to: running, change: running, total: true, computed: false, row: r });
         } else {
             let v = v.ok_or_else(|| format!("{at}: a step needs a value (fields.value)"))?;
-            let to = running + v;
+            // Each end from the exact total, so the bars meet the close the
+            // check reconciled, not a float that drifts a cent a step.
+            let next = exact.zip(decimal(v)).and_then(|(a, b)| aligned(a, b)).and_then(|(a, b, d)| Some((a.checked_add(b)?, d)));
+            let to = next.and_then(|e| decimal_text(e).parse().ok()).unwrap_or(running + v);
             // A step too small to move a total this big would be drawn as no change.
             if ((to - running) - v).abs() > half {
                 return Err(format!(
@@ -1293,7 +1311,7 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
             }
             steps.push(Step { label, from: running, to, change: v, total: false, computed: false, row: r });
             running = to;
-            exact = exact.zip(decimal(v)).and_then(|(a, b)| aligned(a, b)).and_then(|(a, b, d)| Some((a.checked_add(b)?, d)));
+            exact = next;
             peak = peak.max(running.abs());
         }
         if !running.is_finite() {
@@ -1833,6 +1851,18 @@ mod tests {
         let data = json!([{"name": "open", "value": 1e16, "total": true}, {"name": "two", "value": 2}, {"name": "close", "value": 1e16, "total": true}]);
         let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
         assert_eq!(w.mismatch, Some((2, 10_000_000_000_000_002.0, 1e16)));
+        // Final 3: the two totals read apart, not both 1.0e16.
+        let j = Data::Waterfall(w).json(&NumFmt::default());
+        let said = j["mismatch"]["text"].as_str().unwrap().to_string();
+        assert!(said.contains("10000000000000002") && said.contains("10000000000000000"), "{said}");
+        // Final 3: 10 trillion and 100 cents reconciled with a close of 10 trillion and 1,
+        // but the plotted steps drifted to 10000000000000.977 and the close jumped.
+        let mut data = vec![json!({"name": "open", "value": 10_000_000_000_000u64, "total": true})];
+        data.extend((1..=100).map(|k| json!({"name": format!("c{k}"), "value": 0.01})));
+        data.push(json!({"name": "close", "value": 10_000_000_000_001u64, "total": true}));
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", json!(data)) else { panic!() };
+        assert_eq!((w.mismatch, w.steps[100].to), (None, 10_000_000_000_001.0));
+        assert!(w.steps.windows(2).all(|p| p[1].total || p[1].from == p[0].to), "every step starts where the last ended");
         // Many decimals at a large size still close when they add up in decimal.
         let data = json!([{"name": "a", "value": 1234.5678901234, "total": true}, {"name": "b", "value": 0.0000000001}, {"name": "c", "value": 1234.5678901235, "total": true}]);
         let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };

@@ -295,3 +295,41 @@ title = "inspect · the fleet file"
 source = "fleet"
 kind = "inspect"
 size = "medium"
+
+[[source]]
+id = "calls"
+file = "data/calls.json"
+refresh_every = "5s"
+
+[[source]]
+id = "usage"
+file = "data/usage.json"
+refresh_every = "5s"
+
+[[source]]
+id = "patch"
+file = "data/patch.json"
+refresh_every = "10s"
+
+[[panel]]
+title = "needs · waiting on you"
+source = "agents"
+kind = "needs"
+size = "medium"
+
+[[panel]]
+title = "calls · what the agent ran"
+source = "calls"
+kind = "calls"
+size = "large"
+
+[[panel]]
+title = "meters · context and limits"
+source = "usage"
+kind = "meters"
+size = "medium"
+
+[[panel]]
+title = "diff · the change itself"
+source = "patch"
+kind = "diff"

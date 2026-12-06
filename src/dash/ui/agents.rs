@@ -103,9 +103,8 @@ fn wrap(text: &str, w: usize) -> Vec<String> {
     out
 }
 
-/// The local zone; UTC in tests, so captures match on every machine.
 fn tz() -> TimeZone {
-    if cfg!(test) { TimeZone::UTC } else { TimeZone::system() }
+    collab::local()
 }
 
 impl Dash {
@@ -249,7 +248,10 @@ impl Dash {
         let focused = i == self.focus;
         let mut top = v.top.get();
         if follow && !v.paused.get() {
-            top = max_top;
+            // The newest item from its first line, even when it is taller than the pane.
+            let newest = rows.iter().rposition(|(_, it)| it.is_some()).and_then(|k| rows[k].1);
+            let head = rows.iter().position(|(_, it)| it.is_some() && *it == newest);
+            top = head.map_or(max_top, |h| max_top.min(h));
         } else if v.reveal.replace(false)
             && let Some(first) = rows.iter().position(|(_, it)| *it == Some(sel))
         {
@@ -387,6 +389,10 @@ impl Dash {
             }
             Kind::Checks => (n.div_ceil(2) + 2).clamp(4, 12),
             Kind::DiffStat => (n + 3).clamp(5, 14),
+            Kind::Needs => (n * 4 + 2).clamp(4, 16),
+            Kind::Calls => (n * 3 + 2).clamp(6, 16),
+            Kind::Meters => (n + 2).clamp(3, 10),
+            Kind::Diff => (n + 2).clamp(6, 30),
             Kind::Kanban => match data {
                 Some(PanelData::Collab(Collab::Kanban { lanes, cards })) => {
                     let most = (0..lanes.len())
@@ -437,6 +443,10 @@ impl Dash {
             Collab::Inspect(n) => self.draw_inspect(f, i, r, n, &vis, hovered),
             Collab::Diff(d) => self.draw_diffstat(f, i, r, d, &vis, hovered),
             Collab::Thread(m) => self.draw_thread(f, i, r, m, &vis, hovered),
+            Collab::Needs(a) => self.draw_needs(f, i, r, a, &vis, hovered, now),
+            Collab::Calls(x) => self.draw_calls(f, i, r, x, &vis, hovered),
+            Collab::Meters(m) => self.draw_meters(f, i, r, m, &vis, hovered, color, now),
+            Collab::Patch(x) => self.draw_patch(f, i, r, x, &vis, hovered),
         }
         self.filter_prompt(f, i, r);
     }
@@ -476,6 +486,19 @@ impl Dash {
                 let (a, r) = collab::diff_totals(d);
                 (None, format!("+{a} −{r}"))
             }
+            Collab::Needs(a) => match a.len() {
+                0 => (Some(("✓".into(), pal.good)), "clear".into()),
+                n => (worst(a.iter().map(|x| x.state).min()), format!("{n} wait")),
+            },
+            Collab::Calls(x) => (worst(x.iter().map(|c| c.state).min()), count(x.len())),
+            Collab::Meters(m) => {
+                let top = m.iter().filter_map(|m| m.ratio()).fold(0.0, f64::max);
+                (None, format!("{:.0}%", top * 100.0))
+            }
+            Collab::Patch(x) => {
+                let (a, r) = collab::patch_files(x).iter().fold((0, 0), |(a, r), f| (a + f.1, r + f.2));
+                (None, format!("+{a} −{r}"))
+            }
             other => (None, count(other.len())),
         };
         let mut spans = vec![];
@@ -494,6 +517,8 @@ impl Dash {
             Collab::Tasks(t) => t.iter().map(|x| x.state).min(),
             Collab::Job(s) => s.iter().map(|x| x.state).min(),
             Collab::Checks(x) => x.iter().map(|x| x.state).min(),
+            Collab::Needs(a) => a.iter().map(|x| x.state).min(),
+            Collab::Calls(x) => x.iter().map(|x| x.state).min(),
             _ => None,
         };
         let mut spans = vec![];
@@ -1727,11 +1752,365 @@ impl Dash {
     }
 
     // -----------------------------------------------------------------------
+    // needs: the needs-you card
+    // -----------------------------------------------------------------------
+
+    /// This panel's action keys as words: "f Focus pane · m Message".
+    fn panel_keys(&self, i: usize) -> String {
+        self.dash
+            .actions
+            .iter()
+            .filter(|a| a.panel == Some(i))
+            .map(|a| format!("{} {}", a.key, a.label))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_needs(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        a: &[collab::Agent],
+        vis: &[usize],
+        hovered: Option<usize>,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        if a.is_empty() {
+            f.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled("✓ ", self.st(pal.good)),
+                    Span::styled("nobody is waiting on you", self.st(pal.muted)),
+                ])),
+                Rect::new(r.x, r.y, r.width, 1),
+            );
+            return;
+        }
+        let waits = Span::styled(
+            format!("{} waiting", a.len()),
+            Style::default().fg(pal.warn).add_modifier(Modifier::BOLD),
+        );
+        let forms = if self.view_of(i).filter.is_empty() {
+            vec![vec![waits]]
+        } else {
+            vec![self.filter_note(i, vis.len(), a.len())]
+        };
+        self.note_first(f, i, r, forms);
+        if vis.is_empty() {
+            return self.quiet(f, r, "nothing matches");
+        }
+        let w = r.width as usize;
+        let keys = self.panel_keys(i);
+        let mut rows: Rows = vec![];
+        for (k, &j) in vis.iter().enumerate() {
+            let x = &a[j];
+            if k > 0 {
+                rows.push((Line::from(""), None));
+            }
+            let (g, col) = self.state_glyph(x.state);
+            let mut head = vec![
+                Span::styled(format!("{g} {} ", x.word), Style::default().fg(col).add_modifier(Modifier::BOLD)),
+                Span::styled(x.label.clone(), Style::default().fg(pal.text).add_modifier(Modifier::BOLD)),
+            ];
+            let mut rest = vec![];
+            if !x.place.is_empty() {
+                rest.push(x.place.clone());
+            }
+            if let Some(t) = x.since {
+                rest.push(format!("waiting {}", collab::dur(now - t)));
+            }
+            if !rest.is_empty() {
+                let used: usize = head.iter().map(Span::width).sum();
+                head.push(Span::styled(
+                    fit(&format!(" · {}", rest.join(" · ")), w.saturating_sub(used)),
+                    self.st(pal.muted),
+                ));
+            }
+            rows.push((Line::from(head), Some(j)));
+            // The question verbatim, wrapped; a very long one shows its start.
+            let text = if x.last.is_empty() { "(no message)" } else { x.last.as_str() };
+            let mut lines = wrap(text, w.saturating_sub(2));
+            if lines.len() > 6 {
+                lines.truncate(6);
+                if let Some(l) = lines.last_mut() {
+                    *l = fit(&format!("{l} …"), w.saturating_sub(2));
+                }
+            }
+            for l in lines {
+                rows.push((
+                    Line::from(vec![Span::raw("  "), Span::styled(l, self.st(pal.text))]),
+                    Some(j),
+                ));
+            }
+            if !keys.is_empty() {
+                rows.push((
+                    Line::from(Span::styled(fit(&format!("  {keys}"), w), self.st(pal.accent))),
+                    Some(j),
+                ));
+            }
+        }
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // calls: what an agent ran
+    // -----------------------------------------------------------------------
+
+    fn draw_calls(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        x: &[collab::Call],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        let pal = &self.palette;
+        let v = self.view_of(i);
+        let failed = x.iter().filter(|c| c.state == State::Error).count();
+        let mut note = self.filter_note(i, vis.len(), x.len());
+        if note.is_empty() {
+            note.push(Span::styled(format!("{} calls", x.len()), self.st(pal.muted)));
+            if failed > 0 {
+                note.push(Span::styled(format!(" · ✕ {failed} failed"), self.st(pal.bad)));
+            }
+        }
+        let mode = if v.paused.get() {
+            let new = x.len().saturating_sub(v.paused_at.get());
+            Span::styled(
+                if new > 0 { format!("paused · {new} new · End") } else { "paused · End".into() },
+                self.st(pal.warn),
+            )
+        } else {
+            Span::styled("following", self.st(pal.good))
+        };
+        let mut full = note.clone();
+        full.push(Span::raw(" · "));
+        full.push(mode.clone());
+        self.note_first(f, i, r, vec![full, note, vec![mode]]);
+        if vis.is_empty() {
+            return self.quiet(f, r, if x.is_empty() { "no calls yet" } else { "nothing matches" });
+        }
+        let w = r.width as usize;
+        let mut rows: Rows = vec![];
+        for &j in vis {
+            let c = &x[j];
+            let (g, col) = self.state_glyph(c.state);
+            let took = c.secs.map(|s| {
+                if s < 10.0 { format!("{s:.1}s") } else { collab::dur_precise(s.round() as i64) }
+            });
+            let lead = format!("{g} {} ", c.verb);
+            // The duration goes first, then the command shrinks; the word stays
+            // until the command would drop under 10 columns.
+            let full = match &took {
+                Some(t) => format!("{} · {t}", c.word),
+                None => c.word.clone(),
+            };
+            let right = [full, c.word.clone(), String::new()]
+                .into_iter()
+                .find(|r| r.is_empty() || w >= width(&lead) + width(&c.call).min(10) + 2 + width(r))
+                .unwrap_or_default();
+            let room = w.saturating_sub(width(&lead) + if right.is_empty() { 0 } else { width(&right) + 2 });
+            let mut head = vec![
+                Span::styled(format!("{g} "), self.st(col)),
+                Span::styled(format!("{} ", c.verb), Style::default().fg(pal.text).add_modifier(Modifier::BOLD)),
+                Span::styled(pad(&c.call, room), self.st(pal.text)),
+            ];
+            if !right.is_empty() {
+                head.push(Span::styled(format!("  {right}"), self.st(col)));
+            }
+            rows.push((Line::from(head), Some(j)));
+            // The last three lines of output under a └ gutter.
+            let tail: Vec<&String> = c.output.iter().rev().take(3).rev().collect();
+            let hidden = c.output.len().saturating_sub(3);
+            let mut gutter = "  └ ";
+            if hidden > 0 {
+                rows.push((
+                    Line::from(Span::styled(format!("{gutter}… +{hidden} lines"), self.st(pal.muted))),
+                    Some(j),
+                ));
+                gutter = "    ";
+            }
+            if tail.is_empty() && c.state != State::Working {
+                rows.push((Line::from(Span::styled("  └ (no output)", self.st(pal.muted))), Some(j)));
+            }
+            for l in tail {
+                rows.push((
+                    Line::from(Span::styled(fit(&format!("{gutter}{l}"), w), self.st(pal.muted))),
+                    Some(j),
+                ));
+                gutter = "    ";
+            }
+        }
+        self.draw_rows(f, i, r, rows, hovered, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // meters: context, tokens, spend, rate limits
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_meters(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        m: &[collab::Meter],
+        vis: &[usize],
+        hovered: Option<usize>,
+        color: Color,
+        now: i64,
+    ) {
+        let pal = &self.palette;
+        if vis.is_empty() {
+            return self.quiet(f, r, if m.is_empty() { "no meters" } else { "nothing matches" });
+        }
+        let w = r.width as usize;
+        let name_w = vis.iter().map(|&j| width(&m[j].name)).max().unwrap_or(0).min(16);
+        let tails: Vec<String> = vis.iter().map(|&j| collab::meter_tail(&m[j], now)).collect();
+        let tail_w = tails.iter().map(|t| width(t)).max().unwrap_or(0);
+        // name, bar, "100% full", amounts: the bar takes what is left.
+        let fixed = name_w + 1 + 10 + 2 + tail_w;
+        let bar_w = w.saturating_sub(fixed).min(24);
+        let show_tail = w >= name_w + 1 + 10 + 2 + 6;
+        let rows: Rows = vis
+            .iter()
+            .zip(&tails)
+            .map(|(&j, tail)| {
+                let x = &m[j];
+                let mut spans = vec![Span::styled(
+                    format!("{:<name_w$} ", fit(&x.name, name_w)),
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                )];
+                if let Some(ratio) = x.ratio() {
+                    let word = collab::meter_word(ratio);
+                    let col = match word {
+                        "full" => pal.bad,
+                        "high" => pal.warn,
+                        _ => color,
+                    };
+                    if bar_w >= 4 {
+                        let fill = ((ratio.clamp(0.0, 1.0) * bar_w as f64).round() as usize).min(bar_w);
+                        spans.push(Span::styled("━".repeat(fill), self.st(col)));
+                        spans.push(Span::styled("─".repeat(bar_w - fill), self.st(pal.line)));
+                        spans.push(Span::raw(" "));
+                    }
+                    spans.push(Span::styled(
+                        format!("{:>4}", format!("{:.0}%", ratio * 100.0)),
+                        Style::default().fg(col).add_modifier(Modifier::BOLD),
+                    ));
+                    spans.push(Span::styled(format!(" {word:<4}"), self.st(col)));
+                } else if bar_w >= 4 {
+                    spans.push(Span::raw(" ".repeat(bar_w + 1 + 9)));
+                }
+                if show_tail {
+                    let used: usize = spans.iter().map(Span::width).sum();
+                    spans.push(Span::styled(fit(&format!("  {tail}"), w.saturating_sub(used)), self.st(pal.muted)));
+                }
+                (Line::from(spans), Some(j))
+            })
+            .collect();
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // diff: a unified diff with hunks and line numbers
+    // -----------------------------------------------------------------------
+
+    fn draw_patch(
+        &self,
+        f: &mut Frame,
+        i: usize,
+        r: Rect,
+        x: &[collab::PatchLine],
+        vis: &[usize],
+        hovered: Option<usize>,
+    ) {
+        use collab::PatchKind as K;
+        let pal = &self.palette;
+        if x.is_empty() {
+            return self.quiet(f, r, "no changes");
+        }
+        let files = collab::patch_files(x);
+        let (ta, tr) = files.iter().fold((0, 0), |(a, r), f| (a + f.1, r + f.2));
+        let hunks: Vec<usize> = (0..x.len()).filter(|&j| x[j].kind == K::Hunk).collect();
+        let sel = self.panels[i].selected;
+        let at = hunks.iter().filter(|&&h| h <= sel).count();
+        let totals = vec![
+            Span::styled(format!("{} files ", files.len()), self.st(pal.muted)),
+            Span::styled(format!("+{ta}"), self.st(pal.good)),
+            Span::styled(" ", self.st(pal.muted)),
+            Span::styled(format!("−{tr}"), self.st(pal.bad)),
+        ];
+        let where_ = match at {
+            0 => format!("{} hunks · ", hunks.len()),
+            n => format!("hunk {n}/{} · ", hunks.len()),
+        };
+        let mut full = vec![Span::styled(where_, self.st(pal.text))];
+        full.extend(totals.clone());
+        let forms = if self.view_of(i).filter.is_empty() {
+            vec![full, totals]
+        } else {
+            vec![self.filter_note(i, vis.len(), x.len())]
+        };
+        self.note_first(f, i, r, forms);
+        let w = r.width as usize;
+        let most = x.iter().filter_map(|l| l.old.max(l.new)).max().unwrap_or(1);
+        let nw = most.to_string().len();
+        let gutter = w >= 2 * nw + 2 + 30;
+        let num = |n: Option<u32>| n.map_or(" ".repeat(nw), |n| format!("{n:>nw$}"));
+        let mut rows: Rows = vec![];
+        for &j in vis {
+            let l = &x[j];
+            let line = match l.kind {
+                K::File => {
+                    if !rows.is_empty() {
+                        rows.push((Line::from(""), None));
+                    }
+                    let (a, rm) = files.iter().find(|f| f.0 == l.file).map_or((0, 0), |f| (f.1, f.2));
+                    let counts = format!("  +{a} −{rm}");
+                    Line::from(vec![
+                        Span::styled(
+                            fit_left(&l.file, w.saturating_sub(width(&counts))),
+                            Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(counts, self.st(pal.muted)),
+                    ])
+                }
+                K::Hunk => Line::from(Span::styled(fit(&l.text, w), self.st(pal.accent))),
+                K::Meta => Line::from(Span::styled(
+                    fit(&l.text, w),
+                    Style::default().fg(pal.muted).add_modifier(Modifier::ITALIC),
+                )),
+                K::Context | K::Add | K::Remove => {
+                    let (sign, col) = match l.kind {
+                        K::Add => ("+", pal.good),
+                        K::Remove => ("-", pal.bad),
+                        _ => (" ", pal.text),
+                    };
+                    let mut spans = vec![];
+                    if gutter {
+                        spans.push(Span::styled(format!("{} {} ", num(l.old), num(l.new)), self.st(pal.muted)));
+                    }
+                    let used: usize = spans.iter().map(Span::width).sum();
+                    spans.push(Span::styled(format!("{sign} "), self.st(col)));
+                    spans.push(Span::styled(fit(&l.text, w.saturating_sub(used + 2)), self.st(col)));
+                    Line::from(spans)
+                }
+            };
+            rows.push((line, Some(j)));
+        }
+        self.draw_rows(f, i, r, rows, hovered, false);
+    }
+
+    // -----------------------------------------------------------------------
     // Input
     // -----------------------------------------------------------------------
 
     fn follows(&self, i: usize) -> bool {
-        matches!(self.dash.panels[i].kind, Kind::Log | Kind::Thread)
+        matches!(self.dash.panels[i].kind, Kind::Log | Kind::Thread | Kind::Calls)
     }
 
     /// Keep log and thread selections on the newest line while following.
@@ -1796,6 +2175,9 @@ impl Dash {
                 let extra = match c {
                     Collab::Kanban { cards, .. } => Extra::Lanes(cards.iter().map(|c| c.lane).collect()),
                     Collab::Inspect(n) => Extra::Tree(n.clone()),
+                    Collab::Patch(x) => Extra::Hunks(
+                        (0..x.len()).filter(|&j| x[j].kind == collab::PatchKind::Hunk).collect(),
+                    ),
                     _ => Extra::None,
                 };
                 (vis, extra)
@@ -1862,6 +2244,10 @@ impl Dash {
                 if !mine.is_empty() {
                     to = Some(mine[p.clamp(0, mine.len() as i64 - 1) as usize]);
                 }
+            }
+            (KeyCode::Char(']' | 'n'), Extra::Hunks(h)) => to = h.iter().copied().find(|&j| j > sel),
+            (KeyCode::Char('[' | 'p'), Extra::Hunks(h)) => {
+                to = h.iter().copied().rev().find(|&j| j < sel);
             }
             (KeyCode::Right | KeyCode::Char('l'), Extra::Tree(n)) => {
                 if n.get(sel).is_some_and(|x| x.children.is_some() && !is_open(x, &self.panels[i].collab.toggled)) {
@@ -1930,11 +2316,12 @@ impl Dash {
             keys.push(("Home End  g G", "first, last"));
         }
         match p.kind {
-            Kind::Log | Kind::Thread => {
+            Kind::Log | Kind::Thread | Kind::Calls => {
                 keys.push(("f", "pause or follow the newest line (End follows too)"))
             }
             Kind::Inspect => keys.push(("← → Enter", "fold and unfold")),
             Kind::Kanban => keys.push(("← →", "the next lane")),
+            Kind::Diff => keys.push(("[ ]  p n", "the previous or next hunk")),
             Kind::Checks => keys.push(("↑ ↓", "a row of the grid")),
             _ => {}
         }
@@ -2013,6 +2400,8 @@ enum Extra {
     None,
     Lanes(Vec<usize>),
     Tree(Vec<Node>),
+    /// A diff's hunk header lines, for [ and ].
+    Hunks(Vec<usize>),
 }
 
 fn collab_join(a: &str, b: &str) -> String {
@@ -2181,6 +2570,10 @@ mod tests {
             ("Countdown", "07:30", "07:30", "07:30"),
             ("Thread", "lead", "needs-you card", "5 messages"),
             ("Config", "(root)", "title: \"Night shift\"", "lanes [6]"),
+            ("Waiting on you", "▲ blocked motion", "Which easing should the comet use:", "o Jump to pane"),
+            ("Calls", "◐ Ran cargo test a…  running", "exit 101", "5 calls · ✕ 1 failed · following"),
+            ("Usage", "context", "86% high", "124k of 200k tokens"),
+            ("Diff", "+5 −3", "@@ -12,7 +12,8 @@", "13    -     let frame = FRAMES[step as usize % 8];"),
         ];
         for (title, small, medium, large) in want {
             let mut d = dash(&[title_index(title)]);
@@ -2350,6 +2743,28 @@ mod tests {
         assert!(err("exec = [\"echo\", \"{id}\"]").contains("name the panel"));
         assert_eq!(err("exec = [\"echo\", \"{lane_next}\"]\npanel = \"p\""), "");
         assert_eq!(err("exec = [\"echo\", \"{input}\"]\ninput = \"Say\""), "", "input alone needs no panel");
+    }
+
+    #[test]
+    fn diff_brackets_jump_between_hunks() {
+        let mut d = dash(&[title_index("Diff")]);
+        render(&d, 100, 30);
+        let hunks = |d: &Dash| match &d.panels[0].data {
+            Ok(PanelData::Collab(Collab::Patch(x))) => x[d.panels[0].selected].kind,
+            _ => panic!(),
+        };
+        key(&mut d, KeyCode::Char(']'));
+        assert_eq!(hunks(&d), collab::PatchKind::Hunk);
+        let first = d.panels[0].selected;
+        key(&mut d, KeyCode::Char('n'));
+        let second = d.panels[0].selected;
+        assert!(second > first && hunks(&d) == collab::PatchKind::Hunk);
+        let (_, s) = render(&d, 100, 30);
+        assert!(s.contains("hunk 2/3"), "{s}");
+        key(&mut d, KeyCode::Char('['));
+        assert_eq!(d.panels[0].selected, first);
+        let (_, s) = render(&d, 30, 8);
+        assert!(!s.contains("12 12"), "narrow drops the line numbers, keeps the signs:\n{s}");
     }
 
     #[test]

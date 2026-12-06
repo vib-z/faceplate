@@ -31,14 +31,18 @@ impl Kind {
                 | Kind::Inspect
                 | Kind::DiffStat
                 | Kind::Thread
+                | Kind::Needs
+                | Kind::Calls
+                | Kind::Meters
+                | Kind::Diff
         )
     }
 }
 
 pub fn default_size(kind: Kind) -> Size {
     match kind {
-        Kind::Alert | Kind::Agents | Kind::Kanban => Size::Full,
-        Kind::Clock => Size::Medium,
+        Kind::Alert | Kind::Agents | Kind::Kanban | Kind::Diff => Size::Full,
+        Kind::Clock | Kind::Meters => Size::Medium,
         _ => Size::Large,
     }
 }
@@ -110,6 +114,28 @@ fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
             ("text", "text ?? message ?? content ?? body ?? msg"),
             ("at", "at ?? time ?? ts ?? created_at"),
         ],
+        Kind::Needs => &[
+            ("label", "label ?? name ?? title ?? id"),
+            ("state", "state ?? status"),
+            ("since", "since ?? updated_at ?? started_at ?? started"),
+            ("question", "question ?? msg ?? last ?? message ?? last_line ?? title"),
+            ("where", "where ?? window ?? place ?? host"),
+        ],
+        Kind::Calls => &[
+            ("call", "command ?? cmd ?? call ?? tool ?? name"),
+            ("verb", "verb ?? action"),
+            ("status", "exit ?? exit_code ?? code ?? status ?? state"),
+            ("secs", "duration ?? secs ?? seconds ?? took ?? elapsed"),
+            ("output", "output ?? stdout ?? result ?? tail ?? text"),
+            ("at", "at ?? time ?? started ?? ts"),
+        ],
+        Kind::Meters => &[
+            ("name", "name ?? label ?? title ?? metric"),
+            ("used", "used ?? value ?? spent ?? current ?? count"),
+            ("limit", "limit ?? max ?? budget ?? quota ?? total ?? capacity"),
+            ("unit", "unit ?? units"),
+            ("resets", "resets ?? reset_at ?? resets_at ?? reset"),
+        ],
         _ => &[],
     }
 }
@@ -138,7 +164,7 @@ pub struct Zone {
 /// "local", "UTC" or an IANA name ("America/New_York" shows as "New York").
 pub fn zone(name: &str) -> Result<Zone> {
     let tz = match name {
-        "local" => TimeZone::system(),
+        "local" => local(),
         "UTC" | "utc" => TimeZone::UTC,
         n => TimeZone::get(n).map_err(|e| anyhow::anyhow!("unknown time zone {n:?}: {e}"))?,
     };
@@ -255,6 +281,11 @@ pub fn state(word: &str) -> State {
     }
 }
 
+/// The machine's zone; UTC in tests, so captures match on every machine.
+pub fn local() -> TimeZone {
+    if cfg!(test) { TimeZone::UTC } else { TimeZone::system() }
+}
+
 /// Severity of an alert, log line or request, most severe first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -298,11 +329,11 @@ pub fn epoch(v: &Value) -> Option<i64> {
             }
             let civil = s.replace(' ', "T");
             if let Ok(dt) = civil.parse::<jiff::civil::DateTime>() {
-                return dt.to_zoned_datetime(TimeZone::system()).ok().map(|z| z.timestamp().as_second());
+                return dt.to_zoned_datetime(local()).ok().map(|z| z.timestamp().as_second());
             }
             if let Ok(d) = s.parse::<jiff::civil::Date>() {
                 return d
-                    .to_zoned_datetime(TimeZone::system())
+                    .to_zoned_datetime(local())
                     .ok()
                     .map(|z| z.timestamp().as_second());
             }
@@ -410,8 +441,64 @@ pub struct Agent {
     pub word: String,
     pub since: Option<i64>,
     pub last: String,
+    /// Where it runs (a window or host), for the needs-you card.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub place: String,
     #[serde(skip)]
     pub row: Value,
+}
+
+/// One command or tool call an agent made, Codex style.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Call {
+    pub verb: String,
+    pub call: String,
+    pub state: State,
+    pub word: String,
+    pub secs: Option<f64>,
+    pub output: Vec<String>,
+    pub at: Option<i64>,
+    #[serde(skip)]
+    pub row: Value,
+}
+
+/// How much of a limit is used: context, tokens, spend, a rate limit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Meter {
+    pub name: String,
+    pub used: f64,
+    pub limit: Option<f64>,
+    pub unit: String,
+    pub resets: Option<i64>,
+    #[serde(skip)]
+    pub row: Value,
+}
+
+impl Meter {
+    pub fn ratio(&self) -> Option<f64> {
+        self.limit.filter(|l| *l > 0.0).map(|l| self.used / l)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PatchKind {
+    File,
+    Hunk,
+    Context,
+    Add,
+    Remove,
+    Meta,
+}
+
+/// One line of a unified diff, with its line numbers on each side.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PatchLine {
+    pub kind: PatchKind,
+    pub file: String,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -538,6 +625,7 @@ pub struct Message {
 pub enum Collab {
     Agents(Vec<Agent>),
     Tasks(Vec<Task>),
+    #[serde(rename = "jobprogress")]
     Job(Vec<Step>),
     Log(Vec<LogLine>),
     Feed(Vec<Event>),
@@ -553,8 +641,15 @@ pub enum Collab {
     },
     Checks(Vec<Check>),
     Inspect(Vec<Node>),
+    #[serde(rename = "diffstat")]
     Diff(Vec<FileStat>),
     Thread(Vec<Message>),
+    /// Blocked or failed agents, the one waiting longest first.
+    Needs(Vec<Agent>),
+    Calls(Vec<Call>),
+    Meters(Vec<Meter>),
+    #[serde(rename = "diff")]
+    Patch(Vec<PatchLine>),
 }
 
 /// The rows a panel reads: its `items` path, else the result when it is a
@@ -593,29 +688,106 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
     };
     let s = |role: &str, row: &Value| text(&f(role, row));
     Ok(match kind {
-        Kind::Agents => Collab::Agents(
+        Kind::Agents | Kind::Needs => {
+            let agents = rows(items(cfg, root)).into_iter().map(|r| {
+                // An agent is in one of Rex's states; "pending" and the like are idle.
+                let st = match s("state", &r) {
+                    w if w.trim().is_empty() => State::Unknown,
+                    w => match state(&w) {
+                        State::Todo => State::Idle,
+                        st => st,
+                    },
+                };
+                Agent {
+                    label: s("label", &r),
+                    state: st,
+                    word: st.word().into(),
+                    since: epoch(&f("since", &r)),
+                    last: s(if kind == Kind::Needs { "question" } else { "last" }, &r),
+                    place: s("where", &r),
+                    row: r,
+                }
+            });
+            if kind == Kind::Agents {
+                Collab::Agents(agents.collect())
+            } else {
+                let mut waiting: Vec<Agent> = agents
+                    .filter(|a| matches!(a.state, State::Blocked | State::Error))
+                    .collect();
+                waiting.sort_by_key(|a| a.since.unwrap_or(i64::MAX));
+                Collab::Needs(waiting)
+            }
+        }
+        Kind::Calls => Collab::Calls(
             rows(items(cfg, root))
                 .into_iter()
                 .map(|r| {
-                    // An agent is in one of Rex's states; "pending" and the like are idle.
-                    let st = match s("state", &r) {
-                        w if w.trim().is_empty() => State::Unknown,
-                        w => match state(&w) {
-                            State::Todo => State::Idle,
-                            st => st,
-                        },
+                    let call = match f("call", &r) {
+                        Value::Array(a) => a.iter().map(text).collect::<Vec<_>>().join(" "),
+                        v => text(&v),
                     };
-                    Agent {
-                        label: s("label", &r),
-                        state: st,
-                        word: st.word().into(),
-                        since: epoch(&f("since", &r)),
-                        last: s("last", &r),
+                    let (state, word) = match f("status", &r) {
+                        Value::Null => (State::Working, "running".to_string()),
+                        Value::Number(n) if n.as_i64() == Some(0) => (State::Done, "ok".into()),
+                        Value::Number(n) => (State::Error, format!("exit {n}")),
+                        Value::Bool(ok) => {
+                            if ok { (State::Done, "ok".into()) } else { (State::Error, "failed".into()) }
+                        }
+                        v => {
+                            let w = text(&v).to_lowercase();
+                            (state(&w), w)
+                        }
+                    };
+                    let output = match f("output", &r) {
+                        Value::Array(a) => a.iter().map(text).collect(),
+                        Value::Null => vec![],
+                        Value::String(t) => clean(&t).lines().map(|l| l.replace('\t', "    ")).collect(),
+                        v => vec![text(&v)],
+                    };
+                    let verb = match s("verb", &r) {
+                        v if v.is_empty() => "Ran".to_string(),
+                        v => v,
+                    };
+                    Call {
+                        verb,
+                        call,
+                        state,
+                        word,
+                        secs: secs(&f("secs", &r)),
+                        output,
+                        at: epoch(&f("at", &r)),
                         row: r,
                     }
                 })
                 .collect(),
         ),
+        Kind::Meters => Collab::Meters(
+            rows(items(cfg, root))
+                .into_iter()
+                .filter_map(|r| {
+                    Some(Meter {
+                        name: s("name", &r),
+                        used: to_number(&f("used", &r))?,
+                        limit: to_number(&f("limit", &r)),
+                        unit: s("unit", &r),
+                        resets: epoch(&f("resets", &r)),
+                        row: r,
+                    })
+                })
+                .collect(),
+        ),
+        Kind::Diff => {
+            let patch = match items(cfg, root) {
+                Value::String(t) => t,
+                Value::Array(a) => a.iter().map(raw).collect::<Vec<_>>().join("\n"),
+                Value::Object(o) => ["diff", "patch", "text"]
+                    .iter()
+                    .find_map(|k| o.get(*k)?.as_str().map(String::from))
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            Collab::Patch(parse_patch(&patch))
+        }
         Kind::Tasks => Collab::Tasks(
             rows(items(cfg, root))
                 .into_iter()
@@ -919,7 +1091,7 @@ fn numstat(line: &str) -> Option<FileStat> {
 /// "12:04:05" from a timestamp, or the source's own text.
 fn short_time(v: &Value) -> String {
     match epoch(v) {
-        Some(t) => clock_time(t, &TimeZone::system(), true),
+        Some(t) => clock_time(t, &local(), true),
         None => text(v),
     }
 }
@@ -947,7 +1119,7 @@ fn log_line(line: &str, row: Value) -> LogLine {
                 .all(|c| c.is_ascii_digit() || ":-.TZ+".contains(c));
         if timeish {
             time = match epoch(&Value::String(first.into())) {
-                Some(t) if first.len() > 12 => clock_time(t, &TimeZone::system(), true),
+                Some(t) if first.len() > 12 => clock_time(t, &local(), true),
                 _ => first.to_string(),
             };
             rest = after.trim_start();
@@ -1068,6 +1240,10 @@ impl Collab {
             Collab::Inspect(x) => x.len(),
             Collab::Diff(x) => x.len(),
             Collab::Thread(x) => x.len(),
+            Collab::Needs(x) => x.len(),
+            Collab::Calls(x) => x.len(),
+            Collab::Meters(x) => x.len(),
+            Collab::Patch(x) => x.len(),
         }
     }
 
@@ -1108,6 +1284,10 @@ impl Collab {
             }
             Collab::Diff(x) => x.get(i)?.row.clone(),
             Collab::Thread(x) => x.get(i)?.row.clone(),
+            Collab::Needs(x) => x.get(i)?.row.clone(),
+            Collab::Calls(x) => x.get(i)?.row.clone(),
+            Collab::Meters(x) => x.get(i)?.row.clone(),
+            Collab::Patch(x) => serde_json::to_value(x.get(i)?).unwrap_or(Value::Null),
         })
     }
 
@@ -1186,8 +1366,34 @@ impl Collab {
             }
             Collab::Thread(x) => {
                 let m = x.get(i)?;
-                let at = m.at.map(|t| clock_time(t, &TimeZone::system(), false));
+                let at = m.at.map(|t| clock_time(t, &local(), false));
                 join(&[&m.who, at.as_deref().unwrap_or(""), &m.text])
+            }
+            Collab::Needs(x) => {
+                let a = x.get(i)?;
+                let wait = a.since.map(|t| format!("{} for {}", a.word, dur(now - t)));
+                join(&[&a.label, wait.as_deref().unwrap_or(&a.word), &a.place, &a.last])
+            }
+            Collab::Calls(x) => {
+                let c = x.get(i)?;
+                let took = c.secs.map(|s| dur_precise(s.round() as i64)).unwrap_or_default();
+                join(&[&format!("{} {}", c.verb, c.call), &c.word, &took])
+            }
+            Collab::Meters(x) => meter_text(x.get(i)?, now),
+            Collab::Patch(x) => {
+                let l = x.get(i)?;
+                match l.kind {
+                    PatchKind::File | PatchKind::Hunk | PatchKind::Meta => join(&[&l.file, &l.text]),
+                    _ => {
+                        let at = l.new.or(l.old).map(|n| format!("{}:{n}", l.file)).unwrap_or_default();
+                        let sign = match l.kind {
+                            PatchKind::Add => "added",
+                            PatchKind::Remove => "removed",
+                            _ => "context",
+                        };
+                        join(&[&at, sign, &l.text])
+                    }
+                }
             }
         })
     }
@@ -1283,7 +1489,7 @@ impl Collab {
             Collab::Clock { until, since } => match (until, since) {
                 (Some(u), _) => format!("{} left", dur(u - now)),
                 (None, Some(s)) => format!("{} elapsed", dur(now - s)),
-                _ => clock_time(now, &TimeZone::system(), false),
+                _ => clock_time(now, &local(), false),
             },
             Collab::Checks(x) => {
                 let up = x.iter().filter(|c| c.state == State::Done).count();
@@ -1319,8 +1525,200 @@ impl Collab {
                 ),
                 None => "no messages".into(),
             },
+            Collab::Needs(x) => match x.first() {
+                Some(a) => {
+                    let wait = a.since.map(|t| format!(" for {}", dur(now - t))).unwrap_or_default();
+                    format!("{} waiting on you · longest: {}{wait}", x.len(), a.label)
+                }
+                None => "nobody is waiting on you".into(),
+            },
+            Collab::Calls(x) => {
+                let failed = x.iter().filter(|c| c.state == State::Error).count();
+                let running = x.iter().filter(|c| c.state == State::Working).count();
+                let mut parts = vec![count(x.len(), "call", "calls")];
+                if failed > 0 {
+                    parts.push(format!("{failed} failed"));
+                }
+                if running > 0 {
+                    parts.push(format!("{running} running"));
+                }
+                if let Some(c) = x.last() {
+                    parts.push(format!("last: {} {} {}", c.verb, c.call, c.word));
+                }
+                parts.join(" · ")
+            }
+            Collab::Meters(x) => {
+                if x.is_empty() {
+                    return "no meters".into();
+                }
+                x.iter()
+                    .map(|m| match m.ratio() {
+                        Some(r) => format!("{} {:.0}%", m.name, r * 100.0),
+                        None => format!("{} {}", m.name, amount(m.used, &m.unit)),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }
+            Collab::Patch(x) => {
+                let files = patch_files(x);
+                let (a, r) = files.iter().fold((0, 0), |(a, r), f| (a + f.1, r + f.2));
+                let hunks = x.iter().filter(|l| l.kind == PatchKind::Hunk).count();
+                format!("{} · +{a} −{r} · {}", count(files.len(), "file", "files"), count(hunks, "hunk", "hunks"))
+            }
         }
     }
+}
+
+/// A meter as words: "context · 62% · 124k of 200k tokens · resets in 1h".
+pub fn meter_text(m: &Meter, now: i64) -> String {
+    let pct = m.ratio().map(|r| format!("{:.0}%{}", r * 100.0, match meter_word(r) {
+        "" => String::new(),
+        w => format!(" {w}"),
+    }));
+    join(&[&m.name, pct.as_deref().unwrap_or(""), &meter_tail(m, now)])
+}
+
+/// The amounts and the reset: "124k of 200k tokens · resets in 1h".
+pub fn meter_tail(m: &Meter, now: i64) -> String {
+    let money = matches!(m.unit.to_lowercase().as_str(), "$" | "usd");
+    let of = match m.limit {
+        _ if m.unit == "%" => String::new(),
+        Some(l) if money => format!("{} of {}", amount(m.used, &m.unit), amount(l, &m.unit)),
+        Some(l) => format!("{} of {}", amount(m.used, ""), amount(l, &m.unit)),
+        None => amount(m.used, &m.unit),
+    };
+    let resets = m.resets.map(|t| match t - now {
+        d if d > 0 => format!("resets in {}", dur(d)),
+        _ => "reset".into(),
+    });
+    join(&[&of, resets.as_deref().unwrap_or("")])
+}
+
+/// "high" from 80%, "full" from 100%, so the level is a word, not a colour.
+pub fn meter_word(ratio: f64) -> &'static str {
+    if ratio >= 1.0 {
+        "full"
+    } else if ratio >= 0.8 {
+        "high"
+    } else {
+        ""
+    }
+}
+
+/// A number with its unit, short: "$4.20", "124k tokens", "62%".
+pub fn amount(n: f64, unit: &str) -> String {
+    let short = |n: f64| {
+        let a = n.abs();
+        if a >= 1e9 {
+            format!("{:.1}B", n / 1e9)
+        } else if a >= 1e6 {
+            format!("{:.1}M", n / 1e6)
+        } else if a >= 1e4 {
+            format!("{:.0}k", n / 1e3)
+        } else if a >= 1e3 {
+            format!("{:.1}k", n / 1e3)
+        } else if n.fract() == 0.0 {
+            format!("{n:.0}")
+        } else {
+            format!("{n:.2}")
+        }
+    };
+    match unit.to_lowercase().as_str() {
+        "$" | "usd" => format!("${n:.2}"),
+        "%" => format!("{n:.0}%"),
+        "" => short(n),
+        u => format!("{} {u}", short(n)),
+    }
+}
+
+/// Files in a patch with lines added and removed.
+pub fn patch_files(x: &[PatchLine]) -> Vec<(String, u64, u64)> {
+    let mut out: Vec<(String, u64, u64)> = vec![];
+    for l in x {
+        if l.kind == PatchKind::File || out.last().is_none_or(|f| f.0 != l.file) {
+            if l.kind == PatchKind::File || !l.file.is_empty() {
+                out.push((l.file.clone(), 0, 0));
+            }
+        }
+        if let Some(f) = out.last_mut() {
+            match l.kind {
+                PatchKind::Add => f.1 += 1,
+                PatchKind::Remove => f.2 += 1,
+                _ => {}
+            }
+        }
+    }
+    out.dedup_by(|b, a| a.0 == b.0 && b.1 == 0 && b.2 == 0);
+    out
+}
+
+/// A unified diff (`git diff`, `diff -u`) as lines with their numbers.
+/// The hunk header's counts say where a hunk ends, so a removed line that
+/// starts "---" is still content.
+pub fn parse_patch(text: &str) -> Vec<PatchLine> {
+    let mut out = vec![];
+    let (mut file, mut old, mut new, mut old_left, mut new_left) = (String::new(), 0u32, 0u32, 0u32, 0u32);
+    let push = |out: &mut Vec<PatchLine>, kind, file: &str, old, new, text: &str| {
+        out.push(PatchLine { kind, file: file.to_string(), old, new, text: clean(text).replace('\t', "    ") });
+    };
+    for line in text.lines() {
+        let in_hunk = old_left > 0 || new_left > 0;
+        if in_hunk {
+            match line.chars().next() {
+                Some('+') => {
+                    push(&mut out, PatchKind::Add, &file, None, Some(new), &line[1..]);
+                    new += 1;
+                    new_left = new_left.saturating_sub(1);
+                }
+                Some('-') => {
+                    push(&mut out, PatchKind::Remove, &file, Some(old), None, &line[1..]);
+                    old += 1;
+                    old_left = old_left.saturating_sub(1);
+                }
+                Some('\\') => push(&mut out, PatchKind::Meta, &file, None, None, line),
+                _ => {
+                    let body = line.get(1..).unwrap_or("");
+                    push(&mut out, PatchKind::Context, &file, Some(old), Some(new), body);
+                    old += 1;
+                    new += 1;
+                    old_left = old_left.saturating_sub(1);
+                    new_left = new_left.saturating_sub(1);
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            file = rest.split(" b/").nth(1).unwrap_or(rest).to_string();
+            push(&mut out, PatchKind::File, &file, None, None, &file.clone());
+        } else if let Some(rest) = line.strip_prefix("+++ ") {
+            let name = rest.trim().trim_start_matches("b/").to_string();
+            if name != file && name != "/dev/null" {
+                file = name;
+                push(&mut out, PatchKind::File, &file, None, None, &file.clone());
+            }
+        } else if line.starts_with("--- ") || line.starts_with("index ") {
+        } else if line.starts_with("@@") {
+            // @@ -a,b +c,d @@ context
+            let nums: Vec<(u32, u32)> = line
+                .split_whitespace()
+                .skip(1)
+                .take(2)
+                .map(|p| {
+                    let mut it = p[1..].split(',');
+                    let start = it.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                    let len = it.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                    (start, len)
+                })
+                .collect();
+            if let [(a, b), (c, d)] = nums[..] {
+                (old, old_left, new, new_left) = (a, b, c, d);
+            }
+            push(&mut out, PatchKind::Hunk, &file, None, None, line);
+        } else if !line.trim().is_empty() {
+            push(&mut out, PatchKind::Meta, &file, None, None, line);
+        }
+    }
+    out
 }
 
 pub fn pending(status: &str) -> bool {
@@ -1626,6 +2024,91 @@ mod tests {
         assert_eq!(c.caption(2, 0).unwrap(), "logo.png · binary");
         let c = data("diffstat", "", json!({"files": [{"filename": "a.rs", "additions": 3, "deletions": 1}]}));
         assert_eq!(c.caption(0, 0).unwrap(), "a.rs · +3 −1");
+    }
+
+    #[test]
+    fn needs_keep_who_waits_and_the_oldest_first() {
+        let c = data(
+            "needs",
+            "",
+            json!({"blocks": [
+                {"label": "a", "state": "working", "msg": "busy"},
+                {"label": "b", "state": "blocked", "msg": "Merge now?", "since": 1_000_000_600, "window": "Main"},
+                {"label": "c", "state": "error", "msg": "tests failed", "since": 1_000_000_000},
+                {"label": "d", "state": "idle"}
+            ]}),
+        );
+        let Collab::Needs(n) = &c else { panic!() };
+        let order: Vec<&str> = n.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(order, ["c", "b"], "only blocked and failed, oldest first");
+        assert_eq!(c.caption(1, 1_000_001_200).unwrap(), "b · blocked for 10m · Main · Merge now?");
+        assert_eq!(c.summary(1_000_001_200), "2 waiting on you · longest: c for 20m");
+        assert_eq!(data("needs", "", json!([{"state": "idle"}])).summary(0), "nobody is waiting on you");
+    }
+
+    #[test]
+    fn calls_read_exit_codes_and_output() {
+        let c = data(
+            "calls",
+            "",
+            json!([
+                {"command": ["cargo", "test"], "exit": 101, "duration": "38s", "output": "a\nb"},
+                {"command": "ls", "exit": 0, "output": ["x"]},
+                {"verb": "Edited", "command": "a.rs", "status": "ok"},
+                {"command": "sleep 9"}
+            ]),
+        );
+        let Collab::Calls(x) = &c else { panic!() };
+        assert_eq!((x[0].call.as_str(), x[0].state, x[0].word.as_str()), ("cargo test", State::Error, "exit 101"));
+        assert_eq!(x[0].output, ["a", "b"], "text output keeps its lines");
+        assert_eq!(x[0].secs, Some(38.0));
+        assert_eq!((x[1].state, x[1].word.as_str()), (State::Done, "ok"));
+        assert_eq!((x[2].verb.as_str(), x[2].state), ("Edited", State::Done));
+        assert_eq!((x[3].state, x[3].word.as_str()), (State::Working, "running"), "no exit yet");
+        assert_eq!(c.caption(0, 0).unwrap(), "Ran cargo test · exit 101 · 38s");
+        assert_eq!(c.summary(0), "4 calls · 1 failed · 1 running · last: Ran sleep 9 running");
+    }
+
+    #[test]
+    fn meters_say_the_level_in_words_and_when_they_reset() {
+        let c = data(
+            "meters",
+            "",
+            json!({"meters": [
+                {"name": "context", "used": 124000, "limit": 200000, "unit": "tokens"},
+                {"name": "5-hour", "used": 86, "limit": 100, "unit": "%", "resets": 1_000_004_380},
+                {"name": "spend", "used": 25.5, "limit": 25, "unit": "usd"},
+                {"name": "cache", "used": 1240000, "unit": "tokens"},
+                {"name": "no number", "used": "n/a"}
+            ]}),
+        );
+        assert_eq!(c.len(), 4, "a meter needs a number");
+        let now = 1_000_000_000;
+        assert_eq!(c.caption(0, now).unwrap(), "context · 62% · 124k of 200k tokens");
+        assert_eq!(c.caption(1, now).unwrap(), "5-hour · 86% high · resets in 1h 13m");
+        assert_eq!(c.caption(2, now).unwrap(), "spend · 102% full · $25.50 of $25.00");
+        assert_eq!(c.caption(3, now).unwrap(), "cache · 1.2M tokens");
+        assert_eq!(c.summary(now), "context 62% · 5-hour 86% · spend 102% · cache 1.2M tokens");
+    }
+
+    #[test]
+    fn diff_numbers_both_sides_and_ends_hunks_by_their_counts() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/gallery/data/patch.json")).unwrap();
+        let c = data("diff", "", serde_json::from_str(&text).unwrap());
+        let Collab::Patch(x) = &c else { panic!() };
+        assert_eq!(c.summary(0), "2 files · +5 −3 · 3 hunks");
+        let removed = x.iter().find(|l| l.text == "    let frame = FRAMES[step as usize % 8];").unwrap();
+        assert_eq!((removed.kind, removed.old, removed.new), (PatchKind::Remove, Some(13), None));
+        let added = x.iter().find(|l| l.text == "            State::Busy => \"working\",").unwrap();
+        assert_eq!((added.kind, added.new, added.file.as_str()), (PatchKind::Add, Some(43), "src/clock.rs"));
+        let dashes = x.iter().find(|l| l.text == "-- spinners: smooth").unwrap();
+        assert_eq!((dashes.kind, dashes.old), (PatchKind::Remove, Some(3)), "--- inside a hunk is a removed line");
+        assert_eq!(x.last().unwrap().kind, PatchKind::Meta);
+        let blank = x.iter().find(|l| l.file == "docs/MOTION.md" && l.old == Some(2)).unwrap();
+        assert_eq!((blank.kind, blank.new), (PatchKind::Context, Some(2)));
+        assert_eq!(c.caption(x.iter().position(|l| l == added).unwrap(), 0).unwrap(), "src/clock.rs:43 · added ·             State::Busy => \"working\",");
+        assert_eq!(c.json(0)["kind"], "diff");
+        assert_eq!(data("diffstat", "", json!("1\t2\ta")).json(0)["kind"], "diffstat");
     }
 
     #[test]

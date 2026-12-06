@@ -2006,8 +2006,8 @@ size = "medium"
 ```text
 ● live · 2s  updated just now
 ╭ thread · owner and agents ─╮
-││ movers. Checking shapes   │
-││ now.                      │
+│agent:recipes · 19:46       │
+││ Yes: watchlist, candles,  │
 ╰ agent:recipes · 19:46 ·  ──╯
                ? help  q quit
 ```
@@ -2167,6 +2167,389 @@ size = "medium"
 
 
 
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### needs
+
+```toml
+[[source]]
+id = "agents"
+file = "data/agents.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "needs · waiting on you"
+source = "agents"
+kind = "needs"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ needs · waiting on you ────╮
+│▲ blocked motion · night · …│
+│  QUESTION.md: which colour │
+╰ motion · blocked for 48s ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ needs · waiting on you ─────────────────── 2 waiting ────╮
+│▲ blocked motion · night · waiting 48s                    │
+│  QUESTION.md: which colour for warn?                     │
+│                                                          │
+│▲ blocked research · night · waiting 32s                  │
+│  needs a merge from main                                 │
+│                                                          │
+│                                                          │
+│                                                          │
+╰ motion · blocked for 48s · night · QUESTION.md: which  ──╯
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ needs · waiting on you ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2 waiting ────╮
+│▲ blocked motion · night · waiting 48s                                                                                                                        │
+│  QUESTION.md: which colour for warn?                                                                                                                         │
+│                                                                                                                                                              │
+│▲ blocked research · night · waiting 32s                                                                                                                      │
+│  needs a merge from main                                                                                                                                     │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰ motion · blocked for 48s · night · QUESTION.md: which colour for warn? ──────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### calls
+
+```toml
+[[source]]
+id = "calls"
+file = "data/calls.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "calls · what the agent ran"
+source = "calls"
+kind = "calls"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ calls · what the agent ran ╮
+│◐ Ran cargo test a…  running│
+│  └ running 12 tests        │
+╰ Ran cargo test agents ·  ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ calls · what the agent ran ──── 5 calls · ✕ 1 failed ────╮
+│  └ … +2 lines                                            │
+│    src/dash/library.rs:49:  via: Via::Connector(c),      │
+│    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.vi…┃
+│    src/dash/ui.rs:1990:  Via::Exec => "a command".into(),┃
+│✓ Edited src/dash/ui/agents.rs (+212 -18)        ok · 0.0s┃
+│  └ (no output)                                           ┃
+│✕ Ran cargo test                            exit 101 · 39s┃
+│  └ … +4 lines                                            ┃
+│        dash::ui::agents::tests::every_kind_renders       ┃
+│                                                          ┃
+│    test result: FAILED. 85 passed; 1 failed              ┃
+│◐ Ran cargo test agents                      running · 12s┃
+│  └ running 12 tests                                      ┃
+│    test dash::collab::tests::needs_wait_oldest_first ...…┃
+╰ Ran cargo test agents · running · 12s ───────────── 5/5 ─╯
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ calls · what the agent ran ──────────────────────────────────────────────────────────────────────────────────────────── 5 calls · ✕ 1 failed · following ────╮
+│  └ … +2 lines                                                                                                                                                │
+│    src/dash/library.rs:49:  via: Via::Connector(c),                                                                                                          │
+│    src/dash/ui.rs:1815:  if let Via::Connector(_) = a.via {                                                                                                  ┃
+│    src/dash/ui.rs:1990:  Via::Exec => "a command".into(),                                                                                                    ┃
+│✓ Edited src/dash/ui/agents.rs (+212 -18)                                                                                                            ok · 0.0s┃
+│  └ (no output)                                                                                                                                               ┃
+│✕ Ran cargo test                                                                                                                                exit 101 · 39s┃
+│  └ … +4 lines                                                                                                                                                ┃
+│        dash::ui::agents::tests::every_kind_renders                                                                                                           ┃
+│                                                                                                                                                              ┃
+│    test result: FAILED. 85 passed; 1 failed                                                                                                                  ┃
+│◐ Ran cargo test agents                                                                                                                          running · 12s┃
+│  └ running 12 tests                                                                                                                                          ┃
+│    test dash::collab::tests::needs_wait_oldest_first ... ok                                                                                                  ┃
+╰ Ran cargo test agents · running · 12s ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── 5/5 ─╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### meters
+
+```toml
+[[source]]
+id = "usage"
+file = "data/usage.json"
+refresh_every = "5s"
+
+[[panel]]
+title = "meters · context and limits"
+source = "usage"
+kind = "meters"
+size = "medium"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ meters · context and limits╮
+│context       62%           │
+│5-hour limit  86% high      │
+╰ context · 62% · 124k of  ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ meters · context and limits ─────────────────────────────╮
+│context      ━━━━━━━━━─────  62%       124k of 200k tokens│
+│5-hour limit ━━━━━━━━━━━━──  86% high  resets in 1h 13m   │
+│weekly limit ━━━━━━────────  41%       resets in 3d 12h   │
+│spend        ━━━━━━━━━━────  74%       $18.40 of $25.00   │
+│cache reads                            1.2M tokens        │
+╰ context · 62% · 124k of 200k tokens ─────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ meters · context and limits ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│context      ━━━━━━━━━━━━━━━─────────  62%       124k of 200k tokens                                                                                          │
+│5-hour limit ━━━━━━━━━━━━━━━━━━━━━───  86% high  resets in 1h 13m                                                                                             │
+│weekly limit ━━━━━━━━━━──────────────  41%       resets in 3d 12h                                                                                             │
+│spend        ━━━━━━━━━━━━━━━━━━──────  74%       $18.40 of $25.00                                                                                             │
+│cache reads                                      1.2M tokens                                                                                                  │
+╰ context · 62% · 124k of 200k tokens ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
+### diff
+
+```toml
+[[source]]
+id = "patch"
+file = "data/patch.json"
+refresh_every = "10s"
+
+[[panel]]
+title = "diff · the change itself"
+source = "patch"
+kind = "diff"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ diff · the change itself ──╮
+│src/clock.rs  +3 −2         │
+│@@ -12,7 +12,8 @@ pub fn ti…│
+╰ src/clock.rs · src/clock ──╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ diff · the change itself ─── 3 hunks · 2 files +5 −3 ────╮
+│src/clock.rs  +3 −2                                       ┃
+│@@ -12,7 +12,8 @@ pub fn tick(now: i64) -> Frame {        ┃
+│12 12       let step = now / 200;                         ┃
+│13    -     let frame = FRAMES[step as usize % 8];        ┃
+│   13 +     // Stepped, not smooth: one frame every 200 m…┃
+│   14 +     let frame = FRAMES[(step % FRAMES.len() as i6…┃
+│14 15       Frame {                                       ┃
+│15 16           glyph: frame,                             ┃
+│16 17           at: now,                                  ┃
+│17 18       }                                             │
+│18 19   }                                                 │
+│@@ -40,6 +41,6 @@ impl Frame {                            │
+│40 41       pub fn word(&self) -> &str {                  │
+│41 42           match self.state {                        │
+│42    -             State::Busy => "busy",                │
+│   43 +             State::Busy => "working",             │
+╰ src/clock.rs · src/clock.rs ────────────────────── 1/28 ─╯
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ diff · the change itself ─────────────────────────────────────────────────────────────────────────────────────────────────────── 3 hunks · 2 files +5 −3 ────╮
+│src/clock.rs  +3 −2                                                                                                                                           ┃
+│@@ -12,7 +12,8 @@ pub fn tick(now: i64) -> Frame {                                                                                                            ┃
+│12 12       let step = now / 200;                                                                                                                             ┃
+│13    -     let frame = FRAMES[step as usize % 8];                                                                                                            ┃
+│   13 +     // Stepped, not smooth: one frame every 200 ms.                                                                                                   ┃
+│   14 +     let frame = FRAMES[(step % FRAMES.len() as i64) as usize];                                                                                        ┃
+│14 15       Frame {                                                                                                                                           ┃
+│15 16           glyph: frame,                                                                                                                                 ┃
+│16 17           at: now,                                                                                                                                      ┃
+│17 18       }                                                                                                                                                 ┃
+│18 19   }                                                                                                                                                     ┃
+│@@ -40,6 +41,6 @@ impl Frame {                                                                                                                                ┃
+│40 41       pub fn word(&self) -> &str {                                                                                                                      ┃
+│41 42           match self.state {                                                                                                                            ┃
+│42    -             State::Busy => "busy",                                                                                                                    ┃
+│   43 +             State::Busy => "working",                                                                                                                 ┃
+│43 44               State::Free => "idle",                                                                                                                    ┃
+│44 45           }                                                                                                                                             ┃
+│45 46       }                                                                                                                                                 ┃
+│                                                                                                                                                              ┃
+│docs/MOTION.md  +2 −1                                                                                                                                         ┃
+│@@ -1,4 +1,5 @@                                                                                                                                               ┃
+│ 1  1   # Motion                                                                                                                                              ┃
+│ 2  2                                                                                                                                                         ┃
+│ 3    - -- spinners: smooth                                                                                                                                   ┃
+│    3 + Spinners step every 200 ms.                                                                                                                           ┃
+│    4 + Idle writes nothing.                                                                                                                                  ┃
+│ 4  5   Reduced motion turns them off.                                                                                                                        ┃
+╰ src/clock.rs · src/clock.rs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1/28 ─╯
 
 
 

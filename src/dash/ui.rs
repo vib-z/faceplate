@@ -917,7 +917,11 @@ impl Dash {
             | Kind::Checks
             | Kind::Inspect
             | Kind::DiffStat
-            | Kind::Thread => self.collab_height(i),
+            | Kind::Thread
+            | Kind::Needs
+            | Kind::Calls
+            | Kind::Meters
+            | Kind::Diff => self.collab_height(i),
         }
     }
 

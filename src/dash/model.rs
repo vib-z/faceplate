@@ -367,7 +367,11 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Checks
         | Kind::Inspect
         | Kind::DiffStat
-        | Kind::Thread => unreachable!("collaboration panels are evaluated above"),
+        | Kind::Thread
+        | Kind::Needs
+        | Kind::Calls
+        | Kind::Meters
+        | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
     };
     let pie = panel.kind == Kind::Pie;
     // A pie keeps six slices by default and folds the rest into one "Other".

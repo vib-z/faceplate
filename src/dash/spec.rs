@@ -79,6 +79,14 @@ pub enum Kind {
     Inspect,
     DiffStat,
     Thread,
+    /// Blocked agents' questions, verbatim, with keys to answer or jump.
+    Needs,
+    /// Commands and tool calls with their exit and an output tail.
+    Calls,
+    /// Context, token, spend and rate-limit meters.
+    Meters,
+    /// A unified diff with hunks and line numbers.
+    Diff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -857,7 +865,11 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Checks
         | Kind::Inspect
         | Kind::DiffStat
-        | Kind::Thread => {}
+        | Kind::Thread
+        | Kind::Needs
+        | Kind::Calls
+        | Kind::Meters
+        | Kind::Diff => {}
     }
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)

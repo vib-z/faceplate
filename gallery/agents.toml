@@ -158,3 +158,43 @@ label = "Move right"
 panel = "board"
 exec = ["echo", "move card {id} to {lane_next}"]
 confirm = "Move the selected card one lane right?"
+
+[[source]]
+id = "calls"
+file = "data/calls.json"
+
+[[source]]
+id = "usage"
+file = "data/usage.json"
+
+[[source]]
+id = "patch"
+file = "data/patch.json"
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "fleet"
+kind = "needs"
+
+[[panel]]
+title = "Calls"
+source = "calls"
+kind = "calls"
+
+[[panel]]
+title = "Usage"
+source = "usage"
+kind = "meters"
+
+[[panel]]
+title = "Diff"
+source = "patch"
+kind = "diff"
+
+[[action]]
+key = "o"
+label = "Jump to pane"
+panel = "needs"
+exec = ["echo", "would focus {block_id}"]
+confirm = "Jump to this pane?"

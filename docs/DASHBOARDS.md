@@ -20,6 +20,7 @@ Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail
 title = "Inbox"
 stale_after = "30m"            # older results refresh on open and when you come back (s, m, h, d)
 refresh_every = "5m"           # optional: live, refetch on this interval while it is open
+chrome = "hover"               # optional: always (default), hover or none; see Minimal chrome
 
 [[source]]                     # one MCP tool call (or file = "...", or exec = [...]: see below)
 id = "inbox"
@@ -289,6 +290,23 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `@` opens the log of every toast so far.
 
 `motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. New rows arrive at once, and a crossing goes straight to bold. Numbers, ages, countdowns and recording times stay live. Every `--print` snapshot is drawn still.
+
+### Minimal chrome
+
+`chrome = "hover"` at the top of a spec, or `--minimal` on the command line for any board, keeps a board to its content while you are not using it. Every number, chart, bar, axis, legend, label and table stays exactly where it is. What hides is the chrome: the header (title, live status, refresh button), the page tabs, the footer (actions, shortcuts, pages), each panel's box, and the controls inside panels (range toggles, tab bars, filter chips, a metric strip's underline). A panel keeps its title as a dim label where its top border was, so a chart still has a name. Hidden chrome leaves its cells blank, so nothing moves when it comes back.
+
+Chrome shows:
+
+- while the pane has focus, from the terminal's FocusGained to its FocusLost;
+- for 2 seconds after the mouse last moves (terminals report no mouse leave, so the timeout is the leave);
+- for 5 seconds after a tap, click or key;
+- while a popup, the palette, help, the inspector, a filter prompt, a filter menu or a confirm is open.
+
+While it shows, the panel under the mouse (else the focused one) has its full box and the others dim boxes, so the grid reads without every frame competing. Losing focus hides it at once. When chrome is hidden, a tap or click only reveals it and does nothing else, as on a video player; the next one acts. A tap on empty space while it shows hides it. Only a real FocusGained counts as focus, so a phone, which reports none, never keeps chrome up for good. Keys always act, and show chrome as they do.
+
+Trouble never hides: a failed or stale source and a blocked panel keep their mark in the panel's top-right corner, and a panel that cannot draw says so in its body.
+
+Chrome fades through dim over 300 ms each way; `MCP_VIEW_REDUCED_MOTION=1` (or `motion = false`) shows and hides it at once. `chrome = "none"` never shows it, apart from the trouble marks; every key still works and `?` still opens help. `--print` draws a hover or none board as it looks at rest; `--json` and `--follow` are unchanged. `recipes/system.toml` uses it.
 
 ## Panels for people and agents
 

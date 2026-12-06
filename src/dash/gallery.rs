@@ -262,6 +262,8 @@ mod tests {
             let dash = Dashboard::parse(&std::fs::read_to_string(&path).expect("read"))
                 .unwrap_or_else(|e| panic!("{name}: {e:#}"));
             let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+            // Focused, so a minimal board shows the chrome this checks.
+            d.pane_focus(true);
             let mut results = vec![None; dash.sources.len()];
             let mut simulated = !dash.sources.is_empty();
             for (i, s) in dash.sources.iter().enumerate() {

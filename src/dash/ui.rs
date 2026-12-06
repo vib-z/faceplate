@@ -1666,7 +1666,11 @@ impl Dash {
         };
         let header = Row::new(headers.iter().enumerate().map(|(j, h)| align(j, h.clone())))
             .style(self.st(pal.muted).add_modifier(Modifier::BOLD));
+        let arriving = self.arriving(i);
         let rows = cells.iter().enumerate().map(|(k, c)| {
+            if arriving.get(k) == Some(&true) {
+                return Row::default().height(1);
+            }
             let row = Row::new(c.iter().enumerate().map(|(j, s)| align(j, s.clone())));
             if hovered == Some(k) {
                 row.style(Style::default().add_modifier(Modifier::BOLD))
@@ -1708,9 +1712,13 @@ impl Dash {
         let view = r.height as usize;
         let offset = ps.offset.min(items.len().saturating_sub(view));
         let focused = i == self.focus;
+        let arriving = self.arriving(i);
         for (k, (label, detail, _)) in items.iter().skip(offset).take(view).enumerate() {
             let idx = offset + k;
             let y = r.y + k as u16;
+            if arriving.get(idx) == Some(&true) {
+                continue;
+            }
             let mut ls = self.st(pal.text);
             if focused && idx == ps.selected {
                 ls = ls.add_modifier(Modifier::REVERSED);

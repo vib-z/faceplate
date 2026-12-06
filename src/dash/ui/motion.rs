@@ -70,6 +70,19 @@ pub struct Toast {
 const TOAST_FRAMES: u64 = 40;
 /// Every one-shot effect after a change ends within this many frames.
 const ONE_SHOT: u64 = 24;
+/// Most frames a cascade takes: up to this many new rows arrive one a
+/// frame; more arrive a few a frame.
+const CASCADE: usize = 8;
+
+/// A row's identity for the cascade: its first text.
+fn row_key(d: &PanelData, k: usize) -> Option<&str> {
+    match d {
+        PanelData::List(items) => items.get(k).map(|x| x.0.as_str()),
+        PanelData::Table { cells, .. } => cells.get(k)?.first().map(String::as_str),
+        PanelData::Motion(items) => items.get(k).map(|x| x.label.as_str()),
+        _ => None,
+    }
+}
 /// The log keeps this many.
 const TOAST_LOG: usize = 500;
 
@@ -280,6 +293,47 @@ impl Dash {
         let g = m::ping_glyph(tick.frame.saturating_sub(at))?;
         self.moving();
         Some(g)
+    }
+
+    /// Cascade: the rows of panel `i` that came with its last change and
+    /// have not arrived yet, by row index. New rows arrive top down, one a
+    /// frame (a few a frame when many came), within `CASCADE` frames. Rows
+    /// already there keep their place throughout. The first data and
+    /// reduced motion draw every row at once. A list, table, log or feed
+    /// drawer skips the rows marked here.
+    pub(crate) fn arriving(&self, i: usize) -> Vec<bool> {
+        let ps = &self.panels[i];
+        let (Some(s), Some(before), Ok(now)) = (self.since(i, self.tick()), &ps.before, &ps.data) else {
+            return vec![];
+        };
+        if s >= CASCADE as u64 {
+            return vec![];
+        }
+        let mut old: std::collections::HashMap<&str, usize> = Default::default();
+        for k in 0..before.len() {
+            if let Some(key) = row_key(before, k) {
+                *old.entry(key).or_default() += 1;
+            }
+        }
+        let new: Vec<bool> = (0..now.len())
+            .map(|k| match row_key(now, k).map(|key| old.get_mut(key)) {
+                Some(Some(n)) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                Some(_) => true,
+                None => false,
+            })
+            .collect();
+        let per = new.iter().filter(|n| **n).count().div_ceil(CASCADE).max(1);
+        let shown = (s as usize + 1) * per;
+        let mut rank = 0;
+        new.into_iter()
+            .map(|n| {
+                rank += usize::from(n);
+                n && rank > shown
+            })
+            .collect()
     }
 
     /// Work in flight with no progress to show: cell-motion's Thinking, three
@@ -1038,8 +1092,12 @@ impl Dash {
             }
         }
         let focused = i == self.focus;
+        let arriving = self.arriving(i);
         for (row, ((k, it), part)) in shown.iter().zip(parts).enumerate() {
             let y = r.y + row as u16;
+            if arriving.get(*k) == Some(&true) {
+                continue;
+            }
             let mut spans: Vec<Span> = vec![];
             if gw > 0 {
                 let g = part.glyph.unwrap_or_else(|| Span::raw(""));
@@ -1788,6 +1846,56 @@ mod tests {
         for want in ["1 of 6 done", "step 2 of 6 · parse", "2 blocked", "4 fresh · 3 stale", "next: Focus", "35 queued in"] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
         }
+    }
+
+    #[test]
+    fn new_rows_cascade_in_top_down_and_old_rows_hold_their_place() {
+        let mut d = load("gallery/gallery.toml", 100, &["list · health checks", "table · watchlist"]);
+        let adds = [
+            ("checks", "checks", [json!({"name": "billing", "status": "up"}), json!({"name": "ledger", "status": "down"})]),
+            (
+                "prices",
+                "symbols",
+                [
+                    json!({"symbol": "NEWCO", "last": 12.5, "change_percent": 1.2}),
+                    json!({"symbol": "ZETA", "last": 3.25, "change_percent": -0.4}),
+                ],
+            ),
+        ];
+        for (id, key, rows) in adds {
+            let s = d.dash.sources.iter().position(|x| x.id == id).unwrap();
+            let mut next = d.sources[s].now.clone().unwrap();
+            let list = next.result["structuredContent"][key].as_array_mut().unwrap();
+            // An old row whose value changed is not new: it stays drawn.
+            if let Some(last) = list[0].get_mut("last") {
+                *last = json!(999.5);
+            }
+            for (k, r) in rows.into_iter().enumerate() {
+                list.insert(k, r);
+            }
+            d.set_fetched(s, next);
+        }
+        let row_of = |text: &str, needle: &str| text.lines().position(|l| l.contains(needle));
+        let first = screen(&d, 160, 40);
+        for want in ["billing", "NEWCO", "api", "999.5"] {
+            assert!(first.contains(want), "{want:?} arrives first or stays:\n{first}");
+        }
+        for later in ["ledger", "ZETA"] {
+            assert!(!first.contains(later), "{later:?} waits a frame:\n{first}");
+        }
+        d.clock.set(Clock { pinned: Some(101), ..d.clock.get() });
+        let next = screen(&d, 160, 40);
+        for want in ["billing", "ledger", "NEWCO", "ZETA"] {
+            assert!(next.contains(want), "{want:?} has arrived:\n{next}");
+        }
+        for old in ["api", "999.5"] {
+            assert_eq!(row_of(&first, old), row_of(&next, old), "{old} never moves");
+        }
+        // Reduced motion draws every row at once.
+        d.clock.set(Clock { pinned: Some(100), ..d.clock.get() });
+        d.hold_still();
+        let still = screen(&d, 160, 40);
+        assert!(still.contains("ledger") && still.contains("ZETA"), "{still}");
     }
 
     #[test]

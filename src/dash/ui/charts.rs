@@ -2119,15 +2119,58 @@ mod tests {
             [[panel]]\ntitle = \"plain\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"r[].day\"\nvalue = \"r[].a\"\n\
             [[panel]]\ntitle = \"two\"\nsource = \"s\"\nkind = \"bar\"\nlabel = \"r[].day\"\nseries = [\"r[].a\", \"r[].b\"]\n";
         let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
-        let data = serde_json::json!({"r": [{"day": "Mon", "a": 8, "b": 3}, {"day": "Tue", "a": 3, "b": 5}]});
+        let data = serde_json::json!({"r": [{"day": "Mon", "a": 7, "b": 3}, {"day": "Tue", "a": 3, "b": 5}]});
         let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
         d.set_fetched(0, Fetched { at: crate::views::now(), result });
-        // 3 of 8 across 23 cells is 8⅝: eight full cells and a five-eighths end.
+        // 3 of 7 across 32 cells is 13.71: thirteen full cells and a six-eighths end.
         let s = text(&panel(&d, 0, 40, 6));
-        assert!(s.contains("Tue          ████████▋"), "{s}");
+        assert!(s.contains("Tue █████████████▊ "), "{s}");
         let s = text(&panel(&d, 1, 40, 10));
         assert!(matches!(d.panels[1].data, Ok(PanelData::Matrix(_))), "several series draw grouped");
         assert!(s.contains("■ a") && s.contains("● b") && s.contains("Mon"), "{s}");
+    }
+
+    #[test]
+    fn narrow_pies_bars_and_word_kpis_keep_their_words() {
+        let spec = r#"title = "t"
+[[source]]
+id = "s"
+file = "s.json"
+[[panel]]
+title = "pie"
+source = "s"
+kind = "pie"
+label = "r[].name"
+value = "r[].n"
+[[panel]]
+title = "bar"
+source = "s"
+kind = "bar"
+label = "r[].file"
+value = "r[].n"
+[[panel]]
+title = "kpi"
+source = "s"
+kind = "kpi"
+value = "status"
+"#;
+        let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        let data = serde_json::json!({"status": "ERROR", "r": [
+            {"name": "Refunds", "file": "src/dash/ui.rs", "n": 120},
+            {"name": "Errors", "file": "README.md", "n": 30},
+        ]});
+        let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        // 30 wide: the percent goes, the donut and the words stay.
+        let s = text(&panel(&d, 0, 30, 8));
+        assert!(s.contains("● Refunds   120│") && s.contains('⣿'), "{s}");
+        // 22 wide: the donut goes too.
+        let s = text(&panel(&d, 0, 22, 8));
+        assert!(s.contains("● Refunds        120│") && !s.contains('⣿'), "{s}");
+        let s = text(&panel(&d, 1, 30, 6));
+        assert!(s.contains("src/dash…"), "{s}");
+        let s = text(&panel(&d, 2, 30, 6));
+        assert!(s.contains("ERROR"), "a word is plain text: {s}");
     }
 
     #[test]

@@ -1283,6 +1283,10 @@ impl Dash {
             (None, Value::Null) => "—".into(),
             (None, other) => display(other, &p.fmt),
         };
+        // Big digits are for numbers; a word ("ERROR") reads as plain text.
+        if to_number(v).is_none() && !v.is_null() {
+            return (vec![exact], None);
+        }
         let fits = |t: &str| big_text(t)[0].chars().count() as u16 <= width;
         if fits(&exact) {
             return (big_text(&exact).to_vec(), None);
@@ -1443,7 +1447,8 @@ impl Dash {
         let shown = &pts[offset..(offset + view).min(pts.len())];
         let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
         let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1) as u16;
-        let label_w = (r.width / 3).clamp(4, 24) as usize;
+        let longest = pts.iter().map(|x| x.label.chars().count()).max().unwrap_or(1);
+        let label_w = longest.clamp(1, (r.width / 3).clamp(4, 24) as usize);
         let max = pts.iter().map(|x| x.value).fold(0.0_f64, f64::max);
         let focused = i == self.focus;
         let chart_w = r.width.saturating_sub(vw + 1);
@@ -1459,7 +1464,7 @@ impl Dash {
             if hovered == Some(idx) {
                 ls = ls.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
             }
-            let label: String = x.label.chars().take(label_w).collect();
+            let label = charts::trunc(&x.label, label_w);
             let picked = hovered == Some(idx) || (focused && idx == ps.selected);
             let cells = if max > 0.0 { x.value.max(0.0) / max * f64::from(bar_w) } else { 0.0 };
             let mut bar = charts::hbar(cells);
@@ -1524,7 +1529,20 @@ impl Dash {
 
         // A cell is about twice as tall as wide: two columns per row is round.
         let disc_h = r.height;
-        let disc_w = (disc_h * 2).min(r.width / 2).max(2);
+        let mut disc_w = (disc_h * 2).min(r.width / 2).max(2);
+        // Legend rows: "● label value pct". When narrow, the percent goes
+        // first, then the donut, so the words stay readable.
+        let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
+        let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1);
+        let want = pts.iter().map(|x| x.label.chars().count().max(6)).max().unwrap_or(6).min(10);
+        let room = |disc: u16, pct: bool| {
+            (r.width.saturating_sub(if disc > 0 { disc + 1 } else { 0 }) as usize)
+                .saturating_sub(3 + vw + if pct { 5 } else { 0 })
+        };
+        let show_pct = room(disc_w, true) >= want;
+        if room(disc_w, show_pct) < want {
+            disc_w = 0;
+        }
         let disc = Rect::new(r.x, r.y, disc_w, disc_h);
         let (w, h) = (f64::from(disc_w) * 2.0, f64::from(disc_h) * 4.0);
         let (cx, cy) = (w / 2.0, h / 2.0);
@@ -1559,14 +1577,16 @@ impl Dash {
                     });
                 }
             });
-        f.render_widget(canvas, disc);
+        if disc_w > 0 {
+            f.render_widget(canvas, disc);
+        }
         // The hole holds the total, or the picked slice's share.
         let centre = match picked {
             Some(j) if j < pts.len() => format!("{:.0}%", pts[j].value.max(0.0) / total * 100.0),
             _ => fmt_num(total, &p.fmt),
         };
         let cw = centre.chars().count() as u16;
-        if disc_h >= 5 && cw + 2 <= (hole as u16) {
+        if disc_w > 0 && disc_h >= 5 && cw + 2 <= (hole as u16) {
             f.render_widget(
                 Paragraph::new(Span::styled(
                     centre,
@@ -1577,26 +1597,17 @@ impl Dash {
             );
         }
 
-        let legend = Rect::new(
-            r.x + disc_w + 1,
-            r.y,
-            r.width.saturating_sub(disc_w + 1),
-            r.height,
-        );
+        let gap = if disc_w > 0 { disc_w + 1 } else { 0 };
+        let legend = Rect::new(r.x + gap, r.y, r.width.saturating_sub(gap), r.height);
         let view = legend.height as usize;
         let offset = ps.offset.min(pts.len().saturating_sub(view));
-        let values: Vec<String> = pts.iter().map(|x| fmt_num(x.value, &p.fmt)).collect();
-        let vw = values.iter().map(|v| v.chars().count()).max().unwrap_or(1);
         // Rows sit in the middle of the legend when they all fit.
         let top = legend.y + (legend.height.saturating_sub(pts.len() as u16)) / 2;
         for (k, x) in pts.iter().enumerate().skip(offset).take(view) {
             let y = top + (k - offset) as u16;
-            let pct = format!("{:>3.0}%", x.value.max(0.0) / total * 100.0);
-            let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 4);
-            let label: String = if x.label.is_empty() { "(none)" } else { &x.label }
-                .chars()
-                .take(label_w)
-                .collect();
+            let pct = if show_pct { format!(" {:>3.0}%", x.value.max(0.0) / total * 100.0) } else { String::new() };
+            let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 3);
+            let label = charts::trunc(if x.label.is_empty() { "(none)" } else { &x.label }, label_w);
             let mut ls = self.st(pal.text);
             if focused && k == ps.selected {
                 ls = ls.add_modifier(Modifier::REVERSED);
@@ -1608,7 +1619,7 @@ impl Dash {
                 Span::styled("● ", self.st(slice_color(k))),
                 Span::styled(format!("{label:<label_w$}"), ls),
                 Span::styled(format!(" {:>vw$}", values[k]), self.st(pal.text)),
-                Span::styled(format!(" {pct}"), self.st(pal.muted)),
+                Span::styled(pct, self.st(pal.muted)),
             ]);
             let row = Rect::new(legend.x, y, legend.width, 1);
             f.render_widget(Paragraph::new(line), row);

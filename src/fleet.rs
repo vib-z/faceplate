@@ -16,7 +16,7 @@ const MAX_OUT: u64 = 1 << 20;
 static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// One `rex` call, stopped at `until`: a `rex` that never answers, or prints
-/// more than `MAX_OUT`, is killed and gives an error, never a hang. It runs
+/// more than `MAX_OUT` on either pipe, is killed and gives an error, never a hang. It runs
 /// in its own process group, and a stop kills the whole group, so anything
 /// it started dies with it, its pipes close and their reader threads end.
 // ponytail: a descendant that leaves the group (setsid) keeps its pipe's
@@ -62,7 +62,10 @@ fn rex(prog: &str, args: &[&str], until: Instant) -> Result<Value> {
     let Ok(stdout) = out.recv_timeout(left()) else {
         return Err(stop(&mut child, "gave no answer in time"));
     };
-    if stdout.len() as u64 > MAX_OUT {
+    let Ok(stderr) = err.recv_timeout(left()) else {
+        return Err(stop(&mut child, "gave no answer in time"));
+    };
+    if stdout.len() as u64 > MAX_OUT || stderr.len() as u64 > MAX_OUT {
         return Err(stop(&mut child, "printed more than 1 MB"));
     }
     let status = loop {
@@ -75,7 +78,6 @@ fn rex(prog: &str, args: &[&str], until: Instant) -> Result<Value> {
         std::thread::sleep(Duration::from_millis(5));
     };
     if !status.success() {
-        let stderr = err.recv_timeout(left()).unwrap_or_default();
         bail!("{} failed: {}", what(), String::from_utf8_lossy(&stderr).trim());
     }
     serde_json::from_slice(&stdout).context("rex returned non-JSON")
@@ -274,6 +276,30 @@ mod tests {
             assert!(!started.lines().any(alive), "round {round}: a descendant outlived the timeout");
             assert_eq!(READERS.load(std::sync::atomic::Ordering::SeqCst), 0, "round {round}");
         }
+        // A `rex` that answers on stdout but floods stderr, leaving a child
+        // that holds stderr: the flood stops it and the child dies with it.
+        let pid = dir.join("err-pid");
+        let fake = dir.join("shouts");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nsleep 60 >/dev/null &\necho $! > '{}'\necho '{{}}'\nexec 1>&-\n\
+                 head -c {} /dev/zero >&2\n",
+                pid.display(),
+                2 * MAX_OUT
+            ),
+        )
+        .unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
+        let got = rex(fake.to_str().unwrap(), &[], Instant::now() + Duration::from_secs(5));
+        assert!(got.is_err_and(|e| e.to_string().contains("more than 1 MB")));
+        let started = std::fs::read_to_string(&pid).unwrap();
+        let gone = Instant::now() + Duration::from_secs(2);
+        while started.lines().any(alive) && Instant::now() < gone {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!started.lines().any(alive), "a descendant outlived the stderr flood");
+        assert_eq!(READERS.load(std::sync::atomic::Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

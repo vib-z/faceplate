@@ -420,6 +420,8 @@ pub struct PanelSpec {
     /// Heatmap: read rows as cohorts and columns as periods, each cell a
     /// share of the cohort's first period.
     pub cohort: Option<bool>,
+    /// Calendar: draw the latest month as a grid of days with week totals.
+    pub month: Option<bool>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,

@@ -633,9 +633,22 @@ def cards():
     if (s // 20) % 2:
         files.append(("app/src/ui/tree.rs", 120, "working"))
     files = [{"path": p, "lines": n, "status": st} for p, n, st in files]
+    # Made-up daily net sales for the month grid: a few sales or refunds a
+    # day, some days a loss, and today's still adding up.
+    today = s // 86400
+    net = []
+    for d in range(today - 34, today + 1):
+        date = datetime.fromtimestamp(d * 86400, timezone.utc).strftime("%Y-%m-%d")
+        for j in range(1 + int(noise("orders", d) * 4)):
+            v = round(700 * noise("net", d, j) - 220)
+            if d == today:
+                v = round(v * (s % 86400) / 86400) + (s // 5 % 6) * 15 * (j == 0)
+            net.append({"date": date, "net": v})
+        if noise("refund", d) > 0.5 and d != today:
+            net.append({"date": date, "net": -round(500 + 900 * noise("refund", d, 1))})
     return {"updated": iso(NOW), "stats": stats, "context": context(None, 520, 1200, 200000), "agents": agents,
             "tasks": tasks, "tool_calls": tool_calls, "leaders": leaders, "spend": spend, "retention": retention,
-            "files": files}
+            "files": files, "net": net}
 
 
 def markets():

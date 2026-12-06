@@ -53,6 +53,24 @@ pub struct Clock {
     pub moving: bool,
 }
 
+/// The values `flash` saw in one panel since its data last changed. A whole
+/// frame counts them. After that, when over half changed at once, none
+/// flash, since that is a new picture and not news about one number.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Tally {
+    rev: u64,
+    seen: usize,
+    changed: usize,
+    counted: bool,
+    flashed: bool,
+}
+
+impl Tally {
+    fn quiet(&self) -> bool {
+        self.changed > 1 && self.changed * 2 > self.seen
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tick {
     pub frame: u64,
@@ -359,6 +377,7 @@ impl Dash {
                     | Steps
                     | Calls
                     | Quota
+                    | Notifications
             );
             return if rows { Self::cascade(vec![true; now.len()], s) } else { vec![] };
         };
@@ -471,16 +490,46 @@ impl Dash {
     /// first one that differs go BOLD, then it is plain again. The caller keeps
     /// a ▲ or ▼ beside it until the next change. Reduced motion: no flash.
     pub(super) fn flash(&self, i: usize, old: Option<&str>, new: &str, base: Style) -> Vec<Span<'static>> {
-        let on = self.since(i, self.tick()).is_some_and(|s| s < m::SETTLE);
-        match old {
-            Some(old) if on && old != new => {
-                let same = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).count();
+        match self.flash_from(i, old, new) {
+            Some(same) => {
                 let (head, tail): (String, String) =
                     (new.chars().take(same).collect(), new.chars().skip(same).collect());
                 vec![Span::styled(head, base), Span::styled(tail, base.add_modifier(Modifier::BOLD))]
             }
-            _ => vec![Span::styled(new.to_string(), base)],
+            None => vec![Span::styled(new.to_string(), base)],
         }
+    }
+
+    /// Where `new` goes bold for 300 ms after a change: from its first
+    /// character that differs from `old`. None when nothing changed, under
+    /// reduced motion, and when over half the panel's values changed at once.
+    /// A caller drawing straight into the buffer uses this instead of `flash`.
+    pub(super) fn flash_from(&self, i: usize, old: Option<&str>, new: &str) -> Option<usize> {
+        let old = old.filter(|_| self.since(i, self.tick()).is_some_and(|s| s < m::SETTLE))?;
+        let mut all = self.flashes.borrow_mut();
+        let t = all.entry(i).or_default();
+        if t.rev != self.panels[i].rev {
+            *t = Tally { rev: self.panels[i].rev, ..Tally::default() };
+        }
+        if !t.counted {
+            t.seen += 1;
+            t.changed += usize::from(old != new);
+        }
+        if old == new || (t.counted && t.quiet()) {
+            return None;
+        }
+        t.flashed |= !t.counted;
+        Some(old.chars().zip(new.chars()).take_while(|(a, b)| a == b).count())
+    }
+
+    /// Ends a frame's count of the values `flash` saw. True when a panel that
+    /// turned out mostly changed flashed some values before that was known,
+    /// so the frame must be drawn again.
+    pub(super) fn counted_flashes(&self) -> bool {
+        self.flashes.borrow_mut().values_mut().filter(|t| !t.counted).fold(false, |again, t| {
+            t.counted = true;
+            again | (t.flashed && t.quiet())
+        })
     }
 
     fn fetched_at(&self, i: usize) -> Option<i64> {
@@ -1836,6 +1885,43 @@ pub(super) mod tests {
 
     fn gallery() -> Dashboard {
         spec("gallery/motion.toml")
+    }
+
+    #[test]
+    fn one_changed_value_flashes_and_most_changing_at_once_none_do() {
+        use super::super::motion2::kit::{board, bold, draw, feed, text};
+        let net = |rates: [u64; 3]| {
+            json!({
+                "places": [
+                    {"name": "London", "lat": 51.5, "lon": -0.1},
+                    {"name": "New York", "lat": 40.7, "lon": -74.0},
+                    {"name": "Tokyo", "lat": 35.7, "lon": 139.7},
+                ],
+                "routes": [
+                    {"from": "London", "to": "New York", "rate": rates[0], "count": 10},
+                    {"from": "Tokyo", "to": "London", "rate": rates[1], "count": 10},
+                    {"from": "New York", "to": "Tokyo", "rate": rates[2], "count": 10},
+                ],
+            })
+        };
+        let bold_digits = |b: &ratatui::buffer::Buffer| -> String {
+            (0..b.area.height).map(|y| bold(b, y)).collect::<String>().chars().filter(char::is_ascii_digit).collect()
+        };
+        let mut d = board("kind = \"routes\"\nitems = \"routes\"\nsuffix = \"/s\"");
+        feed(&mut d, 0, net([1200, 300, 800]));
+        feed(&mut d, 100, net([1200, 350, 800]));
+        let one = draw(&d, 100, 100, 30);
+        assert_eq!(bold_digits(&one), "50", "the one changed rate flashes from its changed digit:\n{}", text(&one));
+        assert_eq!(bold_digits(&draw(&d, 103, 100, 30)), "", "for 300 ms");
+        feed(&mut d, 200, net([1500, 400, 900]));
+        for f in [200, 201, 202] {
+            let all = draw(&d, f, 100, 30);
+            assert!(text(&all).contains("1.5k/s") && text(&all).contains("900/s"), "{}", text(&all));
+            assert_eq!(bold_digits(&all), "", "every rate changed, none flash at frame {f}:\n{}", text(&all));
+        }
+        d.clock.set(Clock { still: true, ..d.clock.get() });
+        feed(&mut d, 300, net([1500, 450, 900]));
+        assert_eq!(bold_digits(&draw(&d, 300, 100, 30)), "", "reduced motion: no flash");
     }
 
     fn data(name: &str) -> Value {

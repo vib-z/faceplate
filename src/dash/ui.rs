@@ -1486,21 +1486,24 @@ impl Dash {
         self.hit(r, Hit::Panel(i));
         self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
 
+        let fresh = self.freshness(i);
+        let title_w = p.title.chars().count() as u16;
+        let marks = self.corner_marks(i, fresh.as_ref(), r.width, title_w);
+        // Ratatui draws the marks over the title, a cell apart, so the title
+        // is cut to the room they leave: corners, marks, gaps and its spaces.
+        let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
+        let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+        let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(self.st(if focused { pal.accent } else { pal.line }))
             .title(Line::from(Span::styled(
-                format!(
-                    " {} ",
-                    display(&Value::String(p.title.clone()), &NumFmt::default())
-                ),
+                format!(" {title} "),
                 Style::default()
                     .fg(if focused { pal.accent } else { pal.text })
                     .add_modifier(Modifier::BOLD),
             )));
-        let fresh = self.freshness(i);
-        let title_w = p.title.chars().count() as u16;
-        for (text, color) in self.corner_marks(i, fresh.as_ref(), r.width, title_w) {
+        for (text, color) in marks {
             block = block.title(
                 Line::from(Span::styled(format!(" {text} "), self.st(color))).right_aligned(),
             );

@@ -6,8 +6,10 @@
 //! do not fit beside the dots they go under them, and when the slots get
 //! too narrow for that the steps stand one a row, as `steps` draws them.
 //!
-//! Motion: on the way in the line traces left to right on the entrance
-//! clock (`unveil`). When a fraction rises the connector fills toward it
+//! Motion: on the way in the steps trace left to right, one whole step
+//! (dot, name and connector) a frame on the entrance clock, so four steps
+//! take four frames at any width; the caption is whole from the first.
+//! When a fraction rises the connector fills toward it
 //! and the moon steps with it, settling in eighths; a step that finishes
 //! draws its check. A blocked step breathes and the title counts it.
 
@@ -168,12 +170,16 @@ impl Dash {
             f.render_widget(Paragraph::new(Line::from(self.stepper_line(i, items, w))), r);
             return;
         }
+        // The way in: one step a frame, or more a frame when there are more
+        // steps than entrance frames.
+        let frames = (super::super::motion::enter::ENTER - 1) as usize;
+        let shown = self.entry(i).map_or(items.len(), |e| ((e as usize + 1) * items.len().max(frames)).div_ceil(frames).min(items.len()));
         let buf = f.buffer_mut();
         let mut detail_row = r.y + 1;
         match form {
             Form::Beside(link) => {
                 let mut x = r.x;
-                for (k, it) in items.iter().enumerate() {
+                for (k, it) in items.iter().enumerate().take(shown) {
                     let (g, gc) = self.step_glyph(i, it, color);
                     let name = &it.label;
                     let nw = width(name);
@@ -193,7 +199,7 @@ impl Dash {
             }
             Form::Under(slot) => {
                 let mid = |k: usize| r.x + (k * slot + slot / 2) as u16;
-                for (k, it) in items.iter().enumerate() {
+                for (k, it) in items.iter().enumerate().take(shown) {
                     let (g, gc) = self.step_glyph(i, it, color);
                     put(buf, mid(k), r.y, g, 1, self.st(gc));
                     if k + 1 < items.len() {
@@ -218,7 +224,7 @@ impl Dash {
                 let h = r.height as usize;
                 let at = sel.filter(|&s| s > 0).or(Self::current_step(items)).unwrap_or(0);
                 let first = at.saturating_sub(h.saturating_sub(1) / 2).min(items.len().saturating_sub(h));
-                for (y, (k, it)) in items.iter().enumerate().skip(first).take(h).enumerate() {
+                for (y, (k, it)) in items.iter().enumerate().skip(first).take(h).enumerate().filter(|(_, (k, _))| *k < shown) {
                     let (g, gc) = self.step_glyph(i, it, color);
                     let row = r.y + y as u16;
                     put(buf, r.x, row, g, 1, self.st(gc));
@@ -238,8 +244,6 @@ impl Dash {
             let line: Vec<Span> = line.into_iter().map(|s| Span::styled(s.content, self.st(pal.muted))).collect();
             f.render_widget(Paragraph::new(Line::from(line)), Rect::new(r.x, detail_row, r.width, 1));
         }
-        // The way in: the line traces left to right.
-        self.unveil(f, i, r);
     }
 
     /// A step's word: how long it took, how far it is, or its state.
@@ -340,6 +344,21 @@ mod tests {
         let f0 = shot(&d, 0, 60, 6);
         assert!(f0.contains("Cart") && !f0.contains("○ Done"), "{f0}");
         assert!(shot(&d, 4, 60, 6).contains("○ Done"), "at rest on the fifth frame");
+        // One whole step a frame at any width, the caption whole from the first.
+        for w in [40, 80, 200] {
+            let rest = shot(&d, 40, w, 6);
+            // The steps' row: the line under the title.
+            let names = |s: &str| {
+                let row = format!(" {} ", s.lines().nth(2).unwrap_or_default().trim_matches('│'));
+                ["Cart", "Ship", "Pay", "Done"].iter().filter(|n| row.contains(&format!(" {n} "))).count()
+            };
+            for f in 0..4u64 {
+                let s = shot(&d, f, w, 6);
+                assert_eq!(names(&s), f as usize + 1, "frame {f} at {w}, whole names only:\n{s}");
+                let caption = |s: &str| s.lines().find(|l| l.contains("step 3")).map(|l| l.trim_end_matches(['│', ' ']).to_string());
+                assert_eq!(caption(&s), caption(&rest), "the caption is whole at frame {f}, {w} wide");
+            }
+        }
         let mut still = board(STEPPER);
         still.hold_still();
         feed(&mut still, 0, steps(json!(0.4)));

@@ -1172,7 +1172,7 @@ value = "steps[].state"
 elapsed = "steps[].seconds"
 ```
 
-Motion: in: the dots and connectors trace left to right on the board's entrance clock · update: when a fraction rises the current connector fills toward it and the moon steps with it, settling in eighths; a step that finishes draws its check (`⠄ ⢄ ⢤ ⢼ ✓`) · attention: a blocked step breathes and the title counts it · rest: glyphs and step names.
+Motion: in: the steps trace left to right, one whole step (dot, name and connector) a frame on the board's entrance clock, the caption whole from the first · update: when a fraction rises the current connector fills toward it and the moon steps with it, settling in eighths; a step that finishes draws its check (`⠄ ⢄ ⢤ ⢼ ✓`) · attention: a blocked step breathes and the title counts it · rest: glyphs and step names.
 
 ### marquee
 

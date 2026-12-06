@@ -59,7 +59,7 @@ Panel fields:
 | `agg` | kpi, gauge, grouped series | `sum`, `count`, `avg`, `min`, `max`, `first`, `last` |
 | `columns` | table | paths, or `{ path, title, format }` |
 | `max` | gauge | a number or a path |
-| `text` | text | Markdown: headings, bullets, bold |
+| `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
 | `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix` |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
@@ -332,6 +332,34 @@ A path walks the tool's result: `structuredContent` when the server sends it, el
 - `| day` (Mon 7 Dec), `| date` (2026-12-07), `| weekday`, `| month` (2026-12), `| time` (09:30) and `| len` transform the value. The date and time ones also take epoch seconds or milliseconds (UTC). Numbers in strings ("1,204", "1.27%") count as numbers.
 - A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
 - A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
+
+A `text` panel draws Markdown one line per source line, so it scrolls like the text it is:
+
+| Markdown | Drawn |
+|---|---|
+| `# Title`, `## Section` | bold in the accent role, the first underlined; the `#` marks go |
+| `- item`, `* item`, nested by two spaces | `• item`, then `◦ item` |
+| `- [x] done`, `- [ ] open` | `✓ done`, `○ open` |
+| `1. step` | `1. step` |
+| ```` ```sh ```` ... ```` ``` ```` | a `┌─ sh` and `└─` frame with `│ ` before each line; nothing inside is changed |
+| `> quote` | `▎ quote` in italics |
+| `---` | a rule across the panel |
+| `**bold**`, `*italic*`, `` `code` `` | bold, italic, code in the accent role |
+| `[the runbook](https://example.com/run)` | `the runbook ‹https://example.com/run›`, so a capture keeps the address |
+
+```toml
+[[panel]]
+title = "Release notes"
+kind = "text"
+text = """
+# Release 4.2
+- [x] Tag the build
+- [ ] Write the notes
+See [the runbook](https://example.com/run).
+"""
+```
+
+A one-line summary shows the first line without its markup.
 - In action `args`, `{path}` reads the selected row. A string that is only `{path}` keeps the value's type; inside other text it is written out.
 
 `dash check` names the first step of a path that finds nothing and the keys that are there instead.

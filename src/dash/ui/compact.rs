@@ -244,8 +244,9 @@ impl Dash {
             PanelData::Text(t) => {
                 let first = crate::translate::clean(t)
                     .lines()
-                    .map(|l| l.trim().trim_start_matches('#').trim().replace("**", ""))
-                    .find(|l| !l.is_empty())
+                    .filter(|l| !l.trim_start().starts_with("```"))
+                    .map(super::markdown::plain)
+                    .find(|l| !l.trim().is_empty())
                     .unwrap_or_default();
                 vec![Span::styled(first, self.st(pal.text))]
             }

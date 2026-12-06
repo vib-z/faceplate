@@ -31,6 +31,7 @@ mod compact;
 mod fresh;
 mod inspect;
 mod keys;
+mod markdown;
 mod motion;
 mod pages;
 
@@ -1956,26 +1957,7 @@ impl Dash {
     }
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
-        let pal = &self.palette;
-        let lines: Vec<Line> = crate::translate::clean(text)
-            .lines()
-            .map(|l| {
-                let t = l.trim_start();
-                if let Some(h) = t.strip_prefix('#') {
-                    Line::from(Span::styled(
-                        h.trim_start_matches('#').trim().to_string(),
-                        Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
-                    ))
-                } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-                    Line::from(vec![
-                        Span::styled("• ", self.st(pal.accent)),
-                        Span::styled(b.replace("**", ""), self.st(pal.text)),
-                    ])
-                } else {
-                    Line::from(Span::styled(l.replace("**", ""), self.st(pal.text)))
-                }
-            })
-            .collect();
+        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
         let scroll = self.panels[i].offset.min(u16::MAX as usize) as u16;
         f.render_widget(
             Paragraph::new(lines)

@@ -135,6 +135,14 @@ impl Dash {
                 offset = pr + 1 - view;
             }
         }
+        // Focused or scrolled, rows follow the window; else a short box shows
+        // the rows that fail or run, then the longest, in their own order.
+        let window = (focused || self.panels[i].offset > 0).then_some(offset);
+        let shown = super::rows_in_view(rows.len(), view, window, |row| {
+            let need = rows[row].iter().map(|&k| super::attention(s.spans[k].state)).max().unwrap_or(0);
+            let long = rows[row].iter().map(|&k| s.spans[k].end - s.spans[k].start).fold(0.0, f64::max);
+            (need, long)
+        });
         let line_spans = summary.then(|| self.spans_line(i, s, r.width as usize));
         let buf = f.buffer_mut();
         if head && bars {
@@ -147,8 +155,9 @@ impl Dash {
                 }
             }
         }
-        for (row, members) in rows.iter().enumerate().skip(offset).take(view) {
-            let y = body.y + (row - offset) as u16;
+        for (pos, &row) in shown.iter().enumerate() {
+            let members = &rows[row];
+            let y = body.y + pos as u16;
             let first = &s.spans[members[0]];
             let mut ls = self.st(pal.text);
             if focused && sel.is_some_and(|k| members.contains(&k)) {
@@ -216,7 +225,7 @@ impl Dash {
         let now = crate::views::now() as f64;
         if bars && s.clock && now > lo && now < hi {
             let xn = cx + x_of(now) as u16;
-            for y in body.y..body.y + (rows.len() - offset).min(view) as u16 {
+            for y in body.y..body.y + shown.len() as u16 {
                 super::super::charts::mark(buf, xn, y, "┊", self.st(pal.line));
             }
             if head && (xn..xn + 3).all(|x| x < r.right() && buf[(x, r.y)].symbol() == " ") {

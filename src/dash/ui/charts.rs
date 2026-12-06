@@ -2991,7 +2991,7 @@ mod tests {
         ("scorecard · requests per second against a target of 150", "150.1"),
         ("multiples · CPU % by host", "web-1"),
         ("agenda · this month and what is next", "next: Deploy window"),
-        ("timeline · today's deploys and jobs on swimlanes", "api"),
+        ("timeline · today's deploys and jobs on swimlanes", "web"),
         ("timeline · one request's trace as a waterfall", "GET /api"),
         ("uptime · 90 days per service", "99.96%"),
         ("map · p95 latency by edge region", "Sydney"),
@@ -3472,6 +3472,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn short_flows_and_traces_keep_what_needs_attention_in_view() {
+        use serde_json::json;
+        let flow = adhoc(
+            "[[panel]]\ntitle = \"ci\"\nsource = \"s\"\nkind = \"flow\"\n",
+            json!({"jobs": [
+                {"name": "checkout", "status": "success", "duration": 8},
+                {"name": "lint", "needs": ["checkout"], "status": "success", "duration": 21},
+                {"name": "build", "needs": ["checkout"], "status": "success", "duration": 140},
+                {"name": "docs", "needs": ["checkout"], "status": "success", "duration": 15},
+                {"name": "unit", "needs": ["build"], "status": "success", "duration": 90},
+                {"name": "e2e", "needs": ["build"], "status": "failure", "duration": 300},
+                {"name": "preview", "needs": ["build"], "status": "in_progress", "duration": 40},
+                {"name": "publish", "needs": ["unit", "e2e"], "status": "queued"},
+            ]}),
+        );
+        // Too small for boxes: four rows of the eight steps.
+        let mut d = flow;
+        d.focus = 1;
+        let s = text(&panel(&d, 0, 34, 6));
+        assert!(s.contains("e2e") && s.contains("preview"), "{s}");
+        let t = adhoc(
+            "[[panel]]\ntitle = \"trace\"\nsource = \"s\"\nkind = \"timeline\"\nsuffix = \" ms\"\n",
+            json!({"spans": [
+                {"id": "a", "name": "GET /api/orders", "start": 0, "end": 480},
+                {"id": "b", "parent": "a", "name": "auth.check", "start": 2, "end": 20},
+                {"id": "c", "parent": "a", "name": "db.orders", "start": 22, "end": 60},
+                {"id": "d", "parent": "a", "name": "cache.get", "start": 61, "end": 64},
+                {"id": "e", "parent": "a", "name": "payments.charge", "start": 65, "end": 440},
+                {"id": "f", "parent": "a", "name": "render", "start": 441, "end": 478},
+            ]}),
+        );
+        let mut d = t;
+        d.focus = 1;
+        let s = text(&panel(&d, 0, 60, 6));
+        assert!(s.contains("payments.charge") && s.contains("GET /api/orders"), "{s}");
+        // In their own order: the root above its child.
+        assert!(s.find("GET /api/orders") < s.find("payments.charge"), "{s}");
     }
 
     #[test]

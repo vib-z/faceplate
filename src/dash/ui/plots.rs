@@ -18,6 +18,36 @@ use crate::dash::collab::State;
 use crate::dash::model::PanelData;
 use crate::dash::plots::{Plot, state_counts};
 
+/// How much a row needs eyes: failed, then blocked, then running.
+fn attention(st: Option<State>) -> u8 {
+    match st {
+        Some(State::Error) => 3,
+        Some(State::Blocked) => 2,
+        Some(State::Working) => 1,
+        _ => 0,
+    }
+}
+
+/// The rows of `n` a box of `view` shows: from `offset` while the panel is
+/// focused or scrolled; else, when they do not all fit, the ones that need
+/// eyes and then the longest (`rank` gives both), in their own order.
+fn rows_in_view(n: usize, view: usize, offset: Option<usize>, rank: impl Fn(usize) -> (u8, f64)) -> Vec<usize> {
+    if let Some(o) = offset.filter(|_| n > view) {
+        let o = o.min(n - view);
+        return (o..o + view).collect();
+    }
+    let mut rows: Vec<usize> = (0..n).collect();
+    if n > view {
+        rows.sort_by(|&a, &b| {
+            let (ra, rb) = (rank(a), rank(b));
+            rb.0.cmp(&ra.0).then(rb.1.total_cmp(&ra.1)).then(a.cmp(&b))
+        });
+        rows.truncate(view);
+        rows.sort_unstable();
+    }
+    rows
+}
+
 /// The first form that fits `w`, longest first, so words drop whole.
 fn ladder(forms: Vec<Vec<Span<'static>>>, w: usize) -> Vec<Span<'static>> {
     let last = forms.len().saturating_sub(1);

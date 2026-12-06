@@ -268,10 +268,14 @@ impl Dash {
         let focused = i == self.focus;
         let view = r.height as usize;
         self.visible.borrow_mut()[i] = view.max(1);
-        let offset = sel.unwrap_or(0).saturating_sub(view.saturating_sub(1));
+        // Focused, the list follows the selection; else it shows what fails
+        // or runs, then the slowest.
+        let offset = (focused && sel.is_some()).then(|| sel.unwrap_or(0).saturating_sub(view.saturating_sub(1)));
+        let shown = super::rows_in_view(fl.nodes.len(), view, offset, |k| (super::attention(fl.nodes[k].state), fl.nodes[k].secs.unwrap_or(0.0)));
         let buf = f.buffer_mut();
-        for (k, n) in fl.nodes.iter().enumerate().skip(offset).take(view) {
-            let y = r.y + (k - offset) as u16;
+        for (row, &k) in shown.iter().enumerate() {
+            let n = &fl.nodes[k];
+            let y = r.y + row as u16;
             let (g, text) = self.step_text(fl, k, true);
             let gc = n.state.map_or(pal.muted, |st| self.collab_glyph(st).1);
             let mut ts = self.st(pal.text);

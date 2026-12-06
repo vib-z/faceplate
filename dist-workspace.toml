@@ -10,7 +10,7 @@ ci = "github"
 # The installers to generate for each app
 installers = ["shell", "homebrew"]
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
 # Path that installers should place binaries in
 install-path = ["$XDG_BIN_HOME/", "~/.local/bin"]
 # Where to host releases
@@ -23,3 +23,8 @@ tap = "vib-z/homebrew-tap"
 formula = "faceplate"
 # Publish jobs to run in CI
 publish-jobs = ["homebrew"]
+
+# The gnu build links against the runner's glibc (ubuntu-22.04: 2.35). Older
+# systems get the static musl build from the installer instead.
+[dist.min-glibc-version]
+x86_64-unknown-linux-gnu = "2.35"

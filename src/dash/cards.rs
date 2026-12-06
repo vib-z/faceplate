@@ -336,8 +336,8 @@ pub enum Move {
     Up(f64),
     Down(f64),
     Flat,
-    /// From zero: no percent to give.
-    New,
+    /// From zero: no percent to give, but a direction: the change.
+    New(f64),
 }
 
 impl Stat {
@@ -349,12 +349,15 @@ impl Stat {
     pub fn delta(&self) -> Option<(f64, Move)> {
         let (now, was) = (self.number()?, self.compare.filter(|c| c.is_finite())?);
         let d = now - was;
-        let mv = if d.abs() <= f64::EPSILON * now.abs().max(was.abs()).max(1.0) {
+        // Flat at the values' own scale: 1e-16 to 2e-16 is a doubling.
+        let mv = if d.abs() <= 4.0 * f64::EPSILON * now.abs().max(was.abs()) {
             Move::Flat
-        } else if was.abs() <= f64::EPSILON {
-            Move::New
+        } else if was == 0.0 {
+            Move::New(d)
         } else {
-            let pct = d / was.abs() * 100.0;
+            // As a ratio when the difference overflows: −1e308 to 1e308
+            // is +200%, though the amount itself is too large to hold.
+            let pct = if d.is_finite() { d / was.abs() * 100.0 } else { (now / was.abs() - was.signum()) * 100.0 };
             if d > 0.0 { Move::Up(pct) } else { Move::Down(pct) }
         };
         Some((if mv == Move::Flat { 0.0 } else { d }, mv))
@@ -363,7 +366,8 @@ impl Stat {
     /// Whether the move is the good kind: up, unless lower is better.
     pub fn better(&self, mv: Move) -> Option<bool> {
         match mv {
-            Move::Up(_) | Move::New => Some(!self.good_down),
+            Move::Up(_) => Some(!self.good_down),
+            Move::New(d) => Some((d > 0.0) != self.good_down),
             Move::Down(_) => Some(self.good_down),
             Move::Flat => None,
         }
@@ -384,7 +388,9 @@ pub fn badge(mv: Option<Move>) -> String {
     match mv {
         None => "—".into(),
         Some(Move::Flat) => "■ 0.0% flat".into(),
-        Some(Move::New) => "▲ new".into(),
+        Some(Move::New(d)) => if d > 0.0 { "▲ new" } else { "▼ new" }.into(),
+        Some(Move::Up(p)) if !p.is_finite() => "▲ too large to show".into(),
+        Some(Move::Down(p)) if !p.is_finite() => "▼ too large to show".into(),
         // "<0.1%" carries no sign: the arrow already says which way.
         Some(Move::Up(p)) => format!("▲ {}{}", if p.abs() < 0.05 { "" } else { "+" }, pct(p)),
         Some(Move::Down(p)) => format!("▼ {}{}", if p.abs() < 0.05 { "" } else { "−" }, pct(p)),
@@ -697,17 +703,20 @@ impl Card {
         match self {
             Card::Stat(s) => {
                 let d = s.delta();
-                // Nine decimals: the float noise of a subtraction is not data.
-                let r9 = |x: f64| (x * 1e9).round() / 1e9;
+                // Nine significant digits: the float noise of a subtraction
+                // is not data, but 1e-16 is.
+                let r9 = |x: f64| format!("{x:.8e}").parse::<f64>().unwrap_or(x);
                 json!({
                     "value": s.value,
                     "text": stat_text(s, fmt),
                     "compare": s.compare,
-                    "delta": d.map(|x| r9(x.0)),
+                    "delta": d.map(|x| x.0).filter(|x| x.is_finite()).map(r9),
+                    // A change too large for a number: said, not null alone.
+                    "delta_overflow": d.is_some_and(|x| !x.0.is_finite()),
                     "delta_pct": d.and_then(|x| match x.1 {
-                        Move::Up(p) | Move::Down(p) => Some(r9(p)),
+                        Move::Up(p) | Move::Down(p) => Some(r9(p)).filter(|p| p.is_finite()),
                         Move::Flat => Some(0.0),
-                        Move::New => None,
+                        Move::New(_) => None,
                     }),
                     "badge": badge(d.map(|x| x.1)),
                     "better": d.and_then(|x| s.better(x.1)),

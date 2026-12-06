@@ -192,7 +192,7 @@ impl Dash {
             let amount = Span::styled(format!(" {}", cards::signed(d, &p.fmt)), self.st(tone));
             let words = Span::styled(format!(" {}", s.period_words()), self.st(pal.muted));
             let mut forms = vec![];
-            if mv != Move::Flat {
+            if mv != Move::Flat && d.is_finite() {
                 forms.push(vec![b.clone(), amount, words.clone()]);
             }
             forms.extend([vec![b.clone(), words], vec![b]]);
@@ -207,7 +207,7 @@ impl Dash {
                 Move::Up(_) => ("Trending up", "Up"),
                 Move::Down(_) => ("Trending down", "Down"),
                 Move::Flat => ("Holding flat", "Flat"),
-                Move::New => ("New since the baseline", "New"),
+                Move::New(_) => ("New since the baseline", "New"),
             };
             let judge = match (s.good_down, s.better(mv)) {
                 (true, Some(true)) => " · better",
@@ -215,8 +215,9 @@ impl Dash {
                 _ => "",
             };
             let arrow = match mv {
-                Move::Up(_) | Move::New => " ↗",
-                Move::Down(_) => " ↘",
+                Move::Up(_) => " ↗",
+                Move::New(d) if d > 0.0 => " ↗",
+                Move::Down(_) | Move::New(_) => " ↘",
                 Move::Flat => "",
             };
             [format!("{word}{judge}{arrow}"), format!("{word}{judge}"), format!("{short}{judge}{arrow}")]
@@ -341,7 +342,10 @@ impl Dash {
         let mv = s.delta().map(|d| d.1);
         let tone = self.st(self.move_color(mv.and_then(|mv| s.better(mv))));
         let badge = cards::badge(mv);
-        let tight = badge.replace("▲ ", "▲").replace("▼ ", "▼").replace(['+', '−'], "");
+        let tight = match badge.find(" too large") {
+            Some(k) => badge[..k].to_string(),
+            None => badge.replace("▲ ", "▲").replace("▼ ", "▼").replace(['+', '−'], ""),
+        };
         let words = s.period_words();
         let v = |t: &str| Span::styled(t.to_string(), strong);
         let sp = || Span::raw(" ");
@@ -559,6 +563,29 @@ mod tests {
     }
 
     const STAT: &str = "[[panel]]\ntitle = \"Revenue\"\nsource = \"s\"\nkind = \"stat_card\"\nvalue = \"now\"\ncompare = \"before\"\nperiod = \"last month\"\nformat = \"money\"\nnote = \"Visitors for the last 6 months\"\n";
+
+    /// Review finding 11: from 0 to −5 where lower is better, a doubling at
+    /// 1e-16, and a change too large for a number.
+    #[test]
+    fn a_stat_card_keeps_its_direction_and_scale() {
+        let spec = "[[panel]]\ntitle = \"Errors\"\nsource = \"s\"\nkind = \"stat_card\"\nvalue = \"now\"\ncompare = \"before\"\nperiod = \"yesterday\"\ngood = \"down\"\n";
+        let json_of = |d: &Dash| d.panels[0].data.as_ref().unwrap().json(&d.dash.panels[0].fmt);
+        let d = fed(spec, json!({"now": -5, "before": 0}), 100);
+        d.hold_still();
+        let p = panel(&d, 40, 8);
+        assert!(p.contains("▼ new −5 vs yesterday") && p.contains("better"), "{p}");
+        assert_eq!((json_of(&d)["badge"].clone(), json_of(&d)["better"].clone()), (json!("▼ new"), json!(true)));
+        let d = fed(spec, json!({"now": 2e-16, "before": 1e-16}), 100);
+        let j = json_of(&d);
+        assert_eq!((j["delta"].clone(), j["delta_pct"].clone(), j["badge"].clone()), (json!(1e-16), json!(100.0), json!("▲ +100.0%")));
+        let d = fed(spec, json!({"now": 1e308, "before": -1e308}), 100);
+        d.hold_still();
+        let j = json_of(&d);
+        assert_eq!((j["delta"].clone(), j["delta_overflow"].clone(), j["delta_pct"].clone()), (json!(null), json!(true), json!(200.0)));
+        assert_eq!(j["badge"], "▲ +200.0%");
+        let p = panel(&d, 40, 8);
+        assert!(p.contains("▲ +200.0% vs yesterday") && !p.contains("+—"), "{p}");
+    }
 
     #[test]
     fn a_stat_card_reads_value_badge_period_trend_and_note() {

@@ -161,8 +161,14 @@ impl Dash {
                     input = true;
                     effects.extend(self.mouse(*m));
                 }
-                Event::FocusGained => input = true,
-                Event::FocusLost => self.wheel.latch = None,
+                Event::FocusGained => {
+                    input = true;
+                    self.pane_focus(true);
+                }
+                Event::FocusLost => {
+                    self.wheel.latch = None;
+                    self.pane_focus(false);
+                }
                 _ => {}
             }
         }
@@ -613,6 +619,26 @@ mod board_tests {
         assert!(d.clock.get().moving, "it keeps drawing until it is gone");
         assert!(bar(&d, 107).iter().all(|c| c.modifier.contains(Modifier::DIM)), "it dims");
         assert!(bar(&d, 110).is_empty(), "and goes: chrome is never there at rest");
+    }
+
+    #[test]
+    fn with_chrome_hidden_the_bar_still_shows_while_scrolling_and_cut_pages_stay_bare() {
+        let mut d = long();
+        d.dash.chrome = crate::dash::spec::Chrome::Hover;
+        d.clock.set(Clock { still: false, ..d.clock.get() });
+        let rest = screen(&d, W, H);
+        assert!(!rest.contains('╭'), "{rest}");
+        let chart = on(&d, 2, 0.5);
+        d.batch_at(&down(chart, 2), Instant::now());
+        assert!(d.page.get() > 0);
+        // The first page cut at the top, the second at the bottom: their
+        // chrome is hidden where they are drawn, off screen.
+        let s = screen(&d, W, H);
+        assert!(!s.contains('╭') && !s.contains('╰'), "{s}");
+        let col = |s: &str| s.lines().filter(|l| l.chars().nth(W as usize - 1) == Some('┃')).count();
+        assert!(col(&s) > 0, "the bar is chrome that shows while scrolling:\n{s}");
+        d.clock.set(Clock { pinned: Some(100 + SHOWN), ..d.clock.get() });
+        assert_eq!(col(&screen(&d, W, H)), 0, "but not at rest");
     }
 
     #[test]

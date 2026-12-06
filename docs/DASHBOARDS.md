@@ -20,6 +20,7 @@ Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail
 title = "Inbox"
 stale_after = "30m"            # older results refresh on open and when you come back (s, m, h, d)
 refresh_every = "5m"           # optional: live, refetch on this interval while it is open
+chrome = "hover"               # optional: always (default), hover or none; see Minimal chrome
 
 [[source]]                     # one MCP tool call (or file = "...", or exec = [...]: see below)
 id = "inbox"
@@ -289,6 +290,23 @@ Motion is stepped, under 3 Hz, and in the panel's own colour roles. Backgrounds 
 - Toasts say what finished, failed or now waits for you, and why a refresh failed. Each shows for four seconds in the top right corner. `@` opens the log of every toast so far.
 
 `motion = false` at the top of a spec, or `MCP_VIEW_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in the environment, rests every animation on its still frame. New rows arrive at once, and a crossing goes straight to bold. Numbers, ages, countdowns and recording times stay live. Every `--print` snapshot is drawn still.
+
+### Minimal chrome
+
+`chrome = "hover"` at the top of a spec, or `--minimal` on the command line for any board, keeps a board to its content while you are not using it. Every number, chart, bar, axis, legend, label and table stays exactly where it is. What hides is the chrome: the header (title, live status, refresh button), the page tabs, the footer (actions, shortcuts, pages), each panel's box, and the controls inside panels (range toggles, tab bars, filter chips, a metric strip's underline). A panel keeps its title as a dim label where its top border was, so a chart still has a name. Hidden chrome leaves its cells blank, so nothing moves when it comes back.
+
+Chrome shows:
+
+- while the pane has focus, from the terminal's FocusGained to its FocusLost;
+- for 2 seconds after the mouse last moves (terminals report no mouse leave, so the timeout is the leave);
+- for 5 seconds after a tap, click or key;
+- while a popup, the palette, help, the inspector, a filter prompt, a filter menu or a confirm is open.
+
+While it shows, the panel under the mouse (else the focused one) has its full box and the others dim boxes, so the grid reads without every frame competing. Losing focus hides it at once. When chrome is hidden, a tap or click only reveals it and does nothing else, as on a video player; the next one acts. A tap on empty space while it shows hides it. Only a real FocusGained counts as focus, so a phone, which reports none, never keeps chrome up for good. Keys always act, and show chrome as they do.
+
+Trouble never hides: a failed or stale source and a blocked panel keep their mark in the panel's top-right corner, and a panel that cannot draw says so in its body.
+
+Chrome fades through dim over 300 ms each way; `MCP_VIEW_REDUCED_MOTION=1` (or `motion = false`) shows and hides it at once. `chrome = "none"` never shows it, apart from the trouble marks; every key still works and `?` still opens help. `--print` draws a hover or none board as it looks at rest; `--json` and `--follow` are unchanged. `recipes/system.toml` uses it.
 
 ## Panels for people and agents
 
@@ -2107,4 +2125,4 @@ Motion: in, the panels come in reading order, each with its own entrance, two fr
 
 ## Keys and mouse
 
-Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. A long value wraps under its value column; a list of numbers shows its shape and range (`▁▂▄▆█ 20 values · 23.03–25.26`) above every number; a list of objects shows one item a row (`• symbol ACME · last 176.83`). From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc clears a filter before it quits.
+Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. A long value wraps under its value column; a list of numbers shows its shape and range (`▁▂▄▆█ 20 values · 23.03–25.26`) above every number; a list of objects shows one item a row (`• symbol ACME · last 176.83`). From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value, a click selects, and the wheel scrolls the table or list under the pointer without moving the selection. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. Esc backs out: it closes a popup, clears a filter or leaves zoom, and never quits; only `q` (or Ctrl-C) quits.

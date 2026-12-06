@@ -778,6 +778,18 @@ pub struct Options {
     /// With `json`: keep running and print a line each time panels change.
     pub follow: bool,
     pub width: u16,
+    /// `--minimal`: chrome on hover, whatever the board says.
+    pub minimal: bool,
+}
+
+impl Options {
+    /// The board as these options show it: `--minimal` wins over its chrome.
+    fn board(&self, mut dash: Dashboard) -> Dashboard {
+        if self.minimal {
+            dash.chrome = spec::Chrome::Hover;
+        }
+        dash
+    }
 }
 
 pub fn open(name: &str, o: &Options) -> Result<()> {
@@ -788,7 +800,7 @@ pub fn open(name: &str, o: &Options) -> Result<()> {
         o.float,
     )?;
     let cached = cached_states(&name, &dash);
-    let mut d = Dash::new(dash, palette, cached);
+    let mut d = Dash::new(o.board(dash), palette, cached);
     d.print = o.print;
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     images::prefetch(&d, false);
@@ -1241,6 +1253,16 @@ fn empty_paths(p: &spec::Panel, result: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimal_makes_any_board_hover() {
+        let board = |chrome: &str| Dashboard::parse(&format!("title = \"t\"\nchrome = \"{chrome}\"\n")).unwrap();
+        let o = |minimal| Options { theme: None, float: false, print: false, json: false, follow: false, width: 80, minimal };
+        for c in ["always", "hover", "none"] {
+            assert_eq!(o(true).board(board(c)).chrome, spec::Chrome::Hover);
+        }
+        assert_eq!(o(false).board(board("none")).chrome, spec::Chrome::None);
+    }
 
     fn fixtures() -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))

@@ -1012,7 +1012,7 @@ columns = [
     }
 
     #[test]
-    fn slash_filters_rows_and_esc_clears_then_quits() {
+    fn slash_filters_rows_and_esc_clears_but_never_quits() {
         let mut d = dash();
         d.select(0, 3);
         press(&mut d, KeyCode::Char('/'));
@@ -1028,7 +1028,7 @@ columns = [
         assert!(draw(&d, 60, 12).1.contains("/ STEADY  2 of 4  Esc clears"));
         assert!(press(&mut d, KeyCode::Esc).is_none(), "the first Esc clears the filter");
         assert_eq!(first_cells(&d).len(), 4);
-        assert!(matches!(press(&mut d, KeyCode::Esc), Some(Effect::Quit)));
+        assert!(press(&mut d, KeyCode::Esc).is_none(), "a second Esc never quits");
         press(&mut d, KeyCode::Char('/'));
         press(&mut d, KeyCode::Char('z'));
         assert!(draw(&d, 60, 12).1.contains("no rows match \"z\""));

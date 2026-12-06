@@ -367,7 +367,8 @@ impl Dash {
     /// `draw` into a box `h` rows tall at `y` (above the area when
     /// negative). A box that runs past an edge of `area` is drawn whole off
     /// screen and the part in view copied in, its hits moved and cut with
-    /// it: a panel cut by an edge shows what is in view, never a blank.
+    /// it and its chrome hidden there: a panel cut by an edge shows what is
+    /// in view, never a blank.
     fn draw_cut<T>(&self, f: &mut Frame, area: Rect, y: i32, h: u16, draw: impl FnOnce(&mut Frame, Rect) -> T) -> T {
         if y >= i32::from(area.y) && y + i32::from(h) <= i32::from(area.bottom()) {
             return draw(f, Rect::new(area.x, y as u16, area.width, h));
@@ -375,7 +376,10 @@ impl Dash {
         let mut off = ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.right(), h))
             .expect("a test backend never fails");
         let mark = self.hits.borrow().len();
-        let out = draw(&mut off.get_frame(), Rect::new(area.x, 0, area.width, h));
+        let chrome = self.chrome_mark();
+        let mut frame = off.get_frame();
+        let out = draw(&mut frame, Rect::new(area.x, 0, area.width, h));
+        self.chrome_since(&mut frame, chrome);
         let mut hits = self.hits.borrow_mut();
         let moved: Vec<_> = hits
             .drain(mark..)

@@ -86,17 +86,26 @@ pub enum Popup {
         /// list such as the toast log.
         panel: Option<usize>,
     },
+    /// An action's y/N. `command` is what an exec action runs, resolved
+    /// once; `review` is how much of the popup the owner has seen.
     Confirm {
         action: usize,
         args: Value,
+        command: Option<super::command::Command>,
+        scroll: usize,
+        review: std::cell::Cell<super::command::Review>,
     },
     ReadOnly {
         tools: Vec<String>,
     },
-    /// An action's `input`: a line of text, typed before the confirm.
+    /// An action's `input`: a line of text, typed before the confirm. `row`
+    /// is the row selected when it opened, the one the answer goes to;
+    /// `target` says which, for the popup.
     Input {
         action: usize,
         text: String,
+        row: Option<Value>,
+        target: String,
     },
     Result {
         title: String,
@@ -158,23 +167,15 @@ pub enum Hit {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Refresh(Vec<usize>),
-    Run { action: usize, args: Value },
+    Run {
+        action: usize,
+        args: Value,
+        command: Option<super::command::Command>,
+    },
     ReadOnly(bool),
     /// Put this text on the clipboard (OSC 52).
     Copy(String),
     Quit,
-}
-
-/// One argument as a shell would need it typed, so a confirm shows exactly
-/// what runs: plain words bare, the rest in single quotes.
-fn shell_word(w: &str) -> String {
-    let plain = !w.is_empty()
-        && w.chars().all(|c| c.is_alphanumeric() || "-_./:=@%+,".contains(c));
-    if plain {
-        w.to_string()
-    } else {
-        format!("'{}'", w.replace('\'', "'\\''"))
-    }
 }
 
 /// May an action run now? Only from a person at a terminal, never in
@@ -558,21 +559,37 @@ impl Dash {
             self.status = Some((why.into(), true));
             return;
         }
-        if self.dash.actions[a].input.is_some() {
+        let action = &self.dash.actions[a];
+        let row = action.panel.and_then(|p| self.selected_row(p));
+        if action.input.is_some() {
+            let target = match (action.panel, &row) {
+                (Some(p), Some(r)) => {
+                    let ps = &self.panels[p];
+                    let caption = ps.data.as_ref().ok().and_then(|d| d.caption(ps.selected, &self.dash.panels[p].fmt));
+                    let ids = super::command::target(&action.args, r)
+                        .iter()
+                        .map(|(k, v)| format!("{k} {}", super::command::visible(&v.to_string())))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    caption.into_iter().chain((!ids.is_empty()).then_some(ids)).collect::<Vec<_>>().join(" · ")
+                }
+                _ => String::new(),
+            };
             self.popup = Some(Popup::Input {
                 action: a,
                 text: String::new(),
+                row,
+                target,
             });
             return;
         }
-        self.confirm_action(a, None);
+        self.confirm_action(a, None, row);
     }
 
-    /// Fill the action from the selected row (and the typed input), then
-    /// ask y/N with the exact call.
-    fn confirm_action(&mut self, a: usize, input: Option<String>) {
+    /// Fill the action from `row` (and the typed input), then ask y/N with
+    /// the exact call.
+    fn confirm_action(&mut self, a: usize, input: Option<String>, mut row: Option<Value>) {
         let action = &self.dash.actions[a];
-        let mut row = action.panel.and_then(|p| self.selected_row(p));
         if let Some(text) = input {
             match &mut row {
                 Some(Value::Object(m)) => {
@@ -581,8 +598,23 @@ impl Dash {
                 _ => row = Some(serde_json::json!({ "input": text })),
             }
         }
-        match super::spec::fill(&action.args, row.as_ref()) {
-            Ok(args) => self.popup = Some(Popup::Confirm { action: a, args }),
+        let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
+            let command = match action.via {
+                Via::Exec => Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?),
+                _ => None,
+            };
+            Ok((args, command))
+        });
+        match filled {
+            Ok((args, command)) => {
+                self.popup = Some(Popup::Confirm {
+                    action: a,
+                    args,
+                    command,
+                    scroll: 0,
+                    review: Default::default(),
+                })
+            }
             Err(e) => self.status = Some((format!("{}: {e:#}", action.label), true)),
         }
     }
@@ -604,11 +636,22 @@ impl Dash {
         let popup = self.popup.as_mut()?;
         match popup {
             Popup::Commands { .. } => self.commands_key(code),
-            Popup::Confirm { action, args } => match code {
+            Popup::Confirm {
+                action,
+                args,
+                command,
+                scroll,
+                review,
+            } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    if let Some(why) = review.get().why_not() {
+                        self.status = Some((why.into(), true));
+                        return None;
+                    }
                     let effect = Effect::Run {
                         action: *action,
                         args: args.clone(),
+                        command: command.clone(),
                     };
                     self.popup = None;
                     // The gate again: a refresh may have started since the confirm opened.
@@ -623,7 +666,21 @@ impl Dash {
                     self.status = Some(("cancelled; nothing was sent".into(), false));
                     None
                 }
-                _ => None,
+                _ => {
+                    let r = review.get();
+                    let (max, page) = (r.rows.saturating_sub(r.page as usize), (r.page as usize).max(1));
+                    *scroll = match code {
+                        KeyCode::Down | KeyCode::Char('j') => *scroll + 1,
+                        KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
+                        KeyCode::PageDown | KeyCode::Char(' ') => *scroll + page,
+                        KeyCode::PageUp => scroll.saturating_sub(page),
+                        KeyCode::Home | KeyCode::Char('g') => 0,
+                        KeyCode::End | KeyCode::Char('G') => max,
+                        _ => *scroll,
+                    }
+                    .min(max);
+                    None
+                }
             },
             Popup::ReadOnly { .. } => match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -657,7 +714,7 @@ impl Dash {
                 }
                 None
             }
-            Popup::Input { action, text } => {
+            Popup::Input { action, text, row, .. } => {
                 match code {
                     KeyCode::Char(c) => text.push(c),
                     KeyCode::Backspace => {
@@ -667,9 +724,25 @@ impl Dash {
                         self.status = Some(("type something first, or Esc".into(), true));
                     }
                     KeyCode::Enter => {
-                        let (a, text) = (*action, std::mem::take(text));
+                        let (a, text, row) = (*action, std::mem::take(text), row.take());
                         self.popup = None;
-                        self.confirm_action(a, Some(text));
+                        // The row the popup opened on, if a refresh kept it.
+                        let action = &self.dash.actions[a];
+                        if let (Some(p), Some(r)) = (action.panel, &row) {
+                            let want = super::command::target(&action.args, r);
+                            let kept = self.panels[p].data.as_ref().ok().is_some_and(|d| {
+                                (0..d.len()).filter_map(|j| d.row(j)).any(|x| super::command::target(&action.args, &x) == want)
+                            });
+                            if !kept {
+                                let what = want.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ");
+                                self.status = Some((
+                                    format!("{}: {what} is gone since the popup opened; nothing was sent", action.label),
+                                    true,
+                                ));
+                                return None;
+                            }
+                        }
+                        self.confirm_action(a, Some(text), row);
                     }
                     KeyCode::Esc => {
                         self.popup = None;
@@ -801,6 +874,11 @@ impl Dash {
             if let Popup::Detail { scroll, lines, .. } | Popup::Result { scroll, lines, .. } = p {
                 *scroll =
                     (*scroll as i64 + d).clamp(0, lines.len().saturating_sub(1) as i64) as usize;
+            }
+            if let Popup::Confirm { scroll, review, .. } = p {
+                let r = review.get();
+                let max = r.rows.saturating_sub(r.page as usize) as i64;
+                *scroll = (*scroll as i64 + d.signum()).clamp(0, max) as usize;
             }
             return;
         }
@@ -2130,11 +2208,25 @@ impl Dash {
                 }
                 ("keys".into(), pal.accent, l, vec![], 0)
             }
-            Popup::Input { action, text } => {
+            Popup::Input {
+                action,
+                text,
+                target,
+                ..
+            } => {
                 let a = &self.dash.actions[*action];
                 let ask = a.input.clone().unwrap_or_default();
-                let l = vec![
-                    Line::from(Span::styled(ask, Style::default().fg(pal.text).add_modifier(Modifier::BOLD))),
+                let mut l = vec![Line::from(Span::styled(
+                    ask,
+                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
+                ))];
+                if !target.is_empty() {
+                    l.push(Line::from(vec![
+                        Span::styled("for  ", self.st(pal.muted)),
+                        Span::styled(target.clone(), self.st(pal.accent)),
+                    ]));
+                }
+                l.extend([
                     Line::from(""),
                     Line::from(vec![
                         Span::styled("› ", self.st(pal.accent)),
@@ -2146,25 +2238,28 @@ impl Dash {
                         "Enter  show what will run · Esc  cancel",
                         self.st(pal.muted),
                     )),
-                ];
+                ]);
                 (a.label.clone(), pal.accent, l, vec![], 0)
             }
-            Popup::Confirm { action, args } if self.dash.actions[*action].via == Via::Exec => {
+            Popup::Confirm {
+                action,
+                command: Some(c),
+                scroll,
+                ..
+            } => {
                 let a = &self.dash.actions[*action];
-                let command = super::exec_argv(args)
-                    .iter()
-                    .map(|w| shell_word(&crate::translate::clean(w)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let l = vec![
+                let mut l = vec![
                     Line::from(Span::styled(
                         a.confirm.clone(),
                         Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
                     )),
                     Line::from(""),
-                    Line::from(Span::styled("runs, without a shell:", self.st(pal.muted))),
-                    Line::from(Span::styled(format!("  {command}"), self.st(pal.text))),
+                    Line::from(Span::styled(
+                        "runs, without a shell, each argument as written:",
+                        self.st(pal.muted),
+                    )),
                 ];
+                l.extend(c.lines().into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
                 (
                     a.label.clone(),
                     pal.warn,
@@ -2173,10 +2268,15 @@ impl Dash {
                         ("y  Yes, run it".into(), Hit::Yes, pal.warn),
                         ("n  No".into(), Hit::No, pal.text),
                     ],
-                    0,
+                    *scroll,
                 )
             }
-            Popup::Confirm { action, args } => {
+            Popup::Confirm {
+                action,
+                args,
+                scroll,
+                ..
+            } => {
                 let a = &self.dash.actions[*action];
                 let mut l = vec![
                     Line::from(Span::styled(
@@ -2186,7 +2286,7 @@ impl Dash {
                     Line::from(""),
                     Line::from(vec![
                         Span::styled("tool  ", self.st(pal.muted)),
-                        Span::styled(a.via.describe(&a.tool), self.st(pal.text)),
+                        Span::styled(super::command::visible(&a.via.describe(&a.tool)), self.st(pal.text)),
                     ]),
                     Line::from(Span::styled("args", self.st(pal.muted))),
                 ];
@@ -2195,7 +2295,7 @@ impl Dash {
                     .lines()
                 {
                     l.push(Line::from(Span::styled(
-                        format!("  {}", crate::translate::clean(s)),
+                        format!("  {}", super::command::visible(s)),
                         self.st(pal.text),
                     )));
                 }
@@ -2214,7 +2314,7 @@ impl Dash {
                         ("y  Yes, run it".into(), Hit::Yes, pal.warn),
                         ("n  No".into(), Hit::No, pal.text),
                     ],
-                    0,
+                    *scroll,
                 )
             }
             Popup::ReadOnly { tools } => {
@@ -2258,7 +2358,15 @@ impl Dash {
             + 4)
         .clamp(30, 90)
         .min(area.width.saturating_sub(2));
-        // Long lines wrap: the confirm shows the whole tool and every argument.
+        // Long lines wrap: the confirm shows the whole tool and every
+        // argument, cut by character so no space hides at a row's end.
+        let lines: Vec<Line> = match popup {
+            Popup::Confirm { .. } => lines
+                .into_iter()
+                .flat_map(|l| super::command::hard_wrap(l, w.saturating_sub(4) as usize))
+                .collect(),
+            _ => lines,
+        };
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
         let rows = body.line_count(w.saturating_sub(4)) as u16;
         let extra = if buttons.is_empty() { 2 } else { 4 };
@@ -2293,7 +2401,21 @@ impl Dash {
             body.scroll((scroll.min(max_scroll) as u16, 0)),
             Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
         );
-        if !buttons.is_empty() {
+        // A confirm answers y only once every line of it has been on screen.
+        let waiting = match popup {
+            Popup::Confirm { review, .. } => {
+                let seen = review.get().saw(w.saturating_sub(4), body_h, rows as usize, scroll.min(max_scroll));
+                review.set(seen);
+                seen.why_not()
+            }
+            _ => None,
+        };
+        if let (Some(why), false) = (waiting, inner.is_empty()) {
+            f.render_widget(
+                Paragraph::new(Span::styled(why, self.st(pal.warn))).alignment(ratatui::layout::Alignment::Center),
+                Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
+            );
+        } else if !buttons.is_empty() && !inner.is_empty() {
             let y = inner.bottom() - 1;
             let spans: Vec<Span> = buttons
                 .iter()
@@ -2703,13 +2825,7 @@ mod tests {
             "a click only opens the confirm"
         );
         let want = json!({"to": "mei@example.com", "amount": 899.0});
-        assert_eq!(
-            d.popup,
-            Some(Popup::Confirm {
-                action: 0,
-                args: want.clone()
-            })
-        );
+        assert!(matches!(&d.popup, Some(Popup::Confirm { action: 0, args, .. }) if *args == want));
         let t = render(&d, 100, 50);
         find(&t, "send_receipt on mail-mcp");
         find(&t, "mei@example.com");
@@ -2730,7 +2846,8 @@ mod tests {
             click(&mut d, find(&t, "y  Yes, run it")),
             Some(Effect::Run {
                 action: 0,
-                args: want
+                args: want,
+                command: None,
             })
         );
     }
@@ -2764,9 +2881,12 @@ mod tests {
         assert_eq!(d.key(key(KeyCode::Char('x'))), None);
         assert_eq!(d.key(key(KeyCode::Enter)), None, "only y runs it");
         assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        assert_eq!(d.key(key(KeyCode::Char('y'))), None, "not before it was drawn");
+        render(&d, 100, 50);
         let run = d.key(key(KeyCode::Char('y')));
         assert!(matches!(run, Some(Effect::Run { action: 0, .. })));
         d.key(key(KeyCode::Char('e')));
+        render(&d, 100, 50);
         d.start_refresh(&[1]);
         assert_eq!(
             d.key(key(KeyCode::Char('y'))),

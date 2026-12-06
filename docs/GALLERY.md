@@ -5724,6 +5724,8 @@ source = "motion"
 kind = "listening"
 value = "voice.level"
 elapsed = "voice.seconds"
+
+# Cards: data display (cards.rs, ui/cards.rs).
 ```
 
 30x6:
@@ -5775,6 +5777,107 @@ elapsed = "voice.seconds"
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                    : commands  ? help  q quit
+```
+
+### stat_card
+
+```toml
+[[source]]
+id = "cards"
+file = "data/cards.json"
+refresh_every = "2s"
+
+[[panel]]
+title = "stat_card · revenue against last month"
+source = "cards"
+kind = "stat_card"
+value = "stats.revenue.now"
+compare = "stats.revenue.before"
+period = "last month"
+format = "money"
+note = "Visitors for the last 6 months"
+size = "medium"
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ stat_card · revenue against╮
+│ $1,254.42                  │
+│ ▲ +12.9% vs last month     │
+╰ $1,254.42 vs $1,111.11… ───╯
+  : commands  ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ stat_card · revenue against last month ──────── just now ╮
+│   ▀█    ▀▀█ █▀▀ █ █   █ █ ▀▀█                            │
+│ $  █    █▀▀ ▀▀█ ▀▀█   ▀▀█ █▀▀                            │
+│   ▀▀▀ ▀ ▀▀▀ ▀▀▀   ▀ ▀   ▀ ▀▀▀                            │
+│                                                          │
+│ ▲ +12.9% +$143.31 vs last month                          │
+│ Trending up ↗                                            │
+│ Visitors for the last 6 months                           │
+╰ $1,254.42 vs $1,111.11 last month ───────────────────────╯
+
+
+
+
+
+
+
+
+
+                                : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ stat_card · revenue against last month ──────────────────────────────────────────────────────────────────────────────────────────────────────────── just now ╮
+│   ▀█    ▀▀█ █▀▀ █ █   █ █ ▀▀█                                                                                                                                │
+│ $  █    █▀▀ ▀▀█ ▀▀█   ▀▀█ █▀▀                                                                                                                                │
+│   ▀▀▀ ▀ ▀▀▀ ▀▀▀   ▀ ▀   ▀ ▀▀▀                                                                                                                                │
+│                                                                                                                                                              │
+│ ▲ +12.9% +$143.31 vs last month                                                                                                                              │
+│ Trending up ↗                                                                                                                                                │
+│ Visitors for the last 6 months                                                                                                                               │
+╰ $1,254.42 vs $1,111.11 last month ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

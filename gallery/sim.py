@@ -531,9 +531,24 @@ def motion():
     return {"queues": queues, "sync": sync, "timers": timers, "flags": flags, "voice": voice}
 
 
+def cards():
+    """For the card kinds: section stats with last month's figures (they
+    tick every few seconds, so a stat card's change line moves)."""
+    s = int(NOW)
+    tick = s // 5
+    stats = {
+        "revenue": {"now": round(1250 + 40 * math.sin(tick / 3), 2), "before": 1111.11},
+        "customers": {"now": 1234 + int(6 * math.sin(tick / 4)), "before": 1408},
+        "accounts": {"now": 45678, "before": 45678},
+        "growth": {"now": round(4.5 + 0.3 * math.sin(tick / 5), 1), "before": 0},
+        "spend": {"now": round(342.5 + 12 * math.sin(tick / 6), 2), "before": 298},
+    }
+    return {"updated": iso(NOW), "stats": stats}
+
+
 FEEDS = {f.__name__: f for f in [prices, agents, tasks, logs, metrics, events, deploys, checks,
                                   funnel, activity, jobs, build, request, approvals, pipeline, thread, diff,
-                                  fleet, motion]}
+                                  fleet, motion, cards]}
 
 
 def write_all(folder):

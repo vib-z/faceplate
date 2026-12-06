@@ -1,0 +1,25 @@
+{
+ "updated": "2026-12-05T19:46:40Z",
+ "stats": {
+  "revenue": {
+   "now": 1254.42,
+   "before": 1111.11
+  },
+  "customers": {
+   "now": 1229,
+   "before": 1408
+  },
+  "accounts": {
+   "now": 45678,
+   "before": 45678
+  },
+  "growth": {
+   "now": 4.8,
+   "before": 0
+  },
+  "spend": {
+   "now": 341.84,
+   "before": 298
+  }
+ }
+}

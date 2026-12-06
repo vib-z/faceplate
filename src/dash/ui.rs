@@ -27,6 +27,7 @@ use crate::theme::Palette;
 pub mod charts;
 mod agents;
 mod body;
+mod cards;
 mod commands;
 mod compact;
 mod fresh;
@@ -309,7 +310,12 @@ impl Dash {
             let now = st.and_then(|s| s.now.as_ref()).map(|f| &f.result);
             let prev = st.and_then(|s| s.prev.as_ref()).map(|f| &f.result);
             let ps = &mut self.panels[i];
-            let data = evaluate(p, now).map(|d| table::arrange(&mut self.charts.arrange, i, p, d));
+            // The last different result: a KPI's change line and a card's
+            // baseline (a stat card without compare, a leaderboard's moves).
+            let earlier = prev.and_then(|r| evaluate(p, Some(r)).ok());
+            let data = evaluate(p, now)
+                .map(|d| table::arrange(&mut self.charts.arrange, i, p, d))
+                .map(|d| crate::dash::cards::enrich_data(d, earlier.as_ref()));
             let old = std::mem::replace(&mut ps.data, data);
             ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
@@ -322,9 +328,7 @@ impl Dash {
                 ps.before = old.ok();
                 news.push(i);
             }
-            ps.prev_number = prev
-                .and_then(|r| evaluate(p, Some(r)).ok())
-                .and_then(|d| d.kpi_number());
+            ps.prev_number = earlier.and_then(|d| d.kpi_number());
             let len = ps.data.as_ref().map_or(0, PanelData::len);
             ps.selected = ps.selected.min(len.saturating_sub(1));
             ps.offset = ps.offset.min(len.saturating_sub(1));
@@ -517,6 +521,7 @@ impl Dash {
             }
             k if charts::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
             k if motion::scrolls(k) => self.len(panel).saturating_sub(self.view(panel)),
+            k if cards::scrolls(k) => return self.card_scroll(panel, d),
             _ => 0,
         };
         let ps = &mut self.panels[panel];
@@ -799,6 +804,9 @@ impl Dash {
         if let Some(effect) = self.motion_key(k) {
             return effect;
         }
+        if let Some(effect) = self.card_key(k) {
+            return effect;
+        }
         match k.code {
             KeyCode::Esc if self.has_filter(self.focus) => self.clear_filter(self.focus),
             KeyCode::Esc if self.zoom => self.set_zoom(false),
@@ -906,6 +914,7 @@ impl Dash {
                     self.dash.panels[i].kind,
                     Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter
                 ) || motion::scrolls(self.dash.panels[i].kind)
+                    || cards::scrolls(self.dash.panels[i].kind)
                     || self.dash.panels[i].kind.is_collab() =>
             {
                 self.scroll(i, d.signum() * 3)
@@ -1344,6 +1353,7 @@ impl Dash {
             | Kind::Typewriter
             | Kind::Toggle
             | Kind::Listening => self.motion_height(i),
+            Kind::StatCard => self.card_height(i),
         }
     }
 
@@ -1481,6 +1491,7 @@ impl Dash {
             | PanelData::Plot(_)) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
+            PanelData::Card(c) => self.draw_card(f, i, inner, c, color, hovered),
         }
     }
 

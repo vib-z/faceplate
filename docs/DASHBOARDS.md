@@ -731,6 +731,45 @@ items = "jobs"
 fields = { secs = "duration" }  # the default names already cover these rows
 ```
 
+## Card kinds
+
+Card kinds display data the way a web dashboard's cards, tables and lists do, after the shadcn/ui blocks, and keep the house rules: theme colours by role, every number printed, a glyph and a word for each state, and a one-line form that drops whole words as the box narrows. Each moves in four ways, named in its **Motion** line: how it enters on its first data, how it shows an update, how it asks for attention, and how it reads at rest. Under reduced motion (`motion = false` or `MCP_VIEW_REDUCED_MOTION=1`) and in `--print`, each draws its rest frame at once.
+
+| Kind | Shows | Fields |
+|---|---|---|
+| `stat_card` | a KPI as a card: the value, its change as a badge with the period, a trend line and a note | `value`, `compare`, `period`, `note`, `good`, `format`, `agg`, `warn`, `bad` |
+
+### stat_card
+
+The section card of shadcn's dashboard: the value in big digits (bold text when the box is narrow), then a badge `▲ +12.5%` in the good or bad role with the amount and the period (`+$138.89 vs last month`), a bold trend line (`Trending up ↗`) and a muted note. `compare` is a number or a path. Without it the card measures against its previous different result and says `since last change`. `good = "down"` makes a fall the good kind, for costs, errors and latency: the trend line then says `· better` or `· worse`. No change reads `■ 0.0% flat`; a change from zero reads `▲ new`, since it has no percent; a value that is not a number reads `—`, and so does a badge without both numbers. `warn` and `bad` work as on a KPI. Four stat cards in a row make the section-cards strip, and on a tight board each joins the number strip.
+
+- One line: `$1,250.00 ▲ +12.5% vs last month`, then `$1,250.00 ▲ +12.5%`, then `$1.2k ▲ +12.5%`, then `$1.2k ▲12.5%`.
+- Hover: `$1,250.00 vs $1,111.11 last month` on the bottom edge. Enter opens the inspector.
+- `--json`: `{value, text, compare, delta, delta_pct, badge, better, period, note}`.
+- **Motion**: in, a scan skeleton in the card's shape while it loads, then the number counts up from zero in eased eighths over half a second while the trend and note arrive top down, and the badge draws last in a row kept for it. Update: the number settles to its new value in three steps and goes bold from its first changed digit for 300 ms; the badge's arrow changes only when the sign does; the title pings. Attention: crossing `warn` or `bad` pulses the value reversed twice, then it stays bold with its word beside the badge, and a toast says why. Rest: value, badge with sign, percent and period, trend and note.
+
+```toml
+[[panel]]
+title = "Total Revenue"
+source = "sales"
+kind = "stat_card"
+value = "revenue.this_month"
+compare = "revenue.last_month"
+period = "last month"
+format = "money"
+note = "Visitors for the last 6 months"
+
+[[panel]]
+title = "Cloud spend"
+source = "billing"
+kind = "stat_card"
+value = "spend.month"
+compare = "spend.last_month"
+period = "last month"
+format = "money"
+good = "down"                   # a rise is the bad kind
+```
+
 ## Mapping language
 
 A path walks the tool's result: `structuredContent` when the server sends it, else the JSON in its text (when one block holds JSON and the rest is a note, that block), else the text itself. A string holding a pipe table (`day|views` then rows, or Markdown pipes) reads as rows named by its header.

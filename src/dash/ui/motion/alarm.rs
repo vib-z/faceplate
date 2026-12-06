@@ -52,10 +52,12 @@ impl Dash {
         let ps = &self.panels[i];
         let now = match &ps.data {
             Ok(PanelData::Kpi(v)) => to_number(v),
+            Ok(PanelData::Card(c @ crate::dash::cards::Card::Stat(_))) => c.number(),
             _ => None,
         };
         let was = match &ps.before {
             Some(PanelData::Kpi(v)) => to_number(v),
+            Some(PanelData::Card(c @ crate::dash::cards::Card::Stat(_))) => c.number(),
             _ => None,
         };
         (now, was)
@@ -75,7 +77,7 @@ impl Dash {
     pub(super) fn toast_crossings(&mut self, i: usize) {
         let p = &self.dash.panels[i];
         let pairs: Vec<(String, Option<f64>, Option<f64>)> = match &self.panels[i].data {
-            Ok(PanelData::Kpi(_)) => {
+            Ok(PanelData::Kpi(_) | PanelData::Card(crate::dash::cards::Card::Stat(_))) => {
                 let (now, was) = self.kpi_numbers(i);
                 vec![(String::new(), now, was)]
             }

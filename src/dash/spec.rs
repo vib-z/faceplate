@@ -66,7 +66,7 @@ pub struct SourceSpec {
     pub refresh_every: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Kpi,
@@ -139,6 +139,17 @@ pub enum Kind {
     Typewriter,
     Toggle,
     Listening,
+    // Cards: data display, evaluated in cards.rs and drawn in ui/cards.rs.
+    /// A KPI as a card: the value, its change as a badge, a trend and a note.
+    #[serde(rename = "stat_card", alias = "statcard")]
+    StatCard,
+}
+
+impl Kind {
+    /// The name a spec writes: `stat_card`, `jobprogress`.
+    pub fn name(self) -> String {
+        serde_json::to_value(self).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -275,6 +286,12 @@ pub struct PanelSpec {
     pub down: Option<String>,
     /// Progress and steps: seconds taken; a finished line shows it.
     pub elapsed: Option<String>,
+    /// Stat card: what `compare` is ("last month"); the delta says "vs last month".
+    pub period: Option<String>,
+    /// Stat card: a muted line under the trend ("Visitors for the last 6 months").
+    pub note: Option<String>,
+    /// Which way is good: "up" (the default) or "down", for costs and errors.
+    pub good: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -411,6 +428,8 @@ pub struct Panel {
     pub up: Option<Expr>,
     pub down: Option<Expr>,
     pub elapsed: Option<Expr>,
+    /// Card kinds (stat_card, tree, cohort...): roles and options.
+    pub cards: Option<super::cards::Config>,
 }
 
 #[derive(Debug, Clone)]
@@ -1120,7 +1139,9 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => need(value.is_some(), "needs value")?,
+        Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
     }
+    let cards = super::cards::compile(p).map_err(|e| e.context(what.clone()))?;
     let collab = if p.kind.is_collab() {
         Some(super::collab::compile(p).map_err(|e| e.context(what.clone()))?)
     } else {
@@ -1130,6 +1151,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         && !matches!(
             p.kind,
             Kind::Kpi
+                | Kind::StatCard
                 | Kind::Gauge
                 | Kind::Bar
                 | Kind::Line
@@ -1143,7 +1165,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         && !super::charts_model::takes_agg(p.kind)
     {
         bail!(
-            "{what}: agg works on kpi, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
+            "{what}: agg works on kpi, stat_card, gauge, bar, line, sparkline, pie, progress, meter, queue and transfer panels"
         );
     }
 
@@ -1186,6 +1208,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
     }
     let size = p.size.unwrap_or(match p.kind {
         Kind::Kpi | Kind::Gauge => Size::Small,
+        k if k.is_card() => super::cards::default_size(k),
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
         Kind::Agenda | Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => Size::Large,
@@ -1239,6 +1262,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         up,
         down,
         elapsed,
+        cards,
     })
 }
 

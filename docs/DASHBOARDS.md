@@ -1274,6 +1274,14 @@ alert = 10   # a toast at this size
 
 Motion: in: the rows cascade top down on the board's entrance clock · update: new prints come in at the top one a frame and push the others down (a few a frame when more than eight came); a large print is bold for 300 ms and keeps its `★`; the title's stats settle · attention: a print at least `alert` posts a toast · rest: the tape of prints.
 
+Known limits of the market kinds (`orderbook`, `trades`) and of times, all past what a terminal board needs:
+
+- Order book depth rounds at no more than 300 decimals, so sizes near `1e-301` total 0.
+- A `group` near `1e308` can round a price past the largest number; it shows as infinite rather than as a panel error.
+- A tape whose sides differ by more than about 300 orders of magnitude (`1e308` against `1e-300`) loses the smaller side from `buy_share` and the title.
+- `buy_share` in JSON is the plain ratio: a side under a millionth of the other rounds it to 0 or 1, though the title keeps `<1%` or `99%`.
+- Times hold about a microsecond as Unix seconds in a float: nanoseconds apart tie, and a shorter interval reads 0 s.
+
 ### beam
 
 Sources into a hub and the hub out to sinks: connectors into a board, webhooks into an app, MCP servers into an agent. Sources sit in a column on the left, the hub is a box in the middle and sinks are on the right, joined by rounded edges (`╮`, `╰`) that meet the hub at `┤` and `├`. Each edge's rate sits on it, short and in the panel's suffix (`42/min`). A failing edge is dashed (`╌`) and its node says `✕` in place of `●`. When the box is too small to draw it, it lists the edges, `✕ stripe → agent 42/min failing`; the one-line form is `4 in → agent → 2 out · ✕ 1 failing (stripe)`, dropping words to fit. Hovering an edge or its node gives `stripe → agent 42/min · 1,204 events · last 19:46:39 · ✕ 401 Unauthorized`; a click selects it.

@@ -455,6 +455,17 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_end_id_names_the_place_it_joins_for_later_routes() {
+        let mut d = board(ROUTES);
+        let a = json!({"name": "A", "lat": 10.0, "lon": 10.0, "id": null});
+        let b = json!({"name": "B", "lat": 20.0, "lon": 40.0});
+        let inline = json!({"name": "A", "lat": 10.0, "lon": 10.0, "id": "a-explicit"});
+        feed(&mut d, 0, json!({"places": [a, b], "routes": [{"from": inline, "to": "B", "rate": 3}, {"from": "a-explicit", "to": "B", "rate": 4}]}));
+        let Ok(crate::dash::model::PanelData::Motion2(Data::Routes(g))) = &d.panels[0].data else { panic!("{:?}", d.panels[0].data) };
+        assert_eq!((g.places.len(), g.routes[0].from), (2, g.routes[1].from));
+    }
+
+    #[test]
     fn a_refresh_that_drops_unused_places_keeps_each_route_on_its_own() {
         let mut d = board(ROUTES);
         let p = |n: &str, lon: f64| json!({"name": n, "lat": 10.0, "lon": lon});

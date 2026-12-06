@@ -8,7 +8,7 @@ use anyhow::Result;
 use super::Options;
 
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
-const DATA: [(&str, &str); 24] = [
+const DATA: [(&str, &str); 25] = [
     ("prices", include_str!("../../gallery/data/prices.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
@@ -22,6 +22,7 @@ const DATA: [(&str, &str); 24] = [
     ("deals", include_str!("../../gallery/data/deals.json")),
     ("goals", include_str!("../../gallery/data/goals.json")),
     ("hosts", include_str!("../../gallery/data/hosts.json")),
+    ("meetings", include_str!("../../gallery/data/meetings.json")),
     ("agents", include_str!("../../gallery/data/agents.json")),
     ("tasks", include_str!("../../gallery/data/tasks.json")),
     ("jobs", include_str!("../../gallery/data/jobs.json")),
@@ -187,7 +188,7 @@ mod tests {
         let dash = Dashboard::parse(SPEC).expect("gallery spec");
         let kinds: std::collections::BTreeSet<String> =
             dash.panels.iter().map(|p| format!("{:?}", p.kind)).collect();
-        assert_eq!(kinds.len(), 52, "add the new kind to gallery/gallery.toml: {kinds:?}");
+        assert_eq!(kinds.len(), 53, "add the new kind to gallery/gallery.toml: {kinds:?}");
         for (name, text) in DATA {
             serde_json::from_str::<serde_json::Value>(text)
                 .unwrap_or_else(|e| panic!("gallery/data/{name}.json: {e}"));

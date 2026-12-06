@@ -350,7 +350,7 @@ What an agent should use: `--json` to read numbers and rows; `rex capture -b BLO
 
 ## Chart kinds
 
-Fifteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary.
+Sixteen more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary.
 
 Chart fields, on top of the panel fields above:
 
@@ -569,6 +569,19 @@ kind = "multiples"
 label = "samples[].t"
 split_by = "samples[].host"
 value = "samples[].cpu"
+```
+
+### agenda
+
+A month and the events coming up. The month grid starts on Monday, shows today reversed, and marks each day with an event in bold with a `•`. Beside it (or above it, in a tall narrow panel) the upcoming events are listed from the start of today: the day's name on its first event, then the time (or `all day` for an event given as a date) and the title. Events already over are dimmed. The last line names the next one: `next: Deploy window · Today 21:00 · in 1h 13m`. Arrows walk the events and the month follows the selection; a click on a marked day picks its first event. In a short panel only the list and that line show, and in one row only the line.
+
+```toml
+[[panel]]
+title = "This month"
+source = "meetings"
+kind = "agenda"
+label = "meetings[].title"     # each event's title
+value = "meetings[].start"     # a time (ISO or epoch) or a date (2026-12-09)
 ```
 
 ### image

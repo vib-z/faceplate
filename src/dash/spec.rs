@@ -83,6 +83,8 @@ pub enum Kind {
     Scorecard,
     Multiples,
     Image,
+    /// A month calendar beside the upcoming events.
+    Agenda,
     Agents,
     Tasks,
     JobProgress,
@@ -987,7 +989,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         | Kind::Treemap
         | Kind::Scorecard
         | Kind::Multiples
-        | Kind::Image => {}
+        | Kind::Image
+        | Kind::Agenda => {}
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress
@@ -1089,6 +1092,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Kpi | Kind::Gauge => Size::Small,
         Kind::Sparkline | Kind::Pie => Size::Medium,
         Kind::Scorecard | Kind::Waffle | Kind::Image => Size::Medium,
+        Kind::Agenda => Size::Large,
         k if k.is_collab() => super::collab::default_size(k),
         Kind::Tape => Size::Full,
         Kind::Steps | Kind::Level | Kind::Transfer => Size::Medium,

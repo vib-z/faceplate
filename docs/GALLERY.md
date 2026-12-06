@@ -3947,6 +3947,103 @@ size = "large"
                                                                                                                                                  ? help  q quit
 ```
 
+### agenda
+
+```toml
+[[source]]
+id = "meetings"
+file = "data/meetings.json"
+
+[[panel]]
+title = "agenda · this month and what is next"
+source = "meetings"
+kind = "agenda"
+label = "meetings[].title"
+value = "meetings[].start"
+size = "large"
+```
+
+30x6:
+
+```text
+● live · 2s  updated just now
+╭ agenda · this month and wha╮
+│Today  09:00    Stand-up    │
+│next: Deploy window · Today │
+╰ Stand-up · Today 09:00 ────╯
+               ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ agenda · this month and what is next ────────────────────╮
+│   December 2026      Today           09:00    Stand-up   │
+│Mo Tu We Th Fr Sa Su                  21:00    Deploy win…│
+│    1  2• 3  4• 5• 6  Mon 7 Dec       09:30    Planning   │
+│ 7• 8  9•10 11•12 13                  14:00    Design rev…│
+│14 15•16 17 18 19 20  Wed 9 Dec       all day  Release no…│
+│21•22 23 24 25 26 27  Fri 11 Dec      16:00    Release 0.9│
+│28 29 30 31           Tue 15 Dec      10:00    Quarterly …│
+│                      Mon 21 Dec      all day  Holiday fr…│
+│                      Tue 5 Jan 2027  09:00    Kickoff    │
+│next: Deploy window · Today 21:00 · in 1h 13m             │
+╰ Stand-up · Today 09:00 ──────────────────────────────────╯
+
+
+
+
+
+
+                                             ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ agenda · this month and what is next ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   December 2026      Today           09:00    Stand-up                                                                                                       │
+│Mo Tu We Th Fr Sa Su                  21:00    Deploy window                                                                                                  │
+│    1  2• 3  4• 5• 6  Mon 7 Dec       09:30    Planning                                                                                                       │
+│ 7• 8  9•10 11•12 13                  14:00    Design review                                                                                                  │
+│14 15•16 17 18 19 20  Wed 9 Dec       all day  Release notes due                                                                                              │
+│21•22 23 24 25 26 27  Fri 11 Dec      16:00    Release 0.9                                                                                                    │
+│28 29 30 31           Tue 15 Dec      10:00    Quarterly review                                                                                               │
+│                      Mon 21 Dec      all day  Holiday freeze starts                                                                                          │
+│                      Tue 5 Jan 2027  09:00    Kickoff                                                                                                        │
+│next: Deploy window · Today 21:00 · in 1h 13m                                                                                                                 │
+╰ Stand-up · Today 09:00 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                 ? help  q quit
+```
+
 ### image
 
 ```toml

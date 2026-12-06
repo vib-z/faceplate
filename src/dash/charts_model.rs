@@ -166,6 +166,10 @@ pub fn compile(what: &str, p: &PanelSpec, _fmt: &NumFmt) -> Result<Chart> {
         )?,
         Candles => need(given == 4, "candles need open, high, low and close")?,
         Bullet | Scorecard => need(p.value.is_some(), "needs value")?,
+        Agenda => need(
+            p.label.is_some() && p.value.is_some(),
+            "an agenda needs label (each event's title) and value (its start: a time or a date)",
+        )?,
         Waffle | Funnel | Treemap => need(one, "needs value or group_by")?,
         Image => need(
             chart.src.is_some() || p.value.is_some(),
@@ -328,6 +332,83 @@ impl BulletRow {
     }
 }
 
+/// One event on an agenda.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    pub title: String,
+    /// Unix seconds.
+    pub start: i64,
+    /// Given as a date with no time.
+    pub all_day: bool,
+    pub row: Value,
+}
+
+/// The local date of a time.
+pub fn date_of(t: i64) -> Option<jiff::civil::Date> {
+    jiff::Timestamp::from_second(t).ok().map(|ts| ts.to_zoned_datetime(super::collab::local()).date())
+}
+
+/// "Today", "Tomorrow", "Yesterday" or "Mon 7 Dec" (with the year when not this one).
+pub fn day_words(t: i64, now: i64) -> String {
+    let (Some(d), Some(today)) = (date_of(t), date_of(now)) else {
+        return String::new();
+    };
+    if d == today {
+        "Today".into()
+    } else if today.tomorrow().ok() == Some(d) {
+        "Tomorrow".into()
+    } else if today.yesterday().ok() == Some(d) {
+        "Yesterday".into()
+    } else if d.year() == today.year() {
+        d.strftime("%a %-d %b").to_string()
+    } else {
+        d.strftime("%a %-d %b %Y").to_string()
+    }
+}
+
+/// When an event starts, in words: "Today 10:00", "Fri 11 Dec all day".
+pub fn when(e: &Event, now: i64) -> String {
+    let at = if e.all_day { "all day".into() } else { super::collab::clock_time(e.start, &super::collab::local(), false) };
+    format!("{} {at}", day_words(e.start, now))
+}
+
+/// "now", "in 25m", "in 2h 14m", "in 3d".
+pub fn until_words(secs: i64) -> String {
+    match secs {
+        s if s < 60 => "now".into(),
+        s if s < 3600 => format!("in {}m", s / 60),
+        s if s < 86_400 && s % 3600 / 60 > 0 => format!("in {}h {}m", s / 3600, s % 3600 / 60),
+        s if s < 86_400 => format!("in {}h", s / 3600),
+        s => format!("in {}d", s / 86_400),
+    }
+}
+
+/// The event an agenda's summary line names: the first not yet started.
+pub fn next_event(events: &[Event], now: i64) -> Option<&Event> {
+    let today = date_of(now);
+    events.iter().find(|e| e.start >= now || (e.all_day && date_of(e.start) == today))
+}
+
+fn agenda(panel: &Panel, rows: &[&Value], skip: usize) -> PanelData {
+    let now = crate::views::now();
+    let today = date_of(now)
+        .and_then(|d| d.to_zoned_datetime(super::collab::local()).ok())
+        .map_or(now, |z| z.timestamp().as_second());
+    let mut all: Vec<Event> = rows
+        .iter()
+        .filter_map(|r| {
+            let v = value(panel).at(r, skip);
+            let start = super::collab::epoch(&v)?;
+            let all_day = matches!(&v, Value::String(s) if s.trim().parse::<jiff::civil::Date>().is_ok());
+            let title = panel.label.as_ref().map_or(Value::Null, |l| l.at(r, skip));
+            Some(Event { title: display(&title, &NumFmt::default()), start, all_day, row: (*r).clone() })
+        })
+        .collect();
+    all.sort_by_key(|e| e.start);
+    let days = all.iter().map(|e| e.start).collect();
+    PanelData::Agenda { events: all.into_iter().filter(|e| e.start >= today).collect(), days }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scorecard {
     pub value: f64,
@@ -373,6 +454,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
         // A gauge with a target, bands or a dial is a one-row bullet.
         Kind::Bullet | Kind::Gauge => PanelData::Bullets(bullets(panel, rows, skip)?),
         Kind::Scorecard => PanelData::Scorecard(scorecard(panel, rows, skip)?),
+        Kind::Agenda => agenda(panel, rows, skip),
         Kind::Image => {
             let src = match &panel.chart.src {
                 Some(s) => s.clone(),
@@ -961,6 +1043,7 @@ pub fn len(d: &PanelData) -> usize {
         PanelData::Candles(c) => c.len(),
         PanelData::Bullets(b) => b.len(),
         PanelData::Scorecard(s) => s.history.len(),
+        PanelData::Agenda { events, .. } => events.len(),
         _ => 0,
     }
 }
@@ -1067,6 +1150,7 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
             s
         }),
         PanelData::Scorecard(sc) => sc.history.get(i).map(|(l, v)| format!("{l} · {}", n(*v))),
+        PanelData::Agenda { events, .. } => events.get(i).map(|e| format!("{} · {}", e.title, when(e, crate::views::now()))),
         _ => None,
     }
 }
@@ -1116,6 +1200,7 @@ pub fn row(d: &PanelData, i: usize) -> Option<Value> {
             .history
             .get(i)
             .map(|(l, v)| json!({"label": l, "value": v})),
+        PanelData::Agenda { events, .. } => events.get(i).map(|e| e.row.clone()),
         _ => None,
     }
 }
@@ -1167,6 +1252,18 @@ pub fn json(d: &PanelData, fmt: &NumFmt) -> Value {
             "history": s.history.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
         }),
         PanelData::Image { src, alt } => json!({"src": short_src(src), "alt": alt}),
+        PanelData::Agenda { events, .. } => {
+            let now = crate::views::now();
+            json!({
+                "events": events.iter().map(|e| json!({
+                    "title": e.title,
+                    "start": jiff::Timestamp::from_second(e.start).map(|t| t.to_string()).unwrap_or_default(),
+                    "all_day": e.all_day,
+                    "text": when(e, now),
+                })).collect::<Vec<_>>(),
+                "next": next_event(events, now).map(|e| &e.title),
+            })
+        }
         _ => Value::Null,
     }
 }
@@ -1220,6 +1317,13 @@ pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
             .join(", "),
         PanelData::Scorecard(s) => format!("shows {} over {} points", n(s.value), s.history.len()),
         PanelData::Image { src, .. } => format!("shows {}", short_src(src)),
+        PanelData::Agenda { events, .. } => {
+            let now = crate::views::now();
+            match next_event(events, now) {
+                Some(e) => format!("{} upcoming; next {} {}", events.len(), e.title, when(e, now)),
+                None => "nothing coming up".into(),
+            }
+        }
         _ => String::new(),
     }
 }
@@ -1258,6 +1362,35 @@ mod tests {
             "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"x\"]\ntool = \"list\"\n[[panel]]\ntitle = \"p\"\nsource = \"s\"\n{body}"
         );
         Dashboard::parse(&text).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn agendas_keep_upcoming_events_and_name_the_next() {
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000))); // Sat 5 Dec 2026 19:46 UTC
+        let rows = json!({"m": [
+            {"t": "Later", "at": "2026-12-07T09:30:00Z"},
+            {"t": "Gone", "at": "2026-12-01T09:00:00Z"},
+            {"t": "Earlier today", "at": "2026-12-05T09:00:00Z"},
+            {"t": "Release", "at": "2026-12-09"},
+            {"t": "No time", "at": "soon"},
+        ]});
+        let PanelData::Agenda { events, days } = eval("kind = \"agenda\"\nlabel = \"m[].t\"\nvalue = \"m[].at\"", rows) else {
+            panic!("an agenda")
+        };
+        assert_eq!(days.len(), 4, "every dated event marks its day");
+        let titles: Vec<&str> = events.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["Earlier today", "Later", "Release"], "from the start of today, in time order");
+        assert!(events[2].all_day && !events[1].all_day);
+        let now = 1_796_500_000;
+        assert_eq!(next_event(&events, now).unwrap().title, "Later");
+        assert_eq!(when(&events[1], now), "Mon 7 Dec 09:30");
+        assert_eq!(when(&events[2], now), "Wed 9 Dec all day");
+        assert_eq!(day_words(now + 86_400, now), "Tomorrow");
+        assert_eq!(
+            [30, 600, 7200, 8040, 3 * 86_400].map(until_words),
+            ["now", "in 10m", "in 2h", "in 2h 14m", "in 3d"]
+        );
+        crate::views::FROZEN_NOW.with(|c| c.set(None));
     }
 
     #[test]

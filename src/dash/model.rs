@@ -49,6 +49,12 @@ pub enum PanelData {
         src: String,
         alt: String,
     },
+    /// Upcoming events in time order, and the start of every event (past
+    /// ones too) to mark days on the month.
+    Agenda {
+        events: Vec<super::charts_model::Event>,
+        days: Vec<i64>,
+    },
     /// Agents, tasks, log, kanban and the other collaboration panels.
     Collab(super::collab::Collab),
     /// Motion kinds: one item per row, or one for the whole result.
@@ -67,7 +73,8 @@ impl PanelData {
             | PanelData::Scatter(_)
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
-            | PanelData::Scorecard(_) => super::charts_model::len(self),
+            | PanelData::Scorecard(_)
+            | PanelData::Agenda { .. } => super::charts_model::len(self),
             PanelData::Collab(c) => c.len(),
             PanelData::Motion(items) => items.len(),
             _ => 0,
@@ -98,7 +105,8 @@ impl PanelData {
             | PanelData::Scatter(_)
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
-            | PanelData::Scorecard(_) => super::charts_model::row(self, i),
+            | PanelData::Scorecard(_)
+            | PanelData::Agenda { .. } => super::charts_model::row(self, i),
             PanelData::Collab(c) => c.row(i),
             PanelData::Motion(items) => items.get(i).map(|x| x.row.clone()),
             _ => None,
@@ -133,7 +141,8 @@ impl PanelData {
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
-            | PanelData::Image { .. } => super::charts_model::json(self, fmt),
+            | PanelData::Image { .. }
+            | PanelData::Agenda { .. } => super::charts_model::json(self, fmt),
             PanelData::Collab(c) => c.json(crate::views::now()),
             PanelData::Motion(items) => json!({"items": items.iter().map(|x| json!({
                 "label": x.label,
@@ -177,7 +186,8 @@ impl PanelData {
             | PanelData::Scatter(_)
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
-            | PanelData::Scorecard(_) => super::charts_model::caption(self, i, fmt),
+            | PanelData::Scorecard(_)
+            | PanelData::Agenda { .. } => super::charts_model::caption(self, i, fmt),
             PanelData::Collab(c) => c.caption(i, crate::views::now()),
             PanelData::Motion(items) => items.get(i).map(|x| x.caption.clone()),
             _ => None,
@@ -441,7 +451,8 @@ pub fn evaluate(panel: &Panel, result: Option<&Value>) -> Result<PanelData, Stri
         | Kind::Treemap
         | Kind::Scorecard
         | Kind::Multiples
-        | Kind::Image => super::charts_model::evaluate(panel, &rows, skip)?,
+        | Kind::Image
+        | Kind::Agenda => super::charts_model::evaluate(panel, &rows, skip)?,
         Kind::Agents
         | Kind::Tasks
         | Kind::JobProgress

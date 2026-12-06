@@ -845,7 +845,8 @@ pub fn check(name: &str, seeds: &[String]) -> Result<bool> {
             | model::PanelData::Candles(_)
             | model::PanelData::Bullets(_)
             | model::PanelData::Scorecard(_)
-            | model::PanelData::Image { .. }) => charts_model::summary(other, &p.fmt),
+            | model::PanelData::Image { .. }
+            | model::PanelData::Agenda { .. }) => charts_model::summary(other, &p.fmt),
             model::PanelData::Collab(c) => c.summary(views::now()),
             model::PanelData::Motion(items) => format!(
                 "{} {}: {}",

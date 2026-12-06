@@ -65,6 +65,10 @@ id = "hosts"
 file = "data/hosts.json"
 
 [[source]]
+id = "meetings"
+file = "data/meetings.json"
+
+[[source]]
 id = "jobs"
 file = "data/jobs.json"
 refresh_every = "2s"
@@ -512,6 +516,14 @@ kind = "multiples"
 label = "samples[].t"
 split_by = "samples[].host"
 value = "samples[].cpu"
+size = "large"
+
+[[panel]]
+title = "agenda · this month and what is next"
+source = "meetings"
+kind = "agenda"
+label = "meetings[].title"
+value = "meetings[].start"
 size = "large"
 
 [[panel]]

@@ -998,7 +998,8 @@ impl Dash {
             | Kind::Treemap
             | Kind::Scorecard
             | Kind::Multiples
-            | Kind::Image => self.chart_height(i),
+            | Kind::Image
+            | Kind::Agenda => self.chart_height(i),
             Kind::Agents
             | Kind::Tasks
             | Kind::JobProgress
@@ -1232,7 +1233,8 @@ impl Dash {
             | PanelData::Candles(_)
             | PanelData::Bullets(_)
             | PanelData::Scorecard(_)
-            | PanelData::Image { .. }) => self.draw_chart(f, i, inner, d, color, hovered),
+            | PanelData::Image { .. }
+            | PanelData::Agenda { .. }) => self.draw_chart(f, i, inner, d, color, hovered),
             PanelData::Collab(c) => self.draw_collab(f, i, inner, c, color, hovered),
             PanelData::Motion(items) => self.draw_motion(f, i, inner, items, color, hovered),
         }

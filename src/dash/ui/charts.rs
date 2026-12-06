@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use super::{Dash, Hit, nice_bounds};
 use crate::dash::charts_model::{
     self as cm, BulletRow, Candle, DAY_NAMES, Dot, MONTH_NAMES, Matrix, Scorecard,
+    Event, date_of, day_words, next_event, until_words, when,
 };
 use crate::dash::mapping::{Format, NumFmt, fmt_num};
 use crate::dash::model::{PanelData, Point};
@@ -56,7 +57,7 @@ pub struct ChartsState {
 
 /// Kinds whose items scroll with the wheel.
 pub fn scrolls(k: Kind) -> bool {
-    matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples)
+    matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples | Kind::Agenda)
 }
 
 pub(super) fn trunc(s: &str, w: usize) -> String {
@@ -267,6 +268,7 @@ impl Dash {
             Kind::Scorecard => 10,
             Kind::Multiples => (n.div_ceil(3) * 4 + 2).clamp(6, 20),
             Kind::Image => 16,
+            Kind::Agenda => 12,
             _ => 8,
         }
     }
@@ -469,6 +471,7 @@ impl Dash {
             PanelData::Bullets(bs) => self.draw_bullets(f, i, r, bs, color, hovered),
             PanelData::Scorecard(sc) => self.draw_scorecard(f, i, r, sc, color, hovered),
             PanelData::Image { src, alt } => self.draw_image(f, i, r, src, alt),
+            PanelData::Agenda { events, days } => self.draw_agenda(f, i, r, events, days, color, hovered),
             _ => {}
         }
     }
@@ -1460,6 +1463,124 @@ impl Dash {
     }
 
     // -----------------------------------------------------------------------
+    // Agenda: a month and the events coming up
+    // -----------------------------------------------------------------------
+
+    /// A month grid (today reversed, days with events marked `•`) beside or
+    /// above the upcoming events, and a line naming the next one. The month
+    /// follows the selected event.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_agenda(&self, f: &mut Frame, i: usize, r: Rect, events: &[Event], days: &[i64], color: Color, hovered: Option<usize>) {
+        if r.width < 4 || r.height == 0 {
+            return;
+        }
+        let pal = &self.palette;
+        let now = crate::views::now();
+        let (sel, hov) = self.picks(i, hovered);
+        let summary = match next_event(events, now) {
+            Some(e) => format!("next: {} · {} · {}", e.title, when(e, now), until_words(e.start - now)),
+            None => "nothing coming up".into(),
+        };
+        let bottom = r.bottom() - 1;
+        put(f.buffer_mut(), r.x, bottom, &summary, r.width, self.st(pal.text));
+        if r.height == 1 {
+            return;
+        }
+        let body = Rect { height: r.height - 1, ..r };
+        let (gw, gh) = (20u16, 8u16);
+        let side = body.width >= gw + 2 + 18 && body.height >= gh;
+        let above = !side && body.width >= gw && body.height >= gh + 3;
+        let list = if side {
+            Rect::new(body.x + gw + 2, body.y, body.width - gw - 2, body.height)
+        } else if above {
+            Rect::new(body.x, body.y + gh + 1, body.width, body.height - gh - 1)
+        } else {
+            body
+        };
+        if side || above {
+            let month = sel
+                .or(hov)
+                .and_then(|k| events.get(k))
+                .and_then(|e| date_of(e.start))
+                .or_else(|| date_of(now));
+            if let Some(month) = month {
+                self.month_grid(f, i, Rect::new(body.x, body.y, gw, gh), month, events, days, color, sel.or(hov));
+            }
+        }
+        // The list: a day's name on its first event, then time and title.
+        let view = list.height as usize;
+        self.visible.borrow_mut()[i] = view.max(1);
+        if events.is_empty() {
+            put(f.buffer_mut(), list.x, list.y, "no upcoming events", list.width, self.st(pal.muted));
+            return;
+        }
+        let offset = self.panels[i].offset.min(events.len().saturating_sub(view));
+        let shown = &events[offset..(offset + view).min(events.len())];
+        let label_w = shown.iter().map(|e| width(&day_words(e.start, now))).max().unwrap_or(5);
+        let focused = i == self.focus;
+        let buf = f.buffer_mut();
+        for (row, e) in shown.iter().enumerate() {
+            let k = offset + row;
+            let y = list.y + row as u16;
+            let first = row == 0 || date_of(shown[row - 1].start) != date_of(e.start);
+            let day = if first { day_words(e.start, now) } else { String::new() };
+            let at = if e.all_day { "all day".to_string() } else { crate::dash::collab::clock_time(e.start, &crate::dash::collab::local(), false) };
+            let line = format!("{day:<w$}  {at:<7}  {}", e.title, w = label_w as usize);
+            let past = e.start < now && !e.all_day;
+            let mut st = self.st(if past { pal.muted } else { pal.text });
+            if focused && sel == Some(k) {
+                st = st.add_modifier(Modifier::REVERSED);
+                put(buf, list.x, y, &" ".repeat(list.width as usize), list.width, st);
+            } else if hov == Some(k) {
+                st = st.add_modifier(Modifier::BOLD);
+            }
+            put(buf, list.x, y, &trunc(&line, list.width as usize), list.width, st);
+            self.hit(Rect::new(list.x, y, list.width, 1), Hit::Item(i, k));
+        }
+    }
+
+    /// One month, Monday first: today reversed, event days bold with `•`,
+    /// the picked event's day underlined. A click on a marked day picks its
+    /// first event.
+    #[allow(clippy::too_many_arguments)]
+    fn month_grid(&self, f: &mut Frame, i: usize, r: Rect, month: jiff::civil::Date, events: &[Event], days: &[i64], color: Color, picked: Option<usize>) {
+        let pal = &self.palette;
+        let today = date_of(crate::views::now());
+        let first = month.first_of_month();
+        let marked: HashSet<jiff::civil::Date> = days.iter().filter_map(|t| date_of(*t)).collect();
+        let picked_day = picked.and_then(|k| events.get(k)).and_then(|e| date_of(e.start));
+        let buf = f.buffer_mut();
+        let title = first.strftime("%B %Y").to_string();
+        put(buf, r.x + r.width.saturating_sub(width(&title)) / 2, r.y, &title, r.width, self.st(pal.text).add_modifier(Modifier::BOLD));
+        put(buf, r.x, r.y + 1, "Mo Tu We Th Fr Sa Su", r.width, self.st(pal.muted));
+        let lead = first.weekday().to_monday_zero_offset() as u16;
+        for d in 1..=first.days_in_month() {
+            let Ok(date) = first.with().day(d).build() else { continue };
+            let cell = lead + d as u16 - 1;
+            let (x, y) = (r.x + cell % 7 * 3, r.y + 2 + cell / 7);
+            let has = marked.contains(&date);
+            let weekend = cell % 7 >= 5;
+            let mut st = self.st(if has { color } else if weekend { pal.muted } else { pal.text });
+            if has {
+                st = st.add_modifier(Modifier::BOLD);
+            }
+            if picked_day == Some(date) {
+                st = st.add_modifier(Modifier::UNDERLINED);
+            }
+            if today == Some(date) {
+                st = st.add_modifier(Modifier::REVERSED);
+            }
+            put(buf, x, y, &format!("{d:>2}"), 2, st);
+            if has {
+                put(buf, x + 2, y, "•", 1, self.st(color));
+                if let Some(k) = events.iter().position(|e| date_of(e.start) == Some(date)) {
+                    self.hit(Rect::new(x, y, 3, 1), Hit::Item(i, k));
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Composition bar: a pie's form when a donut has no room
     // -----------------------------------------------------------------------
 
@@ -2207,6 +2328,8 @@ mod tests {
     /// The shared gallery's chart panels, their files read as the runtime
     /// reads them; `keep` picks panels by title (all chart panels when empty).
     fn gallery(keep: &[&str]) -> Dash {
+        // The time the gallery's captures use, so agendas and ages match.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("gallery");
         let mut dash = Dashboard::parse(&std::fs::read_to_string(dir.join("gallery.toml")).unwrap()).unwrap();
         dash.dir = dir.clone();
@@ -2262,7 +2385,7 @@ mod tests {
     }
 
     /// Text each chart shows at every size, so an agent reading the screen gets it.
-    const NEEDLES: [(&str, &str); 17] = [
+    const NEEDLES: [(&str, &str); 18] = [
         ("gauge · p95 ms as a dial: lower is better, target 250 ms", "570 ms"),
         ("histogram · p95 latency over the last minute (ms)", "p50"),
         ("stacked · signups by day and plan", "Free"),
@@ -2279,6 +2402,7 @@ mod tests {
         ("treemap · pipeline value by stage", "Negotia"),
         ("scorecard · requests per second against a target of 150", "150.1"),
         ("multiples · CPU % by host", "web-1"),
+        ("agenda · this month and what is next", "next: Deploy window"),
         ("image · a picture from a data URI", "A sunset"),
     ];
 

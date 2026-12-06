@@ -73,7 +73,7 @@ size = "large"
 title = "p95 ms · last minute"
 source = "metrics"
 kind = "line"
-value = "series[].p95_ms"
+series = [{ path = "series[].p95_ms", title = "p95" }]
 label = "series[].t | time"
 target = "targets.p95_ms"      # kept once in the result
 size = "large"

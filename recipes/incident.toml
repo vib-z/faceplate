@@ -88,9 +88,9 @@ size = "medium"
 title = "Latency ms · last minute"
 source = "metrics"
 kind = "line"
-value = "series[].p95_ms"
+series = [{ path = "series[].p95_ms", title = "p95" }]
 label = "series[].t | time"
-target = 250                   # the sim's targets.p95_ms; a target path must walk the same rows
+target = "targets.p95_ms"      # kept once in the result
 
 [[panel]]
 title = "Slowest request · last 30 s"

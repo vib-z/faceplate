@@ -520,6 +520,9 @@ pub fn pct_cut(v: f64, max: f64) -> String {
         return "—".into();
     }
     match v / max * 100.0 {
+        // 1e308 of 1e-308 is a percent past what a number holds: no
+        // number for it, and the value and max stay as given.
+        p if !p.is_finite() => "out of range".into(),
         p if p <= 0.0 => format!("{:.0}%", p.ceil()),
         p if p < 1.0 => "<1%".into(),
         // Short of the max is never 100%, however close.
@@ -1854,6 +1857,12 @@ mod tests {
         assert_eq!(ring(100.0).pct(), "100%");
         // Past the max: the text and the alarms read the whole ratio; only the fill stops at full.
         assert_eq!((ring(150.0).pct(), ring(150.0).ratio(), ring(150.0).frac()), ("150%".to_string(), 1.5, 1.0));
+        // Verify 6: 1e308 of 1e-308 read inf% in text and JSON.
+        let spec = "kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"";
+        let d = c2(spec, json!({"r": [{"k": "Move", "v": 1e308, "max": 1e-308}]}));
+        let j = d.json(&NumFmt::default());
+        assert_eq!((j["rings"][0]["pct"].clone(), j["rings"][0]["value"].clone(), j["rings"][0]["max"].clone()), (json!("out of range"), json!(1e308), json!(1e-308)));
+        assert_eq!(d.summary(&NumFmt::default()), "Move out of range");
     }
 
     #[test]

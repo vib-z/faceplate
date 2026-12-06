@@ -2339,6 +2339,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_ring_whose_percent_overflows_says_out_of_range() {
+        // Verify 6: 1e308 of 1e-308 drew inf% beside a full ring.
+        let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"", json!({"r": [{"k": "Move", "v": 1e308, "max": 1e-308}]}));
+        d.hold_still();
+        for (w, h) in [(60, 12), (60, 3), (30, 1)] {
+            let s = draw(&d, w, h);
+            assert!(!s.contains("inf") && s.contains("out of range"), "{w}x{h}\n{s}");
+        }
+    }
+
+    #[test]
     fn a_ring_past_its_max_can_cross_a_line_past_full() {
         // Review 17: the alarm read the fill, capped at 100%, so 150 of 100 never crossed warn = 120.
         let d = one("kind = \"radial\"\nlabel = \"r[].k\"\nvalue = \"r[].v\"\nmax = \"r[].max\"\nwarn = 120", json!({"r": [{"k": "Move", "v": 150, "max": 100}]}));
@@ -2457,6 +2468,27 @@ pub(crate) mod tests {
             assert!(hits.iter().any(|(r, h)| *h == Hit::Item(0, 1) && usize::from(r.x) == gaps[0]), "{w}: the gap names W2\n{s}");
         }
         assert_eq!(d.data_caption(0, &data, 0).unwrap(), "W1 · a 50% · b 50% · of 100");
+    }
+
+    #[test]
+    fn a_picked_sankey_band_is_hit_only_where_its_reveal_has_drawn() {
+        use crate::dash::ui::Hit;
+        // Verify 5: during the entrance, the picked band claimed its whole
+        // path and left 649 blank braille cells that answered the pointer.
+        let d = one("kind = \"sankey\"", json!([{"from": "Left", "to": "Right", "value": 5}]));
+        let mut seen = 0;
+        for frame in 100..=106 {
+            at(&d, frame);
+            let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
+            t.draw(|f| d.draw_panel(f, 0, f.area())).unwrap();
+            let buf = t.backend().buffer().clone();
+            for (r, _) in d.hits.borrow().iter().filter(|(r, h)| *h == Hit::Item(0, 0) && r.width == 1 && r.height == 1) {
+                let c = buf[(r.x, r.y)].symbol().chars().next().unwrap_or(' ');
+                assert!(('\u{2801}'..='\u{28ff}').contains(&c), "frame {frame}: a hit on {c:?} at {},{}", r.x, r.y);
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "the band is hit where it is drawn");
     }
 
     #[test]

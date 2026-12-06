@@ -171,10 +171,19 @@ mod tests {
         assert_eq!(tick(&mut f, &mut t, &d, 20), 0);
     }
 
-    /// The median of 30 frames drawn from scratch (draw, compare, write).
-    /// Cold, the split into pages is made afresh each time, as after a
-    /// resize or new data; warm, it is kept from the frame before, as a tick
-    /// or a hover finds it.
+    /// This thread's CPU time: what a frame costs, not how long the
+    /// scheduler kept it waiting while other tests ran beside it.
+    fn cpu_now() -> Duration {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `t` is a valid timespec for the call to write into.
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    }
+
+    /// The median CPU time of 30 frames drawn from scratch (draw, compare,
+    /// write). Cold, the split into pages is made afresh each time, as
+    /// after a resize or new data; warm, it is kept from the frame before,
+    /// as a tick or a hover finds it.
     fn median_frame(d: &Dash, w: u16, h: u16, cold: bool) -> Duration {
         let (mut f, mut t) = (Frames::default(), term(w, h));
         f.draw(&mut t.0, d).unwrap();
@@ -185,9 +194,9 @@ mod tests {
                 }
                 f.touch();
                 f.shown = None;
-                let start = std::time::Instant::now();
+                let start = cpu_now();
                 f.draw(&mut t.0, d).unwrap();
-                start.elapsed()
+                cpu_now() - start
             })
             .collect();
         each.sort();
@@ -352,8 +361,8 @@ value = "jobs[].state"
 
     /// The frame that splits the pages afresh, as after a resize, new data
     /// or a move of the focus, under the same 20 ms. The gallery's takes
-    /// about 18 ms alone and over 30 under a full test run: the page
-    /// planner's, finding 14 of the review, to turn on once it passes.
+    /// about 18 ms of CPU alone and 23 to 25 under a full test run: the
+    /// page planner's, finding 14 of the review, to turn on once it passes.
     #[test]
     #[ignore = "the page planner: review finding 14"]
     fn a_frame_that_splits_pages_draws_in_under_20_ms() {

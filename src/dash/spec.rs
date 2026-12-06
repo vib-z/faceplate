@@ -582,8 +582,8 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         Kind::Table => need(!columns.is_empty(), "a table needs columns")?,
         Kind::List => need(label.is_some(), "a list needs label")?,
         Kind::Text => need(
-            p.text.is_some() || value.is_some(),
-            "a text panel needs text or value",
+            p.text.is_some() || value.is_some() || p.source.is_some(),
+            "a text panel needs text, value or a source (its whole text)",
         )?,
     }
     if p.agg.is_some()

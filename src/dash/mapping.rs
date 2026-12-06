@@ -254,11 +254,11 @@ pub fn hint(path: &Path, root: &Value) -> String {
 // Values
 // ---------------------------------------------------------------------------
 
-/// Numbers, and strings that hold one ("12", "1,204.5").
+/// Numbers, and strings that hold one ("12", "1,204.5", "1.27%").
 pub fn to_number(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().replace(',', "").parse().ok(),
+        Value::String(s) => s.trim().trim_end_matches('%').replace(',', "").parse().ok(),
         _ => None,
     }
 }
@@ -482,7 +482,12 @@ fn text_tables(v: &mut Value) {
         Value::Array(a) => a.iter_mut().for_each(text_tables),
         Value::Object(o) => o.values_mut().for_each(text_tables),
         Value::String(s) => {
-            if let Some(rows) = parse_text_table(s) {
+            // Some servers nest JSON as a string inside their JSON (Meta Ads
+            // sends "ad_entities": "[{...}]"): walk into it like any JSON.
+            if let Some(mut inner) = crate::translate::parse_json(s) {
+                text_tables(&mut inner);
+                *v = inner;
+            } else if let Some(rows) = parse_text_table(s) {
                 *v = Value::Array(rows);
             }
         }
@@ -751,5 +756,16 @@ mod tests {
         assert!(parse_text_table("not | a table").is_none());
         assert_eq!(epoch_date(1_796_466_796_994.0), "2026-12-05");
         assert_eq!(epoch_date(951_782_400.0), "2000-02-29");
+    }
+
+    #[test]
+    fn json_inside_a_string_and_percent_strings() {
+        let r = json!({"content": [{"type": "text", "text":
+            "{\"ad_entities\": \"[{\\\"name\\\": \\\"A\\\", \\\"ctr\\\": \\\"1.27%\\\"}]\"}"}]});
+        let root = data_root(&r);
+        assert_eq!(root["ad_entities"][0]["name"], "A");
+        assert_eq!(to_number(&root["ad_entities"][0]["ctr"]), Some(1.27));
+        assert_eq!(to_number(&json!("12%")), Some(12.0));
+        assert_eq!(to_number(&json!("%")), None);
     }
 }

@@ -531,8 +531,19 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Countdown
         | Kind::Toggle
         | Kind::Listening => motion::evaluate(panel, &rows, skip),
-        // A stepper reads its rows exactly as steps do.
-        Kind::Stepper => motion::evaluate(&Panel { kind: Kind::Steps, ..panel.clone() }, &rows, skip),
+        // A stepper reads its rows exactly as steps do; a state that is a
+        // number must be a fraction from 0 to 1.
+        Kind::Stepper => {
+            let d = motion::evaluate(&Panel { kind: Kind::Steps, ..panel.clone() }, &rows, skip);
+            if let PanelData::Motion(items) = &d
+                && let Some(it) = items.iter().find(|it| {
+                    !it.state.chars().any(char::is_alphabetic) && it.value.is_some_and(|v| !(0.0..=1.0).contains(&v))
+                })
+            {
+                return Err(format!("step {}: {} is not a fraction from 0 to 1", it.label, it.state));
+            }
+            d
+        }
         // A marquee reads its rows as a tape does; without a label an item
         // is its text alone, and that is its caption.
         Kind::Marquee => {

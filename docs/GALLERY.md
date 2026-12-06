@@ -9194,7 +9194,7 @@ fields = { centre = 'lead ?? "lead"', message = "last_line", at = "since" }
 ```text
  ◆ Gallery · eve…  ⟳ refresh
 ╭ orbit · the …  ▓ 2 blocked ╮
-│◐ core · writing docs/GALLER│
+│▲ research · needs a merge f│
 │+6 more                     │
 ╰ research · blocked… ───────╯
   : commands  ? help  q quit

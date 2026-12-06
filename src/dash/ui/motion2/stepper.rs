@@ -39,9 +39,10 @@ fn step_state(it: &Item) -> State {
     }
 }
 
-/// How far a step is, when its state is a number.
+/// How far a step is, when its state is a number (from 0 to 1: the model
+/// refuses any other).
 fn fraction(it: &Item) -> Option<f64> {
-    it.value.filter(|_| !it.state.chars().any(char::is_alphabetic)).map(|v| v.clamp(0.0, 1.0))
+    it.value.filter(|_| !it.state.chars().any(char::is_alphabetic))
 }
 
 /// A connector of `cells`, filled to `frac` by half cells: `━━╾──`.
@@ -309,6 +310,23 @@ mod tests {
             {"name": "Pay", "state": pay},
             {"name": "Done", "state": 0},
         ]})
+    }
+
+    #[test]
+    fn progress_outside_nought_to_one_says_so() {
+        let mut d = board(STEPPER);
+        d.hold_still();
+        for (state, says) in [
+            (json!(-1), "step Cart: -1 is not a fraction from 0 to 1"),
+            (json!(1.2), "step Cart: 1.2 is not a fraction from 0 to 1"),
+            (json!("40%"), "step Cart: 40% is not a fraction from 0 to 1"),
+        ] {
+            feed(&mut d, 0, json!({"steps": [{"name": "Cart", "state": state}, {"name": "Pay", "state": 0.5}]}));
+            let s = shot(&d, 0, 60, 8);
+            assert!(s.contains(says) && !s.contains('✓') && !s.contains("-100%"), "{s}");
+        }
+        feed(&mut d, 0, json!({"steps": [{"name": "Cart", "state": 1}, {"name": "Pay", "state": 0.5}, {"name": "Go", "state": "todo"}]}));
+        assert!(d.panels[0].data.is_ok());
     }
 
     #[test]

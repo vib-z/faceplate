@@ -19,7 +19,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::super::charts::put;
+use super::super::charts::{cells as width_of, put};
 use super::super::motion::{enter, moves};
 use super::super::{Dash, Hit};
 use crate::dash::mapping::fmt_num;
@@ -29,8 +29,23 @@ use crate::dash::model::motion::Item;
 const SLIDE: u64 = 4;
 const SEP: &str = " · ";
 
-/// One cell of the row: its symbol, its style and the item it belongs to.
-type Cell = (char, Style, Option<usize>);
+/// One terminal cell of the row: its symbol, its style and the item it
+/// belongs to. A wide letter's right half is a cell with no symbol, so a
+/// row's length is its width.
+type Cell = (String, Style, Option<usize>);
+
+/// `s` as cells.
+fn glyphs(s: &str, st: Style, k: Option<usize>) -> Vec<Cell> {
+    let mut out = vec![];
+    for g in Span::raw(s).styled_graphemes(Style::default()) {
+        let w = width_of(g.symbol);
+        if w > 0 {
+            out.push((g.symbol.to_string(), st, k));
+            out.extend((1..w).map(|_| (String::new(), st, k)));
+        }
+    }
+    out
+}
 
 /// What a marquee remembers between frames.
 #[derive(Debug, Default, Clone)]
@@ -52,7 +67,7 @@ impl Dash {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
         let mut out: Vec<Cell> = vec![];
-        let mut push = |s: &str, st: Style| out.extend(s.chars().map(|c| (c, st, Some(k))));
+        let mut push = |s: &str, st: Style| out.extend(glyphs(s, st, Some(k)));
         let mut text = self.st(pal.text);
         if hov == Some(k) {
             text = text.add_modifier(Modifier::UNDERLINED);
@@ -144,19 +159,26 @@ impl Dash {
                 break;
             }
             if k > 0 {
-                out.extend(SEP.chars().map(|c| (c, self.st(self.palette.muted), None)));
+                out.extend(glyphs(SEP, self.st(self.palette.muted), None));
             }
-            out.extend(item.iter().copied());
+            out.extend(item.iter().cloned());
             shown += 1;
         }
         if shown == 0 {
             // Not even one whole item: as much of the first as fits.
             let tail = if n > 1 { format!(" +{}", n - 1).chars().count() } else { 0 };
-            out.extend(cells[head % n].iter().copied().take(w.saturating_sub(tail)));
+            let keep = w.saturating_sub(tail);
+            out.extend(cells[head % n].iter().cloned().take(keep));
+            // A wide letter cut in half is a blank.
+            if cells[head % n].get(keep).is_some_and(|c| c.0.is_empty())
+                && let Some(last) = out.last_mut()
+            {
+                last.0 = " ".into();
+            }
             shown = 1;
         }
         if shown < n {
-            out.extend(format!(" +{}", n - shown).chars().map(|c| (c, self.st(self.palette.muted), None)));
+            out.extend(glyphs(&format!(" +{}", n - shown), self.st(self.palette.muted), None));
         }
         out
     }
@@ -181,7 +203,7 @@ impl Dash {
         // `--print` lists every item, one a row.
         if self.print {
             for (y, c) in cells.iter().enumerate().take(r.height as usize) {
-                let line: String = c.iter().map(|x| x.0).collect();
+                let line: String = c.iter().map(|x| x.0.as_str()).collect();
                 put(buf, r.x, r.y + y as u16, &line, r.width, self.st(pal.text));
             }
             return;
@@ -211,9 +233,9 @@ impl Dash {
                 let mut k = 0;
                 while strip.len() < shift + w && k < 2 * n + 2 {
                     if k > 0 {
-                        strip.extend(SEP.chars().map(|c| (c, self.st(pal.muted), None)));
+                        strip.extend(glyphs(SEP, self.st(pal.muted), None));
                     }
-                    strip.extend(cells[(start + k) % n].iter().copied());
+                    strip.extend(cells[(start + k) % n].iter().cloned());
                     k += 1;
                 }
                 strip.into_iter().skip(shift).take(w).collect()
@@ -223,9 +245,9 @@ impl Dash {
                 let mut all: Vec<Cell> = vec![];
                 for (k, c) in cells.iter().enumerate() {
                     if k > 0 {
-                        all.extend(SEP.chars().map(|c| (c, self.st(pal.muted), None)));
+                        all.extend(glyphs(SEP, self.st(pal.muted), None));
                     }
-                    all.extend(c.iter().copied());
+                    all.extend(c.iter().cloned());
                 }
                 all
             }
@@ -250,8 +272,11 @@ impl Dash {
                 Some(k) => shown.contains(k),
                 None => arrived == order.len() || x < last_shown,
             };
-            if visible {
-                put(buf, r.x + x as u16, r.y, &ch.to_string(), 1, *st);
+            // A wide letter goes down whole or not at all: never half, and
+            // never past the edge when its right half was cut.
+            let wide = row.get(x + 1).is_some_and(|c| c.0.is_empty() && c.2 == *k);
+            if visible && !ch.is_empty() && width_of(ch) <= 1 + usize::from(wide) {
+                put(buf, r.x + x as u16, r.y, ch, 1 + u16::from(wide), *st);
             }
         }
         // Each item's cells answer hover and click.
@@ -287,7 +312,7 @@ impl Dash {
         let cells: Vec<Vec<Cell>> =
             items.iter().enumerate().map(|(k, it)| self.marquee_item(i, it, pal.accent, k, None)).collect();
         let head = self.memory(i, |mem| mem.reel.head) % items.len();
-        self.marquee_rest(&cells, head, w).into_iter().map(|(c, st, _)| Span::styled(c.to_string(), st)).collect()
+        self.marquee_rest(&cells, head, w).into_iter().filter(|c| !c.0.is_empty()).map(|(c, st, _)| Span::styled(c, st)).collect()
     }
 }
 
@@ -316,6 +341,28 @@ mod tests {
 
     fn row(d: &crate::dash::ui::Dash, f: u64, w: u16) -> String {
         shot(d, f, w, 6).lines().find(|l| l.starts_with('│')).unwrap().trim_matches('│').to_string()
+    }
+
+    #[test]
+    fn wide_headlines_keep_their_place_and_their_cells() {
+        let mut d = board(MARQUEE);
+        d.hold_still();
+        feed(&mut d, 0, news(&["東京市場", "UK equities"]));
+        let b = draw(&d, 0, 60, 12);
+        let y = row_of(&text(&b), "UK equities");
+        let at = |x: u16| b[(x, y)].symbol().to_string();
+        let uk = (0..60).find(|&x| at(x) == "U" && at(x + 1) == "K").unwrap();
+        // 東京市場 takes eight cells, then " · ".
+        let head: Vec<String> = (uk - 11..uk).step_by(2).take(4).map(at).collect();
+        assert_eq!(head, ["東", "京", "市", "場"], "{}", text(&b));
+        assert_eq!((d.hit_at(uk, y), d.hit_at(uk - 4, y)), (Some(Hit::Item(0, 1)), Some(Hit::Item(0, 0))));
+        // Cut on a wide letter, the row never spills onto the border.
+        feed(&mut d, 100, news(&["東京市場東京市場東京市場東京市場東京市場東京市場東京市場東京市場", "UK equities"]));
+        for w in [30, 31] {
+            let b = draw(&d, 100, w, 6);
+            let y = (0..6).find(|&y| b[(1, y)].symbol() == "東").unwrap();
+            assert_eq!(b[(w - 1, y)].symbol(), "│", "{}", text(&b));
+        }
     }
 
     #[test]

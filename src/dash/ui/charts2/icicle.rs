@@ -10,8 +10,9 @@ use super::super::Effect;
 use super::super::motion::wipe;
 use super::*;
 
-/// Where an icicle is zoomed, as names from the top, and where it was
-/// before, for the slide between them.
+/// Where an icicle is zoomed, as node keys from the top, and where it was
+/// before, for the slide between them. Keys, not names: two tiles with one
+/// name are two places.
 #[derive(Debug, Clone, Default)]
 pub(in crate::dash::ui) struct Zoom {
     path: Vec<String>,
@@ -22,11 +23,11 @@ pub(in crate::dash::ui) struct Zoom {
 /// Left eighths, for a tile widening in eighths.
 const LEFT: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 
-/// The node a path of names leads to, as deep as it still goes.
+/// The node a path of keys leads to, as deep as it still goes.
 fn find(t: &c2::Tree, path: &[String]) -> usize {
     let mut at = 0;
-    for name in path {
-        match t.nodes[at].children.iter().find(|&&c| t.nodes[c].name == *name) {
+    for key in path {
+        match t.nodes[at].children.iter().find(|&&c| t.nodes[c].key == *key) {
             Some(&c) => at = c,
             None => break,
         }
@@ -40,12 +41,12 @@ fn exact(t: &c2::Tree, path: &[String]) -> Option<usize> {
     (t.nodes[n].depth == path.len()).then_some(n)
 }
 
-/// The names from the top down to `n`, without the root.
-fn names(t: &c2::Tree, n: usize) -> Vec<String> {
+/// The keys from the top down to `n`, without the root.
+fn keys(t: &c2::Tree, n: usize) -> Vec<String> {
     let mut out = vec![];
     let mut at = n;
     while let Some(p) = t.nodes[at].parent {
-        out.push(t.nodes[at].name.clone());
+        out.push(t.nodes[at].key.clone());
         at = p;
     }
     out.reverse();
@@ -153,8 +154,8 @@ impl Dash {
             Motion::Settle(PanelData::Charts2(Data::Icicle(o)), _) => Some((o, spans(o))),
             _ => None,
         };
-        let was = |k: usize| old.as_ref().and_then(|(o, s)| exact(o, &names(t, k)).map(|n| (&o.nodes[n], s[n])));
-        let old_root = old.as_ref().map(|(o, _)| o.nodes[find(o, &names(t, root))].value);
+        let was = |k: usize| old.as_ref().and_then(|(o, s)| exact(o, &keys(t, k)).map(|n| (&o.nodes[n], s[n])));
+        let old_root = old.as_ref().map(|(o, _)| o.nodes[find(o, &keys(t, root))].value);
         // The zoom slides from the tile it left to the one it shows.
         let tick = self.tick();
         let zoom = self.icicle.get(&i);
@@ -338,6 +339,6 @@ impl Dash {
             _ => return None,
         };
         let go = t.order.iter().position(|&o| o == go).unwrap_or(0);
-        Some((zoom.map(|z| (names(t, z), names(t, root))), go))
+        Some((zoom.map(|z| (keys(t, z), keys(t, root))), go))
     }
 }

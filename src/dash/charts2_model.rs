@@ -624,6 +624,9 @@ pub struct Box5 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TNode {
     pub name: String,
+    /// Who the node is, unique in the tree: its path, or its id (or row)
+    /// when rows hang by parent. Two tiles with one name keep two keys.
+    pub key: String,
     pub parent: Option<usize>,
     pub depth: usize,
     pub value: f64,
@@ -959,25 +962,7 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
             let mut m = matrix(Pick::Series);
             finite(&m)?;
             time_order(&mut m);
-            // A whole number past 2^53 lands on its float neighbour, where
-            // two values that differ can read equal: a rank on it is a guess.
-            for l in 0..m.labels.len() {
-                let mut lost = vec![];
-                for r in &m.rows[l] {
-                    inexact("", r, &mut lost);
-                }
-                // The series it landed in: the one named for its field, else the first that holds it.
-                let landed = |key: &str, f: f64| {
-                    let holds: Vec<usize> = (0..m.series.len()).filter(|s| m.values[l][*s] == Some(f)).collect();
-                    holds.iter().copied().find(|s| m.series[*s] == key).or(holds.first().copied())
-                };
-                if let Some((given, s)) = lost.iter().find_map(|(key, given, f)| landed(key, *f).map(|s| (given, s))) {
-                    return Err(format!(
-                        "{} at {} is {given}, past the 2^53 a number holds exactly, so it cannot be ranked against values near it",
-                        m.series[s], m.labels[l]
-                    ));
-                }
-            }
+            unrankable(panel, &m, skip)?;
             let asc = panel.sort == Some(Sort::Asc);
             let ranks = (0..m.labels.len())
                 .map(|l| {
@@ -1090,57 +1075,99 @@ fn decimals(v: f64) -> usize {
     s.split_once('.').map_or(0, |(_, frac)| frac.len())
 }
 
+/// A number as the data wrote it, in whole units of its last decimal
+/// place: `0.25` is (25, 2). None past what an i128 holds.
+fn decimal(v: f64) -> Option<(i128, u32)> {
+    let s = format!("{v}");
+    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
+    Some((format!("{int}{frac}").parse().ok()?, frac.len() as u32))
+}
+
+/// Two decimals at the finer of their places, for exact sums and
+/// comparisons; None past what an i128 holds.
+fn aligned((a, da): (i128, u32), (b, db): (i128, u32)) -> Option<(i128, i128, u32)> {
+    let d = da.max(db);
+    Some((a.checked_mul(10i128.checked_pow(d - da)?)?, b.checked_mul(10i128.checked_pow(d - db)?)?, d))
+}
+
 /// What a matrix kind's rows give that it cannot draw, said before the
 /// shared aggregate leaves it as a gap: a value there but not a finite
 /// number, or a cell whose rows add up past what a number holds.
 fn unreadable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
-    let c = &panel.chart;
-    let plain = NumFmt::default();
     let agg = panel.agg.unwrap_or(super::mapping::Agg::Sum);
     if agg == super::mapping::Agg::Count {
         return Ok(());
     }
+    samples(panel, m, skip, |l, s, vals| {
+        let mut sum = 0.0f64;
+        for v in vals {
+            match to_number(v).filter(|x| x.is_finite()) {
+                Some(x) => sum += x,
+                None => return Err(format!("{} at {} is {}, not a number a chart can draw", m.series[s], m.labels[l], text(v))),
+            }
+        }
+        if !sum.is_finite() && matches!(agg, super::mapping::Agg::Sum | super::mapping::Agg::Avg) {
+            return Err(format!("{} at {} adds up past what a number holds", m.series[s], m.labels[l]));
+        }
+        Ok(())
+    })
+}
+
+/// Each cell's samples as its series reads them from its rows, nulls left
+/// out: what a check of the data can trust, never a field the chart does
+/// not read.
+fn samples(panel: &Panel, m: &Matrix, skip: usize, mut each: impl FnMut(usize, usize, &[Value]) -> Result<(), String>) -> Result<(), String> {
+    let c = &panel.chart;
+    let plain = NumFmt::default();
     for (l, rows) in m.rows.iter().enumerate() {
         for (s, name) in m.series.iter().enumerate() {
             let e = if c.split_by.is_none() && !c.series.is_empty() { c.series.get(s).map(|x| &x.0) } else { panel.value.as_ref() };
             let Some(e) = e else { continue };
-            let mut sum = 0.0f64;
-            for r in rows {
-                if c.split_by.as_ref().is_some_and(|k| display(&k.at(r, skip), &plain) != *name) {
-                    continue;
-                }
-                let v = e.at(r, skip);
-                if v.is_null() {
-                    continue;
-                }
-                match to_number(&v).filter(|x| x.is_finite()) {
-                    Some(x) => sum += x,
-                    None => return Err(format!("{name} at {} is {}, not a number a chart can draw", m.labels[l], text(&v))),
-                }
-            }
-            if !sum.is_finite() && matches!(agg, super::mapping::Agg::Sum | super::mapping::Agg::Avg) {
-                return Err(format!("{name} at {} adds up past what a number holds", m.labels[l]));
-            }
+            let vals: Vec<Value> = rows
+                .iter()
+                .filter(|r| c.split_by.as_ref().is_none_or(|k| display(&k.at(r, skip), &plain) == *name))
+                .map(|r| e.at(r, skip))
+                .filter(|v| !v.is_null())
+                .collect();
+            each(l, s, &vals)?;
         }
     }
     Ok(())
 }
 
-/// Whole numbers in a row a float cannot hold exactly: the field each sat
-/// in, as the data gave it, and the float it becomes.
-fn inexact(key: &str, v: &Value, out: &mut Vec<(String, String, f64)>) {
-    let whole = match v {
+/// A sample given as a whole number, kept whole: a float may not hold it.
+fn whole(v: &Value) -> Option<i128> {
+    match v {
         Value::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)),
         Value::String(s) => s.trim().replace(',', "").parse::<i128>().ok(),
-        Value::Array(a) => return a.iter().for_each(|x| inexact(key, x, out)),
-        Value::Object(o) => return o.iter().for_each(|(k, x)| inexact(k, x, out)),
         _ => None,
-    };
-    if let Some(i) = whole
-        && (i as f64) as i128 != i
-    {
-        out.push((key.to_string(), i.to_string(), i as f64));
     }
+}
+
+/// Ranks need every value exact: a whole number past 2^53 lands on its
+/// float neighbour, where two that differ read equal. Each sample a cell
+/// reads is checked, and so is a sum of whole samples, worked out whole.
+fn unrankable(panel: &Panel, m: &Matrix, skip: usize) -> Result<(), String> {
+    use super::mapping::Agg;
+    let agg = panel.agg.unwrap_or(Agg::Sum);
+    if agg == Agg::Count {
+        return Ok(());
+    }
+    let exact = |i: i128| (i as f64) as i128 == i;
+    let past = "past the 2^53 a number holds exactly, so it cannot be ranked against values near it";
+    samples(panel, m, skip, |l, s, vals| {
+        let wholes: Vec<i128> = vals.iter().filter_map(whole).collect();
+        if let Some(i) = wholes.iter().find(|i| !exact(**i)) {
+            return Err(format!("{} at {} is {i}, {past}", m.series[s], m.labels[l]));
+        }
+        if matches!(agg, Agg::Sum | Agg::Avg) && wholes.len() > 1 && wholes.len() == vals.len() {
+            let sum: i128 = wholes.iter().sum();
+            if !exact(sum) {
+                return Err(format!("{} at {} adds up to {sum}, {past}", m.series[s], m.labels[l]));
+            }
+        }
+        Ok(())
+    })
 }
 
 /// A row marked as a total: `true`, or a word such as "total" or "subtotal".
@@ -1165,6 +1192,10 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
     // than that are the same number to the data, farther apart they differ.
     let mut half = 0.5f64;
     let mut peak = 0.0f64;
+    // The running total in the data's own decimals, so a close is checked
+    // exactly at any size; None once its digits pass an i128, and the float
+    // check with its slack for binary rounding takes over.
+    let mut exact: Option<(i128, u32)> = Some((0, 0));
     for (k, r) in rows.into_iter().enumerate() {
         let label = match text(&role(cfg, "label").at(&r, 0)) {
             s if s.is_empty() => (k + 1).to_string(),
@@ -1180,10 +1211,16 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
         let tol = half.max(f64::EPSILON * (steps.len() + 1) as f64 * peak.max(running.abs()));
         if is_total(&role(cfg, "total").at(&r, 0)) {
             if let Some(v) = v {
-                if !steps.is_empty() && (v - running).abs() > tol && mismatch.is_none() {
+                let given = decimal(v);
+                let differs = match exact.zip(given).and_then(|(a, b)| aligned(a, b)) {
+                    Some((a, b, _)) => a != b,
+                    None => (v - running).abs() > tol,
+                };
+                if !steps.is_empty() && differs && mismatch.is_none() {
                     mismatch = Some((steps.len(), running, v));
                 }
                 running = v;
+                exact = given;
             }
             steps.push(Step { label, from: 0.0, to: running, change: running, total: true, computed: false, row: r });
         } else {
@@ -1199,6 +1236,7 @@ fn waterfall(cfg: &Config, root: &Value, fmt: &NumFmt) -> Result<Waterfall, Stri
             }
             steps.push(Step { label, from: running, to, change: v, total: false, computed: false, row: r });
             running = to;
+            exact = exact.zip(decimal(v)).and_then(|(a, b)| aligned(a, b)).and_then(|(a, b, d)| Some((a.checked_add(b)?, d)));
             peak = peak.max(running.abs());
         }
         if !running.is_finite() {
@@ -1511,7 +1549,7 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
     if rows.len() > MAX_NODES {
         return Err(format!("a hierarchy of {} rows is more than a panel shows: at most {MAX_NODES}", rows.len()));
     }
-    let mut nodes = vec![TNode { name: "all".into(), parent: None, depth: 0, value: 0.0, children: vec![], row: Value::Null }];
+    let mut nodes = vec![TNode { name: "all".into(), key: String::new(), parent: None, depth: 0, value: 0.0, children: vec![], row: Value::Null }];
     // Own values; a parent's value is the most of its own and its children's sum.
     let mut own: Vec<Option<f64>> = vec![None];
     let mut by_key: HashMap<String, usize> = HashMap::new();
@@ -1519,7 +1557,7 @@ fn tree(cfg: &Config, root: &Value) -> Result<Tree, String> {
         if let Some(&k) = by_key.get(&key) {
             return k;
         }
-        nodes.push(TNode { name, parent: Some(parent), depth: nodes[parent].depth + 1, value: 0.0, children: vec![], row: Value::Null });
+        nodes.push(TNode { name, key: key.clone(), parent: Some(parent), depth: nodes[parent].depth + 1, value: 0.0, children: vec![], row: Value::Null });
         own.push(None);
         let k = nodes.len() - 1;
         nodes[parent].children.push(k);
@@ -1734,6 +1772,14 @@ mod tests {
         let data = json!([{"name": "a", "value": 0.1, "total": true}, {"name": "b", "value": 0.2}, {"name": "c", "value": 0.3, "total": true}]);
         let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
         assert_eq!((w.mismatch, w.steps[1].delta()), (None, 0.2));
+        // Verify 2: at 1e16 the float slack was 6.7, so a close missing a +2 passed.
+        let data = json!([{"name": "open", "value": 1e16, "total": true}, {"name": "two", "value": 2}, {"name": "close", "value": 1e16, "total": true}]);
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
+        assert_eq!(w.mismatch, Some((2, 10_000_000_000_000_002.0, 1e16)));
+        // Many decimals at a large size still close when they add up in decimal.
+        let data = json!([{"name": "a", "value": 1234.5678901234, "total": true}, {"name": "b", "value": 0.0000000001}, {"name": "c", "value": 1234.5678901235, "total": true}]);
+        let Data::Waterfall(w) = c2("kind = \"waterfall\"", data) else { panic!() };
+        assert_eq!(w.mismatch, None);
     }
 
     #[test]
@@ -1855,6 +1901,15 @@ mod tests {
         assert!(e.contains("b at W1") && e.contains("9007199254740993") && e.contains("exactly"), "{e}");
         let e = eval(spec, json!({"m": [{"t": "W1", "a": 1, "b": "9007199254740993"}]})).unwrap_err();
         assert!(e.contains("b at W1"), "{e}");
+        // Verify 1: a field the chart never reads, past 2^53, blamed a.
+        let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": 9007199254740992u64, "b": 10, "reference": 9007199254740993u64}]})) else { panic!() };
+        assert_eq!(b.ranks[0], [Some(1), Some(2)]);
+        // Verify 1: exact samples whose sum is not: b's 2^53 + 1 read as a's 2^53, and a won the tie.
+        let split = "kind = \"bump\"\nlabel = \"r[].t\"\nsplit_by = \"r[].k\"\nvalue = \"r[].v\"";
+        let two53 = 9007199254740992u64;
+        let rows = json!({"r": [{"t": "W1", "k": "a", "v": two53}, {"t": "W1", "k": "a", "v": 0}, {"t": "W1", "k": "b", "v": two53}, {"t": "W1", "k": "b", "v": 1}]});
+        let e = eval(split, rows).unwrap_err();
+        assert!(e.contains("b at W1") && e.contains("adds up to 9007199254740993") && e.contains("exactly"), "{e}");
         // Review 10: -0.0 and 0.0 are equal, so the names break the tie.
         let Data::Bump(b) = c2(spec, json!({"m": [{"t": "W1", "a": -0.0, "b": 0.0}]})) else { panic!() };
         assert_eq!(b.ranks[0], [Some(1), Some(2)]);

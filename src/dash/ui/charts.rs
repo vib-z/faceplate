@@ -65,7 +65,7 @@ pub struct ChartsState {
     /// data revision and rect it was made for, and the work.
     memo: RefCell<HashMap<usize, (u64, Rect, Rc<dyn Any>)>>,
     /// Layouts `memo` has made, so a test counts work instead of timing it.
-    made: Cell<usize>,
+    pub(super) made: Cell<usize>,
 }
 
 impl Dash {

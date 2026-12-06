@@ -45,6 +45,7 @@ pub(crate) mod states;
 #[cfg(test)]
 mod sweep;
 
+#[cfg(test)]
 pub use compact::SUMMARY_WIDTH;
 pub use inspect::copy;
 pub use motion::Frames;

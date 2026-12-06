@@ -183,8 +183,13 @@ impl Dash {
         let buf = f.buffer_mut();
         // `--print`: every item, one under another.
         if self.print {
-            for (k, c) in d.iter().enumerate().take(r.height as usize) {
+            let rows = r.height as usize;
+            let shown = if n > rows { rows - 1 } else { n };
+            for (k, c) in d.iter().enumerate().take(shown) {
                 put(buf, r.x, r.y + k as u16, &format!("{}/{n} {}", k + 1, c.text(&fmt)), r.width, self.st(pal.text));
+            }
+            if shown < n {
+                put(buf, r.x, r.y + shown as u16, &format!("+{} more", n - shown), r.width, self.st(pal.muted));
             }
             return;
         }
@@ -378,6 +383,27 @@ mod tests {
         for want in ["1/4 Revenue 48,210 ▲ 12%", "2/4 Active users 1,204 ▲ 31", "3/4 Churn 2.1% ▼ 0.4%", "4/4 “Setup took minutes"] {
             assert!(printed.contains(want), "{want}:\n{printed}");
         }
+    }
+
+    #[test]
+    fn print_shows_every_card_and_a_unicode_minus_is_a_fall() {
+        let mut p = board(DECK);
+        p.print = true;
+        let many: Vec<Value> = (1..=23).map(|k| json!({"label": format!("Card-{k}"), "value": k})).collect();
+        feed(&mut p, 0, json!({"cards": many}));
+        let printed = crate::dash::print(&p, 60);
+        for k in 1..=23 {
+            assert!(printed.contains(&format!("{k}/23 Card-{k} {k}")), "{k}:\n{printed}");
+        }
+        // A box still too short says how many it left out.
+        let short = shot(&p, 0, 60, 8);
+        assert!(short.contains("3/23 Card-3 3") && short.contains("+20 more"), "{short}");
+        let mut d = board(DECK);
+        d.hold_still();
+        feed(&mut d, 0, json!({"cards": [{"label": "Churn", "value": 3, "delta": "−12%"}]}));
+        assert!(shot(&d, 0, 60, 12).contains("▼ 12%"), "{}", shot(&d, 0, 60, 12));
+        let Ok(crate::dash::model::PanelData::Motion2(x)) = &d.panels[0].data else { panic!() };
+        assert_eq!(x.json(&Default::default())["items"][0]["delta"], json!(-12.0));
     }
 
     #[test]

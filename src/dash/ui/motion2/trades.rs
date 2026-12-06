@@ -290,6 +290,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sell_keeps_the_buy_share_short_of_the_whole() {
+        let mut d = board(TRADES);
+        d.hold_still();
+        feed(&mut d, 0, tape(vec![print(1, true, 999.0), print(2, false, 1.0)]));
+        let s = shot(&d, 0, 100, 14);
+        assert!(s.contains("buy 99%") && !s.contains("buy 100%"), "{s}");
+        let Ok(crate::dash::model::PanelData::Motion2(t)) = &d.panels[0].data else { panic!() };
+        let j = t.json(&NumFmt::default());
+        assert_eq!(j["buy_share"], json!(0.999), "{j}");
+        assert!(j["text"].as_str().unwrap().contains("buy 99%"), "{j}");
+    }
+
+    #[test]
     fn vwap_holds_prices_and_sizes_near_the_largest_number() {
         let mut d = board(TRADES);
         d.hold_still();

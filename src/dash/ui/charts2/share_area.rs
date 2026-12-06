@@ -9,7 +9,8 @@ use super::*;
 /// as `val` gives them; a label with nothing is all zeros. Parts are taken
 /// against the largest first, so parts near the top of what a number holds
 /// split without their sum running out to infinity. Only a part that is
-/// the whole is exactly 1.
+/// the whole, the one part above zero, is exactly 1: 1e308 beside 1 sums
+/// to 1e308 in a float, and is still not the whole.
 pub(super) fn shares(m: &Matrix, shown: &[usize], val: impl Fn(usize, usize) -> f64) -> Vec<Vec<f64>> {
     (0..m.labels.len())
         .map(|l| {
@@ -20,7 +21,8 @@ pub(super) fn shares(m: &Matrix, shown: &[usize], val: impl Fn(usize, usize) -> 
             }
             let scaled: Vec<f64> = vs.iter().map(|v| v / big).collect();
             let total: f64 = scaled.iter().sum();
-            scaled.iter().map(|v| if *v == total { 1.0 } else { (v / total).min(1.0 - f64::EPSILON) }).collect()
+            let alone = vs.iter().filter(|v| **v > 0.0).count() == 1;
+            scaled.iter().map(|v| if alone && *v > 0.0 { 1.0 } else { (v / total).min(1.0 - f64::EPSILON) }).collect()
         })
         .collect()
 }
@@ -138,8 +140,26 @@ impl Dash {
             put(buf, r.x, y, &format!("{label:>4}"), yw, self.st(pal.muted));
             put(buf, g.x - 1, y, "┤", 1, self.st(pal.line));
         }
+        // A point with no total has no shares: the columns nearest it stay
+        // empty, however few fall to it, so the gap never rounds away.
+        // Denser than the columns, a column passes over points: each empty
+        // one keeps the column nearest it, and names it there.
+        let empty: Vec<bool> = (0..n).map(|l| shown.iter().all(|&s| sh[l][s] <= 0.0)).collect();
+        let mut gap_at: Vec<Option<usize>> = vec![None; usize::from(g.width)];
+        if n > 1 {
+            for l in (0..n).filter(|l| empty[*l]) {
+                let x = (l as f64 / (n - 1) as f64 * f64::from(g.width - 1)).round() as usize;
+                gap_at[x] = gap_at[x].or(Some(l));
+            }
+        }
         for x in 0..g.width {
             let t = at(x);
+            let near = t.round() as usize;
+            let gap = if empty[near] { Some(near) } else { gap_at[usize::from(x)] };
+            self.hit(Rect::new(g.x + x, g.y, 1, g.height), Hit::Item(i, gap.unwrap_or(near)));
+            if gap.is_some() {
+                continue;
+            }
             let (l0, fr) = (t.floor() as usize, t.fract());
             let l1 = (l0 + 1).min(n - 1);
             // Bottom to top in the series' order, each cell to the series
@@ -160,7 +180,6 @@ impl Dash {
                 let style = self.st(self.series_color(i, m, s));
                 put(buf, g.x + x, g.y + (ph - 1 - row) as u16, self.series_mark(i, s), 1, style);
             }
-            self.hit(Rect::new(g.x + x, g.y, 1, g.height), Hit::Item(i, t.round() as usize));
         }
         // Labels under the plot: the first, the last and the one picked.
         let ly = g.bottom();

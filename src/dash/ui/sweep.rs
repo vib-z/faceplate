@@ -429,13 +429,4 @@ macro_rules! known {
     };
 }
 
-known! {
-    share_area_wide_text: "share_area · visits by channel, share", WideText;
-    waterfall_zero: "waterfall · MRR movement this month", Zero;
-    waterfall_neg_zero: "waterfall · MRR movement this month", NegZero;
-    diverging_bar_long_decor: "diverging_bar · movers, change %", LongDecor;
-    waterfall_long_decor: "waterfall · MRR movement this month", LongDecor;
-    radar_long_decor: "radar · product scores, out of 10", LongDecor;
-    range_bar_long_decor: "range_bar · 52-week range, last price", LongDecor;
-    waterfall_tiny: "waterfall · MRR movement this month", Tiny;
-}
+known! {}

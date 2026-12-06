@@ -1439,8 +1439,14 @@ impl Collab {
                 }
             }
             Collab::Tasks(x) => {
-                let done = x.iter().filter(|t| t.state == State::Done).count();
-                format!("{done}/{} done", x.len())
+                let n = |s: State| x.iter().filter(|t| t.state == s).count();
+                let mut out = format!("{}/{} done", n(State::Done), x.len());
+                for s in [State::Error, State::Blocked] {
+                    if n(s) > 0 {
+                        out += &format!(" · {} {}", n(s), s.word());
+                    }
+                }
+                out
             }
             Collab::Job(x) => {
                 let t = job_timing(x, now);
@@ -1494,7 +1500,8 @@ impl Collab {
                 None => "all clear".into(),
             },
             Collab::Clock { until, since } => match (until, since) {
-                (Some(u), _) => format!("{} left", dur(u - now)),
+                (Some(u), _) if *u >= now => format!("{} left", dur(u - now)),
+                (Some(u), _) => format!("{} past", dur(now - u)),
                 (None, Some(s)) => format!("{} elapsed", dur(now - s)),
                 _ => clock_time(now, &local(), false),
             },
@@ -1922,7 +1929,7 @@ mod tests {
             "fields = { owner = \"who\" }",
             json!([{"title": "a", "done": true, "who": "lead"}, {"title": "b", "done": false}, {"title": "c", "status": "blocked"}]),
         );
-        assert_eq!(c.summary(0), "1/3 done");
+        assert_eq!(c.summary(0), "1/3 done · 1 blocked");
         let Collab::Tasks(t) = &c else { panic!() };
         assert_eq!((t[0].owner.as_str(), t[2].state), ("lead", State::Blocked));
         let md = "# Plan\n- [x] write brief @lead\n- [ ] gallery spec @recipes\n- [-] port motion\nnot a task\n- [!] approvals UX @agents";
@@ -1932,7 +1939,7 @@ mod tests {
         assert_eq!((t[0].title.as_str(), t[0].owner.as_str()), ("write brief", "lead"));
         assert_eq!(t[2].state, State::Working);
         assert_eq!(t[3].state, State::Blocked);
-        assert_eq!(c.summary(0), "1/4 done");
+        assert_eq!(c.summary(0), "1/4 done · 1 blocked");
     }
 
     #[test]

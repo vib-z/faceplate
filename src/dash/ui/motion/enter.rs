@@ -107,6 +107,13 @@ impl Dash {
         }
     }
 
+    /// While panel `i` draws in, the darkest of the four shades a cell may
+    /// show: one more a frame, so a heatmap or calendar develops, its light
+    /// cells done first and its darkest last. At rest, all four.
+    pub(crate) fn shade_cap(&self, i: usize) -> usize {
+        self.entrance(i).map_or(4, |u| ((u * 5.0).floor() as usize).clamp(1, 4))
+    }
+
     /// The same mask from the top down: while panel `i` draws in, only the
     /// first rows of `rows` show, so its lines arrive in reading order.
     pub(crate) fn unveil_rows(&self, f: &mut Frame, i: usize, rows: Rect) {
@@ -336,6 +343,34 @@ mod tests {
         still.hold_still();
         still.enter();
         assert_eq!(screen(&still, 80, 20), rest, "reduced motion");
+    }
+
+    /// A heatmap and a calendar develop: every cell is there from the first
+    /// frame, its shade deepening a step a frame to its own; the axes, the
+    /// scale and the numbers stand.
+    #[test]
+    fn heatmaps_and_calendars_develop_a_shade_a_frame() {
+        let depth = |s: &str| -> usize { s.chars().map(|c| ["░", "▒", "▓", "█"].iter().position(|g| g.starts_with(c)).map_or(0, |k| k + 1)).sum() };
+        for title in ["heatmap · activity by hour and weekday", "calendar · daily activity"] {
+            let rest = screen(&load("gallery/gallery.toml", 100, &[title]), 80, 20);
+            let frames: Vec<String> = (100..106)
+                .map(|f| {
+                    let mut d = load("gallery/gallery.toml", 100, &[title]);
+                    d.enter();
+                    d.clock.set(Clock { pinned: Some(f), ..d.clock.get() });
+                    screen(&d, 80, 20)
+                })
+                .collect();
+            let deep: Vec<usize> = frames.iter().map(|s| depth(s)).collect();
+            assert!(deep.windows(2).all(|p| p[0] <= p[1]) && deep[0] < deep[1] && deep[0] < depth(&rest), "{title}: {deep:?}\n{}", frames[0]);
+            assert_eq!(inked(&frames[0]), inked(&rest), "{title}: every cell from the first frame");
+            assert_eq!(words(&frames[0]), words(&rest), "{title}: the numbers are final");
+            assert_eq!(frames[4], rest, "{title}");
+            let mut still = load("gallery/gallery.toml", 100, &[title]);
+            still.hold_still();
+            still.enter();
+            assert_eq!(screen(&still, 80, 20), rest, "{title}: reduced motion");
+        }
     }
 
     /// Columns and stages grow from their baseline, tiles arrive largest

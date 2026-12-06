@@ -76,6 +76,15 @@ pub struct PanelState {
     /// The frame of the last change that came after ten quiet seconds: the
     /// ping marks only news, not a feed that changes every refresh.
     pub pinged: Option<u64>,
+    /// New whenever `data` is set, never reused: drawing work kept for the
+    /// panel holds until it changes.
+    pub rev: u64,
+}
+
+/// A data revision no panel has had.
+pub(super) fn next_rev() -> u64 {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -252,6 +261,7 @@ impl Dash {
                     changed: None,
                     before: None,
                     pinged: None,
+                    rev: next_rev(),
                 })
                 .collect(),
             dash,
@@ -301,6 +311,7 @@ impl Dash {
             let ps = &mut self.panels[i];
             let data = evaluate(p, now).map(|d| table::arrange(&mut self.charts.arrange, i, p, d));
             let old = std::mem::replace(&mut ps.data, data);
+            ps.rev = next_rev();
             // A fetch that changed what the panel shows: motion marks it once.
             if source.is_some() && old != ps.data && ps.data.is_ok() {
                 // The first data is not news; a change after a quiet spell is.
@@ -1504,14 +1515,10 @@ impl Dash {
             return self.legend_caption(i, s);
         }
         match (&ps.data, error) {
-            (Ok(d), _) if hovered.is_some() => d
-                .caption(hovered.unwrap_or(0), &p.fmt)
-                .map(|c| (c, pal.text)),
+            (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
             (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
-            (Ok(d), None) if i == self.focus => {
-                d.caption(ps.selected, &p.fmt).map(|c| (c, pal.muted))
-            }
+            (Ok(d), None) if i == self.focus => self.data_caption(i, d, ps.selected).map(|c| (c, pal.muted)),
             _ => None,
         }
     }
@@ -1871,7 +1878,7 @@ impl Dash {
         }
         // The hole holds the total, or the picked slice's share.
         let centre = match picked {
-            Some(j) if j < pts.len() => format!("{:.0}%", pts[j].value.max(0.0) / total * 100.0),
+            Some(j) if j < pts.len() => super::charts_model::share_text(pts[j].value, total),
             _ => fmt_num(total, &p.fmt),
         };
         let cw = centre.chars().count() as u16;
@@ -1894,7 +1901,7 @@ impl Dash {
         let top = legend.y + (legend.height.saturating_sub(pts.len() as u16)) / 2;
         for (k, x) in pts.iter().enumerate().skip(offset).take(view) {
             let y = top + (k - offset) as u16;
-            let pct = if show_pct { format!(" {:>3.0}%", x.value.max(0.0) / total * 100.0) } else { String::new() };
+            let pct = if show_pct { format!(" {:>4}", super::charts_model::share_text(x.value, total)) } else { String::new() };
             let label_w = (legend.width as usize).saturating_sub(vw + pct.len() + 3);
             let label = charts::trunc(if x.label.is_empty() { "(none)" } else { &x.label }, label_w);
             let mut ls = self.st(pal.text);

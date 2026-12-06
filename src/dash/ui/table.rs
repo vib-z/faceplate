@@ -139,6 +139,7 @@ impl Dash {
         let ps = &mut self.panels[i];
         let keep = ps.data.as_ref().ok().and_then(|d| d.row(ps.selected));
         ps.data = evaluate(p, now).map(|d| arrange(&mut self.charts.arrange, i, p, d));
+        ps.rev = super::next_rev();
         let Ok(d) = &ps.data else { return };
         let len = d.len();
         ps.selected = keep.and_then(|v| (0..len).find(|&k| d.row(k).as_ref() == Some(&v))).unwrap_or(0);
@@ -265,7 +266,7 @@ impl Dash {
         }
         spans.push(Span::styled(format!("  {shown} of {}", a.total), self.st(pal.muted)));
         let hint = if typing { "  Enter keeps · Esc clears" } else { "  Esc clears" };
-        if Line::from(spans.clone()).width() + hint.chars().count() <= r.width as usize {
+        if Line::from(spans.clone()).width() + super::charts::cells(&hint) <= r.width as usize {
             spans.push(Span::styled(hint, self.st(pal.muted)));
         }
         f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, r.bottom() - 1, r.width, 1));
@@ -298,23 +299,30 @@ impl Dash {
         let offset = ps.offset.min(cells.len().saturating_sub(view));
         let skip = p.rows.as_ref().map_or(0, Vec::len);
         let meter = |j: usize| p.columns.get(j).is_some_and(|c| c.meter);
-        let values: Vec<Vec<Option<f64>>> = (0..n)
-            .map(|j| {
-                if !meter(j) {
-                    return vec![];
-                }
-                rows.iter().map(|row| to_number(&p.columns[j].expr.at(row, skip))).collect()
-            })
-            .collect();
         let sort = self.charts.arrange.get(&i).and_then(|a| a.sort);
         let arrow = |j: usize| match sort {
             Some((c, d)) if c == j => if d { " ▼" } else { " ▲" },
             _ => "",
         };
-        let chars = |s: &str| s.chars().count();
-        let text_w: Vec<usize> = (0..n)
-            .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
-            .collect();
+        let chars = super::charts::cells;
+        // Meter numbers, each meter's top and each column's widest text: from
+        // the data alone, so made once per revision, not per frame or row.
+        let prep = self.memo(i, Rect::default(), || {
+            let values: Vec<Vec<Option<f64>>> = (0..n)
+                .map(|j| {
+                    if !meter(j) {
+                        return vec![];
+                    }
+                    rows.iter().map(|row| to_number(&p.columns[j].expr.at(row, skip))).collect()
+                })
+                .collect();
+            let tops: Vec<f64> = values.iter().map(|vs| vs.iter().flatten().fold(0.0f64, |m, v| m.max(*v))).collect();
+            let text_w: Vec<usize> = (0..n)
+                .map(|j| cells.iter().map(|c| chars(&c[j])).chain([chars(&headers[j]) + chars(arrow(j))]).max().unwrap_or(1))
+                .collect();
+            (values, tops, text_w)
+        });
+        let (values, tops, text_w) = (&prep.0, &prep.1, &prep.2);
         let natural = |j: usize| if meter(j) { text_w[j] + 1 + METER } else if right[j] { text_w[j] } else { text_w[j].min(40) };
         let least = |j: usize| if meter(j) { text_w[j] + 2 } else if right[j] { text_w[j] } else { text_w[j].min(8) };
         // Wide enough to read: a column that cannot have this goes, by priority.
@@ -414,8 +422,7 @@ impl Dash {
                 let (x, cw) = (xs[s], w[s]);
                 match values[j].get(k).copied().flatten().filter(|_| meter(j)) {
                     Some(v) => {
-                        let top_v = self.charts.arrange.get(&i).and_then(|a| a.tops.get(j).copied().flatten())
-                            .unwrap_or_else(|| values[j].iter().flatten().fold(0.0f64, |m, v| m.max(*v)));
+                        let top_v = self.charts.arrange.get(&i).and_then(|a| a.tops.get(j).copied().flatten()).unwrap_or(tops[j]);
                         let bar = cw.saturating_sub(text_w[j] + 1).min(METER);
                         let (fill, track) = crate::motion::meter_text(if top_v > 0.0 { v / top_v } else { 0.0 }, bar);
                         let num = fit(&c[j], cw - bar - usize::from(bar > 0), true);

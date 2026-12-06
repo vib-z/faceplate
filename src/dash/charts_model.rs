@@ -259,6 +259,11 @@ impl Matrix {
         (0..self.series.len()).map(|s| self.get(label, s)).sum()
     }
 
+    /// The total of some series at a label: the ones a chart shows.
+    pub fn total_of(&self, label: usize, series: &[usize]) -> f64 {
+        series.iter().map(|&s| self.get(label, s)).sum()
+    }
+
     /// One series over the labels.
     pub fn column(&self, series: usize) -> Vec<f64> {
         (0..self.labels.len()).map(|l| self.get(l, series)).collect()
@@ -426,19 +431,78 @@ pub struct Scorecard {
 // Evaluation
 // ---------------------------------------------------------------------------
 
+/// Points that are parts of a whole, steps that narrow or counts per day:
+/// none can be negative, or it would be drawn as nothing.
+fn parts(panel: &Panel, pts: Vec<Point>) -> Result<Vec<Point>, String> {
+    match pts.iter().find(|p| p.value < 0.0) {
+        Some(p) => Err(format!(
+            "a {} shows amounts, so none can be negative: {} is {}",
+            format!("{:?}", panel.kind).to_lowercase(),
+            p.label,
+            fmt_num(p.value, &panel.fmt)
+        )),
+        None => Ok(pts),
+    }
+}
+
+/// A part's share of a whole: rounded, but a part above nothing never says
+/// 0% and a part short of the whole never says 100%. "—" without a whole.
+pub fn share_text(v: f64, total: f64) -> String {
+    if !(total > 0.0) || !v.is_finite() {
+        return "—".into();
+    }
+    match v.max(0.0) / total * 100.0 {
+        p if p <= 0.0 => "0%".into(),
+        p if p < 1.0 => "<1%".into(),
+        p if p >= 100.0 => "100%".into(),
+        p if p > 99.0 => ">99%".into(),
+        p => format!("{p:.0}%"),
+    }
+}
+
+/// What share of `from` reached `to`, as a funnel says it: "—" from zero,
+/// a decimal under 10% (0.9%, not 1%), and never 0% or 100% unless exact.
+pub fn conversion_text(from: f64, to: f64) -> String {
+    if !(from > 0.0) || !to.is_finite() {
+        return "—".into();
+    }
+    match to / from * 100.0 {
+        p if p <= 0.0 => "0%".into(),
+        p if p < 0.1 => "<0.1%".into(),
+        p if p < 10.0 => format!("{p:.1}%"),
+        p if (99.5..100.0).contains(&p) => ">99%".into(),
+        p => format!("{p:.0}%"),
+    }
+}
+
 /// Evaluate a chart kind against the panel's rows.
 pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, String> {
     Ok(match panel.kind {
         Kind::Histogram => histogram(panel, rows, skip)?,
         Kind::Stacked | Kind::Grouped | Kind::Area | Kind::Line | Kind::Bar => {
-            PanelData::Matrix(matrix(panel, rows, skip, Pick::Label))
+            let m = matrix(panel, rows, skip, Pick::Label);
+            // Stacks add their parts: a negative one would make the stack
+            // and its total disagree.
+            if matches!(panel.kind, Kind::Stacked | Kind::Area) {
+                let bad = (0..m.labels.len()).flat_map(|l| (0..m.series.len()).map(move |s| (l, s)));
+                if let Some((l, s, v)) = bad.filter_map(|(l, s)| Some((l, s, m.values[l][s]?))).find(|x| x.2 < 0.0) {
+                    return Err(format!(
+                        "a {} chart adds its parts, so none can be negative: {} is {} at {} (grouped or line show signed values)",
+                        if panel.kind == Kind::Area { "area" } else { "stacked" },
+                        m.series[s],
+                        fmt_num(v, &panel.fmt),
+                        m.labels[l],
+                    ));
+                }
+            }
+            PanelData::Matrix(m)
         }
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
         Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),
-        Kind::Calendar => PanelData::Series(calendar(series(panel, rows, skip))),
-        Kind::Funnel | Kind::Treemap => PanelData::Series(series(panel, rows, skip)),
+        Kind::Calendar => PanelData::Series(calendar(parts(panel, series(panel, rows, skip))?)),
+        Kind::Funnel | Kind::Treemap => PanelData::Series(parts(panel, series(panel, rows, skip))?),
         Kind::Waffle if panel.group_by.is_some() || panel.label.is_some() => {
-            let mut pts = series(panel, rows, skip);
+            let mut pts = parts(panel, series(panel, rows, skip))?;
             if panel.sort.is_none() {
                 pts.sort_by(|a, b| b.value.total_cmp(&a.value));
             }
@@ -453,7 +517,7 @@ pub fn evaluate(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData
             PanelData::Gauge { value, max }
         }
         Kind::Scatter => PanelData::Scatter(scatter(panel, rows, skip)),
-        Kind::Candles => PanelData::Candles(candles(panel, rows, skip)),
+        Kind::Candles => PanelData::Candles(candles(panel, rows, skip)?),
         // A gauge with a target, bands or a dial is a one-row bullet.
         Kind::Bullet | Kind::Gauge => PanelData::Bullets(bullets(panel, rows, skip)?),
         Kind::Scorecard => PanelData::Scorecard(scorecard(panel, rows, skip)?),
@@ -543,6 +607,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
         return Ok(PanelData::Histogram {
             edges: vec![],
             bins: vec![],
+            pcts: None,
         });
     }
     let (mut lo, mut hi) = vals
@@ -551,6 +616,10 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
     if !(hi - lo).is_finite() {
         return Err(format!("the values run from {lo:e} to {hi:e}, too far apart to bin"));
     }
+    let mut sorted: Vec<f64> = vals.iter().map(|v| v.0).collect();
+    sorted.sort_by(f64::total_cmp);
+    let rank = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1];
+    let pcts = Some([rank(0.5), rank(0.9), rank(0.99)]);
     let same = lo == hi;
     if same {
         lo -= 0.5;
@@ -561,8 +630,6 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
         None if same => (lo, 1.0, 1),
         None => {
             let sturges = (vals.len() as f64).log2().ceil() as usize + 1;
-            let mut sorted: Vec<f64> = vals.iter().map(|v| v.0).collect();
-            sorted.sort_by(f64::total_cmp);
             let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
             let fd_width = 2.0 * (q(0.75) - q(0.25)) / (sorted.len() as f64).cbrt();
             let fd = if fd_width > 0.0 { ((hi - lo) / fd_width).ceil() as usize } else { 0 };
@@ -599,7 +666,7 @@ fn histogram(panel: &Panel, rows: &[&Value], skip: usize) -> Result<PanelData, S
             rows,
         })
         .collect();
-    Ok(PanelData::Histogram { edges, bins })
+    Ok(PanelData::Histogram { edges, bins, pcts })
 }
 
 const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -922,35 +989,46 @@ fn scatter(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Dot> {
         .collect()
 }
 
-fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Candle> {
+/// Bars as sent, checked: a row without all four prices is skipped, and
+/// one whose prices are not finite or do not fit inside its high and low is
+/// an error, never a candle made up to fit.
+fn candles(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<Candle>, String> {
     let e = &panel.chart.ohlc;
-    let mut out: Vec<Candle> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| {
-            let n = |k: usize| to_number(&e[k].at(r, skip));
-            let (open, high, low, close) = (n(0)?, n(1)?, n(2)?, n(3)?);
-            Some(Candle {
-                label: panel
-                    .label
-                    .as_ref()
-                    .map_or_else(|| (i + 1).to_string(), |l| display(&l.at(r, skip), &NumFmt::default())),
+    let mut out: Vec<(Option<f64>, Candle)> = vec![];
+    for (i, r) in rows.iter().enumerate() {
+        let n = |k: usize| to_number(&e[k].at(r, skip));
+        let (Some(open), Some(high), Some(low), Some(close)) = (n(0), n(1), n(2), n(3)) else {
+            continue;
+        };
+        let row = i + 1;
+        if ![open, high, low, close].iter().all(|v| v.is_finite()) {
+            return Err(format!("row {row}: open {open}, high {high}, low {low}, close {close} is not a finite price"));
+        }
+        if high < low {
+            return Err(format!("row {row}: high {high} is below low {low}"));
+        }
+        if let Some((name, v)) = [("open", open), ("close", close)].into_iter().find(|(_, v)| *v < low || *v > high) {
+            return Err(format!("row {row}: {name} {v} is outside low {low} to high {high}"));
+        }
+        let raw = panel.label.as_ref().map(|l| l.at(r, skip));
+        out.push((
+            raw.as_ref().and_then(|v| super::plots::instant(v)).map(|t| t.0),
+            Candle {
+                label: raw.map_or_else(|| row.to_string(), |v| display(&v, &NumFmt::default())),
                 open,
-                high: high.max(open).max(close),
-                low: low.min(open).min(close),
+                high,
+                low,
                 close,
                 row: (*r).clone(),
-            })
-        })
-        .collect();
-    // Price APIs often send the newest bar first: draw oldest to newest.
-    if out.len() > 1
-        && out.iter().all(|c| parse_day(&c.label).is_some())
-        && out[0].label > out[out.len() - 1].label
-    {
-        out.reverse();
+            },
+        ));
     }
-    out
+    // Price APIs often send the newest bar first: when every label is a
+    // time, the bars go oldest to newest by the instant itself.
+    if out.iter().all(|c| c.0.is_some()) {
+        out.sort_by(|a, b| a.0.unwrap_or(0.0).total_cmp(&b.0.unwrap_or(0.0)));
+    }
+    Ok(out.into_iter().map(|c| c.1).collect())
 }
 
 fn bullets(panel: &Panel, rows: &[&Value], skip: usize) -> Result<Vec<BulletRow>, String> {
@@ -1118,13 +1196,7 @@ pub fn caption(d: &PanelData, i: usize, fmt: &NumFmt) -> Option<String> {
         PanelData::Histogram { bins, .. } => {
             let total: f64 = bins.iter().map(|b| b.value).sum();
             bins.get(i).map(|b| {
-                format!(
-                    "{} · {} of {} ({:.0}%)",
-                    b.label,
-                    b.value,
-                    total,
-                    if total > 0.0 { b.value / total * 100.0 } else { 0.0 }
-                )
+                format!("{} · {} of {} ({})", b.label, b.value, total, share_text(b.value, total))
             })
         }
         PanelData::Scatter(dots) => dots.get(i).map(|d| {
@@ -1237,11 +1309,14 @@ pub fn json(d: &PanelData, fmt: &NumFmt) -> Value {
             let text: Vec<String> = (0..m.len()).filter_map(|i| caption(d, i, fmt)).collect();
             json!({"labels": m.labels, "series": series, "text": text})
         }
-        PanelData::Histogram { edges, bins } => json!({
+        PanelData::Histogram { edges, bins, pcts } => json!({
             "bins": bins.iter().enumerate().map(|(i, b)| json!({
                 "from": edges[i], "to": edges[i + 1], "count": b.value, "text": b.label,
             })).collect::<Vec<_>>(),
             "count": bins.iter().map(|b| b.value).sum::<f64>(),
+            "p50": pcts.map(|p| p[0]),
+            "p90": pcts.map(|p| p[1]),
+            "p99": pcts.map(|p| p[2]),
         }),
         PanelData::Scatter(dots) => json!({
             "points": dots.iter().map(|p| json!({"label": p.label, "x": p.x, "y": p.y, "size": p.size})).collect::<Vec<_>>(),
@@ -1317,7 +1392,7 @@ pub fn summary(d: &PanelData, fmt: &NumFmt) -> String {
             m.series.len(),
             m.series.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
         ),
-        PanelData::Histogram { bins, edges } => format!(
+        PanelData::Histogram { bins, edges, .. } => format!(
             "{} values in {} bins from {} to {}",
             bins.iter().map(|b| b.value).sum::<f64>(),
             bins.len(),
@@ -1450,7 +1525,7 @@ mod tests {
     #[test]
     fn histograms_bin_on_round_edges() {
         let vals: Vec<Value> = [1, 3, 4, 7, 8, 9, 12, 15, 19, 22, 40].iter().map(|v| json!({"ms": v})).collect();
-        let PanelData::Histogram { edges, bins } = eval("kind = \"histogram\"\nvalue = \"r[].ms\"", json!({"r": vals})) else {
+        let PanelData::Histogram { edges, bins, .. } = eval("kind = \"histogram\"\nvalue = \"r[].ms\"", json!({"r": vals})) else {
             panic!()
         };
         assert_eq!(edges.first(), Some(&0.0));

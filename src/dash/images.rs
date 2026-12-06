@@ -20,9 +20,29 @@ pub enum Loaded {
     Failed(String),
 }
 
-static CACHE: LazyLock<Mutex<HashMap<String, Loaded>>> = LazyLock::new(Default::default);
+/// A picture as last loaded: its generation (new on every load, so a
+/// drawn picture knows when to redraw), and for a file the size and time it
+/// had then, so an unchanged file is not read again.
+struct Entry {
+    loaded: Loaded,
+    generation: u64,
+    stamp: Option<(u64, std::time::SystemTime)>,
+    at: std::time::Instant,
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<String, Entry>,
+    /// Keys being loaded now: a second request waits for the first.
+    inflight: std::collections::HashSet<String>,
+    generation: u64,
+}
+
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 const MAX_BYTES: usize = 20 << 20;
+/// How soon a URL that failed is tried again without a refresh.
+const RETRY: Duration = Duration::from_secs(10);
 
 /// The cache key for a source: URIs and URLs as they are, a path from the
 /// spec's folder (or home, for `~/`).
@@ -37,44 +57,69 @@ pub fn resolve(dir: &Path, src: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-pub fn get(key: &str) -> Option<Loaded> {
-    CACHE.lock().ok()?.get(key).cloned()
+/// The picture as last loaded, and its generation.
+pub fn get(key: &str) -> Option<(Loaded, u64)> {
+    let cache = CACHE.lock().ok()?;
+    cache.entries.get(key).map(|e| (e.loaded.clone(), e.generation))
 }
 
-/// Start loading `key` (from `resolve`), once, in the background.
-pub fn want(key: &str) {
+fn is_url(key: &str) -> bool {
+    key.starts_with("http://") || key.starts_with("https://")
+}
+
+fn stamp(key: &str) -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(key).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+/// Load `key` (from `resolve`) in the background when it is new or has
+/// gone stale: a file that changed or appeared, a URL that failed a while
+/// ago. With `force` (a refresh) a file or URL is read again even when
+/// nothing says it changed. A `data:` URI never changes.
+fn start(key: &str, force: bool) {
     let Ok(mut cache) = CACHE.lock() else { return };
-    if cache.contains_key(key) {
+    if cache.inflight.contains(key) {
         return;
     }
-    cache.insert(key.to_string(), Loaded::Loading);
+    match cache.entries.get(key) {
+        Some(_) if key.starts_with("data:") => return,
+        Some(e) if is_url(key) && !force && !(matches!(e.loaded, Loaded::Failed(_)) && e.at.elapsed() >= RETRY) => return,
+        Some(e) if !is_url(key) && !force && e.stamp == stamp(key) => return,
+        Some(_) => {}
+        None => {
+            let at = std::time::Instant::now();
+            cache.entries.insert(key.to_string(), Entry { loaded: Loaded::Loading, generation: 0, stamp: None, at });
+        }
+    }
+    cache.inflight.insert(key.to_string());
     drop(cache);
     let key = key.to_string();
     std::thread::spawn(move || {
+        let before = stamp(&key);
         let loaded = load(&key);
-        if let Ok(mut cache) = CACHE.lock() {
-            cache.insert(key, loaded);
-        }
+        keep(&key, loaded, before);
     });
+}
+
+/// Store a load's result under a new generation; the picture shown so far
+/// stays until then.
+fn keep(key: &str, loaded: Loaded, stamp: Option<(u64, std::time::SystemTime)>) -> u64 {
+    let Ok(mut cache) = CACHE.lock() else { return 0 };
+    cache.generation += 1;
+    let generation = cache.generation;
+    let at = std::time::Instant::now();
+    cache.entries.insert(key.to_string(), Entry { loaded, generation, stamp, at });
+    cache.inflight.remove(key);
+    generation
 }
 
 /// Wait until no picture is loading, or `limit` passes: `--print` draws once.
 pub fn settle(limit: Duration) {
     let end = std::time::Instant::now() + limit;
-    let loading = || CACHE.lock().is_ok_and(|c| c.values().any(|l| matches!(l, Loaded::Loading)));
+    let loading = || CACHE.lock().is_ok_and(|c| !c.inflight.is_empty());
     while loading() && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-/// Load `key` now and keep it: for `data:` URIs, which read no file and no
-/// network, and for tests.
-pub fn load_now(key: &str) -> Loaded {
-    let loaded = load(key);
-    if let Ok(mut cache) = CACHE.lock() {
-        cache.insert(key.to_string(), loaded.clone());
-    }
-    loaded
 }
 
 fn load(key: &str) -> Loaded {
@@ -147,11 +192,13 @@ pub fn probe() -> Picker {
     Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks())
 }
 
-/// Start loading the picture of every image panel that has data.
-pub fn prefetch(d: &Dash) {
+/// Start loading the picture of every image panel that has data, when it
+/// is new or stale; with `force` (a refresh), every file and URL again,
+/// panels without a source too.
+pub fn prefetch(d: &Dash, force: bool) {
     for ps in &d.panels {
         if let Ok(PanelData::Image { src, .. }) = &ps.data {
-            want(&resolve(&d.dash.dir, src));
+            start(&resolve(&d.dash.dir, src), force);
         }
     }
 }
@@ -162,6 +209,39 @@ mod tests {
 
     /// A 2x2 PNG: red, green, blue, white.
     pub const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
+    /// A 1x1 black PNG.
+    pub const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn a_file_reloads_when_it_changes_and_a_failure_recovers() {
+        let dir = std::env::temp_dir().join(format!("mcpv-img-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = resolve(&dir, "pic.png");
+        start(&key, false);
+        settle(Duration::from_secs(5));
+        let Some((Loaded::Failed(_), g0)) = get(&key) else { panic!("a missing file fails") };
+        // The file appears: the next refresh loads it.
+        let png = |b64: &str| base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        std::fs::write(dir.join("pic.png"), png(PNG)).unwrap();
+        start(&key, false);
+        settle(Duration::from_secs(5));
+        let Some((Loaded::Ready(img), g1)) = get(&key) else { panic!("it loads once it exists") };
+        assert_eq!((img.width(), img.height(), g1 > g0), (2, 2, true));
+        // Unchanged, it is not read again; changed in place, it is.
+        start(&key, false);
+        settle(Duration::from_secs(5));
+        assert_eq!(get(&key).unwrap().1, g1);
+        std::fs::write(dir.join("pic.png"), png(PNG_1X1)).unwrap();
+        start(&key, false);
+        settle(Duration::from_secs(5));
+        let Some((Loaded::Ready(img), g2)) = get(&key) else { panic!() };
+        assert_eq!((img.width(), g2 > g1), (1, true));
+        // A forced refresh reads it even unchanged.
+        start(&key, true);
+        settle(Duration::from_secs(5));
+        assert!(get(&key).unwrap().1 > g2);
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn loads_data_uris_and_files_and_refuses_the_rest() {
@@ -175,8 +255,9 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD.decode(PNG).unwrap();
         std::fs::write(dir.join("dot.png"), bytes).unwrap();
         let key = resolve(&dir, "dot.png");
-        assert!(matches!(load_now(&key), Loaded::Ready(_)));
-        assert!(matches!(get(&key), Some(Loaded::Ready(_))));
+        start(&key, false);
+        settle(Duration::from_secs(5));
+        assert!(matches!(get(&key), Some((Loaded::Ready(_), _))));
         assert!(matches!(load(&resolve(&dir, "missing.png")), Loaded::Failed(_)));
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
         assert!(matches!(load(&resolve(&dir, "notes.txt")), Loaded::Failed(e) if e.contains("not a picture")));

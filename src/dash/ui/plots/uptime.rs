@@ -102,15 +102,12 @@ impl Dash {
         // Under the bars: the oldest and newest buckets' names.
         if axis {
             let y = r.y + (ns - offset).min(view) as u16;
-            let first = &u.services[0].buckets[0].label;
-            let last = &u.services[0].buckets[u.width - 1].label;
-            let left = u.window.as_ref().map_or(first.clone(), |w| format!("{w} ago"));
-            let right = if u.window.is_some() { "now".to_string() } else { last.clone() };
-            if width(&left) + width(&right) + 2 <= cells as u16 {
-                put(buf, bx, y, &left, width(&left), self.st(pal.muted));
+            let (left, right) = &u.ends;
+            if width(left) + width(right) + 2 <= cells as u16 {
+                put(buf, bx, y, left, width(left), self.st(pal.muted));
             }
-            if width(&right) <= cells as u16 {
-                put(buf, bx + cells as u16 - width(&right), y, &right, width(&right), self.st(pal.muted));
+            if width(right) <= cells as u16 {
+                put(buf, bx + cells as u16 - width(right), y, right, width(right), self.st(pal.muted));
             }
         }
     }

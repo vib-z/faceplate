@@ -63,9 +63,17 @@ impl Dash {
         order.sort_by(|&a, &b| {
             (picked != Some(a)).cmp(&(picked != Some(b))).then(ps[b].value.unwrap_or(f64::MIN).total_cmp(&ps[a].value.unwrap_or(f64::MIN)))
         });
-        let mut taken: Vec<Rect> = ps.iter().map(|p| { let (x, y) = cell(p); Rect::new(x, y, 1, 1) }).collect();
+        // One place a cell: the first in label order owns its marker and hit,
+        // so the marker, its name and a click agree.
+        let mut owner: std::collections::HashMap<(u16, u16), usize> = std::collections::HashMap::new();
+        for &k in &order {
+            owner.entry(cell(&ps[k])).or_insert(k);
+        }
+        let shown: Vec<usize> = order.iter().copied().filter(|&k| owner.get(&cell(&ps[k])) == Some(&k)).collect();
+        let mut taken: Vec<Rect> = shown.iter().map(|&k| { let (x, y) = cell(&ps[k]); Rect::new(x, y, 1, 1) }).collect();
         let buf = f.buffer_mut();
-        for (k, p) in ps.iter().enumerate() {
+        for &k in &shown {
+            let p = &ps[k];
             let (x, y) = cell(p);
             let failed = p.state == Some(State::Error);
             let mut st = self.st(if failed { pal.bad } else { color }).add_modifier(Modifier::BOLD);
@@ -75,7 +83,7 @@ impl Dash {
             put(buf, x, y, if failed { "✕" } else { "●" }, 1, st);
             self.hit(Rect::new(x, y, 1, 1), Hit::Item(i, k));
         }
-        for &k in &order {
+        for &k in &shown {
             let p = &ps[k];
             let (x, y) = cell(p);
             let text = self.place_text(i, p);

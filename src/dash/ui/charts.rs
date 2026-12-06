@@ -19,8 +19,10 @@ use ratatui::{
         canvas::{Canvas, Points},
     },
 };
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::{Dash, Hit, nice_bounds};
 use crate::dash::charts_model::{
@@ -34,6 +36,8 @@ use crate::dash::spec::Kind;
 use crate::motion::{EIGHTHS_H as HB, EIGHTHS_V as VB};
 /// Shade levels 1 to 4; level 0 (nothing) is a dot in the line colour.
 const SHADES: [&str; 5] = ["·", "░", "▒", "▓", "█"];
+/// A heatmap cell no row gave a value: not a zero.
+const NO_DATA: &str = "╌";
 /// One glyph per series or category, so parts read without colour.
 const MARKS: [&str; 6] = ["■", "●", "▲", "◆", "▼", "★"];
 /// One fill per stacked series, for the same reason.
@@ -48,11 +52,34 @@ pub struct ChartsState {
     /// image; None draws images as text.
     pub picker: Option<ratatui_image::picker::Picker>,
     /// Encoded images by panel: the source and cell size they were made for.
-    protocols: RefCell<HashMap<usize, (String, u16, u16, ratatui_image::protocol::Protocol)>>,
+    protocols: RefCell<HashMap<usize, (String, u64, u16, u16, ratatui_image::protocol::Protocol)>>,
     /// Tables and lists the user sorted or filtered, by panel.
     pub arrange: HashMap<usize, super::table::Arrange>,
     /// The panel whose filter is being typed.
     pub typing: Option<usize>,
+    /// Histogram bins per drawn column at the last draw, by panel, so the
+    /// caption of a merged column names all of its bins.
+    merged: RefCell<HashMap<usize, usize>>,
+    /// Layout a panel's draw made from its data at a size, by panel: the
+    /// data revision and rect it was made for, and the work.
+    memo: RefCell<HashMap<usize, (u64, Rect, Rc<dyn Any>)>>,
+}
+
+impl Dash {
+    /// Work a draw does from a panel's data and size alone, made once per
+    /// data revision and size: hovers and ticks redraw from it.
+    pub(super) fn memo<T: 'static>(&self, i: usize, r: Rect, make: impl FnOnce() -> T) -> Rc<T> {
+        let rev = self.panels[i].rev;
+        if let Some((k, at, v)) = self.charts.memo.borrow().get(&i)
+            && (*k, *at) == (rev, r)
+            && let Ok(v) = v.clone().downcast::<T>()
+        {
+            return v;
+        }
+        let v = Rc::new(make());
+        self.charts.memo.borrow_mut().insert(i, (rev, r, v.clone()));
+        v
+    }
 }
 
 /// Kinds whose items scroll with the wheel.
@@ -60,20 +87,35 @@ pub fn scrolls(k: Kind) -> bool {
     matches!(k, Kind::Stacked | Kind::Grouped | Kind::Bullet | Kind::Funnel | Kind::Multiples | Kind::Agenda | Kind::Timeline)
 }
 
+/// `s` in at most `w` terminal cells: whole letters, then "…" if cut.
 pub(super) fn trunc(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
+    if cells(s) <= w {
         return s.to_string();
     }
     if w == 0 {
         return String::new();
     }
-    let mut t: String = s.chars().take(w - 1).collect();
+    let mut t = String::new();
+    let mut used = 0;
+    for g in Span::raw(s).styled_graphemes(Style::default()) {
+        let gw = cells(g.symbol);
+        if used + gw > w - 1 {
+            break;
+        }
+        used += gw;
+        t.push_str(g.symbol);
+    }
     t.push('…');
     t
 }
 
+/// Terminal cells `s` takes: a wide letter is two, an accent none.
+pub(super) fn cells(s: &str) -> usize {
+    Span::raw(s).width()
+}
+
 pub(super) fn width(s: &str) -> u16 {
-    s.chars().count() as u16
+    u16::try_from(cells(s)).unwrap_or(u16::MAX)
 }
 
 /// Write `s` at (x, y), no wider than `max` cells.
@@ -138,6 +180,13 @@ fn level(v: f64, max: f64) -> usize {
     }
 }
 
+/// A heatmap's shade on its scale `lo..=hi` (zero always inside): from zero
+/// up while nothing is negative, so "·" is zero; else darker is higher, from
+/// the lowest value up, and every value has a shade.
+fn shade(v: f64, lo: f64, hi: f64) -> usize {
+    if lo >= 0.0 { level(v, hi) } else { (((v - lo) / (hi - lo) * 4.0).ceil() as usize).clamp(1, 4) }
+}
+
 /// Short axis numbers: compact past ten thousand.
 pub(super) fn axis(n: f64, fmt: &NumFmt) -> String {
     if n.abs() >= 10_000.0 && fmt.format != Format::Percent {
@@ -170,24 +219,10 @@ fn interp(vals: &[f64], t: f64) -> f64 {
 
 /// Percentiles from histogram bins (the value where the running count
 /// crosses), and the line that names them: "n 240 · p50 82 · p90 140 · p99 310".
-fn hist_stats(edges: &[f64], counts: &[f64], fmt: &NumFmt) -> ([f64; 3], String) {
-    let total: f64 = counts.iter().sum();
-    let pct = |q: f64| {
-        let want = q * total;
-        let mut acc = 0.0;
-        for (k, c) in counts.iter().enumerate() {
-            if acc + c >= want && *c > 0.0 {
-                return edges[k] + (want - acc) / c * (edges[k + 1] - edges[k]);
-            }
-            acc += c;
-        }
-        *edges.last().unwrap_or(&0.0)
-    };
-    let ps = [pct(0.5), pct(0.9), pct(0.99)];
-    // Percentiles are estimates inside a bin: whole numbers past ten.
-    let est = |v: f64| axis(if fmt.format == Format::Number && v.abs() >= 10.0 { v.round() } else { v }, fmt);
-    let line = format!("n {total} · p50 {} · p90 {} · p99 {}", est(ps[0]), est(ps[1]), est(ps[2]));
-    (ps, line)
+/// "n 60 · p50 180 · p90 202.8 · p99 569.7": the percentiles are values from
+/// the sample, worked out once when the data arrived.
+fn hist_stats(pcts: [f64; 3], total: f64, fmt: &NumFmt) -> String {
+    format!("n {total} · p50 {} · p90 {} · p99 {}", axis(pcts[0], fmt), axis(pcts[1], fmt), axis(pcts[2], fmt))
 }
 
 /// Share `cells` among values by largest remainder, so the counts add up
@@ -334,6 +369,36 @@ impl Dash {
     }
 
     /// The series of a matrix that are not hidden.
+    /// The data's caption for item `item`. With series hidden, a label's
+    /// caption names the total of the ones shown after the full total.
+    pub(super) fn data_caption(&self, i: usize, d: &PanelData, item: usize) -> Option<String> {
+        let fmt = &self.dash.panels[i].fmt;
+        // A drawn column that holds several bins: its whole range and count.
+        if let PanelData::Histogram { edges, bins, .. } = d
+            && let Some(&per) = self.charts.merged.borrow().get(&i).filter(|p| **p > 1)
+        {
+            let a = (item / per) * per;
+            let b = (a + per).min(bins.len());
+            let count: f64 = bins[a..b].iter().map(|x| x.value).sum();
+            let total: f64 = bins.iter().map(|x| x.value).sum();
+            return Some(format!(
+                "{}–{} · {count} of {total} ({}) · {} bins",
+                fmt_num(edges[a], fmt),
+                fmt_num(edges[b], fmt),
+                cm::share_text(count, total),
+                b - a
+            ));
+        }
+        let c = d.caption(item, fmt)?;
+        let PanelData::Matrix(m) = d else { return Some(c) };
+        let shown = self.shown(i, m);
+        if m.pick != cm::Pick::Label || m.series.len() < 2 || shown.len() == m.series.len() {
+            return Some(c);
+        }
+        let l = item.min(m.labels.len().checked_sub(1)?);
+        Some(format!("{c} · {} shown", fmt_num(m.total_of(l, &shown), &self.dash.panels[i].fmt)))
+    }
+
     fn shown(&self, i: usize, m: &Matrix) -> Vec<usize> {
         (0..m.series.len())
             .filter(|s| !self.series_off(i, &m.series[*s]))
@@ -487,7 +552,7 @@ impl Dash {
                 Kind::Multiples => self.draw_multiples(f, i, r, m, color, hovered),
                 _ => self.draw_lines(f, i, r, m, hovered),
             },
-            PanelData::Histogram { edges, bins } => self.draw_histogram(f, i, r, edges, bins, color, hovered),
+            PanelData::Histogram { edges, bins, pcts } => self.draw_histogram(f, i, r, edges, bins, *pcts, color, hovered),
             PanelData::Scatter(dots) => self.draw_scatter(f, i, r, dots, color, hovered),
             PanelData::Candles(cs) => self.draw_candles(f, i, r, cs, hovered),
             PanelData::Bullets(bs) if kind == Kind::Gauge && bs.len() == 1 => self.draw_target_gauge(f, i, r, &bs[0], color),
@@ -555,7 +620,7 @@ impl Dash {
             }
             s
         };
-        let share = |v: f64, total: f64| format!("{:.0}%", v.max(0.0) / total.max(f64::EPSILON) * 100.0);
+        let share = cm::share_text;
         let nothing = || vec![Span::styled("nothing to show", muted)];
         // The first form that fits, longest first, so words drop whole.
         let ladder = |forms: Vec<Vec<Span<'static>>>| {
@@ -585,7 +650,7 @@ impl Dash {
                     }
                     Kind::Stacked | Kind::Grouped | Kind::Bar => items(
                         (0..m.labels.len())
-                            .map(|l| (m.labels[l].clone(), n(shown.iter().map(|s| m.get(l, *s)).sum())))
+                            .map(|l| (m.labels[l].clone(), n(m.total_of(l, &shown))))
                             .collect(),
                         0,
                     ),
@@ -604,9 +669,9 @@ impl Dash {
                 }
             }
             PanelData::Histogram { bins, .. } if bins.is_empty() => nothing(),
-            PanelData::Histogram { edges, bins } => {
+            PanelData::Histogram { bins, pcts: Some(pcts), .. } => {
                 let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
-                let (_, stats) = hist_stats(edges, &counts, fmt);
+                let stats = hist_stats(*pcts, counts.iter().sum(), fmt);
                 let parts: Vec<&str> = stats.split(" · ").collect();
                 let room = (w / 3).clamp(4, 16).min(counts.len());
                 let t = |s: String| vec![Span::styled(s, text)];
@@ -704,9 +769,7 @@ impl Dash {
             }
             PanelData::Series(pts) if p.kind == Kind::Funnel => {
                 let (first, last) = (&pts[0], &pts[pts.len() - 1]);
-                // A small conversion keeps a decimal: 0.9%, not 1%.
-                let pct = last.value.max(0.0) / first.value.max(f64::EPSILON) * 100.0;
-                let pct = if pct < 10.0 { format!("{pct:.1}%") } else { format!("{pct:.0}%") };
+                let pct = cm::conversion_text(first.value, last.value);
                 let ends = vec![
                     Span::styled(format!("{} {}", first.label, n(first.value)), text),
                     Span::styled(" → ", muted),
@@ -797,6 +860,7 @@ impl Dash {
         r: Rect,
         edges: &[f64],
         bins: &[Point],
+        pcts: Option<[f64; 3]>,
         color: Color,
         hovered: Option<usize>,
     ) {
@@ -809,7 +873,8 @@ impl Dash {
         let picked = hov.or(sel);
         let counts: Vec<f64> = bins.iter().map(|b| b.value).collect();
         let total: f64 = counts.iter().sum();
-        let ([p50, p90, p99], stats) = hist_stats(edges, &counts, fmt);
+        let [p50, p90, p99] = pcts.unwrap_or([f64::NAN; 3]);
+        let stats = hist_stats([p50, p90, p99], total, fmt);
         // More bins than columns: neighbours share a column.
         let left = width(&axis(total, &NumFmt::default())) + 1;
         let avail = if r.height <= 3 { r.width } else { r.width.saturating_sub(left) };
@@ -820,6 +885,7 @@ impl Dash {
             .chain(edges.last().copied())
             .collect();
         let max = counts.iter().copied().fold(0.0, f64::max).max(1.0);
+        self.charts.merged.borrow_mut().insert(i, per);
         let picked = picked.map(|p| p / per);
         if r.height <= 3 {
             let w = (r.width as usize).min(counts.len());
@@ -910,9 +976,7 @@ impl Dash {
         let view = body.height as usize;
         self.visible.borrow_mut()[i] = view.max(1);
         let offset = self.panels[i].offset.min(n.saturating_sub(view));
-        let totals: Vec<f64> = (0..n)
-            .map(|l| shown.iter().map(|s| m.get(l, *s).max(0.0)).sum())
-            .collect();
+        let totals: Vec<f64> = (0..n).map(|l| m.total_of(l, &shown)).collect();
         let max = totals.iter().copied().fold(0.0, f64::max).max(f64::EPSILON);
         let texts: Vec<String> = totals.iter().map(|t| fmt_num(*t, fmt)).collect();
         let vw = texts.iter().map(|t| width(t)).max().unwrap_or(1);
@@ -1265,44 +1329,54 @@ impl Dash {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
         let (nx, ny) = (m.labels.len(), m.series.len());
-        let max = m.values.iter().flatten().flatten().copied().fold(0.0, f64::max);
+        let cell = |l: usize, s: usize| m.values.get(l).and_then(|r| r.get(s).copied().flatten());
+        // Every number here comes from cells a row gave, as on one line.
+        let observed = || (0..nx).flat_map(move |l| (0..ny).map(move |s| (l, s))).filter_map(move |(l, s)| cell(l, s).map(|v| (l, s, v)));
+        let lo = observed().map(|c| c.2).fold(0.0, f64::min);
+        let hi = observed().map(|c| c.2).fold(0.0, f64::max);
+        let missing = observed().count() < nx * ny;
         let (sel, hov) = self.picks(i, hovered);
         let picked = hov.or(sel);
-        let (mut bl, mut bs, mut bv) = (0, 0, f64::MIN);
-        for l in 0..nx {
-            for s in 0..ny {
-                if m.get(l, s) > bv {
-                    (bl, bs, bv) = (l, s, m.get(l, s));
-                }
+        let total: f64 = observed().map(|c| c.2).sum();
+        // The peak, then the total beside it, or on a row of its own when
+        // there is one: never half a number.
+        let (summary, total_text) = match observed().max_by(|a, b| a.2.total_cmp(&b.2)) {
+            Some((l, s, v)) => {
+                let peak = format!("max {} at {} · {}", fmt_num(v, fmt), m.labels[l], m.series[s]);
+                let total_text = format!("total {}", fmt_num(total, fmt));
+                let full = format!("{peak} · {total_text}");
+                if cells(&full) <= r.width as usize { (full, String::new()) } else { (peak, total_text) }
             }
-        }
-        let total: f64 = m.values.iter().flatten().flatten().sum();
-        let summary = format!(
-            "max {} at {} · {} · total {}",
-            fmt_num(bv.max(0.0), fmt),
-            m.labels[bl],
-            m.series[bs],
-            fmt_num(total, fmt)
-        );
+            None => ("no values".into(), String::new()),
+        };
         let yw = m.series.iter().map(|s| width(s)).max().unwrap_or(1).min(10) + 1;
         let fit_x = r.width.saturating_sub(yw) as usize;
         if r.height < ny as u16 + 1 || fit_x == 0 {
             // A strip of column totals, then the summary.
-            let totals: Vec<f64> = (0..nx).map(|l| m.total(l)).collect();
-            let tmax = totals.iter().copied().fold(0.0, f64::max);
+            let totals: Vec<Option<f64>> = (0..nx).map(|l| (0..ny).filter_map(|s| cell(l, s)).reduce(|a, b| a + b)).collect();
+            let tlo = totals.iter().flatten().copied().fold(0.0, f64::min);
+            let thi = totals.iter().flatten().copied().fold(0.0, f64::max);
             let start = nx.saturating_sub(r.width as usize);
             let buf = f.buffer_mut();
             if r.height >= 2 {
                 for (k, l) in (start..nx).enumerate() {
-                    let lv = level(totals[l], tmax);
-                    let c = if lv == 0 { pal.line } else { color };
-                    put(buf, r.x + k as u16, r.y, SHADES[lv], 1, self.st(c));
-                    let best = (0..ny).max_by(|a, b| m.get(l, *a).total_cmp(&m.get(l, *b))).unwrap_or(0);
+                    let (g, c) = match totals[l] {
+                        None => (NO_DATA, pal.line),
+                        Some(t) => {
+                            let lv = shade(t, tlo, thi);
+                            (SHADES[lv], if lv == 0 { pal.line } else { color })
+                        }
+                    };
+                    put(buf, r.x + k as u16, r.y, g, 1, self.st(c));
+                    let best = (0..ny).filter_map(|s| cell(l, s).map(|v| (s, v))).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |b| b.0);
                     self.hit(Rect::new(r.x + k as u16, r.y, 1, 1), Hit::Item(i, l * ny + best));
                 }
             }
             let y = r.y + u16::from(r.height >= 2);
             put(f.buffer_mut(), r.x, y, &summary, r.width, self.st(pal.muted));
+            if y + 1 < r.bottom() {
+                put(f.buffer_mut(), r.x, y + 1, &total_text, r.width, self.st(pal.muted));
+            }
             return;
         }
         let cw = (fit_x / nx).clamp(1, 6) as u16;
@@ -1320,15 +1394,15 @@ impl Dash {
             for (k, l) in (start..nx).enumerate() {
                 let x = x0 + k as u16 * cw;
                 let idx = l * ny + s;
-                let lv = level(m.get(l, s), max);
-                let c = if picked == Some(idx) {
-                    pal.accent
-                } else if lv == 0 {
-                    pal.line
-                } else {
-                    color
+                let (g, c) = match cell(l, s) {
+                    None => (NO_DATA, pal.line),
+                    Some(v) => {
+                        let lv = shade(v, lo, hi);
+                        (SHADES[lv], if lv == 0 { pal.line } else { color })
+                    }
                 };
-                put(buf, x, y, &SHADES[lv].repeat(glyph_w as usize), glyph_w, self.st(c));
+                let c = if picked == Some(idx) { pal.accent } else { c };
+                put(buf, x, y, &g.repeat(glyph_w as usize), glyph_w, self.st(c));
                 self.hit(Rect::new(x, y, cw, 1), Hit::Item(i, idx));
             }
         }
@@ -1346,22 +1420,36 @@ impl Dash {
         }
         if show_legend {
             let y = r.y + ny as u16 + 1;
-            let mut spans: Vec<Span> = vec![Span::styled("· 0", self.st(pal.muted))];
-            for lv in 1..=4 {
+            let mut spans: Vec<Span> = if lo < 0.0 {
+                // A signed scale: lowest to highest, darker higher.
+                vec![
+                    Span::styled(format!("{} ", axis(lo, fmt)), self.st(pal.muted)),
+                    Span::styled(SHADES[1..].concat(), self.st(color)),
+                    Span::styled(format!(" {}", axis(hi, fmt)), self.st(pal.muted)),
+                ]
+            } else {
+                let mut spans = vec![Span::styled("· 0", self.st(pal.muted))];
+                for lv in 1..=4 {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(SHADES[lv], self.st(color)));
+                    let t = hi * lv as f64 / 4.0;
+                    let t = if hi.fract() == 0.0 && hi >= 4.0 { t.floor() } else { t };
+                    spans.push(Span::styled(format!(" ≤{}", axis(t, fmt)), self.st(pal.muted)));
+                }
+                spans
+            };
+            if missing {
                 spans.push(Span::raw("  "));
-                spans.push(Span::styled(SHADES[lv], self.st(color)));
-                let t = max * lv as f64 / 4.0;
-                let t = if max.fract() == 0.0 && max >= 4.0 { t.floor() } else { t };
-                spans.push(Span::styled(
-                    format!(" ≤{}", axis(t, fmt)),
-                    self.st(pal.muted),
-                ));
+                spans.push(Span::styled(format!("{NO_DATA} no data"), self.st(pal.muted)));
             }
-            let room = Line::from(spans.clone()).width() + 3 + summary.chars().count() <= r.width as usize;
+            let room = Line::from(spans.clone()).width() + 3 + cells(&summary) <= r.width as usize;
             if room || rows_left < 3 {
                 spans.push(Span::styled(format!("   {summary}"), self.st(pal.muted)));
             } else {
                 put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
+                if rows_left >= 4 {
+                    put(f.buffer_mut(), r.x, y + 2, &total_text, r.width, self.st(pal.muted));
+                }
             }
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(r.x, y, r.width, 1));
         }
@@ -1472,7 +1560,7 @@ impl Dash {
                 spans.push(Span::styled(SHADES[lv], self.st(if lv == 0 { pal.line } else { color })));
                 spans.push(Span::raw(" "));
             }
-            if r.height >= 10 && 18 + summary.chars().count() > r.width as usize {
+            if r.height >= 10 && 18 + cells(&summary) > r.width as usize {
                 spans.push(Span::styled("more", self.st(pal.muted)));
                 put(f.buffer_mut(), r.x, y + 1, &summary, r.width, self.st(pal.muted));
             } else {
@@ -1566,10 +1654,20 @@ impl Dash {
                 ctx.draw(&Points { coords: &chosen, color: pal.accent });
             });
         f.render_widget(canvas, g);
-        for (k, d) in dots.iter().enumerate() {
-            let cx = g.x + (sx(d.x) / 2.0) as u16;
-            let cy = g.bottom() - 1 - (sy(d.y) / 4.0) as u16;
-            self.hit(Rect::new(cx.min(g.right() - 1), cy.max(g.y), 1, 1), Hit::Item(i, k));
+        // Every cell a disc covers is its hit; larger discs go first, so a
+        // small dot drawn on a big one stays its own.
+        let mut by_size: Vec<usize> = (0..dots.len()).collect();
+        by_size.sort_by(|&a, &b| dots[b].size.unwrap_or(0.0).total_cmp(&dots[a].size.unwrap_or(0.0)));
+        for k in by_size {
+            let mut cells: Vec<(u16, u16)> = disc(&dots[k])
+                .into_iter()
+                .map(|(x, y)| ((g.x + (x / 2.0) as u16).min(g.right() - 1), (g.bottom() - 1 - (y / 4.0) as u16).max(g.y)))
+                .collect();
+            cells.sort_unstable();
+            cells.dedup();
+            for (x, y) in cells {
+                self.hit(Rect::new(x, y, 1, 1), Hit::Item(i, k));
+            }
         }
     }
 
@@ -1587,11 +1685,12 @@ impl Dash {
         let prev = if n >= 2 { cs[n - 2].close } else { last.open };
         let ch = last.close - prev;
         let (arrow, c) = if ch >= 0.0 { ("▲", pal.good) } else { ("▼", pal.bad) };
-        let pct = if prev.abs() > f64::EPSILON { ch / prev.abs() * 100.0 } else { 0.0 };
+        // No percent from a zero price: it would be infinite.
+        let pct = (prev.abs() > f64::EPSILON).then(|| format!(" ({:+.2}%)", ch / prev.abs() * 100.0)).unwrap_or_default();
         let head = vec![
             Span::styled(fmt_num(last.close, fmt), self.st(pal.text).add_modifier(Modifier::BOLD)),
             Span::styled(
-                format!(" {arrow} {}{} ({pct:+.2}%)", if ch >= 0.0 { "+" } else { "-" }, fmt_num(ch.abs(), fmt)),
+                format!(" {arrow} {}{}{pct}", if ch >= 0.0 { "+" } else { "-" }, fmt_num(ch.abs(), fmt)),
                 self.st(c),
             ),
             Span::styled(format!("  {}", last.label), self.st(pal.muted)),
@@ -1658,8 +1757,11 @@ impl Dash {
         for (row, v) in [(0, hi), (rows / 2, (hi + lo) / 2.0), (rows - 1, lo)] {
             put(buf, ax, top + row, &fmt_num(v, fmt), aw - 1, self.st(pal.muted));
         }
-        let lrow = (((hi - last.close) / step).floor() as u16).min(rows - 1);
-        put(buf, ax.saturating_sub(1), top + lrow, &format!("◀{}", fmt_num(last.close, fmt)), aw, self.st(c));
+        // The last close is tagged where it sits, while that candle is shown.
+        if start + shown.len() == n {
+            let lrow = (((hi - last.close) / step).floor().max(0.0) as u16).min(rows - 1);
+            put(buf, ax.saturating_sub(1), top + lrow, &format!("◀{}", fmt_num(last.close, fmt)), aw, self.st(c));
+        }
         let by = top + rows;
         put(buf, r.x, by, &trunc(&shown[0].label, 12), cols, self.st(pal.muted));
         let ll = trunc(&shown[shown.len() - 1].label, 12);
@@ -1881,7 +1983,7 @@ impl Dash {
                 pal.series(k)
             })
         };
-        let pct = |k: usize| format!("{:.0}%", pts[k].value.max(0.0) / total * 100.0);
+        let pct = |k: usize| cm::share_text(pts[k].value, total);
         let entry = |k: usize| format!("{} {} {}", fill(k), trunc(&pts[k].label, 24), pct(k));
         // One row: a short bar and the largest part in words.
         let (bar_w, words) = if r.height == 1 {
@@ -2189,7 +2291,7 @@ impl Dash {
         let offset = self.panels[i].offset.min(pts.len().saturating_sub(view));
         for (row, k) in (offset..pts.len()).take(view).enumerate() {
             let y = legend.y + row as u16;
-            let pct = format!("{:>3.0}%", pts[k].value.max(0.0) / total * 100.0);
+            let pct = format!("{:>4}", cm::share_text(pts[k].value, total));
             let v = axis(pts[k].value, fmt);
             let name_w = legend.width.saturating_sub(width(&pct) + width(&v) + 4);
             let buf = f.buffer_mut();
@@ -2215,20 +2317,42 @@ impl Dash {
             return self.nothing(f, r);
         };
         let n = pts.len();
-        let conv = |k: usize| {
-            let prev = if k == 0 { first } else { pts[k - 1].value };
-            if prev.abs() > f64::EPSILON { pts[k].value / prev * 100.0 } else { 0.0 }
-        };
+        // One rule for every conversion the funnel shows.
+        let conv = |k: usize| cm::conversion_text(if k == 0 { first } else { pts[k - 1].value }, pts[k].value);
         let (sel, hov) = self.picks(i, hovered);
         if (r.height as usize) < n {
-            let mut spans = vec![];
-            for (k, p) in pts.iter().enumerate() {
-                if k > 0 {
-                    spans.push(Span::styled(format!(" → {:.0}% → ", conv(k)), self.st(pal.muted)));
-                }
-                spans.push(Span::styled(format!("{} {}", p.label, axis(p.value, fmt)), self.st(pal.text)));
+            if r.height == 1 {
+                return f.render_widget(Paragraph::new(self.compact_line(i, r.width)), r);
             }
-            return self.text_lines(f, r, vec![Line::from(spans)]);
+            // A conversion travels with the step it leads to, so no row ends
+            // on an arrow; a long name is cut, never a number; steps past the
+            // last row are counted.
+            let (w, most) = (r.width as usize, r.height as usize);
+            let unit = |k: usize, room: usize| {
+                let head = if k == 0 { String::new() } else { format!("→ {} → ", conv(k)) };
+                let v = axis(pts[k].value, fmt);
+                format!("{head}{} {v}", trunc(&pts[k].label, room.saturating_sub(cells(&head) + 1 + cells(&v))))
+            };
+            let more = |k: usize| if k < n { format!(" +{}", n - k) } else { String::new() };
+            let mut rows: Vec<String> = vec![];
+            for k in 0..n {
+                // The last row keeps room to count what is left after it.
+                let keep = |rows: usize| if rows == most { cells(&more(k + 1)) } else { 0 };
+                let fits = rows.last().is_some_and(|row| cells(row) + 1 + cells(&unit(k, w)) + keep(rows.len()) <= w);
+                if let (true, Some(row)) = (fits, rows.last_mut()) {
+                    row.push(' ');
+                    row.push_str(&unit(k, w));
+                } else if rows.len() < most {
+                    rows.push(unit(k, w - keep(rows.len() + 1)));
+                } else {
+                    if let Some(row) = rows.last_mut() {
+                        row.push_str(&more(k));
+                    }
+                    break;
+                }
+            }
+            let lines = rows.into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))).collect();
+            return self.text_lines(f, r, lines);
         }
         let gaps = r.height as usize >= 2 * n - 1;
         let vals: Vec<String> = pts.iter().map(|p| fmt_num(p.value, fmt)).collect();
@@ -2246,11 +2370,10 @@ impl Dash {
             let buf = f.buffer_mut();
             put(buf, r.x, y, &format!("{:<w$}", trunc(&p.label, label_w as usize), w = label_w as usize), label_w, self.label_style(k, sel, hov));
             put(buf, x0, y, &"█".repeat(cells as usize), cells, self.st(if picked { pal.accent } else { color }));
-            let share = if first.abs() > f64::EPSILON { p.value / first * 100.0 } else { 0.0 };
-            let tail = format!("{:>w$} {:>4.0}%", vals[k], share, w = vw as usize);
+            let tail = format!("{:>w$} {:>5}", vals[k], cm::conversion_text(first, p.value), w = vw as usize);
             put(buf, r.right().saturating_sub(width(&tail)), y, &tail, width(&tail), self.st(pal.text));
             if gaps && k + 1 < n {
-                let note = format!("↓ {:.0}%", conv(k + 1));
+                let note = format!("↓ {}", conv(k + 1));
                 let cx = r.x + label_w + 1 + bw.saturating_sub(width(&note)) / 2;
                 put(buf, cx, y + 1, &note, width(&note), self.st(pal.muted));
             }
@@ -2268,12 +2391,11 @@ impl Dash {
         }
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
-        let mut order: Vec<usize> = (0..pts.len()).filter(|k| pts[*k].value > 0.0).collect();
-        order.sort_by(|a, b| pts[*b].value.total_cmp(&pts[*a].value));
+        let geo = self.memo(i, r, || treemap_layout(pts, r));
+        let (order, total, area, tiles) = (&geo.0, geo.1, geo.2, &geo.3);
         if order.is_empty() {
             return self.nothing(f, r);
         }
-        let total: f64 = order.iter().map(|k| pts[*k].value).sum();
         let (sel, hov) = self.picks(i, hovered);
         if r.height < 6 {
             let mut spans = vec![];
@@ -2283,43 +2405,23 @@ impl Dash {
                 }
                 spans.push(Span::styled(pts[*k].label.clone(), self.label_style(*k, sel, hov)));
                 spans.push(Span::styled(
-                    format!(" {} {:.0}%", axis(pts[*k].value, fmt), pts[*k].value / total * 100.0),
+                    format!(" {} {}", axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)),
                     self.st(pal.text),
                 ));
             }
             return self.text_lines(f, r, vec![Line::from(spans)]);
         }
-        let layout = |area: Rect| -> Vec<Rect> {
-            let vals: Vec<f64> = order.iter().map(|k| pts[*k].value).collect();
-            // Cells are about twice as tall as wide: lay out in square units.
-            squarify(&vals, f64::from(area.width), f64::from(area.height) * 2.0)
-                .into_iter()
-                .map(|(x, y, w, h)| {
-                    let x0 = area.x + x.round() as u16;
-                    let x1 = area.x + (x + w).round() as u16;
-                    let y0 = area.y + (y / 2.0).round() as u16;
-                    let y1 = area.y + ((y + h) / 2.0).round() as u16;
-                    Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
-                })
-                .collect()
-        };
         let labelled = |t: &Rect| t.width >= 5 && t.height >= 2;
-        let mut area = r;
-        let mut tiles = layout(area);
-        let unlabelled = tiles.iter().any(|t| !labelled(t));
-        if unlabelled && r.height >= 6 {
-            area.height -= 1;
-            tiles = layout(area);
-        }
-        let mut missing: Vec<String> = vec![];
-        for (rank, (k, t)) in order.iter().zip(&tiles).enumerate() {
+        // Parts too small to name, said in words under the map.
+        let mut missing: Vec<usize> = vec![];
+        for (rank, (k, t)) in order.iter().zip(tiles).enumerate() {
             if t.width == 0 || t.height == 0 {
-                missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                missing.push(*k);
                 continue;
             }
             let picked = hov == Some(*k) || sel == Some(*k);
             let c = if picked { pal.accent } else { pal.series(rank) };
-            let pct = format!("{:.0}%", pts[*k].value / total * 100.0);
+            let pct = cm::share_text(pts[*k].value, total);
             if labelled(t) {
                 let title = Span::styled(
                     trunc(&pts[*k].label, t.width.saturating_sub(2) as usize),
@@ -2333,7 +2435,7 @@ impl Dash {
                 if width(&foot) + 2 <= t.width {
                     block = block.title_bottom(Line::from(Span::styled(foot, self.st(pal.muted))).right_aligned());
                 } else {
-                    missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                    missing.push(*k);
                 }
                 f.render_widget(block, *t);
             } else {
@@ -2341,12 +2443,20 @@ impl Dash {
                 for y in t.y..t.bottom() {
                     put(buf, t.x, y, &"▒".repeat(t.width as usize), t.width, self.st(c));
                 }
-                missing.push(format!("{} {}", pts[*k].label, axis(pts[*k].value, fmt)));
+                missing.push(*k);
             }
             self.hit(*t, Hit::Item(i, *k));
         }
         if area.height < r.height && !missing.is_empty() {
-            let text = format!("also: {}", missing.join(" · "));
+            // Only as many as the line can show.
+            let mut text = String::from("also:");
+            for (n, k) in missing.iter().enumerate() {
+                if cells(&text) > r.width as usize {
+                    break;
+                }
+                text.push_str(if n == 0 { " " } else { " · " });
+                text.push_str(&format!("{} {} {}", pts[*k].label, axis(pts[*k].value, fmt), cm::share_text(pts[*k].value, total)));
+            }
             put(f.buffer_mut(), r.x, r.bottom() - 1, &text, r.width, self.st(pal.muted));
         }
     }
@@ -2518,28 +2628,38 @@ impl Dash {
         use crate::dash::images::{self, Loaded};
         let pal = &self.palette;
         let key = images::resolve(&self.dash.dir, src);
-        let state = match images::get(&key) {
-            None if key.starts_with("data:") => Some(images::load_now(&key)),
-            s => s,
-        };
+        // Drawing never loads or decodes: prefetch does, off the frame.
+        let (state, generation) = images::get(&key).map_or((None, 0), |(l, g)| (Some(l), g));
         let name = if alt.is_empty() { cm::short_src(src) } else { alt.to_string() };
-        let info = match &state {
-            Some(Loaded::Ready(img)) => format!(
-                "{name} · {}×{} · {}",
-                img.width(),
-                img.height(),
-                match &self.charts.picker {
-                    Some(p) if !self.print => format!("{:?}", p.protocol_type()).to_lowercase(),
-                    _ => "text".into(),
-                }
-            ),
-            Some(Loaded::Loading) | None => format!("{name} · loading image…"),
-            Some(Loaded::Failed(e)) => format!("{name} · ✕ {e}"),
-        };
-        let bad = matches!(state, Some(Loaded::Failed(_)));
         let info_y = r.bottom() - 1;
-        put(f.buffer_mut(), r.x, info_y, &info, r.width, self.st(if bad { pal.bad } else { pal.muted }));
-        let (Some(Loaded::Ready(img)), Some(picker)) = (&state, &self.charts.picker) else {
+        let img = match &state {
+            Some(Loaded::Ready(img)) => img,
+            // Nothing to draw: the status goes first, so a narrow panel still
+            // says it, and the alt gets its own row above when there is one.
+            other => {
+                let (status, st) = match other {
+                    Some(Loaded::Failed(e)) => (format!("✕ {e}"), self.st(pal.bad)),
+                    _ => ("loading image…".to_string(), self.st(pal.muted)),
+                };
+                let buf = f.buffer_mut();
+                put(buf, r.x, info_y, &status, r.width, st);
+                if r.height >= 2 {
+                    put(buf, r.x, info_y - 1, &trunc(&name, r.width as usize), r.width, self.st(pal.text));
+                }
+                return;
+            }
+        };
+        let info = format!(
+            "{name} · {}×{} · {}",
+            img.width(),
+            img.height(),
+            match &self.charts.picker {
+                Some(p) if !self.print => format!("{:?}", p.protocol_type()).to_lowercase(),
+                _ => "text".into(),
+            }
+        );
+        put(f.buffer_mut(), r.x, info_y, &info, r.width, self.st(pal.muted));
+        let Some(picker) = &self.charts.picker else {
             return;
         };
         if self.print || r.height < 2 {
@@ -2547,7 +2667,8 @@ impl Dash {
         }
         let area = Rect::new(r.x, r.y, r.width, r.height - 1);
         let mut cache = self.charts.protocols.borrow_mut();
-        let fresh = !matches!(cache.get(&i), Some((k, w, h, _)) if *k == key && *w == area.width && *h == area.height);
+        // Drawn again for a new picture, a reloaded one or a new size.
+        let fresh = !matches!(cache.get(&i), Some((k, g, w, h, _)) if *k == key && *g == generation && *w == area.width && *h == area.height);
         if fresh {
             match picker.new_protocol(
                 (**img).clone(),
@@ -2556,21 +2677,53 @@ impl Dash {
                 ratatui_image::Resize::Scale(Some(image::imageops::FilterType::Triangle)),
             ) {
                 Ok(p) => {
-                    cache.insert(i, (key.clone(), area.width, area.height, p));
+                    cache.insert(i, (key.clone(), generation, area.width, area.height, p));
                 }
                 Err(e) => {
-                    put(f.buffer_mut(), r.x, info_y, &format!("{name} · ✕ {e}"), r.width, self.st(pal.bad));
+                    put(f.buffer_mut(), r.x, info_y, &format!("✕ {e} · {name}"), r.width, self.st(pal.bad));
                     return;
                 }
             }
         }
-        if let Some((_, _, _, p)) = cache.get(&i) {
+        if let Some((_, _, _, _, p)) = cache.get(&i) {
             let size = p.size();
             let x = area.x + area.width.saturating_sub(size.width) / 2;
             let y = area.y + area.height.saturating_sub(size.height) / 2;
             f.render_widget(ratatui_image::Image::new(p), Rect::new(x, y, size.width.min(area.width), size.height.min(area.height)));
         }
     }
+}
+
+/// A treemap's parts biggest first, their total, the area the tiles fill
+/// (a row less when some need naming under it) and each part's tile.
+fn treemap_layout(pts: &[Point], r: Rect) -> (Vec<usize>, f64, Rect, Vec<Rect>) {
+    let mut order: Vec<usize> = (0..pts.len()).filter(|k| pts[*k].value > 0.0).collect();
+    order.sort_by(|a, b| pts[*b].value.total_cmp(&pts[*a].value));
+    let total: f64 = order.iter().map(|k| pts[*k].value).sum();
+    if order.is_empty() || r.height < 6 {
+        return (order, total, r, vec![]);
+    }
+    let vals: Vec<f64> = order.iter().map(|k| pts[*k].value).collect();
+    let layout = |area: Rect| -> Vec<Rect> {
+        // Cells are about twice as tall as wide: lay out in square units.
+        squarify(&vals, f64::from(area.width), f64::from(area.height) * 2.0)
+            .into_iter()
+            .map(|(x, y, w, h)| {
+                let x0 = area.x + x.round() as u16;
+                let x1 = area.x + (x + w).round() as u16;
+                let y0 = area.y + (y / 2.0).round() as u16;
+                let y1 = area.y + ((y + h) / 2.0).round() as u16;
+                Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+            })
+            .collect()
+    };
+    let mut area = r;
+    let mut tiles = layout(area);
+    if tiles.iter().any(|t| t.width < 5 || t.height < 2) {
+        area.height -= 1;
+        tiles = layout(area);
+    }
+    (order, total, area, tiles)
 }
 
 #[cfg(test)]
@@ -2600,6 +2753,8 @@ mod tests {
             let result = serde_json::json!({"content": [{"type": "text", "text": text}]});
             d.set_fetched(k, Fetched { at: crate::views::now(), result });
         }
+        crate::dash::images::prefetch(&d, false);
+        crate::dash::images::settle(std::time::Duration::from_secs(5));
         d
     }
 
@@ -2686,7 +2841,7 @@ mod tests {
         let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         let s = text(&t);
-        assert!(s.contains("570 ms") && s.contains("p50 180 · p99 570") && s.contains("554 over 182 days"), "{s}");
+        assert!(s.contains("570 ms") && s.contains("p50 180 · p99 569.7") && s.contains("554 over 182 days"), "{s}");
     }
 
     #[test]
@@ -2867,12 +3022,463 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_changed_on_disk_is_drawn_again() {
+        use crate::dash::images;
+        use base64::Engine;
+        let png = |b64: &str| base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        // 2x2 red, green, blue, white; then 1x1 black.
+        let four = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
+        let black = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+        let dir = std::env::temp_dir().join(format!("mcpv-img-draw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pic.png"), png(four)).unwrap();
+        let mut d = adhoc("[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"pic.png\"\n", serde_json::json!({}));
+        d.dash.dir = dir.clone();
+        d.charts.picker = Some(ratatui_image::picker::Picker::halfblocks());
+        let colours = |d: &Dash| -> std::collections::BTreeSet<String> {
+            let t = panel(d, 0, 20, 8);
+            t.backend().buffer().content.iter().flat_map(|c| [c.fg, c.bg]).filter(|c| matches!(c, Color::Rgb(..))).map(|c| format!("{c:?}")).collect()
+        };
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        let before = colours(&d);
+        assert!(before.len() >= 3, "{before:?}");
+        std::fs::write(dir.join("pic.png"), png(black)).unwrap();
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        let after = colours(&d);
+        assert_eq!(after.into_iter().collect::<Vec<_>>(), ["Rgb(0, 0, 0)"]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn histogram_percentiles_are_values_from_the_sample() {
+        let hist = |vals: serde_json::Value, bins: &str| {
+            adhoc(&format!("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\n{bins}"), serde_json::json!({ "v": vals }))
+        };
+        for (vals, want) in [
+            (serde_json::json!([1]), "n 1 · p50 1 · p90 1 · p99 1"),
+            (serde_json::json!([5, 5, 5]), "n 3 · p50 5 · p90 5 · p99 5"),
+            (serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), "n 10 · p50 5 · p90 9 · p99 10"),
+        ] {
+            let d = hist(vals.clone(), "");
+            let s = text(&panel(&d, 0, 60, 12));
+            assert!(s.contains(want), "{vals}: {s}");
+            assert!(d.compact_line(0, 60).spans.iter().map(|s| s.content.as_ref()).collect::<String>().contains(want), "{vals}");
+        }
+        let json = hist(serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), "").panels[0].data.as_ref().unwrap().json(&Default::default());
+        assert_eq!((json["p50"].clone(), json["p90"].clone(), json["p99"].clone()), (serde_json::json!(5.0), serde_json::json!(9.0), serde_json::json!(10.0)));
+        // Extreme but finite: four finite bins, a value in each end.
+        let json = hist(serde_json::json!([-8e307, 8e307]), "bins = 4").panels[0].data.as_ref().unwrap().json(&Default::default());
+        let bins = json["bins"].as_array().unwrap();
+        assert!(bins.iter().all(|b| b["from"].as_f64().is_some_and(f64::is_finite) && b["to"].as_f64().is_some_and(f64::is_finite)), "{json}");
+        assert_eq!(bins.iter().map(|b| b["count"].as_f64().unwrap()).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn stacked_totals_agree_and_negative_parts_are_errors() {
+        let stack = |b: i64| {
+            adhoc(
+                "[[panel]]\ntitle = \"st\"\nsource = \"s\"\nkind = \"stacked\"\nlabel = \"r[].day\"\nseries = [\"r[].a\", \"r[].b\"]\n",
+                serde_json::json!({"r": [{"day": "Mon", "a": 10, "b": b}]}),
+            )
+        };
+        let err = stack(-8).panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(err.contains("-8") && err.contains("Mon"), "{err}");
+        let mut d = stack(3);
+        let caption = |d: &Dash| d.caption_text(0).unwrap();
+        assert!(text(&panel(&d, 0, 40, 6)).contains("13│"));
+        assert!(caption(&d).ends_with("total 13"), "{}", caption(&d));
+        // Hide b: the stack, its number and the one-line form say 10, and the
+        // caption keeps the full total, named as such.
+        key(&mut d, KeyCode::Char('2'));
+        assert!(text(&panel(&d, 0, 40, 6)).contains("10│"));
+        assert!(d.compact_line(0, 30).spans.iter().map(|s| s.content.as_ref()).collect::<String>().contains("Mon 10"));
+        assert!(caption(&d).ends_with("total 13 · 10 shown"), "{}", caption(&d));
+    }
+
+    #[test]
+    fn candles_must_be_valid_prices_in_time_order() {
+        let candles = |bars: serde_json::Value| {
+            adhoc(
+                "[[panel]]\ntitle = \"c\"\nsource = \"s\"\nkind = \"candles\"\nlabel = \"b[].t\"\nopen = \"b[].o\"\nhigh = \"b[].h\"\nlow = \"b[].l\"\nclose = \"b[].c\"\n",
+                serde_json::json!({ "b": bars }),
+            )
+        };
+        let err = |d: Dash| d.panels[0].data.as_ref().unwrap_err().to_string();
+        // A high under its low is not a candle; nothing is made up to fit.
+        let e = err(candles(serde_json::json!([{"t": "a", "o": 10, "h": 9, "l": 15, "c": 13}])));
+        assert!(e.contains("row 1") && e.contains("high 9") && e.contains("low 15"), "{e}");
+        let e = err(candles(serde_json::json!([{"t": "a", "o": "NaN", "h": "Infinity", "l": 1, "c": 2}])));
+        assert!(e.contains("row 1") && e.contains("not a finite"), "{e}");
+        // Times with offsets sort by the instant, not the text.
+        let d = candles(serde_json::json!([
+            {"t": "2026-12-05T06:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2},
+            {"t": "2026-12-05T10:00:00+05:00", "o": 1, "h": 2, "l": 1, "c": 2},
+            {"t": "2026-12-05T04:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2},
+        ]));
+        let Ok(PanelData::Candles(cs)) = &d.panels[0].data else { panic!() };
+        assert_eq!(cs.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["2026-12-05T04:00:00Z", "2026-12-05T10:00:00+05:00", "2026-12-05T06:00:00Z"]);
+        // The close tag marks the last candle only when it is on screen.
+        let bars: Vec<serde_json::Value> = (0..50).map(|k| serde_json::json!({"t": k, "o": 100 + k, "h": 101 + k, "l": 99 + k, "c": 100 + k})).collect();
+        let mut d = candles(serde_json::json!(bars));
+        d.panels[0].selected = 49;
+        assert!(text(&panel(&d, 0, 40, 10)).contains("◀149"));
+        d.panels[0].selected = 0;
+        let s = text(&panel(&d, 0, 40, 10));
+        assert!(!s.contains('◀'), "{s}");
+    }
+
+    #[test]
+    fn shares_and_conversions_never_round_to_a_lie() {
+        let line = |d: &Dash, i: usize, w: u16| d.compact_line(i, w).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        let panels = |kind: &str| format!("[[panel]]\ntitle = \"{kind}\"\nsource = \"s\"\nkind = \"{kind}\"\nlabel = \"r[].s\"\nvalue = \"r[].n\"\n");
+        // Nothing converts from nothing: the conversion is undefined, not 0%.
+        let d = adhoc(&panels("funnel"), serde_json::json!({"r": [{"s": "Before", "n": 0}, {"s": "After", "n": 3}]}));
+        let s = text(&panel(&d, 0, 40, 6));
+        assert!(s.contains("↓ —") && !s.contains("0%"), "{s}");
+        assert!(line(&d, 0, 40).contains("After 3 · —"), "{}", line(&d, 0, 40));
+        let d = adhoc(&panels("funnel"), serde_json::json!({"r": [{"s": "In", "n": 5}, {"s": "Out", "n": -2}]}));
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("Out") && e.contains("-2"), "{e}");
+        // A sliver is not 0% and nearly all is not 100%, at every size.
+        let all = ["pie", "waffle", "treemap"].map(|k| panels(k)).concat();
+        let d = adhoc(&all, serde_json::json!({"r": [{"s": "Big", "n": 999}, {"s": "Tiny", "n": 1}]}));
+        for (i, (w, h)) in [(0, (40, 4)), (0, (40, 10)), (1, (40, 14)), (2, (40, 10))] {
+            let s = text(&panel(&d, i, w, h));
+            assert!(s.contains(">99%") && s.contains("<1%") && !s.contains("100%") && !s.contains(" 0%"), "{i} at {w}x{h}: {s}");
+        }
+        for i in 0..3 {
+            let l = line(&d, i, 40);
+            assert!(l.contains(">99%") && !l.contains("100%"), "{i}: {l}");
+        }
+    }
+
+    #[test]
+    fn timelines_and_uptime_put_every_record_on_its_own_time() {
+        use crate::dash::plots::{Health, Plot};
+        let timeline = |spans: serde_json::Value| adhoc("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"timeline\"\n", serde_json::json!({ "spans": spans }));
+        // A span without a lane gets a row (and a hit) of its own.
+        let mut d = timeline(serde_json::json!([
+            {"name": "Build", "lane": "CI", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:20:00Z"},
+            {"name": "Unassigned", "start": "2026-12-05T10:30:00Z", "end": "2026-12-05T11:00:00Z"},
+        ]));
+        let t = panel(&d, 0, 80, 8);
+        assert!(text(&t).contains("│—   ") && text(&t).contains("on 2 lanes"), "{}", text(&t));
+        let lane = find(&t, "│—");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (60, lane.1));
+        assert!(d.caption_text(0).unwrap().contains("Unassigned"), "{:?}", d.caption_text(0));
+        // Times and plain offsets on one axis are an error, not a scale.
+        let d = timeline(serde_json::json!([
+            {"name": "a", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:20:00Z"},
+            {"name": "b", "start": 5, "end": 9},
+        ]));
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("b") && e.contains("times"), "{e}");
+        // Uptime: buckets by date, newest right, services aligned by date.
+        let d = adhoc("[[panel]]\ntitle = \"u\"\nsource = \"s\"\nkind = \"uptime\"\n", serde_json::json!({"services": [
+            {"name": "api", "days": [{"date": "2026-12-05", "uptime": 0}, {"date": "2026-12-04", "uptime": 100}]},
+            {"name": "web", "days": [{"date": "2026-12-03", "uptime": 100}, {"date": "2026-12-04", "uptime": 100}]},
+        ]}));
+        let Ok(PanelData::Plot(Plot::Uptime(u))) = &d.panels[0].data else { panic!() };
+        let healths = |s: usize| u.services[s].buckets.iter().map(|b| (b.label.clone(), b.health)).collect::<Vec<_>>();
+        assert_eq!(healths(0), [("Thu 3 Dec".into(), Health::NoData), ("Fri 4 Dec".into(), Health::Up), ("Sat 5 Dec".into(), Health::Down)]);
+        assert_eq!(healths(1), [("Thu 3 Dec".into(), Health::Up), ("Fri 4 Dec".into(), Health::Up), ("Sat 5 Dec".into(), Health::NoData)]);
+        assert_eq!(u.ends, ("3d ago".to_string(), "now".to_string()));
+        // A history that ended weeks ago names its last day, not "now".
+        let days: Vec<serde_json::Value> = (3..=32).map(|k| serde_json::json!({"date": if k <= 31 { format!("2026-10-{k:02}") } else { "2026-11-01".into() }, "uptime": 100})).collect();
+        let d = adhoc("[[panel]]\ntitle = \"u\"\nsource = \"s\"\nkind = \"uptime\"\n", serde_json::json!({"services": [{"name": "old", "days": days}]}));
+        let s = text(&panel(&d, 0, 40, 6));
+        let axis = s.lines().nth(2).unwrap();
+        assert!(axis.contains("Sun 1 Nov") && !axis.contains("now"), "{s}");
+    }
+
+    /// Every cell whose topmost hit is `want`, after drawing panel 0 at w x h.
+    fn hit_cells(d: &Dash, want: Hit, w: u16, h: u16) -> Vec<(u16, u16)> {
+        let _ = panel(d, 0, w, h);
+        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| d.hit_at(x, y) == Some(want)).collect()
+    }
+
+    #[test]
+    fn what_the_pointer_is_on_is_what_the_caption_names() {
+        let one = |panels: &str, data: serde_json::Value| adhoc(panels, data);
+        // Histogram: a column holding several bins names them all.
+        let mut vals = vec![0.0];
+        vals.extend([3.5; 10]);
+        vals.push(199.0);
+        let mut d = one("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"histogram\"\nvalue = \"v[]\"\nbins = 200\n", serde_json::json!({ "v": vals }));
+        let at = hit_cells(&d, Hit::Item(0, 0), 40, 10)[0];
+        mouse(&mut d, MouseEventKind::Moved, at);
+        let c = d.caption_text(0).unwrap();
+        assert!(c.contains("11 of 12") && c.contains("bins"), "{c}");
+        // Scatter: a big disc is hit all over, a small dot on it stays its own.
+        let d = one(
+            "[[panel]]\ntitle = \"sc\"\nsource = \"s\"\nkind = \"scatter\"\nx = \"p[].x\"\ny = \"p[].y\"\nvalue = \"p[].z\"\n",
+            serde_json::json!({"p": [{"x": 0, "y": 0, "z": 1}, {"x": 50, "y": 50, "z": 100}, {"x": 100, "y": 100, "z": 1}]}),
+        );
+        assert!(hit_cells(&d, Hit::Item(0, 1), 60, 20).len() > 4);
+        // Map: two places on one cell; the marker is the labelled one's.
+        let mut d = one(
+            "[[panel]]\ntitle = \"m\"\nsource = \"s\"\nkind = \"map\"\n",
+            serde_json::json!({"r": [{"name": "Small", "lat": 10, "lon": 10, "value": 5}, {"name": "Big", "lat": 10, "lon": 10, "value": 50}]}),
+        );
+        let t = panel(&d, 0, 60, 20);
+        assert!(text(&t).contains("Big 50") && !text(&t).contains("Small 5"), "{}", text(&t));
+        let marker = find(&t, "●");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), marker);
+        assert!(d.caption_text(0).unwrap().starts_with("Big"), "{:?}", d.caption_text(0));
+        // Swimlanes: a span's name is part of it, and a bar at the edge
+        // keeps its name before it.
+        let mut d = one("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"timeline\"\n", serde_json::json!({"spans": [
+            {"name": "Build", "lane": "CI", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:10:00Z"},
+            {"name": "Deploy", "lane": "CI", "start": "2026-12-05T10:40:00Z", "end": "2026-12-05T11:00:00Z"},
+        ]}));
+        let t = panel(&d, 0, 60, 8);
+        let s = text(&t);
+        assert!(s.contains("Build") && s.contains("Deploy ▐") || s.contains("Deploy █"), "{s}");
+        let name = find(&t, "Build");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (name.0 + 2, name.1));
+        assert!(d.caption_text(0).unwrap().contains("Build"), "{:?}", d.caption_text(0));
+        let name = find(&t, "Deploy");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), (name.0 + 2, name.1));
+        assert!(d.caption_text(0).unwrap().contains("Deploy"), "{:?}", d.caption_text(0));
+    }
+
+    #[test]
+    fn wide_letters_keep_their_cells_and_image_errors_stay_in_sight() {
+        use crate::dash::images;
+        // A wide letter takes two cells, so the value after a name starts
+        // after the whole name.
+        let d = adhoc(
+            "[[panel]]\ntitle = \"l\"\nsource = \"s\"\nkind = \"line\"\nlabel = \"r[].t\"\nseries = [{ path = \"r[].a\", title = \"東京大阪\" }, { path = \"r[].b\", title = \"b\" }]\n",
+            serde_json::json!({"r": [{"t": "1", "a": 1, "b": 2}, {"t": "2", "a": 12, "b": 3}]}),
+        );
+        let s = text(&panel(&d, 0, 60, 12));
+        assert!(s.contains("阪  12"), "{s}");
+        // Cuts fit the cells they are given and never split a letter.
+        assert_eq!(width("東京大阪"), 8);
+        assert_eq!(trunc("東京大阪", 5), "東京…");
+        assert_eq!(trunc("e\u{301}e\u{301}e\u{301}", 2), "e\u{301}…");
+        // A missing picture in a narrow panel: what went wrong comes first,
+        // the long alt on its own line, and agents read the failure.
+        let dir = std::env::temp_dir().join(format!("mcpv-img-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = adhoc(
+            "[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"gone.png\"\nlabel = 'alt ?? \"A long description of a picture that is not there\"'\n",
+            serde_json::json!({}),
+        );
+        d.dash.dir = dir.clone();
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        let s = text(&panel(&d, 0, 30, 6));
+        let rows: Vec<&str> = s.lines().collect();
+        assert!(rows[4].contains("✕"), "{s}");
+        assert!(rows[3].contains("A long description"), "{s}");
+        let s = text(&panel(&d, 0, 30, 3));
+        assert!(s.contains("✕"), "{s}");
+        let v = crate::dash::json_view(&d);
+        assert_eq!(v["panels"][0]["data"]["status"], "failed", "{v}");
+        assert!(v["panels"][0]["error"].as_str().is_some_and(|e| e.contains("gone.png")), "{v}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn heatmaps_tell_missing_from_zero_and_keep_their_sign() {
+        let heat = |c: serde_json::Value| {
+            adhoc(
+                "[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\ngroup_by = \"c[].x\"\nsplit_by = \"c[].y\"\nvalue = \"c[].v\"\n",
+                serde_json::json!({ "c": c }),
+            )
+        };
+        let line = |d: &Dash| d.compact_line(0, 60).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        // A zero is "·"; a cell no row gave has its own mark, named below.
+        let d = heat(serde_json::json!([{"x": "a", "y": "p", "v": 0}, {"x": "a", "y": "q", "v": 5}, {"x": "b", "y": "p", "v": 3}]));
+        let s = text(&panel(&d, 0, 40, 8));
+        let rows: Vec<&str> = s.lines().collect();
+        assert!(rows[1].contains('·') && rows[2].contains('╌') && !rows[2].contains('·'), "{s}");
+        assert!(s.contains("╌ no data"), "{s}");
+        // Negative measurements are not zeroes, and the peak is a value
+        // some row gave, the same in the box and on one line.
+        let zeros = text(&panel(&heat(serde_json::json!([{"x": "a", "y": "p", "v": 0}, {"x": "b", "y": "p", "v": 0}])), 0, 40, 6));
+        let d = heat(serde_json::json!([{"x": "a", "y": "p", "v": -8}, {"x": "b", "y": "p", "v": -1}, {"x": "a", "y": "q", "v": -3}]));
+        let s = text(&panel(&d, 0, 50, 8));
+        assert_ne!(zeros.lines().nth(1), s.lines().nth(1), "{s}");
+        assert!(s.contains("max -1 at b · p"), "{s}");
+        assert!(s.contains("-8 ░▒▓█ 0"), "{s}");
+        assert!(line(&d).contains("peak -1 at b × p"), "{}", line(&d));
+        // A calendar counts things: a negative day is an error.
+        let d = adhoc(
+            "[[panel]]\ntitle = \"c\"\nsource = \"s\"\nkind = \"calendar\"\nlabel = \"d[].date\"\nvalue = \"d[].n\"\n",
+            serde_json::json!({"d": [{"date": "2026-12-01", "n": 3}, {"date": "2026-12-02", "n": -2}]}),
+        );
+        let e = d.panels[0].data.as_ref().unwrap_err().to_string();
+        assert!(e.contains("2026-12-02") && e.contains("-2"), "{e}");
+    }
+
+    #[test]
+    fn redraws_reuse_their_layout_and_drawing_never_decodes() {
+        use crate::dash::images;
+        use serde_json::json;
+        // The least time a redraw at one size took: noise only adds.
+        let hot = |d: &Dash| {
+            let _ = panel(d, 0, 150, 50);
+            (0..7)
+                .map(|_| {
+                    let t0 = std::time::Instant::now();
+                    for _ in 0..4 {
+                        let _ = panel(d, 0, 150, 50);
+                    }
+                    t0.elapsed() / 4
+                })
+                .min()
+                .unwrap()
+        };
+        let flow = |n: usize| {
+            let jobs: Vec<serde_json::Value> = (0..n)
+                .map(|k| json!({"name": format!("job {k}"), "needs": if k == 0 { vec![] } else { vec![format!("job {}", (k - 1) / 2)] }, "status": "success", "duration": k % 90}))
+                .collect();
+            adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"flow\"\n", json!({ "jobs": jobs }))
+        };
+        let table = |n: usize| {
+            let rows: Vec<serde_json::Value> = (0..n).map(|k| json!({"name": format!("row {k}"), "note": "a note", "cost": (k * 13 % 1000) as f64 / 10.0})).collect();
+            adhoc(
+                "[[panel]]\ntitle = \"tb\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].note\", title = \"Note\" }, { path = \"r[].cost\", title = \"Cost\", format = \"money\", meter = true }]\n",
+                json!({ "r": rows }),
+            )
+        };
+        // A hover or a tick redraws what is on screen: a screenful costs the
+        // same however much data is behind it.
+        for (name, small, big) in [("flow", flow(300), flow(2000)), ("table", table(300), table(5000))] {
+            let (s, b) = (hot(&small), hot(&big));
+            assert!(b * 2 <= s * 3, "{name}: a redraw took {b:?} for the big input, {s:?} for the small one");
+        }
+        // A data: picture is decoded off the draw, like a file or a URL.
+        let src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAADklEQVR4nGP4z8DAAMYADvsC/gkcFjQAAAAASUVORK5CYII=";
+        let d = adhoc(&format!("[[panel]]\ntitle = \"img\"\nkind = \"image\"\nsrc = \"{src}\"\n"), json!({}));
+        assert!(text(&panel(&d, 0, 30, 6)).contains("loading image…"), "{}", text(&panel(&d, 0, 30, 6)));
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        assert!(text(&panel(&d, 0, 60, 6)).contains("3×1"), "{}", text(&panel(&d, 0, 60, 6)));
+    }
+
+    /// Every hit a draw of panel `i` at w x h registered lies on the screen.
+    fn hits_inside(d: &Dash, i: usize, w: u16, h: u16) {
+        d.hits.borrow_mut().clear();
+        let _ = panel(d, i, w, h);
+        let area = Rect::new(0, 0, w, h);
+        for (r, hit) in d.hits.borrow().iter() {
+            assert!(r.area() == 0 || area.contains(r.as_position()) && r.right() <= area.right() && r.bottom() <= area.bottom(), "{hit:?} at {r:?} outside {w}x{h}");
+        }
+    }
+
+    #[test]
     fn tiny_panels_never_panic() {
+        let sizes = [(0, 0), (40, 0), (0, 10), (1, 1), (2, 1), (1, 2), (3, 3), (20, 3), (12, 4), (200, 3), (8, 60)];
         let d = gallery(&[]);
         for i in 0..d.dash.panels.len() {
-            for (w, h) in [(1, 1), (3, 3), (20, 3), (12, 4), (200, 3), (8, 60)] {
-                panel(&d, i, w, h);
+            for (w, h) in sizes {
+                hits_inside(&d, i, w, h);
             }
+        }
+        // Data at its edges: one point, nothing above zero, one step.
+        use serde_json::json;
+        let edges = [
+            ("kind = \"line\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 1}]})),
+            ("kind = \"pie\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 0}, {"t": "b", "v": 0}]})),
+            ("kind = \"treemap\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 0}]})),
+            ("kind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"", json!({"r": [{"t": "a", "v": 0}, {"t": "b", "v": 0}]})),
+            ("kind = \"histogram\"\nvalue = \"r[].v\"", json!({"r": [{"v": 5}]})),
+            ("kind = \"heatmap\"\ngroup_by = \"r[].x\"\nsplit_by = \"r[].y\"\nvalue = \"r[].v\"", json!({"r": [{"x": "a", "y": "p", "v": -1}]})),
+            ("kind = \"scatter\"\nx = \"r[].x\"\ny = \"r[].y\"", json!({"r": [{"x": 1, "y": 1}]})),
+            ("kind = \"flow\"", json!({"jobs": [{"name": "only"}]})),
+            ("kind = \"timeline\"", json!({"spans": [{"name": "now", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:00:00Z"}]})),
+            ("kind = \"uptime\"", json!({"services": [{"name": "api", "days": [{"date": "2026-12-05", "uptime": 100}]}]})),
+            ("kind = \"map\"", json!({"r": [{"name": "Lima", "lat": -12, "lon": -77}]})),
+        ];
+        for (spec, data) in edges {
+            let d = adhoc(&format!("[[panel]]\ntitle = \"e\"\nsource = \"s\"\n{spec}\n"), data);
+            assert!(d.panels[0].data.is_ok(), "{spec}: {:?}", d.panels[0].data);
+            for (w, h) in sizes {
+                hits_inside(&d, 0, w, h);
+            }
+        }
+        // Tiny forms say what they mean, row by row.
+        let d = adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"\n", json!({"r": [{"t": "Seen", "v": 1000}, {"t": "Paid", "v": 9}]}));
+        assert_eq!(text(&panel(&d, 0, 24, 3)), "╭ f ───────── just now ╮\n│0.9% Seen → Paid      │\n╰ Seen · 1,000 ────────╯");
+        let d = adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"funnel\"\nlabel = \"r[].t\"\nvalue = \"r[].v\"\n", json!({"r": [{"t": "Seen", "v": 1000}, {"t": "Tried", "v": 120}, {"t": "Kept", "v": 40}, {"t": "Paid", "v": 9}]}));
+        assert_eq!(
+            text(&panel(&d, 0, 30, 4)),
+            "╭ f ─────────────── just now ╮\n│Seen 1,000 → 12% → Tried 120│\n│→ 33% → Kept 40 +1          │\n╰ Seen · 1,000 ──────────────╯"
+        );
+        let d = adhoc("[[panel]]\ntitle = \"h\"\nsource = \"s\"\nkind = \"heatmap\"\ngroup_by = \"r[].x\"\nsplit_by = \"r[].y\"\nvalue = \"r[].v\"\n", json!({"r": [{"x": "a", "y": "p", "v": 2}, {"x": "b", "y": "q", "v": 4}]}));
+        assert_eq!(text(&panel(&d, 0, 24, 4)), "╭ h ───────── just now ╮\n│▒█                    │\n│max 4 at b · q        │\n╰ a · p · 2 ───────────╯");
+    }
+
+    #[test]
+    fn half_block_pictures_paint_only_their_own_cells() {
+        use crate::dash::images;
+        let d = {
+            let mut d = gallery(&["image · a picture from a data URI"]);
+            d.charts.picker = Some(ratatui_image::picker::Picker::halfblocks());
+            d
+        };
+        images::prefetch(&d, false);
+        images::settle(std::time::Duration::from_secs(5));
+        for (w, h) in [(30, 6), (13, 5), (60, 20), (161, 41)] {
+            let t = panel(&d, 0, w, h);
+            // Inside the border, above the line that names the picture.
+            let pic = Rect::new(1, 1, w - 2, h - 3);
+            let mut painted = 0;
+            let buf = t.backend().buffer();
+            for y in 0..h {
+                for x in 0..w {
+                    let c = &buf[(x, y)];
+                    if matches!(c.bg, Color::Rgb(..)) || matches!(c.fg, Color::Rgb(..)) {
+                        painted += 1;
+                        assert!(pic.contains(ratatui::layout::Position { x, y }), "{w}x{h}: a coloured cell at {x},{y}:\n{}", text(&t));
+                    }
+                }
+            }
+            assert!(painted > 0, "{w}x{h}: no picture drawn:\n{}", text(&t));
+            assert!(text(&t).lines().nth(h as usize - 2).unwrap().contains("A sunset"), "{}", text(&t));
+        }
+    }
+
+    #[test]
+    fn hot_redraws_of_big_kinds_stay_within_a_frame_budget() {
+        use serde_json::json;
+        // Debug builds run about ten times slower than release.
+        let budget = std::time::Duration::from_millis(if cfg!(debug_assertions) { 20 } else { 3 });
+        let parts: Vec<serde_json::Value> = (0..60).map(|k| json!({"g": format!("part {k}"), "v": 1 + (k * 37) % 500})).collect();
+        let jobs: Vec<serde_json::Value> = (0..30)
+            .map(|k| json!({"name": format!("job {k}"), "needs": if k == 0 { vec![] } else { vec![format!("job {}", (k - 1) / 3)] }, "status": if k == 7 { "running" } else { "success" }, "duration": 10 + k}))
+            .collect();
+        let rows: Vec<serde_json::Value> = (0..500).map(|k| json!({"name": format!("row {k}"), "note": "a note", "cost": (k * 13 % 1000) as f64 / 10.0})).collect();
+        let cases = [
+            ("treemap", adhoc("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"treemap\"\ngroup_by = \"p[].g\"\nvalue = \"p[].v\"\nagg = \"sum\"\n", json!({ "p": parts }))),
+            ("flow", adhoc("[[panel]]\ntitle = \"f\"\nsource = \"s\"\nkind = \"flow\"\n", json!({ "jobs": jobs }))),
+            (
+                "table",
+                adhoc(
+                    "[[panel]]\ntitle = \"tb\"\nsource = \"s\"\nkind = \"table\"\ncolumns = [{ path = \"r[].name\", title = \"Name\" }, { path = \"r[].note\", title = \"Note\" }, { path = \"r[].cost\", title = \"Cost\", format = \"money\", meter = true }]\n",
+                    json!({ "r": rows }),
+                ),
+            ),
+        ];
+        for (name, mut d) in cases {
+            let mut t = Terminal::new(TestBackend::new(160, 48)).unwrap();
+            t.draw(|f| d.draw(f)).unwrap();
+            // A pointer moving over the panel: each frame redraws all of it.
+            let best = (0..7)
+                .map(|k| {
+                    mouse(&mut d, MouseEventKind::Moved, (20 + k * 9, 10 + k * 3));
+                    let t0 = std::time::Instant::now();
+                    t.draw(|f| d.draw(f)).unwrap();
+                    t0.elapsed()
+                })
+                .min()
+                .unwrap();
+            assert!(best <= budget, "{name}: a hot redraw took {best:?}, over {budget:?}");
         }
     }
 

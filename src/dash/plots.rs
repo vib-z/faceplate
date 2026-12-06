@@ -140,6 +140,9 @@ pub struct Uptime {
     pub width: usize,
     /// "90d" when the buckets carry times.
     pub window: Option<String>,
+    /// The axis under the cells: "90d ago" and "now" while the newest
+    /// bucket is current, else the first and last buckets' names.
+    pub ends: (String, String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -256,7 +259,7 @@ pub struct Node {
     pub row: Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
     Node(usize),
     /// The edge `from` → `to` crossing this layer.
@@ -327,7 +330,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Plot, String> 
     let rows = items(cfg.items.as_ref(), root);
     let f = |role: &str, row: &Value| cfg.fields.get(role).map_or(Value::Null, |e| e.at(row, 0));
     Ok(match kind {
-        Kind::Timeline => Plot::Spans(spans(&rows, &f)),
+        Kind::Timeline => Plot::Spans(spans(&rows, &f)?),
         Kind::Uptime => Plot::Uptime(uptime(&rows, &f, cfg)),
         Kind::Map => Plot::Map({
             let mut ps: Vec<Place> = rows
@@ -358,19 +361,29 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Plot, String> 
     })
 }
 
-fn spans(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Spans {
-    let mut clock = false;
+fn spans(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Result<Spans, String> {
+    // Every start and end on one basis: real times, or offsets from zero.
+    let mut basis: Option<(bool, String)> = None;
     let mut lanes: Vec<String> = vec![];
     let mut out = vec![];
     let mut ids = vec![];
     let mut parents = vec![];
     for r in rows {
         let Some((start, c)) = instant(&f("start", r)) else { continue };
+        let label = text(&f("label", r));
         let end = match instant(&f("end", r)) {
-            Some((e, _)) => e,
+            Some((e, ce)) if ce == c => e,
+            Some(_) => return Err(format!("{label:?} starts and ends on different clocks: one is a time, one a plain number")),
             None => start + to_number(&f("duration", r)).unwrap_or(0.0).max(0.0),
         };
-        clock |= c;
+        match &basis {
+            Some((b, first)) if *b != c => {
+                let word = |t: bool| if t { "times" } else { "plain numbers" };
+                return Err(format!("{first:?} is on {} but {label:?} on {}: one timeline needs one of them", word(*b), word(c)));
+            }
+            Some(_) => {}
+            None => basis = Some((c, label.clone())),
+        }
         let lane = Some(text(&f("lane", r))).filter(|l| !l.is_empty()).map(|l| {
             lanes.iter().position(|x| *x == l).unwrap_or_else(|| {
                 lanes.push(l);
@@ -380,7 +393,7 @@ fn spans(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Spans {
         ids.push(text(&f("id", r)));
         parents.push(text(&f("parent", r)));
         out.push(Span {
-            label: text(&f("label", r)),
+            label,
             lane,
             start,
             end: end.max(start),
@@ -431,11 +444,19 @@ fn spans(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value) -> Spans {
             s.lane = None;
         }
     } else if !lanes.is_empty() {
+        // A span without a lane still gets a row: the last one, "—".
+        if out.iter().any(|s| s.lane.is_none()) {
+            lanes.push("—".into());
+            for s in out.iter_mut().filter(|s| s.lane.is_none()) {
+                s.lane = Some(lanes.len() - 1);
+            }
+        }
         order.sort_by_key(|&k| out[k].lane.unwrap_or(usize::MAX));
     }
     let mut slots: Vec<Option<Span>> = out.into_iter().map(Some).collect();
     let spans = order.into_iter().filter_map(|k| slots[k].take()).collect();
-    Spans { spans, lanes, clock }
+    let clock = basis.is_some_and(|b| b.0);
+    Ok(Spans { spans, lanes, clock })
 }
 
 fn health(v: &Value, warn: f64, bad: f64) -> (Option<f64>, Health) {
@@ -499,13 +520,48 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
             }
         }
     }
+    // When every bucket has a time, the columns are the times themselves,
+    // oldest first, shared by all services: a service missing one gets an
+    // empty bucket there, whatever order its rows came in.
+    let timed = services.iter().any(|s| !s.2.is_empty()) && services.iter().all(|s| s.2.iter().all(|b| b.1.is_some()));
+    let mut times: Vec<i64> = services.iter().flat_map(|s| s.2.iter().filter_map(|b| b.1)).collect();
+    times.sort_unstable();
+    times.dedup();
+    // Mixed dated and undated services line up by position; a fully dated
+    // one still gives the window.
+    let span_of = |ts: &[i64]| (ts.len() >= 2).then(|| (ts[ts.len() - 1] - ts[0]) as f64 / (ts.len() - 1) as f64);
+    if !timed {
+        times = services
+            .iter()
+            .find(|s| s.2.len() >= 2 && s.2.iter().all(|b| b.1.is_some()))
+            .map(|s| s.2.iter().filter_map(|b| b.1).collect())
+            .unwrap_or_default();
+    }
+    let step = span_of(&times).filter(|st| *st > 0.0);
+    let daily = step.is_some_and(|st| st >= 86_400.0 * 0.9);
+    // Daily buckets meet on their date, others on the exact time.
+    let key = |t: i64| if daily { super::charts_model::date_of(t).map_or(t, day_number) } else { t };
+    let mut columns: Vec<(i64, i64)> = vec![];
+    for &t in &times {
+        if columns.last().is_none_or(|c| c.0 != key(t)) {
+            columns.push((key(t), t));
+        }
+    }
+    if timed {
+        for s in &mut services {
+            let mut placed: Vec<(Value, Option<i64>)> = columns.iter().map(|c| (Value::Null, Some(c.1))).collect();
+            let mut bs = std::mem::take(&mut s.2);
+            bs.sort_by_key(|b| b.1);
+            for (v, t) in bs {
+                let Some(t) = t else { continue };
+                if let Some(c) = columns.iter().position(|c| c.0 == key(t)) {
+                    placed[c] = (v, Some(columns[c].1));
+                }
+            }
+            s.2 = placed;
+        }
+    }
     let width = services.iter().map(|s| s.2.len()).max().unwrap_or(0);
-    // The window, from the times when the buckets carry them.
-    let step = services
-        .iter()
-        .find(|s| s.2.len() >= 2 && s.2.iter().all(|b| b.1.is_some()))
-        .map(|s| (s.2[s.2.len() - 1].1.unwrap() - s.2[0].1.unwrap()) as f64 / (s.2.len() - 1) as f64)
-        .filter(|st| *st > 0.0);
     let window = step.map(|st| {
         let secs = st * width as f64;
         match secs {
@@ -514,7 +570,6 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
             s => format!("{:.0}m", (s / 60.0).max(1.0)),
         }
     });
-    let daily = step.is_some_and(|st| st >= 86_400.0 * 0.9);
     let label = |t: Option<i64>, k: usize| match t.and_then(super::charts_model::date_of) {
         Some(d) if daily => d.strftime("%a %-d %b").to_string(),
         Some(_) => {
@@ -535,8 +590,24 @@ fn uptime(rows: &[Value], f: &dyn Fn(&str, &Value) -> Value, cfg: &Config) -> Up
             }
             Service { name, buckets, row }
         })
-        .collect();
-    Uptime { services, width, window }
+        .collect::<Vec<Service>>();
+    // "now" only while the newest bucket covers the present.
+    let current = match (step, times.last()) {
+        (Some(st), Some(&last)) => (crate::views::now() as f64) < last as f64 + st * 1.5,
+        _ => false,
+    };
+    let names = services.first().map(|s| (s.buckets.first(), s.buckets.last()));
+    let ends = match (&window, names) {
+        (Some(w), _) if current => (format!("{w} ago"), "now".into()),
+        (_, Some((Some(a), Some(b)))) => (a.label.clone(), b.label.clone()),
+        _ => (String::new(), String::new()),
+    };
+    Uptime { services, width, window, ends }
+}
+
+/// Days since 1970-01-01 for a civil date: a key that orders and compares.
+fn day_number(d: jiff::civil::Date) -> i64 {
+    d.since(jiff::civil::date(1970, 1, 1)).map_or(0, |s| i64::from(s.get_days()))
 }
 
 /// Steps a flow lays out, and the edge pieces its long edges may need.

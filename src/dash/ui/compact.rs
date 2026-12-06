@@ -196,7 +196,7 @@ impl Dash {
                 let mut used = 0;
                 for (k, x) in pts.iter().enumerate() {
                     let v = if p.kind == Kind::Pie && total > 0.0 {
-                        format!("{:.0}%", x.value.max(0.0) / total * 100.0)
+                        crate::dash::charts_model::share_text(x.value, total)
                     } else {
                         fmt_num(x.value, &p.fmt)
                     };
@@ -346,6 +346,10 @@ impl Dash {
         let pal = &self.palette;
         let p = &self.dash.panels[i];
         let focused = i == self.focus;
+        // No room at all: nothing to draw, and nothing to click.
+        if r.is_empty() {
+            return;
+        }
         self.hit(r, Hit::Panel(i));
         self.hit(Rect::new(r.x, r.y, r.width, 1), Hit::Title(i));
         let title = display(&Value::String(p.title.clone()), &NumFmt::default());

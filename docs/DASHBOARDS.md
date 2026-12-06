@@ -398,7 +398,7 @@ What an agent should use: `--json` to read numbers and rows; `rex capture -b BLO
 
 ## Chart kinds
 
-Twenty more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 227 · p99 570` and then `p50 180 · p99 570`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`, an uptime panel `web 99.89% ✕ · +3 · 90d`. A gauge with a target joins the number strip.
+Twenty more kinds draw charts. The gallery shows every one on made-up data: run `mcp-view dash gallery`, or see the captures in [GALLERY.md](GALLERY.md). Each follows the same rules as the basic kinds. Hovering an item shows its exact numbers on the panel's bottom edge, a click selects it, and every number a chart shows is also written as text, so `--print` and a screen reader of the terminal get it. In a short panel (one to three rows) each kind falls back to a one-line form, usually a sparkline and a summary. On a tight board, such as a 40x12 pane, that line sits beside the panel's title and drops whole words as it narrows: a histogram says `n 60 · p50 180 · p90 202.8 · p99 569.7` and then `p50 180 · p99 569.7`, a funnel `Visited 12,132 → Paid 107 · 0.9%`, an agenda `next Deploy window · Today 21:00`, an uptime panel `web 99.89% ✕ · +3 · 90d`. A gauge with a target joins the number strip.
 
 Chart fields, on top of the panel fields above:
 
@@ -419,7 +419,7 @@ Series show their own glyph as well as their colour: stacked bars fill with `█
 
 ### histogram
 
-How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it.
+How values spread: counts per bin, with p50, p90 and p99 marked on the axis and written above it. Each percentile is a value from the data (nearest rank), never one estimated inside a bin. Values too far apart to bin are a panel error.
 
 ```toml
 [[panel]]
@@ -431,7 +431,7 @@ value = "requests[].ms"
 
 ### stacked and grouped
 
-Several numbers per label, as one bar of parts (`stacked`, total on the right) or side by side (`grouped`, a value per bar). Wide data uses `series`; long data uses `group_by` and `split_by`.
+Several numbers per label, as one bar of parts (`stacked`, total on the right) or side by side (`grouped`, a value per bar). Wide data uses `series`; long data uses `group_by` and `split_by`. A stack adds its parts, so a negative part in a `stacked` or `area` chart is a panel error; `grouped` and `line` show signed values. With a series hidden, the total beside each stack is the total of the series shown, and the caption gives the full total and then that one: `total 13 · 10 shown`.
 
 ```toml
 [[panel]]
@@ -460,7 +460,7 @@ target = 900
 
 ### heatmap
 
-A grid of shades in one colour: `·` for nothing, then `░ ▒ ▓ █`. The legend says what each shade covers. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
+A grid of shades in one colour: `·` for zero, then `░ ▒ ▓ █`. A cell no row gave a value is `╌`, and the legend then adds `╌ no data`. The legend says what each shade covers. When any value is negative the scale runs from the lowest value to the highest, darker higher, and the legend shows its ends (`-8 ░▒▓█ 12`). The line under the grid and the one-line form name the same peak, from the cells that have values. Weekdays, months and numbers sort in their own order, and whole-number axes such as hours keep their quiet columns. Arrows move by cell.
 
 ```toml
 [[panel]]
@@ -473,7 +473,7 @@ split_by = "tickets[].opened | weekday"   # rows
 
 ### calendar
 
-A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. Left and right move a week.
+A year of days as weeks across and weekdays down, with month names on top. The line below gives the total, active days, the best day and the current streak. A calendar counts things, so a negative day is a panel error. Left and right move a week.
 
 ```toml
 [[panel]]
@@ -502,7 +502,7 @@ label = "deals[].name"
 
 ### candles
 
-Open, high, low and close per row. Rising candles are hollow (`║`), falling ones solid (`┃`), so direction reads without colour. The header gives the last close and its change, and a tag marks it on the price axis.
+Open, high, low and close per row. Rising candles are hollow (`║`), falling ones solid (`┃`), so direction reads without colour. The header gives the last close and its change, and a tag marks it on the price axis while that candle is on screen. A row missing a price is skipped. A price that is not a finite number, a high under its low, or an open or close outside them is a panel error naming the row, because a candle is never made up to fit. When every label is a time, the bars are sorted by the instant, so offsets and newest-first feeds read left to right in time.
 
 ```toml
 [[panel]]
@@ -566,7 +566,7 @@ agg = "sum"
 
 ### funnel
 
-Steps in the data's order, each bar sized against the first, with the share of the first on the right and the step-to-step conversion between rows.
+Steps in the data's order, each bar sized against the first, with the share of the first on the right and the step-to-step conversion between rows. Every size says a conversion the same way: a decimal under 10% (`0.9%`), `—` after a step of zero, since nothing converts from nothing, and never `0%` or `100%` unless it is exact. A negative step is a panel error, as is a negative part in a waffle or treemap. Without a row per step, the steps run on in words, each conversion with the step it leads to (`→ 31% → Viewed pricing 3,770`); a long name is cut before a number is, and steps past the last row are counted (`+4`). One row says the first and last steps and the conversion between them. Shares of a whole in pies, waffles and treemaps round too, but a part above nothing says `<1%` and a part short of the whole says `>99%`.
 
 ```toml
 [[panel]]
@@ -636,7 +636,7 @@ value = "meetings[].start"     # a time (ISO or epoch) or a date (2026-12-09)
 
 A picture from a file, a URL or a `data:` URI (`src`), or from a path in the result (`value`). With `src` the panel needs no source. `label` gives its alt text; a literal works too: `label = 'alt ?? "A sunset"'`. The line under it always gives the alt text, the size and how it was drawn, because a screen capture holds no pictures.
 
-The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
+The picture loads in the background when the data arrives, at most 20 MB, and stays in memory. Drawing never fetches or decodes, a `data:` URI included: until the picture is ready the panel says `loading image…`. A file is read again when its size or time changes, so a picture that appears or changes in place shows up. A refresh (`r`) reads every picture's file or URL again, panels without a source included, and a URL that failed is tried again after 10 seconds. The old picture stays on screen until the new one has loaded. A picture that cannot load says why on the bottom line (`✕ No such file or directory`), with the alt text on the line above when the panel has room for both. In the JSON view its data carries a `status` (`ready`, `loading` or `failed`), and a failure is the panel's `error`. Terminals that speak the Kitty graphics protocol (Rex, Kitty, Ghostty) get the picture itself; others get half blocks (`▀`). Both are the one exception to the colour rule: a picture's colours are its own, so half blocks paint backgrounds, and Kitty's placeholders carry an id in an RGB foreground colour.
 
 ```toml
 [[panel]]
@@ -671,7 +671,7 @@ A time is epoch seconds, milliseconds, microseconds or nanoseconds (told apart b
 
 #### timeline
 
-Spans on one shared time axis. When rows have parent ids that match other rows' ids, they draw as a waterfall, each span indented under its parent, as in a trace. Otherwise each lane gets a row (swimlanes) with every span named after its bar, or, without lanes, each span gets a row of its own. A bar starts on a half block and ends on an eighth block, so 17 minutes and 20 minutes differ on screen. Axis ticks land on round steps: clock times (`10:00`) for real times, round numbers with the suffix (`50 ms`) for offsets. A `┊` marks now when it falls in range. Each row starts with its state glyph, and a waterfall row also writes its duration. The last line counts spans and failures and names the longest: `9 spans · 412 ms · longest GET /api/orders 412 ms · ✕ 1 failed`. Arrows walk the spans and the bottom edge gives each one's times; the wheel scrolls a long trace.
+Spans on one shared time axis. When rows have parent ids that match other rows' ids, they draw as a waterfall, each span indented under its parent, as in a trace. Otherwise each lane gets a row (swimlanes) with every span named after its bar, or, without lanes, each span gets a row of its own. A span without a lane, among spans with one, goes on a last lane named `—`. Every start and end must be a real time, or every one a plain number; a mix is a panel error, since one axis cannot hold both. A bar starts on a half block and ends on an eighth block, so 17 minutes and 20 minutes differ on screen. Axis ticks land on round steps: clock times (`10:00`) for real times, round numbers with the suffix (`50 ms`) for offsets. A `┊` marks now when it falls in range. Each row starts with its state glyph, and a waterfall row also writes its duration. The last line counts spans and failures and names the longest: `9 spans · 412 ms · longest GET /api/orders 412 ms · ✕ 1 failed`. Arrows walk the spans and the bottom edge gives each one's times; the wheel scrolls a long trace.
 
 ```toml
 [[panel]]
@@ -690,7 +690,7 @@ fields = { label = "name", lane = "service" }
 
 #### uptime
 
-One row per service and one cell per bucket, newest on the right, with the share up as text after it: `api ███▄██ 99.96% · 90d`. A cell is `█` up, `▄` degraded, `▁` down, `▒` maintenance and `·` no data. When there are more buckets than columns, a cell covers several and shows the worst of them. A bucket's status can be a ratio (`0.9995`), a percent (`99.95`, or `"0.5%"`, which is always a percent), `true` or `false`, or a word from a status page (`operational`, `degraded_performance`, `partial_outage`, `major_outage`, `under_maintenance`). A ratio under `warn` percent (99.9 unless set) is degraded and under `bad` (95) is down. From 99% up the share keeps two decimals. It is always cut, never rounded up, so `100%` means every bucket was fully up. A word such as `partial_outage` carries no ratio, so a service with one shows how many buckets were fully up instead: `88/90 up`. Empty and maintenance buckets do not count. The window (`90d`) comes from the buckets' times. Services come either with a list of buckets each, or as flat rows with a name and a time that are grouped by name. Arrows move along time; up and down move between services.
+One row per service and one cell per bucket, newest on the right, with the share up as text after it: `api ███▄██ 99.96% · 90d`. A cell is `█` up, `▄` degraded, `▁` down, `▒` maintenance and `·` no data. When there are more buckets than columns, a cell covers several and shows the worst of them. A bucket's status can be a ratio (`0.9995`), a percent (`99.95`, or `"0.5%"`, which is always a percent), `true` or `false`, or a word from a status page (`operational`, `degraded_performance`, `partial_outage`, `major_outage`, `under_maintenance`). A ratio under `warn` percent (99.9 unless set) is degraded and under `bad` (95) is down. From 99% up the share keeps two decimals. It is always cut, never rounded up, so `100%` means every bucket was fully up. A word such as `partial_outage` carries no ratio, so a service with one shows how many buckets were fully up instead: `88/90 up`. Empty and maintenance buckets do not count. The window (`90d`) comes from the buckets' times. Services come either with a list of buckets each, or as flat rows with a name and a time that are grouped by name. When every bucket has a time, the columns are those times, oldest on the left, and services line up by time (daily buckets by date), so a newest-first feed or a service missing a day still reads right. The axis says `90d ago` and `now` only while the newest bucket covers the present; an older history names its first and last buckets instead. Arrows move along time; up and down move between services.
 
 ```toml
 [[panel]]

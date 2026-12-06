@@ -25,6 +25,12 @@ exec = ["python3", "../gallery/sim.py", "metrics"]
 refresh_every = "1s"
 
 [[panel]]
+title = "Open alerts"
+source = "checks"
+kind = "alert"
+items = "alerts"
+
+[[panel]]
 title = "Error lines"
 source = "logs"
 kind = "kpi"
@@ -68,9 +74,8 @@ size = "medium"
 [[panel]]
 title = "Checks"
 source = "checks"
-kind = "list"
-label = "checks[].name"
-value = "checks[].status"
+kind = "checks"
+items = "checks"
 size = "medium"
 
 [[panel]]
@@ -84,19 +89,16 @@ size = "medium"
 [[panel]]
 title = "Log tail"
 source = "logs"
-kind = "text"
-value = "text"
+kind = "log"
+items = "lines"
 size = "large"
 height = 14
 
 [[panel]]
 title = "Events, newest first"
 source = "events"
-kind = "table"
+kind = "feed"
+items = "events"
 size = "large"
 height = 14
-columns = [
-  { path = "events[].time | time", title = "At" },
-  { path = "events[].who", title = "Who" },
-  { path = "events[].what", title = "What" },
-]
+

@@ -97,27 +97,17 @@ size = "large"
 id = "health"
 title = "Health checks"
 source = "checks"
-kind = "table"
+kind = "checks"
+items = "checks"
 size = "large"
-columns = [
-  { path = "checks[].name", title = "Check" },
-  { path = "checks[].status", title = "Status" },
-  { path = "checks[].latency_ms ?? \"-\"", title = "ms" },
-  { path = "checks[].uptime", title = "Uptime %", format = "number" },
-]
 
 [[panel]]
 title = "Deploys"
 source = "deploys"
-kind = "table"
+kind = "feed"
+items = "deployments"
+fields = { at = "created", who = "name", what = "state" }
 size = "large"
-limit = 10
-columns = [
-  { path = "deployments[].name", title = "Service" },
-  { path = "deployments[].state", title = "State" },
-  { path = "deployments[].branch", title = "Branch" },
-  { path = "deployments[].created | time", title = "At" },
-]
 
 [[panel]]
 title = "Job queues"

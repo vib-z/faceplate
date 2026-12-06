@@ -43,13 +43,10 @@ size = "large"
 [[panel]]
 title = "Latest meetings"
 source = "meetings"
-kind = "table"
+kind = "feed"
+items = "meetings"
+fields = { at = "start" }
 size = "large"
-columns = [
-  { path = "meetings[].start | day", title = "Day" },
-  { path = "meetings[].title", title = "Title" },
-  { path = "meetings[].attendees | len", title = "People", format = "int" },
-]
 
 [[panel]]
 title = "Letterly notes, newest first"

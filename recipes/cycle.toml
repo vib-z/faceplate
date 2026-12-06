@@ -75,12 +75,8 @@ group_by = "issues[].assignee ?? \"unassigned\""
 [[panel]]
 title = "Recently done"
 source = "done"
-kind = "table"
-size = "full"
-limit = 12
-columns = [
-  { path = "issues[].id", title = "Issue" },
-  { path = "issues[].title", title = "Title" },
-  { path = "issues[].completedAt | day", title = "Done" },
-  { path = "issues[].project ?? \"-\"", title = "Project" },
-]
+kind = "feed"
+items = "issues"
+fields = { at = "completedAt", who = "assignee" }
+size = "large"
+

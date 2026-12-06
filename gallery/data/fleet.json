@@ -362,5 +362,20 @@
    "level": "info",
    "message": "GET /api/items 200 in 467ms"
   }
+ ],
+ "quota": [
+  {
+   "name": "Spend",
+   "used": 4.07,
+   "limit": 25,
+   "unit": "$"
+  },
+  {
+   "name": "Tokens",
+   "used": 452373,
+   "limit": 2000000,
+   "unit": "tokens",
+   "resets": "2026-12-06T00:00:00Z"
+  }
  ]
 }

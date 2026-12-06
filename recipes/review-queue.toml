@@ -51,34 +51,44 @@ format = "int"
 id = "queue"
 title = "Asks, newest first"
 source = "asks"
-kind = "table"
+kind = "approvals"
+items = "approvals"
 size = "full"
-columns = [
-  { path = "approvals[].id", title = "Id" },
-  { path = "approvals[].what", title = "Asks" },
-  { path = "approvals[].who", title = "Who" },
-  { path = "approvals[].risk", title = "Risk" },
-  { path = "approvals[].asked | time", title = "At" },
-]
 
 [[panel]]
 title = "Files changed"
 source = "diff"
-kind = "table"
+kind = "diffstat"
+items = "files"
 size = "large"
-columns = [
-  { path = "files[].path", title = "File" },
-  { path = "files[].added", title = "+", format = "int" },
-  { path = "files[].removed", title = "-", format = "int" },
-]
 
 [[panel]]
 title = "Thread"
 source = "thread"
-kind = "table"
+kind = "thread"
+items = "messages"
 size = "large"
-columns = [
-  { path = "messages[].time | time", title = "At" },
-  { path = "messages[].who", title = "Who" },
-  { path = "messages[].text", title = "Said" },
-]
+
+[[panel]]
+title = "The change"
+source = "diff"
+kind = "diff"
+items = "patch"
+size = "full"
+height = 20
+
+# Approve and deny only echo, so the y/N flow shows and nothing changes.
+# Point exec at your agents' own approve command to use it for real.
+[[action]]
+key = "a"
+label = "Approve"
+panel = "queue"
+exec = ["echo", "would approve", "{id}", "({what})"]
+confirm = "Approve the selected request?"
+
+[[action]]
+key = "d"
+label = "Deny"
+panel = "queue"
+exec = ["echo", "would deny", "{id}"]
+confirm = "Deny the selected request?"

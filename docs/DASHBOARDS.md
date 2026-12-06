@@ -552,7 +552,7 @@ suffix = " ms"
 
 ### waffle
 
-A 10 by 10 grid of a hundred cells. With `max` it shows one share (`■` filled, `□` empty, and the percent beside it). With `group_by` or `label` it splits the cells between categories, each with its own glyph and a legend.
+A 10 by 10 grid of a hundred cells. With `max` it shows one share (`■` filled, `□` empty, and the percent beside it). With `group_by` or `label` it splits the cells between categories, each with its own glyph and a legend; rows that share a label are one category, merged as in a treemap.
 
 ```toml
 [[panel]]
@@ -579,7 +579,7 @@ value = "steps[].n"
 
 ### treemap
 
-Parts of a whole as tiles, largest first (squarified). Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
+Parts of a whole as tiles, largest first (squarified). A label is one tile: rows that share a `label` merge as with `group_by`, by `agg` (a sum unless it says otherwise), so `label = "deals[].owner"` gives a tile per owner. Tiles name themselves where they fit. The rest are listed on the last row, and hovering any tile shows it.
 
 ```toml
 [[panel]]

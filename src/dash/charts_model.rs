@@ -509,9 +509,10 @@ pub fn evaluate(panel: &Panel, root: &Value, rows: &[&Value], skip: usize) -> Re
         Kind::Heatmap => PanelData::Matrix(matrix(panel, rows, skip, Pick::Cell)),
         Kind::Multiples => PanelData::Matrix(matrix(panel, rows, skip, Pick::Series)),
         Kind::Calendar => PanelData::Series(calendar(parts(panel, series(panel, rows, skip))?)),
-        Kind::Funnel | Kind::Treemap => PanelData::Series(parts(panel, series(panel, rows, skip))?),
+        Kind::Funnel => PanelData::Series(parts(panel, series(panel, rows, skip))?),
+        Kind::Treemap => PanelData::Series(parts(panel, whole(panel, rows, skip))?),
         Kind::Waffle if panel.group_by.is_some() || panel.label.is_some() => {
-            let mut pts = parts(panel, series(panel, rows, skip))?;
+            let mut pts = parts(panel, whole(panel, rows, skip))?;
             if panel.sort.is_none() {
                 pts.sort_by(|a, b| b.value.total_cmp(&a.value));
             }
@@ -574,6 +575,19 @@ fn max_at(m: &Max, row: &Value, skip: usize) -> Option<f64> {
     match m {
         Max::Number(n) => Some(*n),
         Max::Expr(e) => to_number(&e.at(row, skip)),
+    }
+}
+
+/// The parts of a whole: a label is one part, so rows that share a label
+/// merge as `group_by` merges them, by `agg` (a sum unless it says otherwise).
+fn whole(panel: &Panel, rows: &[&Value], skip: usize) -> Vec<Point> {
+    match (&panel.group_by, &panel.label) {
+        (None, Some(l)) => {
+            let mut by_label = panel.clone();
+            by_label.group_by = Some(l.clone());
+            series(&by_label, rows, skip)
+        }
+        _ => series(panel, rows, skip),
     }
 }
 
@@ -1598,6 +1612,26 @@ mod tests {
         assert!(bad("kind = \"scatter\"\nx = \"r[].a\"\ny = \"q[].b\"").contains("same rows"));
         let p = panel("kind = \"stacked\"\ngroup_by = \"r[].day\"\nsplit_by = \"r[].plan\"\nagg = \"sum\"\nvalue = \"r[].n\"");
         assert!(p.chart.split_by.is_some());
+    }
+
+    #[test]
+    fn parts_with_the_same_label_are_one_part() {
+        let deals = json!({"deals": [
+            {"owner": "Ana", "amount": 10}, {"owner": "Bo", "amount": 5}, {"owner": "Ana", "amount": 7},
+            {"owner": "Cy", "amount": 2}, {"owner": "Bo", "amount": 1}, {"owner": "Ana", "amount": 3},
+        ]});
+        let tiles = |kind: &str, agg: &str| {
+            let body = format!("kind = \"{kind}\"\nlabel = \"deals[].owner\"\nvalue = \"deals[].amount\"\n{agg}");
+            let PanelData::Series(pts) = eval(&body, deals.clone()) else { panic!() };
+            let mut v: Vec<(String, f64)> = pts.iter().map(|p| (p.label.clone(), p.value)).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let sums = vec![("Ana".to_string(), 20.0), ("Bo".to_string(), 6.0), ("Cy".to_string(), 2.0)];
+        assert_eq!(tiles("treemap", "agg = \"sum\""), sums);
+        assert_eq!(tiles("treemap", ""), sums, "sum unless agg says otherwise");
+        assert_eq!(tiles("treemap", "agg = \"max\"")[0], ("Ana".to_string(), 10.0));
+        assert_eq!(tiles("waffle", "")[0], ("Ana".to_string(), 20.0));
     }
 
     #[test]

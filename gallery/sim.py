@@ -612,6 +612,75 @@ def proposal():
 FEEDS.update({f.__name__: f for f in [visitors, proposal]})
 
 
+RUN_STEPS = [  # (plan step, what it thinks, the call it makes, its output, files it touches)
+    ("Read the reports page and its tests", "The export belongs next to the existing filters. The page already builds rows for the table, so the CSV can reuse them instead of querying again.",
+     ["rg", "-n", "build_rows", "src/reports"], "src/reports/page.rs:41: fn build_rows(filter: &Filter) -> Vec<Row>", []),
+    ("Add an export button", "One button in the toolbar, disabled while rows load. It should export what the filters show, not the whole table.",
+     ["cargo", "check", "-p", "reports"], "    Checking reports v0.3.1\n    Finished `dev` profile in 3.4s", ["src/reports/toolbar.rs"]),
+    ("Write the CSV writer", "Quote every field and write dates as ISO, so a spreadsheet never guesses the format. Money stays in cents with a header that says so.",
+     ["cargo", "test", "-p", "reports", "csv"], "running 6 tests\ntest csv::quotes_commas ... ok\ntest result: ok. 6 passed", ["src/reports/csv.rs", "src/reports/toolbar.rs"]),
+    ("Ask before touching the shared schema", "Exports should record when they ran, which needs an exported_at column in the shared schema. That is not mine to change without a yes.",
+     None, None, ["src/reports/csv.rs"]),
+    ("Test with 10,000 rows", "Ten thousand rows must stream: buffering them all doubles memory. Writing row by row keeps it flat.",
+     ["cargo", "test", "-p", "reports", "--", "--ignored", "large"], "test csv::ten_thousand_rows ... ok (1.8s)", ["src/reports/csv.rs", "tests/export.rs"]),
+    ("Commit and open a draft PR", "Everything passes. One commit, the PR as a draft so the schema change gets its own review.",
+     ["git", "commit", "-m", "Reports export to CSV"], "[export-csv 4f2a9c1] Reports export to CSV\n 4 files changed, 212 insertions(+), 9 deletions(-)", ["src/reports/csv.rs", "src/reports/toolbar.rs", "tests/export.rs", "migrations/0042_exported_at.sql"]),
+]
+
+
+def agent_run():
+    """One agent's run on one task, a step every 30 seconds: what it was
+    asked, what it thinks, the commands it ran, its plan and queue, what
+    it changed, its tests and the tokens it spent. It stops once to ask."""
+    tick = int(NOW // 30)
+    n = len(RUN_STEPS) + 2
+    k = tick % n  # 0..len: the step under way; len and len+1: done
+    start = (tick - k) * 30
+    done = k >= len(RUN_STEPS)
+    step = min(k, len(RUN_STEPS) - 1)
+    blocked = k == 3
+    thread = [{"who": "owner", "text": "Add CSV export to the reports page. Keep the filters.", "at": iso(start)}]
+    thread += [{"who": "agent:builder", "text": f"{RUN_STEPS[j][0]}: done." if j < k else f"Working on: {RUN_STEPS[j][0].lower()}.", "at": iso(start + 30 * j + 5)}
+               for j in range(min(k + 1, len(RUN_STEPS)))]
+    if k > 3:
+        thread.insert(5, {"who": "owner", "text": "yes, add exported_at", "at": iso(start + 30 * 3 + 20)})
+    calls = []
+    for j in range(min(k + 1, len(RUN_STEPS))):
+        argv, out = RUN_STEPS[j][2], RUN_STEPS[j][3]
+        if argv is None:
+            continue
+        running = j == k and not done and int(NOW) % 30 < 12
+        calls.append({"command": argv, "exit": None if running else 0, "duration": None if running else round(0.4 + 4 * noise("dur", j), 1),
+                      "at": iso(start + 30 * j + 8), "output": "" if running else out})
+    plan = [{"title": t, "done": j < k, "status": "blocked" if j == k and blocked else "in progress" if j == k else "done" if j < k else "todo",
+             "owner": "builder"} for j, (t, *_rest) in enumerate(RUN_STEPS)]
+    queue = [{"title": t, "done": done and j == 0, "owner": o} for j, (t, o) in enumerate(
+        [("Document the export in the user guide", "builder"), ("Add XLSX after the CSV lands", "owner"), ("Review the schema change", "owner")])]
+    touched = sorted({f for j in range(step + 1) for f in RUN_STEPS[j][4]})
+    files = [{"path": f, "added": int(10 + 90 * noise("add", f, step)), "removed": int(12 * noise("rm", f, step))} for f in touched]
+    tests = [("csv::quotes_commas", 2), ("csv::iso_dates", 2), ("csv::money_in_cents", 2), ("toolbar::disabled_while_loading", 1),
+             ("export::ten_thousand_rows", 4), ("export::keeps_filters", 4)]
+    checks = [{"name": t, "status": "pass" if k > at or done else "running" if k == at else "pending",
+               "latency_ms": int(40 + 900 * noise("t", t)) if k > at or done else None} for t, at in tests if k >= at - 1 or done]
+    if k == 4 and int(NOW) % 30 < 10:
+        checks[-1]["status"] = "fail"
+    context = int(18000 + (180000 - 18000) * min(1.0, (k + (NOW % 30) / 30) / (len(RUN_STEPS) + 0.4)))
+    meters = [{"name": "context", "used": context, "limit": 200000, "unit": "tokens"},
+              {"name": "output", "used": int(context * 0.09), "limit": 32000, "unit": "tokens"},
+              {"name": "cost", "used": round(context / 200000 * 2.4, 2), "limit": 5, "unit": "usd"}]
+    needs = [{"label": "builder", "state": "blocked", "since": iso(start + 30 * 3 + 2),
+              "question": "The export needs an exported_at column in the shared schema. OK to add it?"}] if blocked else []
+    state = "done" if done else "blocked" if blocked else "working"
+    reasoning = "Done. The PR is open as a draft." if done else RUN_STEPS[step][1]
+    return {"agent": "builder", "task": "Add CSV export to the reports page", "state": state, "step": RUN_STEPS[step][0],
+            "thread": thread, "reasoning": reasoning, "calls": calls, "plan": plan, "queue": queue, "files": files,
+            "added": sum(f["added"] for f in files), "removed": sum(f["removed"] for f in files),
+            "checks": checks, "meters": meters, "needs": needs}
+
+
+FEEDS.update({f.__name__: f for f in [agent_run]})
+
+
 def write_all(folder):
     os.makedirs(folder, exist_ok=True)
     for name, f in FEEDS.items():

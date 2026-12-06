@@ -37,6 +37,7 @@ Whole dashboards are in `recipes/`. Open one with `mcp-view dash recipes/NAME.to
 | launch | funnel, traffic per second, what just happened | sim | sim |
 | review-queue | asks waiting, files changed, the thread | sim | sim |
 | dashboard-01 | after shadcn's dashboard-01: four cards with six months behind them, visitors with a range toggle, the proposal outline, past work, key people and documents | sim | sim |
+| agent-run | after AI Elements: one agent's run, what it waits on, its tokens, its thinking, the conversation, tool calls, plan and queue, the commit and its tests | sim | sim |
 | system | CPU, memory, disk, network, busiest processes, every 2 s | `recipes/feeds/sysmon.py` | local (macOS, Linux) |
 | repo | commits, authors and churn over 30 days | `recipes/feeds/gitlog.py` | local |
 

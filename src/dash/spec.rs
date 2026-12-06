@@ -1118,27 +1118,14 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
             if f.trim().is_empty() {
                 bail!("{what}: file is empty");
             }
-            if views::looks_secret(f) {
-                bail!(
-                    "{what}: {f:?} looks like it holds a secret, and dashboards never read secrets"
-                );
-            }
+            check_fetch(what, &Fetch::File(f.into()))?;
             Ok(Fetch::File(expand_home(f)))
         }
         (None, Some(argv)) => {
             if argv.first().is_none_or(|p| p.trim().is_empty()) {
                 bail!("{what}: exec needs a program, e.g. exec = [\"gh\", \"pr\", \"list\"]");
             }
-            if let Some(w) = writer_word(argv) {
-                bail!(
-                    "{what}: {w:?} looks like it writes or changes something; exec sources only read"
-                );
-            }
-            if let Some(a) = argv.iter().find(|a| views::looks_secret(a)) {
-                bail!(
-                    "{what}: {a:?} looks like it holds a secret, and spec files never hold secrets"
-                );
-            }
+            check_fetch(what, &Fetch::Exec(argv.clone()))?;
             let mut argv = argv.clone();
             argv[0] = expand_home(&argv[0]).display().to_string();
             Ok(Fetch::Exec(argv))
@@ -1158,10 +1145,39 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
                 bail!("{what}: args must be a table");
             }
             let via = via(what, &s.connector, &s.command, &s.url)?;
-            no_secrets(what, &via, &args)?;
-            Ok(Fetch::Tool { via, tool, args })
+            let fetch = Fetch::Tool { via, tool, args };
+            check_fetch(what, &fetch)?;
+            Ok(fetch)
         }
     }
+}
+
+/// A source only reads and names no secret: checked on the spec as written,
+/// and again on every value a board filter fills in.
+pub(crate) fn check_fetch(what: &str, fetch: &Fetch) -> Result<()> {
+    match fetch {
+        Fetch::File(p) => {
+            let f = p.to_string_lossy();
+            if views::looks_secret(&f) {
+                bail!("{what}: {f:?} looks like it holds a secret, and dashboards never read secrets");
+            }
+        }
+        Fetch::Exec(argv) => {
+            if let Some(w) = writer_word(argv) {
+                bail!("{what}: {w:?} looks like it writes or changes something; exec sources only read");
+            }
+            if let Some(a) = argv.iter().find(|a| views::looks_secret(a)) {
+                bail!("{what}: {a:?} looks like it holds a secret, and spec files never hold secrets");
+            }
+        }
+        Fetch::Tool { via, tool, args } => {
+            if views::write_verb(tool) {
+                bail!("{what}: {tool} looks like a tool that writes or sends; sources only read (use an [[action]])");
+            }
+            no_secrets(what, via, args)?;
+        }
+    }
+    Ok(())
 }
 
 fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel]) -> Result<Panel> {

@@ -923,6 +923,7 @@ columns = [{path = "runs[].id", title = "Id"}]
         d.popup = Some(Popup::ReadOnly {
             tools: vec!["long-tool-name-with-a-long-description".into(); 8],
             commands: vec![],
+            servers: vec![],
             sessions: false,
             scroll: 0,
             review: Default::default(),

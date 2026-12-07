@@ -80,13 +80,17 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     Ok((name, dash))
 }
 
-/// An exec source's command, resolved once against the spec's folder. The
-/// question shows this record, the owner's yes and the cache name it, and
-/// it is what runs: nothing looks the program up again.
+/// An exec source's command, or the command that starts a source's MCP
+/// server, resolved once against the spec's folder. The question shows this
+/// record, the owner's yes names it, and it is what runs: nothing looks the
+/// program up again.
 pub(super) fn prepare(s: &mut spec::Source, dir: &Path) {
-    if let Fetch::Exec(argv) = &s.fetch {
-        s.run = Some(command::Command::resolve(argv, dir).map_err(|e| format!("{e:#}")));
-    }
+    let argv = match &s.fetch {
+        Fetch::Exec(argv) => argv,
+        Fetch::Tool { via: Via::Mcp(crate::mcp::Target::Stdio { command }), .. } => command,
+        _ => return,
+    };
+    s.run = Some(command::Command::resolve(argv, dir).map_err(|e| format!("{e:#}")));
 }
 
 // ---------------------------------------------------------------------------
@@ -276,9 +280,10 @@ fn connector_label(s: &spec::Source) -> Option<String> {
 }
 
 /// What the owner confirms before a source runs: a connector tool by name;
-/// a prepared command by its program's path, its folder and every argument,
-/// so a changed command asks again. A command that cannot run asks nothing:
-/// it fails with its reason.
+/// a prepared command, or the command that starts an MCP server, by its
+/// program's path, its folder and every argument, so a changed command asks
+/// again. A command that cannot run asks nothing: it fails with its reason.
+/// A server at a URL starts nothing here and asks nothing.
 /// A board of one's own that reads the agent sessions is confirmed by its
 /// spec file; the board built into the binary (`faceplate agents`) asks nothing.
 fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<Approval> {
@@ -287,7 +292,40 @@ fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<Approval> {
             matches!(s.run, Some(Ok(_))).then(|| Approval::Exec(source_key(s, &dash.dir)))
         }
         Fetch::Agents(_) => (!crate::agents::stock(dash)).then(|| agents_label(dash)),
+        Fetch::Tool { via: Via::Mcp(crate::mcp::Target::Stdio { .. }), .. } => match &s.run {
+            Some(Ok(c)) => Some(server_label(c)),
+            _ => None,
+        },
         _ => connector_label(s).map(Approval::Connector),
+    }
+}
+
+/// The yes that lets a board start an MCP server from this command.
+fn server_label(c: &command::Command) -> Approval {
+    let cwd = c.cwd.to_string_lossy();
+    Approval::Mcp(json!({ "program": c.program, "cwd": cwd, "args": c.args }).to_string())
+}
+
+/// The one door a board's MCP server opens by, for sources and actions
+/// alike. A URL connects as written. A command starts only as it was
+/// resolved (that program, in that folder, with those arguments) and only
+/// once the owner said yes to exactly that; otherwise nothing starts.
+fn board_server(
+    target: &crate::mcp::Target,
+    run: Option<&Result<command::Command, String>>,
+) -> Result<(crate::mcp::Target, Option<PathBuf>), String> {
+    use crate::mcp::Target;
+    let Target::Stdio { command } = target else {
+        return Ok((target.clone(), None));
+    };
+    match run {
+        Some(Ok(c)) if confirmed().contains(&server_label(c)) => {
+            let argv = std::iter::once(c.program.clone()).chain(c.args.iter().cloned()).collect();
+            Ok((Target::Stdio { command: argv }, Some(c.cwd.clone())))
+        }
+        Some(Ok(_)) => Err(NOT_CONFIRMED.into()),
+        Some(Err(e)) => Err(format!("starting {}: {e}", command[0])),
+        None => Err(format!("starting {}: the command was never prepared", command[0])),
     }
 }
 
@@ -297,14 +335,19 @@ fn agents_label(dash: &Dashboard) -> Approval {
 
 /// One yes the owner gave, typed by what it lets run, so no answer for one
 /// kind of source can ever stand for another: a connector named `agents` or
-/// `exec` is still only a connector. Saved as `{"connector": "Gmail
-/// search_threads"}`, `{"exec": "<command>"}` or `{"agents": "<board path>"}`.
+/// `exec` is still only a connector, and a command's yes never starts an MCP
+/// server, nor a server's runs a command. Saved as `{"connector": "Gmail
+/// search_threads"}`, `{"exec": "<command>"}`, `{"mcp": "<command>"}` or
+/// `{"agents": "<board path>"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Approval {
     Connector(String),
     Exec(String),
     Agents(String),
+    /// An MCP server a board starts from a command: its program's path,
+    /// folder and arguments.
+    Mcp(String),
 }
 
 /// An entry of the answers file: typed, or a bare string from before types,
@@ -333,9 +376,9 @@ impl From<Saved> for Approval {
     }
 }
 
-/// A prepared command as the question shows it, one value a line, as an
-/// exec action's confirm does: the folder, the program, then each argument,
-/// in quotes with tabs and newlines written out.
+/// A prepared command (an exec source's, or a server's) as the question
+/// shows it, one value a line, as an exec action's confirm does: the folder,
+/// the program, then each argument, in quotes with tabs and newlines written out.
 fn command_lines(s: &spec::Source) -> Option<Vec<String>> {
     match &s.run {
         Some(Ok(c)) => Some(c.lines()),
@@ -388,7 +431,8 @@ fn remember_read_only(yes: &[Approval]) -> Result<()> {
     views::write_json(&read_only_file(), &all)
 }
 
-/// Connector and command sources among `ids` the owner has not confirmed.
+/// Connector, command and command-server sources among `ids` the owner has
+/// not confirmed.
 fn unconfirmed(dash: &Dashboard, ids: &[usize]) -> Vec<usize> {
     let yes = confirmed();
     ids.iter()
@@ -578,10 +622,16 @@ fn spawn_refresh(rt: &tokio::runtime::Runtime, dash: &Dashboard, ids: &[usize], 
                 tool,
                 args,
             } => {
-                let (target, tool, args, tx) =
-                    (target.clone(), tool.clone(), args.clone(), tx.clone());
+                let (target, cwd) = match board_server(target, s.run.as_ref()) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let _ = tx.send(Msg::Failed(i, e));
+                        continue;
+                    }
+                };
+                let (tool, args, tx) = (tool.clone(), args.clone(), tx.clone());
                 rt.spawn(async move {
-                    let msg = match crate::mcp::call_read_only(&target, &tool, &args).await {
+                    let msg = match crate::mcp::call_read_only(&target, cwd.as_deref(), &tool, &args).await {
                         Ok(result) => Msg::Fetched(
                             i,
                             Fetched {
@@ -687,11 +737,16 @@ fn spawn_action(
             });
         }
         Via::Mcp(target) => {
-            let (target, tool) = (target.clone(), action.tool.clone());
+            let run = command.ok_or_else(|| "its program could not be found when the confirm opened".to_string());
+            let server = board_server(target, Some(&run));
+            let tool = action.tool.clone();
             rt.spawn(async move {
-                let result = crate::mcp::call_once(&target, &tool, &args)
-                    .await
-                    .map_err(|e| format!("{e:#}"));
+                let result = match server {
+                    Ok((target, cwd)) => crate::mcp::call_once(&target, cwd.as_deref(), &tool, &args)
+                        .await
+                        .map_err(|e| format!("{e:#}")),
+                    Err(e) => Err(e),
+                };
                 let _ = tx.send(Msg::ActionDone {
                     action: index,
                     result,
@@ -791,13 +846,13 @@ fn start_refresh(
             .collect();
         tools.sort();
         tools.dedup(); // one line per tool, however many sources call it
-        let mut commands: Vec<Vec<String>> = vec![];
-        for c in ask
-            .iter()
-            .filter_map(|i| command_lines(&d.dash.sources[*i]))
-        {
-            if !commands.contains(&c) {
-                commands.push(c);
+        let (mut commands, mut servers): (Vec<Vec<String>>, Vec<Vec<String>>) = (vec![], vec![]);
+        for i in &ask {
+            let s = &d.dash.sources[*i];
+            let Some(c) = command_lines(s) else { continue };
+            let list = if matches!(s.fetch, Fetch::Exec(_)) { &mut commands } else { &mut servers };
+            if !list.contains(&c) {
+                list.push(c);
             }
         }
         let sessions = ask
@@ -812,6 +867,7 @@ fn start_refresh(
         d.popup = Some(Popup::ReadOnly {
             tools,
             commands,
+            servers,
             sessions,
             scroll: 0,
             review: Default::default(),
@@ -1025,6 +1081,10 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                         d.action_running = true;
                         d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
                         let a = d.dash.actions[action].clone();
+                        // The confirm showed the server's command: its yes is the server's.
+                        if let (Via::Mcp(_), Some(c)) = (&a.via, &command) {
+                            remember_read_only(&[server_label(c)])?;
+                        }
                         spawn_action(&rt, action, &a, args, command, &tx);
                     }
                 }
@@ -2222,5 +2282,213 @@ kind = "text"
         assert_eq!(v["sources"][1]["error"], "reading local/latency.txt: gone");
         assert_eq!(v["sources"][2]["from"], "exec cat local/orders.json");
         assert_eq!(v["sources"][2]["refresh_every"], 30);
+    }
+
+    /// A stand-in MCP server: it writes its folder and arguments next to
+    /// itself when it starts, then exits. Returns that marker's path.
+    fn fake_server(dir: &Path) -> PathBuf {
+        let srv = dir.join("srv.sh");
+        std::fs::write(&srv, "#!/bin/sh\necho \"$PWD $*\" >> \"$0.started\"\n").unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&srv).status().unwrap();
+        dir.join("srv.sh.started")
+    }
+
+    /// A board in `dir` whose one source starts `./srv.sh --stdio <arg>`.
+    fn server_board(dir: &Path, arg: &str) -> String {
+        let spec = format!(
+            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"./srv.sh\", \"--stdio\", {arg:?}]\ntool = \"stats\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+        );
+        std::fs::write(dir.join("t.toml"), spec).unwrap();
+        dir.join("t.toml").to_string_lossy().into_owned()
+    }
+
+    fn server_of(dash: &Dashboard) -> &crate::mcp::Target {
+        match &dash.sources[0].fetch {
+            Fetch::Tool { via: Via::Mcp(t), .. } => t,
+            other => panic!("not an MCP source: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_board_starts_its_mcp_server_only_once_the_owner_confirms_that_exact_command() {
+        let dir = scratch("server-trust");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let started = fake_server(&dir);
+        let path = server_board(&dir, "a\tb");
+        let (_, dash) = load(&path).unwrap();
+        // Without a terminal it never starts: --print, --json, --follow, dash check.
+        for json in [false, true] {
+            let o = Options { theme: None, float: false, print: true, json, follow: false, width: 80, minimal: false, reveal: None };
+            open(&path, &o).unwrap();
+        }
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        follow::run(&mut d, None, &mut Vec::new(), |_| false).unwrap();
+        check(&path, &[]).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        // Whatever calls it, the door itself stays shut.
+        assert_eq!(board_server(server_of(&dash), dash.sources[0].run.as_ref()), Err(NOT_CONFIRMED.into()));
+        assert!(!started.exists(), "a board started an unconfirmed server");
+        // In a terminal it asks first, as for a command: folder, program, each argument.
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let mut pending = vec![];
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
+        let Some(Popup::ReadOnly { commands, servers, .. }) = &d.popup else {
+            panic!("no question")
+        };
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let want = vec![
+            format!("in       {:?}", real.to_string_lossy()),
+            format!("program  {:?}", real.join("srv.sh").to_string_lossy()),
+            "1        \"--stdio\"".to_string(),
+            "2        \"a\\tb\"".to_string(),
+        ];
+        assert!(commands.is_empty());
+        assert_eq!(servers, &[want]);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !started.exists());
+        // y waits until every row of the question has been on screen.
+        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
+        for (w, h, answer) in [(30, 6, None), (120, 40, Some(true))] {
+            Terminal::new(TestBackend::new(w, h)).unwrap().draw(|f| d.draw(f)).unwrap();
+            d.a_moment_later();
+            assert_eq!(d.key(y).map(|e| matches!(e, Effect::ReadOnly(true))), answer, "{w}x{h}");
+        }
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        // The stand-in is no real server: the call fails, but it started.
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Failed(0, _) | Msg::Fetched(0, _))));
+        // In the spec's folder, with exactly those arguments.
+        assert_eq!(std::fs::read_to_string(&started).unwrap(), format!("{} --stdio a\tb\n", real.display()));
+        assert!(unconfirmed(&dash, &[0]).is_empty());
+        // The yes is for this command: another argument asks again.
+        let (_, changed) = load(&server_board(&dir, "a b")).unwrap();
+        assert_eq!(unconfirmed(&changed, &[0]), [0]);
+        // So does another folder, with the same spec and server.
+        let elsewhere = scratch("server-trust-moved");
+        fake_server(&elsewhere);
+        let (_, moved) = load(&server_board(&elsewhere, "a\tb")).unwrap();
+        assert_eq!(unconfirmed(&moved, &[0]), [0]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    #[test]
+    fn a_commands_yes_never_starts_a_server_nor_a_servers_yes_runs_a_command() {
+        let dir = scratch("server-kinds");
+        let answers = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(answers.clone()));
+        let started = fake_server(&dir);
+        let (_, server) = load(&server_board(&dir, "x")).unwrap();
+        std::fs::write(
+            dir.join("e.toml"),
+            "title = \"t\"\n[[source]]\nid = \"s\"\nexec = [\"./srv.sh\", \"--stdio\", \"x\"]\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+        )
+        .unwrap();
+        let (_, exec) = load(&dir.join("e.toml").to_string_lossy()).unwrap();
+        // The same program, folder and arguments.
+        assert_eq!(server.sources[0].run, exec.sources[0].run);
+        remember_read_only(&[trust_label(&exec.sources[0], &exec).unwrap()]).unwrap();
+        assert!(unconfirmed(&exec, &[0]).is_empty());
+        assert_eq!(unconfirmed(&server, &[0]), [0]);
+        assert_eq!(board_server(server_of(&server), server.sources[0].run.as_ref()), Err(NOT_CONFIRMED.into()));
+        std::fs::remove_file(&answers).unwrap();
+        remember_read_only(&[trust_label(&server.sources[0], &server).unwrap()]).unwrap();
+        assert!(unconfirmed(&server, &[0]).is_empty());
+        assert_eq!(unconfirmed(&exec, &[0]), [0]);
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&answers).unwrap()).unwrap();
+        assert!(saved[0]["mcp"].is_string(), "{saved}");
+        // A file written before servers asked still loads, and its yeses hold.
+        let old = json!(["Gmail search_threads", { "exec": source_key(&exec.sources[0], &exec.dir) }]);
+        std::fs::write(&answers, old.to_string()).unwrap();
+        assert!(unconfirmed(&exec, &[0]).is_empty());
+        assert_eq!(unconfirmed(&server, &[0]), [0]);
+        assert!(!started.exists());
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn url_servers_and_connectors_ask_as_they_did() {
+        let dir = scratch("server-url");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        std::fs::write(
+            dir.join("t.toml"),
+            "title = \"t\"\n[[source]]\nid = \"u\"\nurl = \"http://127.0.0.1:9/mcp\"\ntool = \"stats\"\n\
+             [[source]]\nid = \"c\"\nconnector = \"Gmail\"\ntool = \"search_threads\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"u\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+             [[panel]]\ntitle = \"M\"\nsource = \"c\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        // A URL starts nothing here: it asks nothing and connects as written.
+        assert!(dash.sources[0].run.is_none() && trust_label(&dash.sources[0], &dash).is_none());
+        let url = server_of(&dash);
+        assert_eq!(board_server(url, None), Ok((url.clone(), None)));
+        // A connector asks by its tool, as before.
+        assert_eq!(trust_label(&dash.sources[1], &dash), Some(Approval::Connector("Gmail search_threads".into())));
+        assert_eq!(unconfirmed(&dash, &[0, 1]), [1]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_mcp_action_starts_its_server_only_after_a_confirm_that_shows_it() {
+        let dir = scratch("server-action");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let started = fake_server(&dir);
+        std::fs::write(
+            dir.join("t.toml"),
+            "title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"t.toml\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"f\"\nkind = \"text\"\n\
+             [[action]]\nkey = \"e\"\nlabel = \"Note\"\ncommand = [\"./srv.sh\", \"--stdio\"]\ntool = \"note\"\n\
+             confirm = \"Note it?\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let key = |c| crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c));
+        assert_eq!(d.key(key('e')), None, "{:?}", d.status);
+        assert!(d.popup.is_some(), "{:?}", d.status);
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let screen = print_buffer(t.backend().buffer());
+        assert!(screen.contains("starts this MCP server"), "{screen}");
+        let Some(Popup::Confirm { command: Some(shown), .. }) = &d.popup else { panic!("no confirm") };
+        assert_eq!(shown.lines()[1], format!("program  {:?}", real.join("srv.sh").to_string_lossy()));
+        assert!(screen.contains("1        \"--stdio\""), "{screen}");
+        d.a_moment_later();
+        let Some(Effect::Run { command: Some(c), .. }) = d.key(key('y')) else {
+            panic!("{:?}", d.status)
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let ran = |command| {
+            spawn_action(&rt, 0, &dash.actions[0], json!({}), command, &tx);
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(Msg::ActionDone { result, .. }) => result,
+                _ => panic!("no answer"),
+            }
+        };
+        // The door stays shut to a run that did not pass the confirm's yes.
+        assert_eq!(ran(Some(c.clone())), Err(NOT_CONFIRMED.into()));
+        assert!(ran(None).is_err());
+        assert!(!started.exists());
+        // The run loop keeps the confirm's yes, as it does before it spawns.
+        remember_read_only(&[server_label(&c)]).unwrap();
+        let _ = ran(Some(c));
+        assert_eq!(std::fs::read_to_string(&started).unwrap(), format!("{} --stdio\n", real.display()));
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

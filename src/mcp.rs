@@ -54,7 +54,10 @@ impl ClientHandler for Handler {
 
 pub type Client = RunningService<RoleClient, Handler>;
 
-pub async fn connect(target: &Target, handler: Handler) -> Result<Client> {
+/// `cwd` is the folder a command server starts in; `None` keeps ours. A
+/// board passes the program it resolved and its spec's folder, so the
+/// server that starts is the one the owner confirmed.
+pub async fn connect(target: &Target, cwd: Option<&std::path::Path>, handler: Handler) -> Result<Client> {
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
         legacy_version: Some(rmcp::model::ProtocolVersion::V_2025_11_25),
@@ -66,6 +69,9 @@ pub async fn connect(target: &Target, handler: Handler) -> Result<Client> {
                 .context("connect: no command after --")?;
             let mut cmd = tokio::process::Command::new(prog);
             cmd.args(args);
+            if let Some(dir) = cwd {
+                cmd.current_dir(dir);
+            }
             let (transport, _stderr) = rmcp::transport::TokioChildProcess::builder(cmd)
                 .stderr(std::process::Stdio::null())
                 .spawn()
@@ -130,8 +136,8 @@ pub async fn call(peer: &Peer<RoleClient>, name: &str, args: &Value) -> Result<V
 
 /// Connect, re-check that `tool` is still marked `readOnlyHint: true`, call
 /// it, and disconnect. Saved views and dashboard sources refresh this way.
-pub async fn call_read_only(target: &Target, tool: &str, args: &Value) -> Result<Value> {
-    let client = connect(target, Handler { progress: None }).await?;
+pub async fn call_read_only(target: &Target, cwd: Option<&std::path::Path>, tool: &str, args: &Value) -> Result<Value> {
+    let client = connect(target, cwd, Handler { progress: None }).await?;
     let peer = client.peer().clone();
     let out = async {
         let inv = inventory(&peer).await?;
@@ -152,8 +158,8 @@ pub async fn call_read_only(target: &Target, tool: &str, args: &Value) -> Result
 
 /// Connect, call `tool` (no read-only check: the caller has the owner's yes),
 /// and disconnect.
-pub async fn call_once(target: &Target, tool: &str, args: &Value) -> Result<Value> {
-    let client = connect(target, Handler { progress: None }).await?;
+pub async fn call_once(target: &Target, cwd: Option<&std::path::Path>, tool: &str, args: &Value) -> Result<Value> {
+    let client = connect(target, cwd, Handler { progress: None }).await?;
     let out = call(client.peer(), tool, args).await;
     client.cancel().await.ok();
     out

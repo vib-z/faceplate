@@ -502,6 +502,7 @@ fn connect(
     }
     let client = rt.block_on(mcp::connect(
         &target,
+        None,
         mcp::Handler {
             progress: Some(ptx),
         },
@@ -771,7 +772,7 @@ fn save(
         Source::Mcp { target } => {
             let rt = tokio::runtime::Runtime::new()?;
             let found = rt.block_on(async {
-                let client = mcp::connect(target, mcp::Handler { progress: None }).await?;
+                let client = mcp::connect(target, None, mcp::Handler { progress: None }).await?;
                 let inv = mcp::inventory(client.peer()).await;
                 client.cancel().await.ok();
                 anyhow::Ok(inv?.tools.into_iter().find(|t| t["name"] == tool))
@@ -825,7 +826,7 @@ fn save(
 async fn refresh(view: &View) -> Result<(Value, String)> {
     match &view.source {
         Source::Mcp { target } => Ok((
-            mcp::call_read_only(target, &view.tool, &view.args).await?,
+            mcp::call_read_only(target, None, &view.tool, &view.args).await?,
             "refreshed from the server".to_string(),
         )),
         Source::Connector { server } => {

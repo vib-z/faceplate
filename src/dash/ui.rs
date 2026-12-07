@@ -119,8 +119,9 @@ pub enum Popup {
         /// list such as the toast log.
         panel: Option<usize>,
     },
-    /// An action's y/N. `command` is what an exec action runs, resolved
-    /// once; `review` is how much of the popup the owner has seen.
+    /// An action's y/N. `command` is what an exec action runs, or what starts
+    /// an MCP action's server, resolved once; `review` is how much of the
+    /// popup the owner has seen.
     Confirm {
         action: usize,
         args: Value,
@@ -128,12 +129,15 @@ pub enum Popup {
         scroll: usize,
         review: std::cell::Cell<super::command::Review>,
     },
-    /// Every connector tool and command of the board the owner has not
-    /// confirmed yet, one question for all; each command is its own lines.
-    /// `y` answers only once every row has been on screen.
+    /// Every connector tool, command and command-started MCP server of the
+    /// board the owner has not confirmed yet, one question for all; each
+    /// command is its own lines. `y` answers only once every row has been on
+    /// screen.
     ReadOnly {
         tools: Vec<String>,
         commands: Vec<Vec<String>>,
+        /// The commands that start the board's MCP servers.
+        servers: Vec<Vec<String>>,
         /// The board reads the owner's Claude Code and Codex sessions.
         sessions: bool,
         scroll: usize,
@@ -778,8 +782,13 @@ impl Dash {
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
             super::spec::check_filled(&action.label, &action.via, &action.args, &args)?;
-            let command = match action.via {
+            let command = match &action.via {
                 Via::Exec => Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?),
+                // A server that cannot be found starts nothing: its run fails
+                // with that reason.
+                Via::Mcp(crate::mcp::Target::Stdio { command }) => {
+                    super::command::Command::resolve(command, &self.dash.dir).ok()
+                }
                 _ => None,
             };
             Ok((args, command))
@@ -1274,6 +1283,23 @@ impl Dash {
 
     fn st(&self, fg: Color) -> Style {
         Style::default().fg(fg)
+    }
+
+    /// Commands in the read-only question, each its own block of lines, cut
+    /// by character, as a confirm is, so no space hides at a row's end;
+    /// never wider than the popup can be.
+    fn command_rows(&self, commands: &[Vec<String>], area: Rect) -> Vec<Line<'static>> {
+        let cut = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
+        let mut l = vec![];
+        for c in commands {
+            l.push(Line::from(""));
+            for s in c {
+                let line = Line::from(Span::styled(s.clone(), self.st(self.palette.text)));
+                l.extend(super::command::hard_wrap(line, cut));
+            }
+        }
+        l.push(Line::from(""));
+        l
     }
 
     fn button(&self, label: &str, hovered: bool, color: Color) -> Span<'static> {
@@ -2657,7 +2683,7 @@ impl Dash {
                 command: Some(c),
                 scroll,
                 ..
-            } => {
+            } if matches!(self.dash.actions[*action].via, Via::Exec) => {
                 let a = &self.dash.actions[*action];
                 let mut l = vec![
                     Line::from(Span::styled(
@@ -2685,6 +2711,7 @@ impl Dash {
             Popup::Confirm {
                 action,
                 args,
+                command,
                 scroll,
                 ..
             } => {
@@ -2717,6 +2744,14 @@ impl Dash {
                         self.st(pal.muted),
                     )));
                 }
+                if let Some(c) = command {
+                    l.push(Line::from(""));
+                    l.push(Line::from(Span::styled(
+                        "starts this MCP server, without a shell, each argument as written:",
+                        self.st(pal.muted),
+                    )));
+                    l.extend(c.lines().into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
+                }
                 (
                     format!("{} {}", self.breathe(), a.label),
                     pal.warn,
@@ -2731,6 +2766,7 @@ impl Dash {
             Popup::ReadOnly {
                 tools,
                 commands,
+                servers,
                 sessions,
                 scroll,
                 ..
@@ -2767,19 +2803,20 @@ impl Dash {
                         format!("Refreshing runs {these} on this computer, as you, with no shell. Each value is in quotes."),
                         self.st(pal.text),
                     )));
-                    // Cut by character, as a confirm is, so no space hides at
-                    // a row's end; never wider than the popup can be.
-                    let cut = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
-                    for c in commands {
-                        l.push(Line::from(""));
-                        for s in c {
-                            let line = Line::from(Span::styled(s.clone(), self.st(pal.text)));
-                            l.extend(super::command::hard_wrap(line, cut));
-                        }
-                    }
-                    l.push(Line::from(""));
+                    l.extend(self.command_rows(commands, area));
                 }
-                let only_sessions = tools.is_empty() && commands.is_empty();
+                if !servers.is_empty() {
+                    let these = match servers.len() {
+                        1 => "this MCP server".to_string(),
+                        n => format!("these {n} MCP servers"),
+                    };
+                    l.push(Line::from(Span::styled(
+                        format!("Refreshing starts {these} on this computer, as you, with no shell. Each value is in quotes."),
+                        self.st(pal.text),
+                    )));
+                    l.extend(self.command_rows(servers, area));
+                }
+                let only_sessions = tools.is_empty() && commands.is_empty() && servers.is_empty();
                 l.push(Line::from(Span::styled(
                     if only_sessions {
                         "Let this board show them?"
@@ -3148,6 +3185,7 @@ mod tests {
         let question = || Popup::ReadOnly {
             tools: vec![],
             commands: vec![vec!["program  \"/bin/echo\"".into()]],
+            servers: vec![],
             sessions: false,
             scroll: 0,
             review: Default::default(),

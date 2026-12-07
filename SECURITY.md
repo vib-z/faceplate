@@ -21,7 +21,7 @@ Faceplate locks the approval store while it saves a yes, so simultaneous saves k
 
 An action runs only from its key or button, after a y/N that shows the exact tool and its final arguments (and the command that starts its MCP server, when it has one), or the exact program and arguments. Names and values are shown in plain ASCII, with every other character escaped as `\u{...}`, as in the prompt above. The action's label is in the popup border. Each row of the board author's question starts with a vertical bar, including wrapped rows. Ordinary text keeps its script and width. These words are not covered by a yes and cannot change what runs. Controls and invisible format characters are shown as escapes like `\u{200b}`. If the action asks for text first, its Input popup shows the selected row's target in the same ASCII escapes as the confirm and wraps it by character. Enter opens the confirm. Never during a refresh, never in `--print` or `--json`, never without a terminal.
 
-Clearing a row's highlight keeps that row as the target for its actions, just as when the highlight times out. The action still asks y/N with the exact target.
+Clearing a row's highlight keeps that row as the target for its actions, just as when the highlight times out. If a refresh replaces every row, pick a row again before using its action. The action still asks y/N with the exact target.
 
 ## Untrusted content
 

@@ -1126,7 +1126,8 @@ impl Dash {
                 _ => None,
             };
         }
-        let picked = self.picked(self.focus).then(|| (self.focus, self.panels[self.focus].selected));
+        let picked = (self.picked(self.focus) && !self.panels[self.focus].unpicked)
+            .then(|| (self.focus, self.panels[self.focus].selected));
         self.touched = None;
         if let Some(effect) = self.chips_click(hit) {
             return effect;
@@ -1154,6 +1155,8 @@ impl Dash {
                     if double && !self.collab_enter(i) {
                         self.open_detail(i);
                     }
+                } else {
+                    self.hover = None;
                 }
             }
             Hit::Refresh => return self.refresh_all(),
@@ -3491,6 +3494,110 @@ mod tests {
             .flat_map(|y| (0..area.width).map(move |x| (x, y)))
             .find(|&(x, y)| d.hit_at(x, y) == Some(hit))
             .unwrap_or_else(|| panic!("{hit:?} is not on the board"))
+    }
+
+    #[test]
+    fn clicking_the_lit_row_after_replacement_picks_it_for_the_action() {
+        let mut d = sample();
+        d.hold_still();
+        let t = render(&d, 100, 50);
+        click(&mut d, find(&t, "Raj Patel"));
+        assert_eq!((d.focus, d.panels[6].selected), (6, 1));
+
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: text_result(json!({"data": [
+                charge("Uma Shah", "Pro", 49.0),
+                charge("Gia Park", "Team", 199.0),
+            ]})),
+        });
+        let action = key(KeyCode::Char('e'));
+        assert_eq!(d.key(action), None);
+        assert!(d.popup.is_none());
+        assert_eq!(
+            d.status.as_ref().map(|(text, _)| text.as_str()),
+            Some("the rows were replaced: pick a row first")
+        );
+        let lit = render(&d, 100, 50);
+        let row = find(&lit, "Gia Park");
+        assert_eq!(d.hit_at(row.0, row.1), Some(Hit::Item(6, 1)));
+        assert!(lit.backend().buffer()[row].modifier.contains(Modifier::REVERSED));
+        click(&mut d, row);
+        assert_eq!(d.key(action), None);
+        assert!(
+            matches!(&d.popup, Some(Popup::Confirm { action: 0, args, .. })
+                if *args == json!({"to": "gia@example.com", "amount": 199.0})),
+            "one click should pick the replacement for confirmation; status: {:?}",
+            d.status
+        );
+    }
+
+    #[test]
+    fn unselecting_a_hovered_item_restores_the_rendered_board() {
+        let mut still_hovered = Vec::new();
+        for (kind, label) in [("bar", "group_by"), ("level", "label"), ("tape", "label")] {
+            let spec = Dashboard::parse(&format!(
+                r#"
+title = "Plan usage"
+chrome = "always"
+[[source]]
+id = "usage"
+file = "usage.json"
+[[panel]]
+title = "Weekly usage"
+source = "usage"
+kind = "{kind}"
+{label} = "rows[].plan"
+value = "rows[].usage"
+color = "yellow"
+"#
+            ))
+            .unwrap();
+            let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+            d.set_fetched(0, Fetched {
+                at: crate::views::now(),
+                result: text_result(json!({"rows": [
+                    {"plan": "Claude week", "usage": 60},
+                    {"plan": "Codex week", "usage": 30},
+                ]})),
+            });
+            d.hold_still();
+            let rest = render(&d, 100, 30);
+            let rest_buffer = rest.backend().buffer();
+            let row = board_hit(&d, &rest, Hit::Item(0, 1));
+            let caption = "Codex week · 30";
+            d.mouse(mouse(MouseEventKind::Moved, row));
+            let hovered = render(&d, 100, 30);
+            find(&hovered, caption);
+            assert_ne!(hovered.backend().buffer()[row], rest_buffer[row], "{kind}: hover style");
+
+            click(&mut d, row);
+            assert!(d.picked(0), "{kind}: the first click selects");
+            find(&render(&d, 100, 30), caption);
+            d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+            click(&mut d, row);
+            let cleared = render(&d, 100, 30);
+            let buffer = cleared.backend().buffer();
+            // The refresh button uses inverse styling even at rest.
+            let width = usize::from(buffer.area.width);
+            let body = &buffer.content()[width..buffer.content().len() - width];
+            assert!(
+                !body.iter().any(|c| c.modifier.contains(Modifier::REVERSED)),
+                "{kind}: inverse cells remain after unselecting"
+            );
+            let caption_remains = crate::dash::print_buffer(buffer).contains(caption);
+            if caption_remains || buffer != rest_buffer {
+                still_hovered.push((kind, caption_remains, buffer[row] != rest_buffer[row]));
+            }
+
+            d.mouse(mouse(MouseEventKind::Moved, row));
+            assert!(!d.picked(0), "{kind}: mouse movement only hovers");
+            find(&render(&d, 100, 30), caption);
+        }
+        assert!(
+            still_hovered.is_empty(),
+            "board differs from rest (kind, caption remains, item style differs): {still_hovered:?}"
+        );
     }
 
     #[test]

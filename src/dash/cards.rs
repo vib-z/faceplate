@@ -100,6 +100,8 @@ pub struct Config {
     pub good_down: bool,
     /// A bar panel ranked as a leaderboard (`rank = true`).
     pub rank: bool,
+    /// A tree with its node values hidden (`bars = false`).
+    pub hide_tree_values: bool,
     /// A heatmap read as cohorts (`cohort = true`).
     pub cohort: bool,
     /// A calendar drawn as a month grid (`month = true`).
@@ -138,6 +140,9 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
     };
     if p.rank.is_some() && p.kind != Kind::Bar {
         bail!("rank works on bar panels");
+    }
+    if p.bars.is_some() && p.kind != Kind::Tree {
+        bail!("bars works on tree panels");
     }
     if p.cohort.is_some() && p.kind != Kind::Heatmap {
         bail!("cohort works on heatmap panels");
@@ -178,7 +183,7 @@ pub fn compile(p: &PanelSpec) -> Result<Option<Config>> {
         if fields.contains_key("id") && !fields.contains_key("parent") {
             bail!("fields: id needs parent: a tree reads either paths, or id and parent");
         }
-        return Ok(Some(Config { fields, ..Config::default() }));
+        return Ok(Some(Config { fields, hide_tree_values: p.bars == Some(false), ..Config::default() }));
     }
     if p.kind == Kind::Bar && p.rank == Some(true) {
         if let Some(bad) = p.fields.keys().find(|k| *k != "detail") {

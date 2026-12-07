@@ -14,13 +14,14 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
 };
 use serde_json::Value;
 use std::cell::Cell;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use crate::dash::command::{hard_wrap, quoted};
 use crate::{rex, theme::Palette, translate::SURFACE};
 
 /// An A2UI surface ready to draw.
@@ -134,7 +135,8 @@ pub struct App {
     pub selected: usize,
     pub status: Status,
     /// Item awaiting a y/N confirm, with the question.
-    pub confirm: Option<(usize, String)>,
+    confirm: Option<(usize, String)>,
+    confirm_fits: Cell<bool>,
     pub keys: &'static str,
     pub quit: bool,
     started: Instant,
@@ -155,6 +157,7 @@ impl App {
             selected: 0,
             status: Status::idle("ready"),
             confirm: None,
+            confirm_fits: Cell::new(false),
             keys: "↑↓ scroll · q quit",
             quit: false,
             started: Instant::now(),
@@ -214,11 +217,22 @@ impl App {
         self.scroll = (self.scroll as i64 + d).clamp(0, max.max(0)) as usize;
     }
 
+    pub fn confirm_call(&mut self, i: usize) {
+        let question = format!(
+            "Run {} {}?\nIt is not marked read-only, so it may change or send something.",
+            quoted(&self.title),
+            quoted(&self.items[i].label),
+        );
+        self.confirm = Some((i, question));
+        self.confirm_fits.set(false);
+        self.status = Status::idle("waiting for confirm");
+    }
+
     pub fn key(&mut self, code: KeyCode) -> Option<Action> {
         if let Some((i, _)) = &self.confirm {
             let i = *i;
             match code {
-                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                KeyCode::Char('y' | 'Y') if self.confirm_fits.get() => {
                     self.confirm = None;
                     return Some(Action::Confirmed(i));
                 }
@@ -337,7 +351,25 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     if let Some((_, question)) = &app.confirm {
         let w = 60.min(area.width.saturating_sub(4));
-        let h = 7.min(area.height);
+        let inner_w = w.saturating_sub(2) as usize;
+        let text_style = Style::default().fg(p.text);
+        let mut text: Vec<_> = question
+            .lines()
+            .flat_map(|line| hard_wrap(Line::styled(line, text_style), inner_w))
+            .collect();
+        let answer = "y run it · n cancel";
+        let fits = inner_w >= Span::raw(answer).width() && text.len() + 4 <= area.height as usize;
+        app.confirm_fits.set(fits);
+        if fits {
+            text.push(Line::default());
+            text.push(Line::styled(answer, Style::default().fg(p.muted)));
+        } else {
+            text = hard_wrap(
+                Line::styled("Make the pane bigger · Esc cancels", Style::default().fg(p.warn)),
+                inner_w,
+            );
+        }
+        let h = (text.len() + 2).min(area.height as usize) as u16;
         let r = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,
@@ -349,18 +381,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(p.warn))
             .title(Span::styled(" confirm ", Style::default().fg(p.warn)));
-        let text = vec![
-            Line::from(Span::styled(question.clone(), Style::default().fg(p.text))),
-            Line::from(""),
-            Line::from(Span::styled(
-                "y run it · n cancel",
-                Style::default().fg(p.muted),
-            )),
-        ];
-        frame.render_widget(
-            Paragraph::new(text).block(block).wrap(Wrap { trim: true }),
-            r,
-        );
+        frame.render_widget(Paragraph::new(text).block(block), r);
     }
     p.apply(frame.buffer_mut());
 }
@@ -605,6 +626,37 @@ mod tests {
     }
 
     #[test]
+    fn connect_confirmation_draws_the_exact_quoted_names() {
+        let server = "Team \u{200b}界";
+        let tool = "write  \u{200b}界";
+        let msgs = translate(&json!("x"), "t", None);
+        let mut app = App::new(Palette::preset(Preset::Terminal), server, &msgs).unwrap();
+        app.items.push(Item {
+            label: tool.into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        app.confirm_call(0);
+        let expected = r#"Run "Team \u{200b}\u{754c}" "write  \u{200b}\u{754c}"?"#;
+        let mut term = Terminal::new(TestBackend::new(40, 20)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        let buffer = term.backend().buffer();
+        // This popup wraps the first line at 34 cells. Read both rows back
+        // with their spaces intact.
+        let first = buffer.content.iter().position(|cell| cell.symbol() == "R").unwrap();
+        let actual: String = buffer.content[first..first + 34]
+            .iter()
+            .chain(&buffer.content[first + 40..first + 40 + expected.len() - 34])
+            .map(|cell| cell.symbol())
+            .collect();
+        assert_eq!(actual, expected);
+
+        let mut short = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        short.draw(|f| draw(f, &app)).unwrap();
+        assert!(app.key(KeyCode::Char('y')).is_none());
+        assert!(app.confirm.is_some());
+    }
+
+    #[test]
     fn confirm_keys() {
         let msgs = translate(&json!("x"), "t", None);
         let mut app = App::new(Palette::preset(Preset::Terminal), "t", &msgs).unwrap();
@@ -616,10 +668,12 @@ mod tests {
             },
         }];
         assert!(matches!(app.key(KeyCode::Enter), Some(Action::Call(0))));
-        app.confirm = Some((0, "Run delete_note?".into()));
+        app.confirm_call(0);
         assert!(app.key(KeyCode::Char('q')).is_none());
         assert!(!app.quit, "q in the confirm box cancels, it does not quit");
-        app.confirm = Some((0, "Run delete_note?".into()));
+        app.confirm_call(0);
+        let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
         assert!(matches!(
             app.key(KeyCode::Char('y')),
             Some(Action::Confirmed(0))

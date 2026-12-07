@@ -1932,6 +1932,35 @@ mod tests {
     use crate::dash::spec::Dashboard;
 
     #[test]
+    fn the_people_and_agents_table_matches_every_kinds_default_roles() {
+        let docs = include_str!("../../docs/DASHBOARDS.md");
+        let (_, section) = docs.split_once("## Panels for people and agents\n").unwrap();
+        let (table, _) = section.split_once("\nWhere a motion kind").unwrap();
+        let mut kinds = std::collections::BTreeSet::new();
+        for row in table.lines().filter(|row| row.starts_with("| `")) {
+            let mut columns = row.trim_matches('|').split('|').map(str::trim);
+            let name = columns.next().unwrap().trim_matches('`');
+            let kind: Kind = serde_json::from_value(json!(name)).unwrap();
+            assert!(kind.is_collab() && kinds.insert(name), "{name}");
+            let documented: Vec<_> = columns.nth(1).unwrap().split("<br>").collect();
+            let expected: Vec<_> = roles(kind)
+                .iter()
+                .map(|(role, paths)| {
+                    let names = paths.split(" ?? ").map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+                    format!("`{role}` → {names}")
+                })
+                .collect();
+            if expected.is_empty() {
+                assert_eq!(documented[0], "None.", "{name}");
+            } else {
+                assert!(documented.starts_with(&expected.iter().map(String::as_str).collect::<Vec<_>>()),
+                    "{name}: expected {expected:?}, found {documented:?}");
+            }
+        }
+        assert_eq!(kinds.len(), 17);
+    }
+
+    #[test]
     fn line_counts_past_u64_saturate_and_say_so() {
         let stat = |a, r| FileStat { path: "a".into(), added: Some(a), removed: Some(r), row: Value::Null };
         let x = [stat(u64::MAX, 2), stat(7, 3)];

@@ -156,7 +156,7 @@ impl Title {
             return;
         }
         self.state = state.to_string();
-        if std::env::var_os("REX_BLOCK").is_some() {
+        if crate::rex::env("REX_BLOCK").is_some() {
             crate::rex::report(state, None, Some(&self.sent));
         } else if let Some(t) = title {
             let mut out = std::io::stdout();

@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::Write;
 use std::process::Command;
 
@@ -91,8 +92,17 @@ fn forwarded(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Strin
         .collect()
 }
 
+/// Rex markers with empty values carry no pane or server.
+pub fn env(name: &str) -> Option<OsString> {
+    std::env::var_os(name).filter(|value| !value.is_empty())
+}
+
+pub fn block() -> Option<String> {
+    env("REX_BLOCK")?.into_string().ok()
+}
+
 fn rex_block() -> Result<String> {
-    std::env::var("REX_BLOCK").context("REX_BLOCK is not set")
+    block().context("REX_BLOCK is not set")
 }
 
 /// Open `command` in a split pane to the right of `$REX_BLOCK`. In a pane,
@@ -172,6 +182,28 @@ pub fn float(command: Vec<String>, focus: Focus) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn empty_rex_markers_are_unset() {
+        const CHILD: &str = "FACEPLATE_TEST_EMPTY_REX";
+        if std::env::var_os(CHILD).is_some() {
+            let cli = crate::Cli::parse_from(["faceplate", "dash", "sample"]);
+            assert!(crate::mode(&cli) != crate::Mode::Place, "an empty block must not open a Rex pane");
+            assert_eq!(env("REX_BLOCK"), None);
+            assert_eq!(env("REX_SERVER"), None);
+            assert_eq!(rex_block().unwrap_err().to_string(), "REX_BLOCK is not set");
+            return;
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "rex::tests::empty_rex_markers_are_unset"])
+            .env(CHILD, "1")
+            .env("REX_BLOCK", "")
+            .env("REX_SERVER", "")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    }
 
     #[test]
     fn osc_format() {

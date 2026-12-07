@@ -199,7 +199,7 @@ enum Mode {
 fn mode(cli: &Cli) -> Mode {
     if cli.print || cli.json {
         Mode::Print
-    } else if !cli.inline && std::env::var_os("REX_BLOCK").is_some() {
+    } else if !cli.inline && rex::env("REX_BLOCK").is_some() {
         Mode::Place
     } else if std::io::stdout().is_terminal() {
         Mode::Tui
@@ -667,14 +667,7 @@ fn connect(
         Action::Call(i) => match &app.items[i].kind {
             ItemKind::Tool { .. } => match mcp::gate(&detail[i], true, no_call) {
                 Gate::Run => call_tool(i, app),
-                Gate::Confirm => {
-                    let q = format!(
-                        "Run {}? It is not marked read-only, so it may change or send something.",
-                        app.items[i].label
-                    );
-                    app.confirm = Some((i, q));
-                    app.status = Status::idle("waiting for confirm");
-                }
+                Gate::Confirm => app.confirm_call(i),
                 Gate::Refuse(why) => app.status = Status::Error(why.to_string()),
             },
             ItemKind::Resource if no_call => {
@@ -738,6 +731,25 @@ fn connect(
 // saved views
 // ---------------------------------------------------------------------------
 
+fn save_confirmation(server: &str, tool: &str) -> String {
+    use dash::command::quoted;
+    format!(
+        "{} {}: Claude cannot see this tool's annotations.\nDoes it only read (never write, send or delete)? [y/N] ",
+        quoted(server),
+        quoted(tool),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn save_confirmation_displays_the_exact_quoted_names() {
+    let prompt = save_confirmation("Team \u{200b}界", "find  \u{200b}界");
+    assert_eq!(
+        prompt.lines().next().unwrap(),
+        r#""Team \u{200b}\u{754c}" "find  \u{200b}\u{754c}": Claude cannot see this tool's annotations."#,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save(
     name: &str,
@@ -790,9 +802,7 @@ fn save(
                     "saving a claude.ai connector view needs the owner to confirm in a terminal that {tool} only reads"
                 );
             }
-            eprint!(
-                "{server} {tool}: Claude cannot see this tool's annotations.\nDoes it only read (never write, send or delete)? [y/N] "
-            );
+            eprint!("{}", save_confirmation(server, tool));
             let mut answer = String::new();
             std::io::stdin().read_line(&mut answer)?;
             if !answer.trim().eq_ignore_ascii_case("y") {

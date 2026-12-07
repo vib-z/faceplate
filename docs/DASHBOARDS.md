@@ -331,36 +331,37 @@ The chrome mode comes from, first to last: `--minimal`, the board's own `chrome 
 
 Seventeen more kinds show people and agents working together: who is busy, who waits on you, what they ran and what they changed. Each row reads as text, with Rex's glyph plus the data's own word (`▲ blocked`, `◐ working`, `✓ done`, `○ idle`, `✕ error`, `· unknown`), never colour alone. Rows keep the data's order, so nothing jumps while you read it. Instead, the title counts what needs you: `✕ 1 error · ▲ 1 blocked`.
 
-These kinds need no paths. Each reads its rows from `items`, or else from the first list in the result. Each column, called a role, has default names it looks for. `fields` points a role elsewhere when the names differ.
+These kinds need no paths. Each reads its rows from `items`, or else from the first list in the result. The keys in `fields` are role names. Each value is a path into the data for that role. The table lists each role and the data names it tries in order when you leave that role out.
 
 ```toml
 [[panel]]
-title = "Deploys"
-source = "ci"
-kind = "jobprogress"
-items = "runs[0].steps"
-fields = { name = "label", state = "conclusion", secs = "took" }
+title = "Agents"
+source = "fleet"
+kind = "agents"
+items = "panes"
+# These keys are roles. The paths on the right name fields in each row.
+fields = { label = "display_name", last = "latest_message" }
 ```
 
-| Kind | Shows | Roles (the first name it looks for) |
+| Kind | Shows | Roles → default data names in order |
 |---|---|---|
-| `agents` | each agent's state, how long it has been in it, and what it last said; the one waiting longest | `label`, `state`, `since`, `msg` |
-| `needs` | a card per blocked or failed agent, longest wait first, with its question verbatim and the panel's action keys under it | `label`, `state`, `since`, `question`, `where` |
-| `tasks` | a plan or checklist with owners and `7/10 done`; Markdown `- [x]` lines work as they are | `title`, `done`, `status`, `owner` |
-| `jobprogress` | one job's steps with times, `step 2 of 6`, a bar for the whole job, elapsed and ETA | `name`, `state`, `started`, `ended`, `secs`, `expected` |
-| `calls` | the commands and tools an agent ran: `✓ Ran cargo build  ok · 4.2s`, then the last three lines of output | `command`, `verb`, `exit`, `duration`, `output`, `at` |
-| `log` | log lines with their level; follows the newest until you move up | `time`, `level`, `msg` (plain text lines work too) |
-| `feed` | who did what, newest first, under day headings; `--json` gives each event's `at` in seconds and `at_ms` in milliseconds | `at`, `who`, `what` |
-| `thread` | a conversation, oldest first, under day headings; follows the newest | `who`, `text`, `at` |
-| `kanban` | cards in lanes; columns when wide, one lane with tabs when narrow | `status`, `title`, `owner`; `lanes = [...]` sets the order |
-| `approvals` | requests waiting on you, pending first, with risk and age | `what`, `who`, `risk`, `at`, `status` |
-| `alert` | the open conditions, worst first, each with its level in capitals and how long it has been open | `severity`, `message`, `since` |
-| `checks` | a grid of health checks: `✕ search down timeout` | `name`, `status`, `latency_ms`, `last` |
-| `quota` | usage against a limit: a bar, the percent with a word at 80% (`high`) and 100% (`full`), the amounts and when it resets | `name`, `used`, `limit`, `unit`, `resets` |
-| `diffstat` | files changed with `+added −removed`; reads `git diff --numstat` output as it is | `path`, `added`, `removed` |
-| `diff` | a unified diff: file headers with counts, hunks, both line numbers, `+` and `-` | the text, or `diff`, `patch` or `text` in an object |
-| `inspect` | any JSON as a tree that folds | none |
-| `clock` | the time in large digits, other zones under it, or a countdown | `zones = ["UTC", "Asia/Kolkata"]`, `until`, `since` |
+| `agents` | each agent's state, how long it has been in it, and what it last said; the one waiting longest | `label` → `label`, `name`, `title`, `id`<br>`state` → `state`, `status`<br>`since` → `since`, `updated_at`, `started_at`, `started`<br>`last` → `msg`, `last`, `message`, `last_line`, `title` |
+| `needs` | a card per blocked or failed agent, longest wait first, with its question verbatim and the panel's action keys under it | `label` → `label`, `name`, `title`, `id`<br>`state` → `state`, `status`<br>`since` → `since`, `updated_at`, `started_at`, `started`<br>`question` → `question`, `msg`, `last`, `message`, `last_line`, `title`<br>`where` → `where`, `window`, `place`, `host` |
+| `tasks` | a plan or checklist with owners and `7/10 done`; Markdown `- [x]` lines work as they are | `title` → `title`, `name`, `text`, `task`<br>`done` → `done`, `completed`, `checked`<br>`status` → `status`, `state`<br>`owner` → `owner`, `assignee`, `who` |
+| `jobprogress` | one job's steps with times, `step 2 of 6`, a bar for the whole job, elapsed and ETA | `name` → `name`, `title`, `step`<br>`state` → `state`, `status`<br>`started` → `started`, `started_at`, `start`<br>`ended` → `ended`, `finished`, `finished_at`, `end`<br>`secs` → `secs`, `seconds`, `duration`, `elapsed`<br>`expected` → `expected`, `estimate` |
+| `calls` | the commands and tools an agent ran: `✓ Ran cargo build  ok · 4.2s`, then the last three lines of output | `call` → `command`, `cmd`, `call`, `tool`, `name`, `toolName`<br>`verb` → `verb`, `action`<br>`status` → `exit`, `exit_code`, `code`, `status`, `state`<br>`secs` → `duration`, `secs`, `seconds`, `took`, `elapsed`<br>`output` → `output`, `stdout`, `result`, `tail`, `text`, `errorText`, `error`<br>`input` → `input`, `args`, `arguments`, `parameters`<br>`at` → `at`, `time`, `started`, `ts` |
+| `log` | log lines with their level; follows the newest until you move up | `time` → `time`, `ts`, `timestamp`, `at`<br>`level` → `level`, `severity`, `lvl`<br>`text` → `msg`, `message`, `text`, `line`<br>Plain text lines work too. |
+| `feed` | who did what, newest first, under day headings; `--json` gives each event's `at` in seconds and `at_ms` in milliseconds | `at` → `at`, `time`, `ts`, `timestamp`, `date`, `created_at`<br>`who` → `who`, `actor`, `user`, `author`, `by`<br>`what` → `what`, `text`, `message`, `action`, `title`, `event` |
+| `thread` | a conversation, oldest first, under day headings; follows the newest | `who` → `who`, `from`, `author`, `sender`, `role`, `user`<br>`text` → `text`, `message`, `content`, `body`, `msg`<br>`at` → `at`, `time`, `ts`, `created_at` |
+| `kanban` | cards in lanes; columns when wide, one lane with tabs when narrow | `status` → `status`, `state`, `lane`, `column`<br>`title` → `title`, `name`, `text`<br>`owner` → `owner`, `assignee`, `who`<br>`lanes` sets the lane order. |
+| `approvals` | requests waiting on you, pending first, with risk and age | `what` → `what`, `title`, `request`, `action`, `summary`<br>`who` → `who`, `by`, `requester`, `agent`, `from`<br>`risk` → `risk`, `severity`, `level`<br>`at` → `at`, `asked`, `time`, `created_at`, `since`<br>`status` → `status`, `state` |
+| `alert` | the open conditions, worst first, each with its level in capitals and how long it has been open | `severity` → `severity`, `level`, `status`<br>`message` → `message`, `msg`, `text`, `title`, `what`<br>`since` → `since`, `at`, `started`, `time` |
+| `checks` | a grid of health checks: `✕ search down timeout` | `name` → `name`, `check`, `service`, `id`, `title`<br>`status` → `status`, `state`, `up`, `ok`<br>`latency` → `latency_ms`, `latency`, `ms`, `duration`<br>`last` → `last`, `checked`, `checked_at`, `at`, `since` |
+| `quota` | usage against a limit: a bar, the percent with a word at 80% (`high`) and 100% (`full`), the amounts and when it resets | `name` → `name`, `label`, `title`, `metric`<br>`used` → `used`, `value`, `spent`, `current`, `count`<br>`limit` → `limit`, `max`, `budget`, `quota`, `total`, `capacity`<br>`unit` → `unit`, `units`<br>`resets` → `resets`, `reset_at`, `resets_at`, `reset` |
+| `diffstat` | files changed with `+added −removed`; reads `git diff --numstat` output as it is | `path` → `path`, `file`, `filename`, `name`<br>`added` → `added`, `additions`, `insertions`, `plus`<br>`removed` → `removed`, `deletions`, `minus` |
+| `diff` | a unified diff: file headers with counts, hunks, both line numbers, `+` and `-` | None.<br>Reads text directly or tries `diff`, `patch`, `text` in an object. |
+| `inspect` | any JSON as a tree that folds | None. |
+| `clock` | the time in large digits, other zones under it, or a countdown | `until` → `until`<br>`since` → `since`<br>Set `zones` to show other time zones. |
 
 Where a motion kind is close, use the plainer one when it is enough:
 
@@ -1071,6 +1072,8 @@ After shadcn's file tree and collapsible sidebar, and the size view of disk usag
 ```
 
 `label` names each node. As a path (`files[].path`, `src/dash/ui.rs`), every prefix becomes a folder. With `fields = { id = "nodes[].id", parent = "nodes[].parent" }`, `label` is the name and each row hangs under its parent; a row whose parent is missing or unknown is a root, and a loop is drawn once. An id is its value as written, so `1` and `"1"` are two nodes, and two nodes of one name stay two: a fold, the selection and a flash follow the id, not the name. `value` is the node's size: a folder shows its own value plus everything under it, children go largest first, and the bar is a share of the largest root. Without `value` every row counts one and rows keep their order. `fields.state` gives a node a state word, drawn as a glyph (`✓` done, `◐` working, `▲` blocked, `✕` failed, `○` other); a leaf without one shows `·`. Narrow, the bar goes first, then names cut with `…`.
+
+Use `bars = false` to hide each node's bar and number and give its name more room. Values still determine sorting and totals and remain available on hover and in `--json`.
 
 - Keys: `↑↓` walk the nodes shown, `←` folds a node or goes to its parent, `→` opens a folded node or goes to its first child, `/` filters by name and keeps each match's ancestors.
 - One line: `app 7,330 · 12 items · largest src 75%`, whole parts only, with `▲ 1 blocked` when a fold hides one.

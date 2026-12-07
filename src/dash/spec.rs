@@ -439,6 +439,8 @@ pub struct PanelSpec {
     pub alert: Option<f64>,
     /// Bar: rank the rows as a leaderboard, with moves and initials.
     pub rank: Option<bool>,
+    /// Tree: draw a value bar and number on each node (default true).
+    pub bars: Option<bool>,
     /// Heatmap: read rows as cohorts and columns as periods, each cell a
     /// share of the cohort's first period.
     pub cohort: Option<bool>,
@@ -1760,6 +1762,19 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars_is_a_tree_only_boolean() {
+        let spec = |kind, bars| format!(
+            "title = \"Board\"\n[[source]]\nid = \"s\"\nfile = \"rows.json\"\n[[panel]]\nsource = \"s\"\ntitle = \"Rows\"\nkind = \"{kind}\"\nlabel = \"rows[].name\"\nvalue = \"rows[].value\"\nbars = {bars}\n",
+        );
+        assert!(Dashboard::parse(&spec("tree", "false")).is_ok());
+        assert!(Dashboard::parse(&spec("tree", "\"false\"")).is_err());
+        let Err(err) = Dashboard::parse(&spec("bar", "false")) else {
+            panic!("a bar panel accepted the tree's bars option");
+        };
+        assert!(format!("{err:#}").contains("bars works on tree panels"), "{err:#}");
+    }
 
     #[test]
     fn a_program_under_home_names_home_exactly_or_never_runs() {

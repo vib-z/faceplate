@@ -13,6 +13,8 @@ Nothing that could change anything.
 - **Files (`file` sources)** are read, never written. A path filled in from a board filter must stay inside the board's folder.
 - **claude.ai connectors** refresh through the local `claude -p` client, allowed to use only that one tool, after you confirm each tool once; the question names each connector and tool in quotes, escaped as above. The panel shows the raw tool result, never the model's retelling, and the UI says each refresh costs a Claude call.
 
+`faceplate save` and `faceplate connect` quote and escape both names in their confirmations. The `connect` prompt wraps by character and accepts `y` once the pane can show the whole question.
+
 ## Actions
 
 An action runs only from its key or button, after a y/N that shows the exact tool and its final arguments (and the command that starts its MCP server, when it has one), or the exact program and arguments. Names and values are shown in plain ASCII, with every other character escaped as `\u{...}`, as in the prompt above. An action's `label` and `confirm` text are the board author's own words and are shown as written: they are not covered by a yes and cannot change what runs. Never during a refresh, never in `--print` or `--json`, never without a terminal.

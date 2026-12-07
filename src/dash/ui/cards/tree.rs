@@ -87,6 +87,7 @@ impl Dash {
     pub(in crate::dash::ui) fn draw_tree(&self, f: &mut Frame, i: usize, r: Rect, t: &[Node], color: Color, hovered: Option<usize>) {
         let pal = &self.palette;
         let fmt = &self.dash.panels[i].fmt;
+        let hide_values = self.dash.panels[i].cards.as_ref().is_some_and(|c| c.hide_tree_values);
         let ps = &self.panels[i];
         let mut vis = self.tree_visible(i, t);
         if t.is_empty() || vis.is_empty() || r.height == 0 {
@@ -115,7 +116,11 @@ impl Dash {
         let has_next = |k: usize| last.get(&t[k].parent) != Some(&k);
         let open = |p: usize| vis.get(p + 1).is_some_and(|&j| t[j].parent == Some(vis[p]));
         // The right side: a bar while there is room, and the value.
-        let values: Vec<String> = vis.iter().map(|&k| fmt_num(t[k].value, fmt)).collect();
+        let values: Vec<String> = if hide_values {
+            Vec::new()
+        } else {
+            vis.iter().map(|&k| fmt_num(t[k].value, fmt)).collect()
+        };
         // A value too wide to leave a name six cells is left to hover: a
         // number is never cut. The bar goes before it.
         let vw = values.iter().map(|v| width(v)).max().unwrap_or(0);
@@ -227,17 +232,18 @@ impl Dash {
                 }
                 buf.set_stringn(vx - (bar_w + 1) as u16, y, bar, bar_w, keep(self.st(color)));
             }
-            let v = &values[p];
-            let vx = vx + vw.saturating_sub(width(v)) as u16;
-            let end = buf.set_stringn(vx, y, v, vw, st).0;
-            // A changed value: bold from its first changed digit.
             if vw > 0
-                && let Some(was) = before.as_ref().and_then(|b| b.get(n.key.as_str())).filter(|&&o| o != n.value)
+                && let Some(v) = values.get(p)
             {
-                let old = fmt_num(*was, fmt);
-                let same = old.chars().zip(v.chars()).take_while(|(a, b)| a == b).count();
-                let tail: String = v.chars().skip(same).collect();
-                buf.set_stringn(end - width(&tail) as u16, y, &tail, vw, st.add_modifier(Modifier::BOLD));
+                let vx = vx + vw.saturating_sub(width(v)) as u16;
+                let end = buf.set_stringn(vx, y, v, vw, st).0;
+                // A changed value: bold from its first changed digit.
+                if let Some(was) = before.as_ref().and_then(|b| b.get(n.key.as_str())).filter(|&&o| o != n.value) {
+                    let old = fmt_num(*was, fmt);
+                    let same = old.chars().zip(v.chars()).take_while(|(a, b)| a == b).count();
+                    let tail: String = v.chars().skip(same).collect();
+                    buf.set_stringn(end - width(&tail) as u16, y, &tail, vw, st.add_modifier(Modifier::BOLD));
+                }
             }
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, k));
         }
@@ -376,6 +382,26 @@ format = "int"
             .filter(|l| l.starts_with('│'))
             .map(|l| l.chars().skip(1).collect::<String>().strip_suffix('│').unwrap_or_default().trim_end().to_string())
             .collect()
+    }
+
+    #[test]
+    fn a_tree_can_use_the_bar_and_value_space_for_its_names() {
+        let data = json!({"files": [{"path": "team/Operations and support", "lines": 4321, "status": "done"}]});
+        let mut hidden = fed(&format!("{SPEC}bars = false\n"), data.clone(), 100);
+        let mut shown = fed(&format!("{SPEC}bars = true\n"), data.clone(), 100);
+        let mut default = fed(SPEC, data, 100);
+        for dash in [&mut hidden, &mut shown, &mut default] {
+            dash.hold_still();
+        }
+        let hidden_rows = rows(&hidden, 44, 6).join("\n");
+        let shown_rows = rows(&shown, 44, 6).join("\n");
+        assert!(hidden_rows.contains("└─ ✓ Operations and support"), "{hidden_rows}");
+        for mark in ["█", "4,321"] {
+            assert!(!hidden_rows.contains(mark), "{hidden_rows}");
+            assert!(shown_rows.contains(mark), "{shown_rows}");
+        }
+        assert_eq!(rows(&shown, 44, 6), rows(&default, 44, 6));
+        assert_eq!(nodes(&hidden)[0].value, 4321.0);
     }
 
     #[test]

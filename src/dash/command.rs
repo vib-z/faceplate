@@ -56,10 +56,8 @@ impl Command {
         } else {
             on_path(first).ok_or_else(|| anyhow!("{first:?} is not on PATH"))?
         };
-        let program = program
-            .to_str()
-            .ok_or_else(|| anyhow!("{} is not a UTF-8 path", program.display()))?
-            .to_string();
+        utf8(&cwd, "the spec's folder")?;
+        let program = utf8(&program, "the program")?.to_string();
         Ok(Command { program, cwd, args: args.to_vec() })
     }
 
@@ -74,6 +72,14 @@ impl Command {
         out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {a:?}", i + 1)));
         out
     }
+}
+
+/// A path as text, or why it cannot run. An approval is keyed on the text,
+/// and two different paths that are not UTF-8 could read as the same text,
+/// so one yes would stand for both: such a path never runs and asks nothing.
+fn utf8<'a>(p: &'a Path, what: &str) -> Result<&'a str> {
+    p.to_str()
+        .ok_or_else(|| anyhow!("{what} {} is not a UTF-8 path, so it cannot be asked about exactly", p.display()))
 }
 
 /// The `{path}`s in one template string.
@@ -225,6 +231,19 @@ mod tests {
         assert_eq!(&l[2..], ["1        \"a\\tb\"", "2        \"a b\"", "3        \"x\\u{202e}y\\n\""]);
         assert!(Command::resolve(&["no-such-program-here".into()], &dir).is_err());
         assert_eq!(visible("\"a\u{200b}b\" 界"), "\"a\\u{200b}b\" 界");
+    }
+
+    #[test]
+    fn a_path_that_is_not_utf8_never_runs() {
+        use std::os::unix::ffi::OsStrExt;
+        // Both read as "/a/\u{fffd}" when made lossy: one key, two folders.
+        let (a, b) = (std::ffi::OsStr::from_bytes(b"/a/\xff"), std::ffi::OsStr::from_bytes(b"/a/\xfe"));
+        assert_eq!(Path::new(a).to_string_lossy(), Path::new(b).to_string_lossy());
+        for p in [a, b] {
+            let e = utf8(Path::new(p), "the spec's folder").unwrap_err().to_string();
+            assert!(e.starts_with("the spec's folder /a/") && e.contains("not a UTF-8 path"), "{e}");
+        }
+        assert_eq!(utf8(Path::new("/a/界"), "the program").unwrap(), "/a/界");
     }
 
     #[test]

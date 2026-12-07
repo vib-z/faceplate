@@ -71,6 +71,7 @@ pub fn load(name: &str) -> Result<(String, Dashboard)> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
     dash.dir = std::path::absolute(dir.unwrap_or(Path::new(".")))?;
     dash.spec = std::fs::canonicalize(&path)?;
+    spec_is_utf8(&dash)?;
     let saved = read_cache(&name, &dash).filters;
     dash.filters.restore(&saved);
     blocks::apply(&mut dash, None);
@@ -335,7 +336,18 @@ fn board_server(
 }
 
 fn agents_label(dash: &Dashboard) -> Approval {
+    // Lossless: `spec_is_utf8` refuses a sessions board whose path is not UTF-8.
     Approval::Agents(dash.spec.to_string_lossy().into_owned())
+}
+
+/// A board that reads the sessions is confirmed by its spec file's path, and
+/// two paths that are not UTF-8 could read as the same text: such a board
+/// does not open, as a command in such a folder never runs.
+fn spec_is_utf8(dash: &Dashboard) -> Result<()> {
+    if dash.sources.iter().any(|s| matches!(s.fetch, Fetch::Agents(_))) {
+        command::utf8(&dash.spec, "the board")?;
+    }
+    Ok(())
 }
 
 /// One yes the owner gave, typed by what it lets run, so no answer for one
@@ -408,21 +420,45 @@ fn confirmed() -> Vec<Approval> {
 /// A command confirmed before the rename names its folder under the old
 /// config path. The move left that path as a link to the new folder, so the
 /// same program, arguments and folder keep their yes under the new path.
+/// Only the folder and the program move, and only when they lie under the
+/// old path; every argument stays byte for byte. A key that does not read
+/// as a resolved command carries nothing.
 fn carry_over(mut all: Vec<Approval>, old: &str, new: &str) -> Vec<Approval> {
-    let (old_in, new_in) = (format!("{old}/"), format!("{new}/"));
-    let (old_at, new_at) = (format!("\"{old}\""), format!("\"{new}\""));
     let carried: Vec<Approval> = all
         .iter()
         .filter_map(|a| match a {
-            Approval::Exec(c) if c.contains(&old_in) || c.contains(&old_at) => {
-                Some(Approval::Exec(c.replace(&old_in, &new_in).replace(&old_at, &new_at)))
-            }
+            Approval::Exec(c) => moved_exec(c, old, new).map(Approval::Exec),
             _ => None,
         })
         .filter(|a| !all.contains(a))
         .collect();
     all.extend(carried);
     all
+}
+
+/// An exec key with its folder or program moved from `old` to `new`, built
+/// as `source_key` builds it; nothing when neither lies under `old`.
+fn moved_exec(key: &str, old: &str, new: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(key).ok()?;
+    let top = v.as_object().filter(|o| o.len() == 1)?;
+    let e = top.get("exec")?.as_object().filter(|o| o.len() == 3)?;
+    let (program, cwd) = (e.get("program")?.as_str()?, e.get("cwd")?.as_str()?);
+    let args = e.get("args")?.as_array().filter(|a| a.iter().all(Value::is_string))?;
+    // Under `old` and plain below it: no "." or "..", which could leave it.
+    let under = |p: &str| -> Option<String> {
+        let rest = p.strip_prefix(old)?;
+        let plain = Path::new(rest).components().all(|c| {
+            matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_))
+        });
+        (rest.is_empty() || rest.starts_with('/') && plain).then(|| format!("{new}{rest}"))
+    };
+    let (p, c) = (under(program), under(cwd));
+    if p.is_none() && c.is_none() {
+        return None;
+    }
+    let program = p.unwrap_or_else(|| program.to_string());
+    let cwd = c.unwrap_or_else(|| cwd.to_string());
+    Some(json!({ "exec": { "program": program, "cwd": cwd, "args": args } }).to_string())
 }
 
 /// Saves every answer typed, so a file written once is all typed after.
@@ -721,6 +757,7 @@ fn spawn_action(
     action: &Action,
     args: Value,
     command: Option<command::Command>,
+    unprepared: Option<String>,
     tx: &Sender<Msg>,
 ) {
     let tx = tx.clone();
@@ -742,7 +779,9 @@ fn spawn_action(
             });
         }
         Via::Mcp(target) => {
-            let run = command.ok_or_else(|| "its program could not be found when the confirm opened".to_string());
+            let run = command.ok_or_else(|| {
+                unprepared.unwrap_or_else(|| "its program could not be found when the confirm opened".into())
+            });
             let server = board_server(target, Some(&run));
             let tool = action.tool.clone();
             rt.spawn(async move {
@@ -1095,7 +1134,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                         resume(d, &rt, &tx, std::mem::take(&mut pending), yes)?;
                     }
                     Effect::Copy(text) => d.status = Some((ui::copy(&text), false)),
-                    Effect::Run { action, args, command } => {
+                    Effect::Run { action, args, command, unprepared } => {
                         d.action_running = true;
                         d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
                         let a = d.dash.actions[action].clone();
@@ -1103,7 +1142,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
                         if let (Via::Mcp(_), Some(c)) = (&a.via, &command) {
                             remember_read_only(&[server_label(c)])?;
                         }
-                        spawn_action(&rt, action, &a, args, command, &tx);
+                        spawn_action(&rt, action, &a, args, command, unprepared, &tx);
                     }
                 }
                 Ok(true)
@@ -1513,6 +1552,42 @@ mod tests {
         // A neighbour whose name only starts the same is not the moved folder.
         let other = r#"{"exec":{"program":"/bin/x","cwd":"/h/.config/rex-mcp-view-old/b","args":[]}}"#;
         assert_eq!(carry_over(vec![Approval::Exec(other.into())], old, new).len(), 1);
+    }
+
+    #[test]
+    fn a_sessions_board_whose_path_is_not_utf8_never_opens() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut board = crate::agents::board(None, true).unwrap();
+        assert!(spec_is_utf8(&board).is_ok());
+        // Both read as "/b/\u{fffd}.toml" when made lossy: one key, two boards.
+        for bytes in [&b"/b/\xff.toml"[..], b"/b/\xfe.toml"] {
+            board.spec = std::ffi::OsStr::from_bytes(bytes).into();
+            let e = spec_is_utf8(&board).unwrap_err().to_string();
+            assert!(e.contains("not a UTF-8 path"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_folder_move_never_rewrites_an_argument() {
+        let (old, new) = ("/h/.config/rex-mcp-view", "/h/.config/faceplate");
+        let key = |program: &str, cwd: &str, args: &[&str]| {
+            let c = command::Command { program: program.into(), cwd: cwd.into(), args: args.iter().map(|a| a.to_string()).collect() };
+            let s = spec::Source { id: "s".into(), fetch: Fetch::Exec(vec![]), every: None, run: Some(Ok(c)), filled: false };
+            Approval::Exec(source_key(&s, Path::new("/")))
+        };
+        let args = ["/h/.config/rex-mcp-view/x", "\"/h/.config/rex-mcp-view\"", "a\tb"];
+        let before = key("/h/.config/rex-mcp-view/bin/feed", "/h/.config/rex-mcp-view/d", &args);
+        let all = carry_over(vec![before.clone()], old, new);
+        // The folder and program move; the arguments are as they were.
+        assert_eq!(all, [before, key("/h/.config/faceplate/bin/feed", "/h/.config/faceplate/d", &args)]);
+        // A key that names the old path only in an argument carries nothing.
+        let elsewhere = key("/usr/bin/cat", "/tmp", &["/h/.config/rex-mcp-view/x"]);
+        assert_eq!(carry_over(vec![elsewhere.clone()], old, new), [elsewhere]);
+        // Nor does one that leaves the folder, or one that does not read as a command.
+        let up = key("/h/.config/rex-mcp-view/../x", "/tmp", &[]);
+        assert_eq!(carry_over(vec![up.clone()], old, new), [up]);
+        let odd = Approval::Exec(r#"{"exec":{"cwd":"/h/.config/rex-mcp-view","args":[],"program":"/x","more":1}}"#.into());
+        assert_eq!(carry_over(vec![odd.clone()], old, new), [odd]);
     }
 
     #[test]
@@ -2314,13 +2389,25 @@ kind = "text"
     }
 
     /// Each start the marker recorded: its folder, then each argument.
+    /// Each start the marker holds: its folder, then its arguments. No
+    /// marker is no start; a marker that cannot be read, or a short record
+    /// or anything after the last whole record, fails the test.
     fn starts(marker: &Path) -> Vec<Vec<String>> {
-        let text = std::fs::read_to_string(marker).unwrap_or_default();
-        let mut fields = text.split('\0');
+        let text = match std::fs::read_to_string(marker) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+            Err(e) => panic!("reading {}: {e}", marker.display()),
+        };
+        let mut rest = text.as_str();
         let mut out = vec![];
-        while let Some(n) = fields.next().filter(|n| !n.is_empty()) {
-            let n: usize = n.parse().unwrap();
-            out.push(fields.by_ref().take(n + 1).map(str::to_string).collect());
+        while !rest.is_empty() {
+            let mut field = || {
+                let (f, after) = rest.split_once('\0').unwrap_or_else(|| panic!("a field without its NUL: {rest:?}"));
+                rest = after;
+                f.to_string()
+            };
+            let n: usize = field().parse().expect("a record starts with its count");
+            out.push((0..=n).map(|_| field()).collect());
         }
         out
     }
@@ -2465,6 +2552,81 @@ kind = "text"
     }
 
     #[test]
+    fn a_yes_waits_for_a_popup_wide_enough_to_draw_every_character() {
+        let dir = scratch("server-narrow");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let started = fake_server(&dir);
+        std::fs::write(
+            dir.join("t.toml"),
+            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"./srv.sh\", \"a界b\"]\ntool = \"stats\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let mut pending = Pending::default();
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
+        assert!(matches!(d.popup, Some(Popup::ReadOnly { .. })), "no question");
+        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
+        let screen = |t: &Terminal<TestBackend>| {
+            t.backend().buffer().content().iter().map(|c| c.symbol()).collect::<String>()
+        };
+        // A one-cell body: the whole question is on screen, row by row, but
+        // the two-cell character of the argument cannot be drawn.
+        let mut t = Terminal::new(TestBackend::new(7, 3000)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let r = d.review().unwrap();
+        assert!(r.page >= r.rows && r.page > 0, "every row is on screen: {r:?}");
+        assert!(!screen(&t).contains('界'));
+        d.a_moment_later();
+        assert_eq!(d.key(y), None);
+        assert!(d.status.as_ref().is_some_and(|(s, _)| s.contains("wider")), "{:?}", d.status);
+        assert!(d.popup.is_some() && confirmed().is_empty());
+        // Wide enough, the same question shows it and takes the yes.
+        let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        assert!(screen(&t).contains('界'));
+        d.a_moment_later();
+        assert!(matches!(d.key(y), Some(Effect::ReadOnly(true))));
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Failed(0, _) | Msg::Fetched(0, _))));
+        let real = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(starts(&started), [start(&real, &["a界b"])]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_mcp_action_whose_server_cannot_be_prepared_says_why() {
+        let dir = scratch("server-why");
+        std::fs::write(
+            dir.join("t.toml"),
+            "title = \"t\"\n[[source]]\nid = \"s\"\nfile = \"d.json\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+             [[action]]\nkey = \"e\"\nlabel = \"Note\"\ncommand = [\"no-such-program-here\"]\n\
+             tool = \"note\"\nconfirm = \"Note it?\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let key = |c| crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c));
+        assert_eq!(d.key(key('e')), None);
+        Terminal::new(TestBackend::new(120, 40)).unwrap().draw(|f| d.draw(f)).unwrap();
+        d.a_moment_later();
+        let Some(Effect::Run { command: None, unprepared, .. }) = d.key(key('y')) else { panic!("{:?}", d.status) };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        spawn_action(&rt, 0, &dash.actions[0], json!({}), None, unprepared, &tx);
+        let Ok(Msg::ActionDone { result: Err(why), .. }) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("no answer") };
+        assert!(why.contains("\"no-such-program-here\" is not on PATH"), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn live_ticks_and_actions_that_reuse_a_source_start_its_server_only_after_a_yes() {
         let dir = scratch("server-reuse");
         ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
@@ -2503,7 +2665,7 @@ kind = "text"
         assert_eq!(Some(c.lines()), command_lines(&dash.sources[0]));
         let c = c.clone();
         let ran = |command| {
-            spawn_action(&rt, 0, &dash.actions[0], json!({}), command, &tx);
+            spawn_action(&rt, 0, &dash.actions[0], json!({}), command, None, &tx);
             loop {
                 match rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(Msg::ActionDone { result, .. }) => return result,
@@ -2620,7 +2782,7 @@ kind = "text"
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (tx, rx) = channel::<Msg>();
         let ran = |command| {
-            spawn_action(&rt, 0, &dash.actions[0], json!({}), command, &tx);
+            spawn_action(&rt, 0, &dash.actions[0], json!({}), command, None, &tx);
             match rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(Msg::ActionDone { result, .. }) => result,
                 _ => panic!("no answer"),

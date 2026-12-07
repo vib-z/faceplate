@@ -77,7 +77,7 @@ impl Command {
 /// A path as text, or why it cannot run. An approval is keyed on the text,
 /// and two different paths that are not UTF-8 could read as the same text,
 /// so one yes would stand for both: such a path never runs and asks nothing.
-fn utf8<'a>(p: &'a Path, what: &str) -> Result<&'a str> {
+pub(crate) fn utf8<'a>(p: &'a Path, what: &str) -> Result<&'a str> {
     p.to_str()
         .ok_or_else(|| anyhow!("{what} {} is not a UTF-8 path, so it cannot be asked about exactly", p.display()))
 }
@@ -179,14 +179,18 @@ pub struct Review {
     pub rows: usize,
     /// Rows seen from the top without a gap.
     seen: usize,
+    /// Every character is narrower than the body: Ratatui leaves out one
+    /// wider than the row it wraps into, so a narrower body never counts.
+    fits: bool,
 }
 
 impl Review {
-    /// After a draw at `width`, showing `page` of `rows` rows from `top`.
-    pub fn saw(self, width: u16, page: usize, rows: usize, top: usize) -> Review {
+    /// After a draw at `width`, showing `page` of `rows` rows from `top`;
+    /// `fits` when no character of it is wider than `width`.
+    pub fn saw(self, width: u16, page: usize, rows: usize, top: usize, fits: bool) -> Review {
         let mut r = if self.width == width { self } else { Review { width, shown: self.shown, ..Review::default() } };
-        (r.page, r.rows) = (page, rows);
-        if page > 0 && top <= r.seen {
+        (r.page, r.rows, r.fits) = (page, rows, fits);
+        if fits && page > 0 && top <= r.seen {
             r.seen = r.seen.max(top + page);
         }
         r
@@ -195,7 +199,7 @@ impl Review {
     /// Every row has been on screen, and every row could be: a widget
     /// scrolls by u16 rows, so a longer preview never counts as read.
     pub fn complete(&self) -> bool {
-        self.page > 0 && self.rows <= MOST_ROWS && self.seen >= self.rows
+        self.fits && self.page > 0 && self.rows <= MOST_ROWS && self.seen >= self.rows
     }
 
     /// Why an answer waits: on screen for less than `GUARD`.
@@ -211,6 +215,7 @@ impl Review {
         match () {
             _ if self.complete() => None,
             _ if self.rows > MOST_ROWS => Some("too long to show whole, so it cannot run"),
+            _ if self.page > 0 && !self.fits => Some("make the window wider to answer · Esc cancels"),
             _ if self.page == 0 => Some("make the pane bigger · Esc cancels"),
             _ => Some("↓ read to the end first, then y"),
         }
@@ -248,12 +253,12 @@ mod tests {
 
     #[test]
     fn a_review_is_complete_only_when_every_row_was_seen() {
-        let r = Review::default().saw(40, 3, 5, 0);
+        let r = Review::default().saw(40, 3, 5, 0, true);
         assert!(!r.complete() && r.why_not().is_some_and(|w| w.contains("read to the end")));
-        assert!(!r.saw(40, 3, 5, 4).complete(), "a jump past unseen rows does not count");
-        assert!(r.saw(40, 3, 5, 2).complete());
-        assert!(!r.saw(40, 3, 5, 2).saw(30, 3, 7, 4).complete(), "a new width starts again");
-        assert!(Review::default().saw(40, 0, 5, 0).why_not().is_some());
+        assert!(!r.saw(40, 3, 5, 4, true).complete(), "a jump past unseen rows does not count");
+        assert!(r.saw(40, 3, 5, 2, true).complete());
+        assert!(!r.saw(40, 3, 5, 2, true).saw(30, 3, 7, 4, true).complete(), "a new width starts again");
+        assert!(Review::default().saw(40, 0, 5, 0, true).why_not().is_some());
     }
 
     #[test]
@@ -262,7 +267,7 @@ mod tests {
         let rows = u16::MAX as usize + 10;
         let (mut r, mut top) = (Review::default(), 0);
         while top < rows {
-            r = r.saw(80, 20, rows, top);
+            r = r.saw(80, 20, rows, top, true);
             top += 20;
         }
         assert!(!r.complete() && r.why_not().is_some(), "{r:?}");

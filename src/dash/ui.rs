@@ -126,6 +126,9 @@ pub enum Popup {
         action: usize,
         args: Value,
         command: Option<super::command::Command>,
+        /// Why an MCP action's server could not be prepared: its run fails
+        /// with this reason.
+        unprepared: Option<String>,
         scroll: usize,
         review: std::cell::Cell<super::command::Review>,
     },
@@ -228,6 +231,7 @@ pub enum Effect {
         action: usize,
         args: Value,
         command: Option<super::command::Command>,
+        unprepared: Option<String>,
     },
     ReadOnly(bool),
     /// Put this text on the clipboard (OSC 52).
@@ -782,23 +786,27 @@ impl Dash {
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
             super::spec::check_filled(&action.label, &action.via, &action.args, &args)?;
-            let command = match &action.via {
-                Via::Exec => Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?),
-                // A server that cannot be found starts nothing: its run fails
-                // with that reason.
+            let (command, unprepared) = match &action.via {
+                Via::Exec => (Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?), None),
+                // A server that cannot be prepared starts nothing: its run
+                // fails with that reason.
                 Via::Mcp(crate::mcp::Target::Stdio { command }) => {
-                    super::command::Command::resolve(command, &self.dash.dir).ok()
+                    match super::command::Command::resolve(command, &self.dash.dir) {
+                        Ok(c) => (Some(c), None),
+                        Err(e) => (None, Some(format!("{e:#}"))),
+                    }
                 }
-                _ => None,
+                _ => (None, None),
             };
-            Ok((args, command))
+            Ok((args, command, unprepared))
         });
         match filled {
-            Ok((args, command)) => {
+            Ok((args, command, unprepared)) => {
                 self.popup = Some(Popup::Confirm {
                     action: a,
                     args,
                     command,
+                    unprepared,
                     scroll: 0,
                     review: Default::default(),
                 })
@@ -828,6 +836,7 @@ impl Dash {
                 action,
                 args,
                 command,
+                unprepared,
                 scroll,
                 review,
             } => match code {
@@ -840,6 +849,7 @@ impl Dash {
                         action: *action,
                         args: args.clone(),
                         command: command.clone(),
+                        unprepared: unprepared.clone(),
                     };
                     self.popup = None;
                     // The gate again: a refresh may have started since the confirm opened.
@@ -2860,6 +2870,13 @@ impl Dash {
                 .collect(),
             _ => lines,
         };
+        // Ratatui leaves out a character wider than the body, so `y` waits
+        // for a body every character fits.
+        let fits = {
+            use ratatui::buffer::CellWidth;
+            let most = w.saturating_sub(4);
+            lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).all(|g| g.symbol.cell_width() <= most)
+        };
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
         let rows = body.line_count(w.saturating_sub(4));
         let extra = if buttons.is_empty() { 2 } else { 4 };
@@ -2873,7 +2890,7 @@ impl Dash {
             Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
                 let seen = review
                     .get()
-                    .saw(w.saturating_sub(4), body_h as usize, rows, top);
+                    .saw(w.saturating_sub(4), body_h as usize, rows, top, fits);
                 review.set(seen);
                 seen.why_not()
             }
@@ -3453,6 +3470,7 @@ mod tests {
                 action: 0,
                 args: want,
                 command: None,
+                unprepared: Some("\"mail-mcp\" is not on PATH".into()),
             })
         );
     }

@@ -1241,6 +1241,16 @@ fn expand_home(p: &str) -> PathBuf {
     }
 }
 
+/// An exec program written `~/…`, with HOME in front. The program's path
+/// is part of the yes, so a HOME that is unset or not UTF-8 is refused here,
+/// never read lossily or as ".".
+fn home_program(p: &str, home: Option<std::ffi::OsString>) -> Result<String> {
+    let Some(rest) = p.strip_prefix("~/") else { return Ok(p.to_string()) };
+    let home = PathBuf::from(home.ok_or_else(|| anyhow::anyhow!("{p:?} needs HOME set"))?);
+    let home = super::command::utf8(&home, "HOME")?;
+    Ok(std::path::Path::new(home).join(rest).to_str().expect("two UTF-8 parts").to_string())
+}
+
 fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
     if let Some(b) = &s.builtin {
         let other = s.connector.is_some() || s.command.is_some() || s.url.is_some() || s.tool.is_some()
@@ -1277,7 +1287,7 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
             }
             check_fetch(what, &Fetch::Exec(argv.clone()))?;
             let mut argv = argv.clone();
-            argv[0] = expand_home(&argv[0]).display().to_string();
+            argv[0] = home_program(&argv[0], std::env::var_os("HOME"))?;
             Ok(Fetch::Exec(argv))
         }
         (None, None) => {
@@ -1735,6 +1745,18 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_under_home_names_home_exactly_or_never_runs() {
+        use std::os::unix::ffi::OsStringExt;
+        let home = |b: &[u8]| Some(std::ffi::OsString::from_vec(b.to_vec()));
+        assert_eq!(home_program("~/bin/x", home(b"/h/me")).unwrap(), "/h/me/bin/x");
+        assert_eq!(home_program("/bin/x", None).unwrap(), "/bin/x");
+        // Not UTF-8, or unset: refused, never made lossy or relative.
+        let e = home_program("~/bin/x", home(b"/h/\xff")).unwrap_err().to_string();
+        assert!(e.contains("not a UTF-8 path"), "{e}");
+        assert!(home_program("~/bin/x", None).is_err());
+    }
 
     pub const SAMPLE: &str = r##"
 title = "Sales"

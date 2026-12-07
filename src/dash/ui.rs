@@ -2734,7 +2734,7 @@ impl Dash {
                     Line::from(""),
                     Line::from(vec![
                         Span::styled("tool  ", self.st(pal.muted)),
-                        Span::styled(super::command::visible(&a.via.describe(&a.tool)), self.st(pal.text)),
+                        Span::styled(a.via.shown(&a.tool), self.st(pal.text)),
                     ]),
                     Line::from(Span::styled("args", self.st(pal.muted))),
                 ];
@@ -2743,7 +2743,7 @@ impl Dash {
                     .lines()
                 {
                     l.push(Line::from(Span::styled(
-                        format!("  {}", super::command::visible(s)),
+                        format!("  {}", super::command::ascii(s)),
                         self.st(pal.text),
                     )));
                 }
@@ -2787,6 +2787,11 @@ impl Dash {
                         "This board reads your Claude Code and Codex sessions.",
                         self.st(pal.text),
                     )));
+                    // Lossless: `spec_is_utf8` refuses such a board whose path is not UTF-8.
+                    l.push(Line::from(vec![
+                        Span::styled("board  ", self.st(pal.muted)),
+                        Span::styled(super::command::quoted(&self.dash.spec.to_string_lossy()), self.st(pal.text)),
+                    ]));
                     l.push(Line::from(""));
                 }
                 if !tools.is_empty() {
@@ -3447,7 +3452,7 @@ mod tests {
         let want = json!({"to": "mei@example.com", "amount": 899.0});
         assert!(matches!(&d.popup, Some(Popup::Confirm { action: 0, args, .. }) if *args == want));
         let t = render(&d, 100, 50);
-        find(&t, "send_receipt on mail-mcp");
+        find(&t, "\"send_receipt\" on \"mail-mcp\"");
         find(&t, "mei@example.com");
         let behind = find(&t, "Revenue by plan");
         assert_eq!(

@@ -61,15 +61,16 @@ impl Command {
         Ok(Command { program, cwd, args: args.to_vec() })
     }
 
-    /// The confirm's lines. Every value is a quoted literal with tabs,
-    /// newlines and invisible characters escaped, so two different commands
-    /// never look the same and nothing is cut.
+    /// The confirm's lines: the folder, the program, then each argument,
+    /// every one `quoted`, so two different commands never look the same
+    /// and every character is drawn.
     pub fn lines(&self) -> Vec<String> {
+        // Lossless: `resolve` refuses a folder that is not UTF-8.
         let mut out = vec![
-            format!("in       {:?}", self.cwd.display().to_string()),
-            format!("program  {:?}", self.program),
+            format!("in       {}", quoted(&self.cwd.to_string_lossy())),
+            format!("program  {}", quoted(&self.program)),
         ];
-        out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {a:?}", i + 1)));
+        out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {}", i + 1, quoted(a))));
         out
     }
 }
@@ -114,6 +115,27 @@ pub fn target(args: &Value, row: &Value) -> Vec<(String, Value)> {
 fn is_block_id(s: &str) -> bool {
     s.strip_prefix("block:")
         .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
+/// A value a yes covers, as its question shows it: in quotes, with quotes,
+/// backslashes, tabs, newlines and every character that is not printable
+/// ASCII escaped (`\u{301}`). Each character is then one cell the terminal
+/// draws, none is zero-width, wide or reordered, and the text reads back to
+/// exactly one value.
+pub fn quoted(s: &str) -> String {
+    format!("\"{}\"", s.escape_default())
+}
+
+/// JSON text as a question shows it: every character that is not printable
+/// ASCII written `\u{...}`, as `quoted` writes it. JSON already escapes a
+/// backslash inside a string, so the text still reads back to one value.
+pub fn ascii(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            ' '..='~' => c.to_string(),
+            _ => c.escape_unicode().to_string(),
+        })
+        .collect()
 }
 
 /// Text from data with invisible characters (bidi controls, zero widths,
@@ -236,6 +258,8 @@ mod tests {
         assert_eq!(&l[2..], ["1        \"a\\tb\"", "2        \"a b\"", "3        \"x\\u{202e}y\\n\""]);
         assert!(Command::resolve(&["no-such-program-here".into()], &dir).is_err());
         assert_eq!(visible("\"a\u{200b}b\" 界"), "\"a\\u{200b}b\" 界");
+        assert_eq!(quoted("e\u{301}\u{200b}'\"\\界\u{7f}"), "\"e\\u{301}\\u{200b}\\'\\\"\\\\\\u{754c}\\u{7f}\"");
+        assert_eq!(ascii("  \"k\": \"a\\\\u{1}界\u{7f}\","), "  \"k\": \"a\\\\u{1}\\u{754c}\\u{7f}\",");
     }
 
     #[test]

@@ -886,7 +886,12 @@ fn start_refresh(
         let ask = unconfirmed(&d.dash, &every);
         let mut tools: Vec<String> = ask
             .iter()
-            .filter_map(|i| connector_label(&d.dash.sources[*i]))
+            .filter_map(|i| match &d.dash.sources[*i].fetch {
+                Fetch::Tool { via: Via::Connector(server), tool, .. } => {
+                    Some(format!("{} {}", command::quoted(server), command::quoted(tool)))
+                }
+                _ => None,
+            })
             .collect();
         tools.sort();
         tools.dedup(); // one line per tool, however many sources call it
@@ -1917,8 +1922,8 @@ mod tests {
         };
         let real = std::fs::canonicalize(&dir).unwrap();
         let want = vec![
-            format!("in       {:?}", real.to_string_lossy()),
-            format!("program  {:?}", real.join("probe.sh").to_string_lossy()),
+            format!("in       {}", command::quoted(&real.to_string_lossy())),
+            format!("program  {}", command::quoted(&real.join("probe.sh").to_string_lossy())),
             "1        \"--help\"".to_string(),
             "2        \"a\\tb\"".to_string(),
         ];
@@ -2110,6 +2115,14 @@ mod tests {
         t.draw(|f| d.draw(f)).unwrap();
         let screen: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(screen.contains("This board reads your Claude Code and Codex sessions."), "{screen}");
+        // And which board the yes is for, quoted as a command's values are.
+        let inside: String = rows(&t)
+            .iter()
+            .filter_map(|r| Some(r[r.find('│')? + '│'.len_utf8()..r.rfind('│')?].replace(' ', "")))
+            .collect();
+        // The scratch path holds no space, so one taken out by wrapping is not missed.
+        let board = command::quoted(&dash.spec.to_string_lossy());
+        assert!(inside.contains(&format!("board{board}")), "{board} missing:\n{inside}");
         // A yes is kept, keyed on the board.
         remember_read_only(&[agents_label(&dash)]).unwrap();
         assert!(unconfirmed(&dash, &[0]).is_empty());
@@ -2471,8 +2484,8 @@ kind = "text"
         };
         let real = std::fs::canonicalize(&dir).unwrap();
         let want = vec![
-            format!("in       {:?}", real.to_string_lossy()),
-            format!("program  {:?}", real.join("srv.sh").to_string_lossy()),
+            format!("in       {}", command::quoted(&real.to_string_lossy())),
+            format!("program  {}", command::quoted(&real.join("srv.sh").to_string_lossy())),
             "1        \"--stdio\"".to_string(),
             "2        \"a\\tb\"".to_string(),
         ];
@@ -2551,15 +2564,80 @@ kind = "text"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Each row of a drawn buffer, cell by cell, exactly as drawn.
+    fn rows(t: &Terminal<TestBackend>) -> Vec<String> {
+        let buf = t.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
     #[test]
     fn a_yes_waits_for_a_popup_wide_enough_to_draw_every_character() {
+        // Every value is ASCII once quoted, so only the board's own words
+        // can hold a character too wide for a narrow body: here, its confirm.
         let dir = scratch("server-narrow");
         ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
         let started = fake_server(&dir);
         std::fs::write(
             dir.join("t.toml"),
-            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"./srv.sh\", \"a界b\"]\ntool = \"stats\"\n\
-             [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+            "title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"t.toml\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"f\"\nkind = \"text\"\n\
+             [[action]]\nkey = \"e\"\nlabel = \"Note\"\ncommand = [\"./srv.sh\", \"a界b\"]\ntool = \"note\"\n\
+             confirm = \"Note 界?\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let key = |c| crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c));
+        assert_eq!(d.key(key('e')), None, "{:?}", d.status);
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })), "no confirm");
+        // A one-cell body: the whole confirm is on screen, row by row, but
+        // the two-cell character of its question cannot be drawn.
+        let mut t = Terminal::new(TestBackend::new(7, 3000)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let r = d.review().unwrap();
+        assert!(r.page >= r.rows && r.page > 0, "every row is on screen: {r:?}");
+        assert!(!rows(&t).concat().contains('界'));
+        d.a_moment_later();
+        assert_eq!(d.key(key('y')), None);
+        assert!(d.status.as_ref().is_some_and(|(s, _)| s.contains("wider")), "{:?}", d.status);
+        assert!(d.popup.is_some());
+        // Wide enough, the same confirm shows it, and the argument escaped,
+        // and takes the yes.
+        let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let screen = rows(&t).concat();
+        assert!(screen.contains('界') && screen.contains("1        \"a\\u{754c}b\""), "{screen}");
+        d.a_moment_later();
+        let Some(Effect::Run { command: Some(c), .. }) = d.key(key('y')) else { panic!("{:?}", d.status) };
+        remember_read_only(&[server_label(&c)]).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        spawn_action(&rt, 0, &dash.actions[0], json!({}), Some(c), None, &tx);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::ActionDone { .. })));
+        let real = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(starts(&started), [start(&real, &["a界b"])]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_server_argument_is_drawn_in_ascii_and_starts_byte_for_byte() {
+        let dir = scratch("server-ascii");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let started = fake_server(&dir);
+        // A combining mark, a zero-width space and joiner, a right-to-left
+        // override, a wide character and a zero-width letter, written as
+        // themselves in the board.
+        let arg = "e\u{301}x\u{200b}y\u{200d}z\u{202e}w界\u{1160}";
+        std::fs::write(
+            dir.join("t.toml"),
+            format!(
+                "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"./srv.sh\", \"{arg}\"]\ntool = \"stats\"\n\
+                 [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n"
+            ),
         )
         .unwrap();
         let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
@@ -2570,31 +2648,30 @@ kind = "text"
         let mut pending = Pending::default();
         start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
         assert!(matches!(d.popup, Some(Popup::ReadOnly { .. })), "no question");
-        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
-        let screen = |t: &Terminal<TestBackend>| {
-            t.backend().buffer().content().iter().map(|c| c.symbol()).collect::<String>()
-        };
-        // A one-cell body: the whole question is on screen, row by row, but
-        // the two-cell character of the argument cannot be drawn.
-        let mut t = Terminal::new(TestBackend::new(7, 3000)).unwrap();
-        t.draw(|f| d.draw(f)).unwrap();
-        let r = d.review().unwrap();
-        assert!(r.page >= r.rows && r.page > 0, "every row is on screen: {r:?}");
-        assert!(!screen(&t).contains('界'));
-        d.a_moment_later();
-        assert_eq!(d.key(y), None);
-        assert!(d.status.as_ref().is_some_and(|(s, _)| s.contains("wider")), "{:?}", d.status);
-        assert!(d.popup.is_some() && confirmed().is_empty());
-        // Wide enough, the same question shows it and takes the yes.
         let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
-        assert!(screen(&t).contains('界'));
+        let rows = rows(&t);
+        // 1. Each is drawn as its escape, on the argument's row.
+        let row = rows.iter().find(|r| r.contains("1        \"e")).unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(row.contains("1        \"e\\u{301}x\\u{200b}y\\u{200d}z\\u{202e}w\\u{754c}\\u{1160}\""), "{row}");
+        // 2. Inside the popup, every row from the folder to the argument,
+        // wrapped or not, is ASCII.
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let from = rows.iter().position(|r| r.contains("in       \"")).unwrap_or_else(|| panic!("{rows:#?}"));
+        let to = rows.iter().position(|r| r.contains("1        \"")).unwrap();
+        assert!(rows[from + 1..to].iter().any(|r| r.contains("program  \"")), "{rows:#?}");
+        for r in &rows[from..=to] {
+            let inside = &r[r.find('│').unwrap() + '│'.len_utf8()..r.rfind('│').unwrap()];
+            assert!(inside.is_ascii(), "{inside:?}");
+        }
+        assert!(!rows.concat().chars().any(|c| arg.contains(c) && !c.is_ascii()), "{rows:#?}");
+        // 3. After the yes, the server gets the argument exactly as written.
         d.a_moment_later();
-        assert!(matches!(d.key(y), Some(Effect::ReadOnly(true))));
+        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
+        assert!(matches!(d.key(y), Some(Effect::ReadOnly(true))), "{:?}", d.status);
         resume(&mut d, &rt, &tx, pending, true).unwrap();
         assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Failed(0, _) | Msg::Fetched(0, _))));
-        let real = std::fs::canonicalize(&dir).unwrap();
-        assert_eq!(starts(&started), [start(&real, &["a界b"])]);
+        assert_eq!(starts(&started), [start(&real, &[arg])]);
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2773,7 +2850,7 @@ kind = "text"
         let screen = print_buffer(t.backend().buffer());
         assert!(screen.contains("starts this MCP server"), "{screen}");
         let Some(Popup::Confirm { command: Some(shown), .. }) = &d.popup else { panic!("no confirm") };
-        assert_eq!(shown.lines()[1], format!("program  {:?}", real.join("srv.sh").to_string_lossy()));
+        assert_eq!(shown.lines()[1], format!("program  {}", command::quoted(&real.join("srv.sh").to_string_lossy())));
         assert!(screen.contains("1        \"--stdio\""), "{screen}");
         d.a_moment_later();
         let Some(Effect::Run { command: Some(c), .. }) = d.key(key('y')) else {

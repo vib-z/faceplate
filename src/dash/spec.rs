@@ -506,6 +506,21 @@ impl Via {
             Via::Exec => "a command".into(),
         }
     }
+
+    /// `describe` as a confirm shows it: every name and value `quoted`.
+    pub fn shown(&self, tool: &str) -> String {
+        use super::command::quoted;
+        match self {
+            Via::Connector(server) => {
+                format!("{} {} (claude.ai connector, via claude -p)", quoted(server), quoted(tool))
+            }
+            Via::Mcp(Target::Stdio { command }) => {
+                format!("{} on {}", quoted(tool), command.iter().map(|a| quoted(a)).collect::<Vec<_>>().join(" "))
+            }
+            Via::Mcp(Target::Http { url }) => format!("{} on {}", quoted(tool), quoted(url)),
+            Via::Exec => "a command".into(),
+        }
+    }
 }
 
 /// Where a source's data comes from.

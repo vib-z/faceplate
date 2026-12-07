@@ -3374,7 +3374,7 @@ fields = { at = "start", what = "title" }
             s.contains(&want[0])
                 && s.contains(&want[1])
                 && s.contains("1        \"would send to motion:\"")
-                && s.contains("2        \"use stepped, it's calmer\""),
+                && s.contains("2        \"use stepped, it\\'s calmer\""),
             "the confirm shows the exact command, each argument quoted:\n{s}"
         );
         d.a_moment_later();

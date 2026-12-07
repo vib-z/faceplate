@@ -268,22 +268,6 @@ fn read_only_file() -> PathBuf {
     views::config_dir().join("read-only.json")
 }
 
-fn label(server: &str, tool: &str) -> String {
-    format!("{server} {tool}")
-}
-
-/// "Gmail search_threads" for a connector source; None for any other.
-fn connector_label(s: &spec::Source) -> Option<String> {
-    match &s.fetch {
-        Fetch::Tool {
-            via: Via::Connector(server),
-            tool,
-            ..
-        } => Some(label(server, tool)),
-        _ => None,
-    }
-}
-
 /// What the owner confirms before a source runs: a connector tool by name;
 /// a prepared command, or the command that starts an MCP server, by its
 /// program's path, its folder and every argument, so a changed command asks
@@ -301,7 +285,10 @@ fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<Approval> {
             Some(Ok(c)) => Some(server_label(c)),
             _ => None,
         },
-        _ => connector_label(s).map(Approval::Connector),
+        Fetch::Tool { via: Via::Connector(server), tool, .. } => {
+            Some(Approval::Connector { server: server.clone(), tool: tool.clone() })
+        }
+        _ => None,
     }
 }
 
@@ -353,13 +340,12 @@ fn spec_is_utf8(dash: &Dashboard) -> Result<()> {
 /// One yes the owner gave, typed by what it lets run, so no answer for one
 /// kind of source can ever stand for another: a connector named `agents` or
 /// `exec` is still only a connector, and a command's yes never starts an MCP
-/// server, nor a server's runs a command. Saved as `{"connector": "Gmail
-/// search_threads"}`, `{"exec": "<command>"}`, `{"mcp": "<command>"}` or
-/// `{"agents": "<board path>"}`.
+/// server, nor a server's runs a command. A connector's yes saves the server
+/// and tool names in separate fields.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Approval {
-    Connector(String),
+    Connector { server: String, tool: String },
     Exec(String),
     Agents(String),
     /// An MCP server a board starts from a command: its program's path,
@@ -367,29 +353,39 @@ enum Approval {
     Mcp(String),
 }
 
-/// An entry of the answers file: typed, or a bare string from before types,
-/// read as it always was: `exec <command>` a command when the rest is a
-/// command key (a JSON object), anything else a connector tool, so a saved
-/// `exec list_items` still lets the connector `exec` run `list_items`. (Board approvals never shipped untyped, so a bare
-/// `agents …` is a connector's, as it was.)
+/// An entry of the answers file. Older connector answers joined their names
+/// with a single space, either in a typed entry or in a bare string.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 enum Saved {
     Typed(Approval),
+    LegacyConnector { connector: String },
     Bare(String),
 }
 
-impl From<Saved> for Approval {
-    fn from(s: Saved) -> Self {
-        match s {
-            Saved::Typed(a) => a,
-            Saved::Bare(l) => match l.strip_prefix("exec ") {
-                Some(c) if serde_json::from_str::<serde_json::Map<String, Value>>(c).is_ok() => {
-                    Approval::Exec(c.to_string())
+impl Saved {
+    fn approval(self) -> Option<Approval> {
+        let label = match self {
+            Self::Typed(a) => return Some(a),
+            Self::LegacyConnector { connector } => connector,
+            Self::Bare(label) => {
+                // A bare "exec <JSON object>" was reserved for commands.
+                // Keep that distinction even when the command key is malformed.
+                if let Some(key) = label.strip_prefix("exec ")
+                    && key.trim_start().starts_with('{')
+                    && serde_json::from_str::<serde::de::IgnoredAny>(key).is_ok()
+                {
+                    serde_json::from_str::<ExecKey>(key).ok()?;
+                    return Some(Approval::Exec(key.to_string()));
                 }
-                _ => Approval::Connector(l),
-            },
+                label
+            }
+        };
+        let (server, tool) = label.split_once(' ')?;
+        if tool.contains(' ') {
+            return None;
         }
+        Some(Approval::Connector { server: server.into(), tool: tool.into() })
     }
 }
 
@@ -404,12 +400,16 @@ fn command_lines(s: &spec::Source) -> Option<Vec<String>> {
 }
 
 fn confirmed() -> Vec<Approval> {
-    let all: Vec<Approval> = std::fs::read_to_string(read_only_file())
+    confirmed_in(&read_only_file())
+}
+
+fn confirmed_in(path: &Path) -> Vec<Approval> {
+    let all: Vec<Approval> = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<Saved>>(&t).ok())
         .unwrap_or_default()
         .into_iter()
-        .map(Approval::from)
+        .filter_map(Saved::approval)
         .collect();
     match views::moved_config() {
         Some((old, new)) => carry_over(all, &old, &new),
@@ -436,14 +436,25 @@ fn carry_over(mut all: Vec<Approval>, old: &str, new: &str) -> Vec<Approval> {
     all
 }
 
+// The stored key uses named fields. These struct variants require objects
+// and reject duplicate, missing and unknown fields.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ExecKey {
+    Object { exec: ExecFields },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ExecFields {
+    Object { program: String, cwd: String, args: Vec<String> },
+}
+
 /// An exec key with its folder or program moved from `old` to `new`, built
 /// as `source_key` builds it; nothing when neither lies under `old`.
 fn moved_exec(key: &str, old: &str, new: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(key).ok()?;
-    let top = v.as_object().filter(|o| o.len() == 1)?;
-    let e = top.get("exec")?.as_object().filter(|o| o.len() == 3)?;
-    let (program, cwd) = (e.get("program")?.as_str()?, e.get("cwd")?.as_str()?);
-    let args = e.get("args")?.as_array().filter(|a| a.iter().all(Value::is_string))?;
+    let ExecKey::Object { exec: ExecFields::Object { program, cwd, args } } =
+        serde_json::from_str(key).ok()?;
     // Under `old` and plain below it: no "." or "..", which could leave it.
     let under = |p: &str| -> Option<String> {
         let rest = p.strip_prefix(old)?;
@@ -452,24 +463,38 @@ fn moved_exec(key: &str, old: &str, new: &str) -> Option<String> {
         });
         (rest.is_empty() || rest.starts_with('/') && plain).then(|| format!("{new}{rest}"))
     };
-    let (p, c) = (under(program), under(cwd));
+    let (p, c) = (under(&program), under(&cwd));
     if p.is_none() && c.is_none() {
         return None;
     }
-    let program = p.unwrap_or_else(|| program.to_string());
-    let cwd = c.unwrap_or_else(|| cwd.to_string());
+    let program = p.unwrap_or(program);
+    let cwd = c.unwrap_or(cwd);
     Some(json!({ "exec": { "program": program, "cwd": cwd, "args": args } }).to_string())
 }
 
 /// Saves every answer typed, so a file written once is all typed after.
 fn remember_read_only(yes: &[Approval]) -> Result<()> {
-    let mut all = confirmed();
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = read_only_file();
+    std::fs::create_dir_all(path.parent().context("no approval store directory")?)?;
+    // Renaming the answers file changes its inode. Lock its stable sibling.
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_extension("lock"))
+        .context("opening the approval store lock")?;
+    lock.lock().context("locking the approval store")?;
+
+    let mut all = confirmed_in(&path);
     for a in yes {
         if !all.contains(a) {
             all.push(a.clone());
         }
     }
-    views::write_json(&read_only_file(), &all)
+    views::write_json(&path, &all)
 }
 
 /// Connector, command and command-server sources among `ids` the owner has
@@ -1125,68 +1150,8 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
             // wheel ticks make one frame, not dozens behind the finger.
             let events = ui::scroll::drain(event::read()?)?;
             frames.touch();
-            // Each effect lands before the next event is handled, so a
-            // refresh queued behind an action sees it running.
-            let mut effect = |d: &mut Dash, effect: Effect| -> Result<bool> {
-                match effect {
-                    Effect::Quit => return Ok(false),
-                    Effect::Refresh(ids) => {
-                        // Pictures are read again too, those of source-less panels included.
-                        images::prefetch(d, true);
-                        start_refresh(d, &rt, &tx, ids, &mut pending)
-                    }
-                    Effect::ReadOnly(yes) => {
-                        resume(d, &rt, &tx, std::mem::take(&mut pending), yes)?;
-                    }
-                    Effect::Copy(text) => d.status = Some((ui::copy(&text), false)),
-                    Effect::Run { action, args, command, unprepared } => {
-                        d.action_running = true;
-                        d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
-                        let a = d.dash.actions[action].clone();
-                        // The confirm showed the server's command: its yes is the server's.
-                        if let (Via::Mcp(_), Some(c)) = (&a.via, &command) {
-                            remember_read_only(&[server_label(c)])?;
-                        }
-                        spawn_action(&rt, action, &a, args, command, unprepared, &tx);
-                    }
-                }
-                Ok(true)
-            };
-            let (mut acted, mut quit, mut failed) = (false, false, None);
-            let input = d.batch_with(
-                &events,
-                Instant::now(),
-                &mut |d, e| {
-                    acted = true;
-                    match effect(d, e) {
-                        Ok(go) => {
-                            quit = !go;
-                            go
-                        }
-                        Err(err) => {
-                            failed = Some(err);
-                            false
-                        }
-                    }
-                },
-            );
-            if let Some(e) = failed {
-                return Err(e);
-            }
-            if quit {
+            if !handle_events(&mut d, &rt, &tx, &mut pending, &events)? {
                 return Ok(());
-            }
-            // Back after a while (focus returns, or any input): refresh what
-            // went stale. Wheel ticks and pointer moves are not input.
-            if !acted && input && d.popup.is_none() && !d.busy() {
-                let stale = d.stale(views::now());
-                let quiet: Vec<usize> = stale
-                    .into_iter()
-                    .filter(|i| d.sources[*i].error.as_deref() != Some(NOT_CONFIRMED))
-                    .collect();
-                if !quiet.is_empty() {
-                    effect(&mut d, Effect::Refresh(quiet))?;
-                }
             }
         }
     })();
@@ -1195,6 +1160,79 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
     title.restore();
     save_cache(&name, &mut d, false);
     result
+}
+
+fn handle_events(
+    d: &mut Dash,
+    rt: &tokio::runtime::Runtime,
+    tx: &Sender<Msg>,
+    pending: &mut Pending,
+    events: &[event::Event],
+) -> Result<bool> {
+    // Each effect lands before the next event is handled, so a
+    // refresh queued behind an action sees it running.
+    let mut effect = |d: &mut Dash, effect: Effect| -> Result<bool> {
+        match effect {
+            Effect::Quit => return Ok(false),
+            Effect::Refresh(ids) => {
+                // Pictures are read again too, those of source-less panels included.
+                images::prefetch(d, true);
+                start_refresh(d, rt, tx, ids, pending)
+            }
+            Effect::ReadOnly(yes) => {
+                resume(d, rt, tx, std::mem::take(pending), yes)?;
+            }
+            Effect::Copy(text) => d.status = Some((ui::copy(&text), false)),
+            Effect::Run { action, args, command, unprepared } => {
+                d.action_running = true;
+                d.status = Some((format!("running {}…", d.dash.actions[action].label), false));
+                let a = d.dash.actions[action].clone();
+                // The confirm showed the server's command: its yes is the server's.
+                if let (Via::Mcp(_), Some(c)) = (&a.via, &command) {
+                    remember_read_only(&[server_label(c)])?;
+                }
+                spawn_action(rt, action, &a, args, command, unprepared, tx);
+            }
+        }
+        Ok(true)
+    };
+    let (mut acted, mut quit, mut failed) = (false, false, None);
+    let input = d.batch_with(
+        events,
+        Instant::now(),
+        &mut |d, e| {
+            acted = true;
+            match effect(d, e) {
+                Ok(go) => {
+                    quit = !go;
+                    go
+                }
+                Err(err) => {
+                    failed = Some(err);
+                    false
+                }
+            }
+        },
+    );
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    if quit {
+        return Ok(false);
+    }
+    // Back after a while (focus returns, or any input): refresh what
+    // went stale. Wheel ticks and pointer moves are not input.
+    if !acted && input && d.popup.is_none() && !d.busy() {
+        let stale = d.stale(views::now());
+        let quiet: Vec<usize> = stale
+            .into_iter()
+            .filter(|i| d.sources[*i].error.as_deref() != Some(NOT_CONFIRMED))
+            .collect();
+        if !quiet.is_empty() {
+            effect(d, Effect::Refresh(quiet))?;
+        }
+    }
+    Ok(true)
 }
 
 /// The dashboard for agents: every panel's data as values, its summary (the
@@ -1550,7 +1588,7 @@ mod tests {
         let before = r#"{"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/rex-mcp-view/dashboards","args":["../feeds/u.py"]}}"#;
         let after = r#"{"exec":{"program":"/usr/bin/python3","cwd":"/h/.config/faceplate/dashboards","args":["../feeds/u.py"]}}"#;
         let (before, after) = (Approval::Exec(before.into()), Approval::Exec(after.into()));
-        let gmail = Approval::Connector("Gmail search_threads".into());
+        let gmail = Approval::Connector { server: "Gmail".into(), tool: "search_threads".into() };
         let all = carry_over(vec![gmail, before.clone()], old, new);
         assert!(all.contains(&after) && all.contains(&before));
         assert_eq!(all.len(), 3, "a connector answer is left as it is");
@@ -1602,14 +1640,13 @@ mod tests {
         let all: Vec<Approval> = serde_json::from_str::<Vec<Saved>>(file)
             .unwrap()
             .into_iter()
-            .map(Approval::from)
+            .filter_map(Saved::approval)
             .collect();
         assert_eq!(
             all,
             [
-                Approval::Connector("Gmail search_threads".into()),
-                Approval::Exec(r#"{"exec":1}"#.into()),
-                Approval::Connector("agents /b.toml".into()),
+                Approval::Connector { server: "Gmail".into(), tool: "search_threads".into() },
+                Approval::Connector { server: "agents".into(), tool: "/b.toml".into() },
                 Approval::Agents("/b.toml".into()),
             ]
         );
@@ -1618,7 +1655,7 @@ mod tests {
         let again: Vec<Approval> = serde_json::from_str::<Vec<Saved>>(&typed)
             .unwrap()
             .into_iter()
-            .map(Approval::from)
+            .filter_map(Saved::approval)
             .collect();
         assert_eq!(again, all);
     }
@@ -2013,6 +2050,122 @@ mod tests {
     }
 
     #[test]
+    fn a_connector_yes_covers_only_the_saved_pair() {
+        let dir = scratch("connector-pairs");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let board = Dashboard::parse(r#"
+title = "connectors"
+[[source]]
+id = "first"
+connector = "a b"
+tool = "c"
+[[source]]
+id = "second"
+connector = "a"
+tool = "b c"
+"#).unwrap();
+        remember_read_only(&[trust_label(&board.sources[0], &board).unwrap()]).unwrap();
+        assert_eq!(unconfirmed(&board, &[0, 1]), [1]);
+        remember_read_only(&[trust_label(&board.sources[1], &board).unwrap()]).unwrap();
+        assert!(unconfirmed(&board, &[0, 1]).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_connector_answers_keep_only_unambiguous_names() {
+        let dir = scratch("legacy-connector-pairs");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        std::fs::write(&store, r#"["a b c", {"connector":"a b d"}, "a simple", {"connector":"a other"}]"#).unwrap();
+        let board = Dashboard::parse(r#"
+title = "connectors"
+[[source]]
+id = "first"
+connector = "a b"
+tool = "c"
+[[source]]
+id = "second"
+connector = "a"
+tool = "b d"
+[[source]]
+id = "third"
+connector = "a"
+tool = "simple"
+[[source]]
+id = "fourth"
+connector = "a"
+tool = "other"
+"#).unwrap();
+        assert_eq!(unconfirmed(&board, &[0, 1, 2, 3]), [0, 1]);
+        remember_read_only(&[trust_label(&board.sources[0], &board).unwrap()]).unwrap();
+        assert_eq!(unconfirmed(&board, &[0, 1, 2, 3]), [1]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_legacy_exec_keys_do_not_carry_over() {
+        let old = "/old";
+        let new = "/new";
+        for key in [
+            r#"{"exec":{"program":"/first","program":"/old/feed","cwd":"/old","args":[]}}"#,
+            r#"{"exec":{"program":"/first","cwd":"/old","args":[]},"exec":{"program":"/old/feed","cwd":"/old","args":[]}}"#,
+            r#"{"exec":{"program":"/old/feed","cwd":"/old","args":[1]}}"#,
+            r#"{"exec":{"program":"/old/feed","cwd":"/old"}}"#,
+            r#"{"exec":{"program":"/old/feed","cwd":"/old","args":[],"extra":0}}"#,
+            r#"{"exec":["/old/feed","/old",[]]}"#,
+            r#"[[ "/old/feed", "/old", [] ]]"#,
+        ] {
+            let before = Approval::Exec(key.into());
+            assert_eq!(carry_over(vec![before.clone()], old, new), [before]);
+        }
+    }
+
+    #[test]
+    fn concurrent_approval_writers_keep_both_answers() {
+        let process = std::env::current_exe().unwrap();
+        let test = "dash::tests::concurrent_approval_writers_keep_both_answers";
+        if let Some(store) = std::env::var_os("FACEPLATE_TEST_APPROVAL_STORE") {
+            ANSWERS.with(|a| *a.borrow_mut() = Some(store.into()));
+            let answer = std::env::var("FACEPLATE_TEST_APPROVAL_ANSWER").unwrap();
+            std::fs::write(read_only_file().with_extension(format!("{answer}.ready")), "").unwrap();
+            remember_read_only(&[Approval::Agents(format!("/{answer}.toml"))]).unwrap();
+            return;
+        }
+        let dir = scratch("concurrent-approval-writers");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        let lock = std::fs::File::create(store.with_extension("lock")).unwrap();
+        lock.lock().unwrap();
+
+        let mut children = ["first", "second"].map(|answer| {
+            std::process::Command::new(&process)
+                .args(["--exact", test])
+                .env("FACEPLATE_TEST_APPROVAL_STORE", &store)
+                .env("FACEPLATE_TEST_APPROVAL_ANSWER", answer)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !["first", "second"].iter().all(|a| store.with_extension(format!("{a}.ready")).exists()) {
+            assert!(Instant::now() < deadline, "the writers did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let wrote_while_locked = store.exists();
+        drop(lock);
+        for child in &mut children {
+            assert!(child.wait().unwrap().success(), "a writer failed");
+        }
+        assert!(!wrote_while_locked, "a writer saved while the store was locked");
+        let all = confirmed();
+        assert_eq!(all.len(), 2);
+        assert!(all.contains(&Approval::Agents("/first.toml".into())));
+        assert!(all.contains(&Approval::Agents("/second.toml".into())));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_board_approval_and_a_connector_approval_never_stand_for_each_other() {
         let dir = scratch("agents-collide");
         ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
@@ -2034,7 +2187,6 @@ mod tests {
         )
         .unwrap();
         let (_, conn) = load(&dir.join("conn.toml").to_string_lossy()).unwrap();
-        assert_eq!(connector_label(&conn.sources[0]), Some(format!("agents {canon}")));
         // The board's yes does not let the connector run.
         remember_read_only(&[agents_label(&board)]).unwrap();
         assert!(unconfirmed(&board, &[0]).is_empty());
@@ -2069,7 +2221,7 @@ mod tests {
         // A bare `exec {…}` is still a command's yes.
         let key = r#"{"exec":{"program":"/bin/echo","cwd":"/","args":[]}}"#;
         let saved: Saved = serde_json::from_value(json!(format!("exec {key}"))).unwrap();
-        assert_eq!(Approval::from(saved), Approval::Exec(key.to_string()));
+        assert_eq!(saved.approval(), Some(Approval::Exec(key.to_string())));
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2995,6 +3147,104 @@ kind = "text"
     }
 
     #[test]
+    fn the_action_event_loop_waits_for_review_before_starting_a_reused_server() {
+        let dir = scratch("action-reused-server");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        let started = fake_server(&dir);
+        let path = dir.join("board.toml");
+        std::fs::write(&path, r#"
+title = "Reuse a server"
+[[source]]
+id = "s"
+command = ["./srv.sh", "--stdio", "x y", ""]
+tool = "stats"
+[[panel]]
+title = "N"
+source = "s"
+kind = "kpi"
+value = "n"
+[[action]]
+key = "e"
+label = "Note"
+source = "s"
+tool = "note"
+confirm = "Note it?"
+"#).unwrap();
+        let (_, board) = load(path.to_str().unwrap()).unwrap();
+        let approval = trust_label(&board.sources[0], &board).unwrap();
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut pending = Pending::default();
+        let key = |c| event::Event::Key(event::KeyCode::Char(c).into());
+
+        assert!(handle_events(&mut d, &rt, &tx, &mut pending, &[key('e'), key('y')]).unwrap());
+        assert!(matches!(d.popup, Some(Popup::Confirm { command: Some(_), .. })));
+        assert!(!d.action_running && !store.exists());
+        assert!(rx.try_recv().is_err() && starts(&started).is_empty());
+
+        let Some(Popup::Confirm { command: Some(c), .. }) = &d.popup else { panic!("no confirm") };
+        assert_eq!(Some(c.lines()), command_lines(&d.dash.sources[0]));
+        use ratatui::{TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
+        let mut terminal = Terminal::with_options(
+            CrosstermBackend::new(Vec::new()),
+            TerminalOptions { viewport: Viewport::Fixed(Rect::new(0, 0, 120, 40)) },
+        ).unwrap();
+        assert!(ui::Frames::default().draw(&mut terminal, &d).unwrap());
+        d.a_moment_later();
+        assert!(handle_events(&mut d, &rt, &tx, &mut pending, &[key('y')]).unwrap());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::ActionDone { action: 0, .. })));
+        assert_eq!(confirmed(), [approval]);
+        assert_eq!(starts(&started), [start(&std::fs::canonicalize(&dir).unwrap(), &["--stdio", "x y", ""])]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_due_follow_tick_leaves_an_unconfirmed_server_blocked() {
+        let dir = scratch("follow-due-server");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        let started = fake_server(&dir);
+        let path = dir.join("board.toml");
+        std::fs::write(&path, r#"
+title = "Follow a server"
+[[source]]
+id = "s"
+command = ["./srv.sh", "--stdio"]
+tool = "stats"
+refresh_every = "5s"
+[[panel]]
+title = "N"
+source = "s"
+kind = "kpi"
+value = "n"
+"#).unwrap();
+        let (_, board) = load(path.to_str().unwrap()).unwrap();
+        let every = Duration::from_secs(board.sources[0].every.unwrap());
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        d.print = true;
+        let mut out = Vec::new();
+        let mut tick = false;
+        follow::run(&mut d, None, &mut out, |_| {
+            if tick {
+                return false;
+            }
+            // The initial refusal sets done_at. Wait a whole interval after
+            // that snapshot so the first loop iteration is actually due.
+            std::thread::sleep(every);
+            tick = true;
+            true
+        }).unwrap();
+        assert!(tick);
+        assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
+        assert_eq!(out.split(|&b| b == b'\n').filter(|line| !line.is_empty()).count(), 1);
+        assert!(!store.exists() && starts(&started).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn live_ticks_and_actions_that_reuse_a_source_start_its_server_only_after_a_yes() {
         let dir = scratch("server-reuse");
         ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
@@ -3110,7 +3360,7 @@ kind = "text"
         let url = server_of(&dash);
         assert_eq!(board_server(url, None), Ok((url.clone(), None)));
         // A connector asks by its tool, as before.
-        assert_eq!(trust_label(&dash.sources[1], &dash), Some(Approval::Connector("Gmail search_threads".into())));
+        assert_eq!(trust_label(&dash.sources[1], &dash), Some(Approval::Connector { server: "Gmail".into(), tool: "search_threads".into() }));
         assert_eq!(unconfirmed(&dash, &[0, 1]), [1]);
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);

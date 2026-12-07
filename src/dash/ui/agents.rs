@@ -3454,6 +3454,22 @@ fields = { at = "start", what = "title" }
     }
 
     #[test]
+    fn a_single_click_clears_the_pick_on_an_agent_row() {
+        let mut d = dash(&[title_index("Agents")]);
+        let (t, _) = render(&d, 120, 14);
+        let at = find(&t, "motion");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        let (t, _) = render(&d, 120, 14);
+        assert!(t.backend().buffer()[at].modifier.contains(Modifier::REVERSED));
+
+        d.last_click.as_mut().unwrap().0 = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        let (t, _) = render(&d, 120, 14);
+        assert!(!t.backend().buffer()[at].modifier.contains(Modifier::REVERSED));
+        assert_eq!(d.panels[0].selected, 2);
+    }
+
+    #[test]
     fn agents_click_selects_and_double_click_shows_the_pane() {
         let mut d = dash(&[title_index("Agents")]);
         let (t, s) = render(&d, 120, 14);

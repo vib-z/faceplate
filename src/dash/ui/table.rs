@@ -417,14 +417,16 @@ impl Dash {
         self.status = Some((msg, false));
     }
 
-    /// A header click: sort by that column, or turn it around.
+    /// A header click: sort by that column, turn it around, then clear it.
     pub(super) fn sort_column(&mut self, i: usize, j: usize) {
         let cur = self.charts.arrange.get(&i).and_then(|a| a.sort);
-        let desc = match cur {
-            Some((c, d)) if c == j => !d,
-            _ => self.numeric(i, j),
+        let first = self.numeric(i, j);
+        let next = match cur {
+            Some((c, d)) if c == j && d == first => Some((j, !d)),
+            Some((c, _)) if c == j => None,
+            _ => Some((j, first)),
         };
-        self.sort_to(i, Some((j, desc)));
+        self.sort_to(i, next);
     }
 
     /// `s`: each column one way, then the other, then the next column;
@@ -1032,6 +1034,27 @@ columns = [
         press(&mut d, KeyCode::Char('/'));
         press(&mut d, KeyCode::Char('z'));
         assert!(draw(&d, 60, 12).1.contains("no rows match \"z\""));
+    }
+
+    #[test]
+    fn three_header_clicks_sort_reverse_and_restore_source_order() {
+        let mut d = dash();
+        let source = first_cells(&d);
+        for (arrow, order) in [
+            ("CPU ▼", ["web-2", "api-1", "web-10", "db-1"]),
+            ("CPU ▲", ["web-10", "api-1", "web-2", "db-1"]),
+        ] {
+            let (t, _) = draw(&d, 60, 12);
+            let at = super::super::tests::board_hit(&d, &t, Hit::Column(0, 1));
+            d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: at.0, row: at.1, modifiers: KeyModifiers::NONE });
+            assert!(draw(&d, 60, 12).1.contains(arrow));
+            assert_eq!(first_cells(&d), order);
+        }
+        let (t, _) = draw(&d, 60, 12);
+        let (column, row) = super::super::tests::board_hit(&d, &t, Hit::Column(0, 1));
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row, modifiers: KeyModifiers::NONE });
+        assert_eq!(first_cells(&d), source, "the third click restores source order");
+        assert_eq!(d.charts.arrange[&0].sort, None);
     }
 
     #[test]

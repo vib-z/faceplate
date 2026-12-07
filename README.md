@@ -209,7 +209,7 @@ A saved spec reads relative `file` paths from the library folder, so give paths 
 faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~/.cache/rex-mcp-view` folder is moved to the new name and left as a link, and the old `MCP_VIEW_*` variables still work.
 
 - Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
-- The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.
+- Hover for exact values and click to select a row. A second single click clears the highlight. Double-click a row to open its details. `?` lists the keys.
 - Boards are minimal by default: only the content shows until the pane has focus or you click (`--reveal hover` or `both` for the mouse), and the header, footer, panel boxes and controls hide without moving anything. `chrome = "always"` in a dashboard, or `[chrome] mode` and `reveal` in `~/.config/faceplate/settings.toml`, change it (see [docs/DASHBOARDS.md](docs/DASHBOARDS.md#settings)).
 - Inside Rex (a non-empty `$REX_BLOCK`), `faceplate` opens in a new pane to the right of yours unless you pass `--print` or `--json`; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal. Empty `REX_BLOCK` and `REX_SERVER` values are treated as unset.
 

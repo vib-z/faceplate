@@ -319,8 +319,8 @@ pub struct Dash {
     chrome: chrome::State,
     /// What reveals minimal chrome (settings.toml, `--reveal`).
     pub reveal: crate::dash::spec::Reveal,
-    /// The frame of the last key or click: the selection shows only after
-    /// one, and fades 30 s later.
+    /// The frame that showed the selection. A key or a row click can show
+    /// it for 30 s; a click can hide it while keeping the row's index.
     touched: Option<u64>,
     /// Tests of one kind in its box: keep the box on a one-panel board.
     #[cfg(test)]
@@ -580,9 +580,8 @@ impl Dash {
             .max(1)
     }
 
-    /// Panel `i` shows its selected row (inverse, and in the caption): it
-    /// has focus and the owner pressed a key or clicked in the last 30 s. At
-    /// rest nothing is drawn selected; the index is kept for the next key.
+    /// Panel `i` has focus and its selection is still shown (inverse and
+    /// in the caption). The index is kept when the highlight goes away.
     pub(super) fn picked(&self, i: usize) -> bool {
         i == self.focus && self.touched.is_some_and(|t| self.tick().frame.saturating_sub(t) < SELECTION_HOLDS)
     }
@@ -689,7 +688,7 @@ impl Dash {
     }
 
     pub fn open_detail(&mut self, panel: usize) {
-        if self.collab_enter(panel) || self.card_enter(panel) {
+        if self.changelog_enter(panel) {
             return;
         }
         let p = &self.dash.panels[panel];
@@ -964,8 +963,13 @@ impl Dash {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
         }
-        self.chrome_key();
         self.touched = Some(self.tick().frame);
+        self.press_key(k)
+    }
+
+    /// Dispatch a key, including a click on a hint that names a key.
+    fn press_key(&mut self, k: KeyEvent) -> Option<Effect> {
+        self.chrome_key();
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && k.code == KeyCode::Char('p')
             && matches!(self.popup, None | Some(Popup::Help))
@@ -1040,7 +1044,11 @@ impl Dash {
             KeyCode::PageUp => self.move_by(-(self.view(self.focus) as i64)),
             KeyCode::Home | KeyCode::Char('g') => self.select(self.focus, 0),
             KeyCode::End | KeyCode::Char('G') => self.select(self.focus, usize::MAX),
-            KeyCode::Enter => self.open_detail(self.focus),
+            KeyCode::Enter => {
+                if !self.collab_enter(self.focus) && !self.badges_enter(self.focus) {
+                    self.open_detail(self.focus);
+                }
+            }
             KeyCode::Char('?') => self.popup = Some(Popup::Help),
             KeyCode::Char('@') => self.open_toasts(),
             KeyCode::Char('r') => return self.refresh_all(),
@@ -1072,9 +1080,6 @@ impl Dash {
         if self.chrome_mouse(m.kind, hit) {
             return None;
         }
-        if matches!(m.kind, MouseEventKind::Down(_)) {
-            self.touched = Some(self.tick().frame);
-        }
         match m.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 self.hover = hit;
@@ -1100,11 +1105,6 @@ impl Dash {
         };
         let double = matches!((&self.last_click, hit), (Some((t, h, r)), Some(now)) if *h == now && *r == record && t.elapsed() < Duration::from_millis(400));
         self.last_click = hit.map(|h| (Instant::now(), h, record));
-        if self.popup.is_none()
-            && let Some(effect) = self.chips_click(hit)
-        {
-            return effect;
-        }
         if self.popup.is_some() {
             return match hit {
                 Some(Hit::Command(k)) if matches!(self.popup, Some(Popup::Commands { .. })) => {
@@ -1126,6 +1126,11 @@ impl Dash {
                 _ => None,
             };
         }
+        let picked = self.picked(self.focus).then(|| (self.focus, self.panels[self.focus].selected));
+        self.touched = None;
+        if let Some(effect) = self.chips_click(hit) {
+            return effect;
+        }
         match hit? {
             Hit::Panel(i) => self.set_focus(i),
             Hit::Title(i) | Hit::Strip(i) => {
@@ -1143,9 +1148,12 @@ impl Dash {
             Hit::Item(i, j) => {
                 let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
-                self.select(i, j);
-                if double {
-                    self.open_detail(i);
+                if double || picked != Some((i, j)) {
+                    self.select(i, j);
+                    self.touched = Some(self.tick().frame);
+                    if double && !self.collab_enter(i) {
+                        self.open_detail(i);
+                    }
                 }
             }
             Hit::Refresh => return self.refresh_all(),
@@ -1159,7 +1167,7 @@ impl Dash {
                 self.set_focus(i);
                 self.sort_column(i, j);
             }
-            Hit::Press(k) => return self.key(KeyEvent::from(k)),
+            Hit::Press(k) => return self.press_key(KeyEvent::from(k)),
             Hit::Chip(i, k) => self.chip_click(i, k),
             _ => {}
         }
@@ -3475,6 +3483,147 @@ mod tests {
         let t = render(&d, 100, 50);
         let zoe = find(&t, "Zoe Adams");
         assert_eq!(d.hit_at(zoe.0, zoe.1), Some(Hit::Item(6, 7)));
+    }
+
+    pub(super) fn board_hit(d: &Dash, t: &Terminal<TestBackend>, hit: Hit) -> (u16, u16) {
+        let area = t.backend().buffer().area;
+        (0..area.height)
+            .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+            .find(|&(x, y)| d.hit_at(x, y) == Some(hit))
+            .unwrap_or_else(|| panic!("{hit:?} is not on the board"))
+    }
+
+    #[test]
+    fn a_bar_click_picks_again_after_unselect_and_a_double_click_opens_details() {
+        let spec = Dashboard::parse(r#"
+title = "Plan usage"
+chrome = "none"
+[[source]]
+id = "usage"
+file = "usage.json"
+[[panel]]
+title = "Weekly usage"
+source = "usage"
+kind = "bar"
+group_by = "rows[].plan"
+value = "rows[].usage"
+"#).unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: text_result(json!({"rows": [
+                {"plan": "Claude week", "usage": 60},
+                {"plan": "Codex week", "usage": 30},
+            ]})),
+        });
+        d.hold_still();
+        let draw = |d: &Dash| render(d, 120, 50);
+        let picked_cells = |t: &Terminal<TestBackend>| {
+            t.backend().buffer().content().iter()
+                .filter(|c| c.modifier.contains(Modifier::REVERSED))
+                .count()
+        };
+        let rest = draw(&d);
+        assert_eq!(picked_cells(&rest), 0);
+        let row = board_hit(&d, &rest, Hit::Item(0, 1));
+        click(&mut d, row);
+        assert!(picked_cells(&draw(&d)) > 0);
+        assert_eq!((d.focus, d.panels[0].selected), (0, 1));
+
+        // Let the double-click interval pass without waiting in real time.
+        d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        click(&mut d, row);
+        assert_eq!(picked_cells(&draw(&d)), 0, "the second single click clears the highlight");
+        assert_eq!((d.focus, d.panels[0].selected), (0, 1));
+        assert!(d.popup.is_none());
+        assert!(!d.panels[0].unpicked);
+
+        d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        click(&mut d, row);
+        assert!(picked_cells(&draw(&d)) > 0, "a single click picks the bar again");
+        d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        click(&mut d, row);
+        assert_eq!(picked_cells(&draw(&d)), 0);
+
+        d.key(key(KeyCode::Up));
+        assert_eq!(d.panels[0].selected, 0, "arrows start at the last picked bar");
+        assert!(picked_cells(&draw(&d)) > 0);
+        // Double-click from rest, and then while the bar is already picked.
+        for already_picked in [false, true] {
+            if !already_picked {
+                d.touched = None;
+            }
+            d.last_click = None;
+            let row = board_hit(&d, &draw(&d), Hit::Item(0, 0));
+            click(&mut d, row);
+            click(&mut d, row);
+            assert!(matches!(d.popup, Some(Popup::Detail { panel: Some(0), .. })));
+            assert_eq!(d.panels[0].selected, 0);
+            assert!(d.picked(0), "the double-click leaves the bar picked");
+            d.popup = None;
+        }
+    }
+
+    #[test]
+    fn a_click_off_the_rows_clears_the_pick_without_losing_focus_or_title_zoom() {
+        for target in [Hit::Panel(4), Hit::Title(4)] {
+            let mut d = sample();
+            d.dash.chrome = crate::dash::spec::Chrome::Always;
+            let t = render(&d, 120, 50);
+            let row = board_hit(&d, &t, Hit::Item(4, 1));
+            click(&mut d, row);
+            let target_cell = board_hit(&d, &render(&d, 120, 50), target);
+            click(&mut d, target_cell);
+            assert_eq!(d.focus, 4);
+            assert_eq!(d.panels[4].selected, 1);
+            assert!(!d.picked(4), "{target:?} draws no row selection");
+            assert!(!d.zoom);
+            if target == Hit::Title(4) {
+                click(&mut d, target_cell);
+                assert!(d.zoom);
+                assert!(!d.picked(4));
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_strip_number_focuses_it_without_showing_a_pick() {
+        let mut d = body::tests::board();
+        d.dash.chrome = crate::dash::spec::Chrome::Always;
+        d.hold_still();
+        d.touch();
+        let t = render(&d, 80, 24);
+        let number = board_hit(&d, &t, Hit::Strip(3));
+        click(&mut d, number);
+        assert_eq!(d.focus, 3);
+        assert!(!d.picked(3), "a strip number has no row to pick");
+        assert!(!d.zoom);
+    }
+
+    #[test]
+    fn facet_mouse_clicks_toggle_the_filter_without_picking_a_row() {
+        let mut d = sample();
+        d.dash.chrome = crate::dash::spec::Chrome::Always;
+        d.dash.panels[6].facets = vec![1];
+        d.recompute(None);
+        d.set_focus(6);
+        d.set_zoom(true);
+        let draw = |d: &Dash| render(d, 120, 50);
+        let row = board_hit(&d, &draw(&d), Hit::Item(6, 1));
+        click(&mut d, row);
+        let total = d.len(6);
+        let chip = board_hit(&d, &draw(&d), Hit::Chip(6, 0));
+        click(&mut d, chip);
+        assert!(d.len(6) < total);
+        assert!(!d.picked(6), "clicking a facet leaves the row highlight off");
+        let chip = board_hit(&d, &draw(&d), Hit::Chip(6, 0));
+        click(&mut d, chip);
+        assert_eq!(d.len(6), total);
+        assert!(!d.picked(6));
+        d.key(key(KeyCode::Char('f')));
+        assert!(d.len(6) < total);
+        d.key(key(KeyCode::Esc));
+        assert_eq!(d.len(6), total);
     }
 
     #[test]

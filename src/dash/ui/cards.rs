@@ -477,11 +477,6 @@ impl Dash {
         }
     }
 
-    /// Enter on a card that opens its own view. False hands it on.
-    pub(super) fn card_enter(&mut self, i: usize) -> bool {
-        self.changelog_enter(i) || self.badges_enter(i)
-    }
-
     /// Hover text a card words itself, with the pinned clock.
     pub(super) fn cards_caption(&self, _i: usize, d: &PanelData, item: usize) -> Option<String> {
         match d {

@@ -138,7 +138,9 @@ pub struct App {
     /// Item awaiting a y/N confirm, with the question.
     confirm: Option<(usize, String)>,
     confirm_fits: Cell<bool>,
+    confirm_written_fits: bool,
     confirm_review: Review,
+    confirm_hint: Option<&'static str>,
     pub keys: &'static str,
     pub quit: bool,
     started: Instant,
@@ -160,7 +162,9 @@ impl App {
             status: Status::idle("ready"),
             confirm: None,
             confirm_fits: Cell::new(false),
+            confirm_written_fits: false,
             confirm_review: Review::default(),
+            confirm_hint: None,
             keys: "↑↓ scroll · q quit",
             quit: false,
             started: Instant::now(),
@@ -229,11 +233,18 @@ impl App {
         self.confirm = Some((i, question));
         self.confirm_fits.set(false);
         self.confirm_review = Review::default();
+        self.confirm_hint = None;
         self.status = Status::idle("waiting for confirm");
     }
 
     fn confirm_written(&mut self) {
-        if self.confirm.is_some() && self.confirm_fits.get() {
+        let fits = self.confirm_fits.get();
+        if self.confirm_written_fits != fits {
+            // A question that just grew enough to show in full must wait again.
+            self.confirm_review = Review::default();
+            self.confirm_written_fits = fits;
+        }
+        if self.confirm.is_some() {
             self.confirm_review.shown.get_or_insert_with(Instant::now);
         } else {
             self.confirm_review = Review::default();
@@ -243,16 +254,21 @@ impl App {
     pub fn key(&mut self, code: KeyCode) -> Option<Action> {
         if let Some((i, _)) = &self.confirm {
             let i = *i;
+            if matches!(code, KeyCode::Char('y' | 'Y' | 'n' | 'N'))
+                && let Some(why) = self.confirm_review.too_soon()
+            {
+                self.confirm_hint = Some(why);
+                return None;
+            }
             match code {
-                KeyCode::Char('y' | 'Y')
-                    if self.confirm_fits.get() && self.confirm_review.too_soon().is_none() =>
-                {
+                KeyCode::Char('y' | 'Y') if self.confirm_fits.get() => {
                     self.confirm = None;
+                    self.confirm_hint = None;
                     return Some(Action::Confirmed(i));
                 }
-                KeyCode::Char('n' | 'N') if self.confirm_review.too_soon().is_some() => {}
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
                     self.confirm = None;
+                    self.confirm_hint = None;
                     self.status = Status::idle("cancelled");
                 }
                 _ => {}
@@ -357,6 +373,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ),
         Status::Error(m) => (m.clone(), p.bad),
     };
+    let (msg, color) = app.confirm_hint.map_or((msg.as_str(), color), |hint| (hint, p.warn));
     let footer = Line::from(vec![
         Span::styled(format!(" {msg}"), Style::default().fg(color)),
         Span::styled("  ", Style::default()),
@@ -380,7 +397,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             text.push(Line::styled(answer, Style::default().fg(p.muted)));
         } else {
             text = hard_wrap(
-                Line::styled("Make the pane bigger · Esc cancels", Style::default().fg(p.warn)),
+                Line::styled("Make the pane bigger · n or Esc cancels", Style::default().fg(p.warn)),
                 inner_w,
             );
         }
@@ -700,6 +717,49 @@ mod tests {
         assert!(app.confirm.is_some(), "a queued n cancelled the call");
         app.confirm_review.shown = Some(Instant::now() - crate::dash::command::GUARD);
         assert!(matches!(app.key(KeyCode::Char('Y')), Some(Action::Confirmed(0))));
+    }
+
+    #[test]
+    fn connect_confirmation_can_be_declined_when_it_does_not_fit() {
+        let mut app = App::new(Palette::preset(Preset::Terminal), "server", &[]).unwrap();
+        app.items.push(Item {
+            label: "write".into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        app.confirm_call(0);
+        let mut term = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        app.confirm_written();
+        assert!(!app.confirm_fits.get());
+        assert!(app.key(KeyCode::Char('n')).is_none());
+        assert!(app.confirm.is_some(), "a queued n cancelled the question");
+        if let Some(shown) = &mut app.confirm_review.shown {
+            *shown -= crate::dash::command::GUARD;
+        }
+        assert!(app.key(KeyCode::Char('y')).is_none(), "the question did not fit");
+        assert!(app.key(KeyCode::Char('n')).is_none());
+        assert!(app.confirm.is_none(), "n did not cancel the question after the wait");
+    }
+
+    #[test]
+    fn connect_confirmation_shows_the_shared_wait_hint_for_early_answers() {
+        let mut app = App::new(Palette::preset(Preset::Terminal), "server", &[]).unwrap();
+        app.items.push(Item {
+            label: "write".into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
+        for answer in ['y', 'n'] {
+            app.confirm_call(0);
+            term.draw(|f| draw(f, &app)).unwrap();
+            app.confirm_written();
+            let hint = app.confirm_review.too_soon().unwrap();
+            assert!(app.key(KeyCode::Char(answer)).is_none());
+            assert!(app.confirm.is_some());
+            term.draw(|f| draw(f, &app)).unwrap();
+            let screen: String = term.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+            assert!(screen.contains(hint), "early {answer} did not show the shared wait hint: {screen}");
+        }
     }
 
     #[test]

@@ -93,6 +93,7 @@ pub struct Inventory {
     pub tools: Vec<Value>,
     pub resources: Vec<Value>,
     pub prompts: Vec<Value>,
+    pub dropped: usize,
 }
 
 /// rmcp gives a page with an invalid name back as a custom JSON result.
@@ -176,14 +177,11 @@ pub async fn inventory(peer: &Peer<RoleClient>) -> Result<Inventory> {
     } else {
         (vec![], 0)
     };
-    let dropped = dropped_tools + dropped_prompts;
-    if dropped > 0 {
-        eprintln!("Skipped {dropped} entries in the server's tool and prompt lists because each needs a text name.");
-    }
     Ok(Inventory {
         tools,
         resources,
         prompts,
+        dropped: dropped_tools + dropped_prompts,
     })
 }
 
@@ -385,7 +383,76 @@ mod client_server {
         let names = |items: &[Value]| items.iter().map(|item| item["name"].clone()).collect::<Vec<_>>();
         assert_eq!(names(&inv.tools), [json!("first"), json!("second")]);
         assert_eq!(names(&inv.prompts), [json!("prompt"), json!("next")]);
+        assert_eq!(inv.dropped, 5);
         server.await.unwrap();
+    }
+
+    #[test]
+    fn board_read_only_mcp_fetch_leaves_stderr_empty() {
+        const CHILD: &str = "FACEPLATE_TEST_BOARD_MCP_FETCH";
+        if std::env::var_os(CHILD).is_some() {
+            let server = r#"
+import json, sys
+
+replies = {
+    'initialize': {
+        'protocolVersion': '2025-11-25',
+        'serverInfo': {'name': 'fixture', 'version': '1'},
+        'capabilities': {'tools': {}},
+    },
+    'tools/list': {'tools': [
+        {'name': 'stats', 'inputSchema': {}, 'annotations': {'readOnlyHint': True}},
+        {'inputSchema': {}},
+    ]},
+    'tools/call': {'content': [], 'structuredContent': {'count': 7}},
+}
+for line in sys.stdin:
+    request = json.loads(line)
+    if 'id' not in request:
+        continue
+    method = request['method']
+    reply = {'jsonrpc': '2.0', 'id': request['id']}
+    if method == 'server/discover':
+        reply['error'] = {'code': -32601, 'message': 'Method not found'}
+    else:
+        if method == 'tools/call':
+            assert request['params']['name'] == 'stats'
+        reply['result'] = replies[method]
+    print(json.dumps(reply), flush=True)
+"#;
+            let target = Target::Stdio {
+                command: vec!["python3".into(), "-c".into(), server.into()],
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = runtime.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    call_read_only(&target, None, "stats", &json!({})),
+                )
+                .await
+                .expect("the fixture did not finish")
+                .unwrap()
+            });
+            assert_eq!(result["structuredContent"], json!({"count": 7}));
+            return;
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mcp::client_server::board_read_only_mcp_fetch_leaves_stderr_empty",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+        assert!(stderr.is_empty(), "board MCP fetch wrote to stderr: {stderr}");
     }
 
     #[tokio::test]

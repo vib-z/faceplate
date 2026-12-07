@@ -484,6 +484,13 @@ fn tool_summary(t: &Value) -> Value {
     })
 }
 
+fn report_dropped_entries(dropped: usize) {
+    if dropped > 0 {
+        let entries = if dropped == 1 { "entry" } else { "entries" };
+        eprintln!("Skipped {dropped} {entries} in the server's tool and prompt lists because each needs a text name.");
+    }
+}
+
 fn connect(
     cli: &Cli,
     mode: Mode,
@@ -509,6 +516,7 @@ fn connect(
     ))?;
     let peer = client.peer().clone();
     let inv = rt.block_on(mcp::inventory(&peer))?;
+    report_dropped_entries(inv.dropped);
     let server = peer
         .peer_info()
         .map(|i| serde_json::to_value(&*i).unwrap_or_default())
@@ -783,14 +791,19 @@ fn save(
     match &view.source {
         Source::Mcp { target } => {
             let rt = tokio::runtime::Runtime::new()?;
-            let found = rt.block_on(async {
+            let inv = rt.block_on(async {
                 let client = mcp::connect(target, None, mcp::Handler { progress: None }).await?;
                 let inv = mcp::inventory(client.peer()).await;
                 client.cancel().await.ok();
-                anyhow::Ok(inv?.tools.into_iter().find(|t| t["name"] == tool))
+                inv
             })?;
-            let t = found.with_context(|| format!("the server has no tool {tool}"))?;
-            if !mcp::read_only(&t) {
+            report_dropped_entries(inv.dropped);
+            let t = inv
+                .tools
+                .iter()
+                .find(|t| t["name"] == tool)
+                .with_context(|| format!("the server has no tool {tool}"))?;
+            if !mcp::read_only(t) {
                 bail!(
                     "{tool} is not marked readOnlyHint: true, so it cannot refresh on its own; not saved"
                 );

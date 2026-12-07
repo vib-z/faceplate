@@ -15,7 +15,7 @@ Nothing that could change anything.
 
 Faceplate locks the approval store while it saves a yes, so simultaneous saves keep both answers. It writes and syncs the complete store in a temporary file before renaming it into place.
 
-`faceplate save` and `faceplate connect` quote and escape both names in their confirmations. The `connect` prompt wraps by character and accepts `y` after the whole question has been on screen for 250 ms. Tools and prompts without a text name are left out of the list. Faceplate reports how many it left out.
+`faceplate save` and `faceplate connect` quote and escape both names in their confirmations. The `connect` prompt wraps by character and accepts `y` after the whole question has been on screen for 250 ms. After the same wait, `n` can cancel even if the question does not fit. Tools and prompts without a text name are left out of the list. `connect` and `save` print the count outside the full-screen view. Boards leave them out silently.
 
 ## Actions
 

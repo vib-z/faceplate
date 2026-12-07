@@ -1295,17 +1295,20 @@ impl Dash {
         Style::default().fg(fg)
     }
 
-    /// Commands in the read-only question, each its own block of lines, cut
-    /// by character, as a confirm is, so no space hides at a row's end;
+    /// A line of the read-only question that shows a value a yes covers,
+    /// cut by character, as a confirm is, so no space hides at a row's end;
     /// never wider than the popup can be.
+    fn exact(&self, line: Line<'static>, area: Rect) -> Vec<Line<'static>> {
+        super::command::hard_wrap(line, area.width.saturating_sub(2).min(90).saturating_sub(4) as usize)
+    }
+
+    /// Commands in the read-only question, each its own block of lines.
     fn command_rows(&self, commands: &[Vec<String>], area: Rect) -> Vec<Line<'static>> {
-        let cut = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
         let mut l = vec![];
         for c in commands {
             l.push(Line::from(""));
             for s in c {
-                let line = Line::from(Span::styled(s.clone(), self.st(self.palette.text)));
-                l.extend(super::command::hard_wrap(line, cut));
+                l.extend(self.exact(Line::from(Span::styled(s.clone(), self.st(self.palette.text))), area));
             }
         }
         l.push(Line::from(""));
@@ -2788,10 +2791,13 @@ impl Dash {
                         self.st(pal.text),
                     )));
                     // Lossless: `spec_is_utf8` refuses such a board whose path is not UTF-8.
-                    l.push(Line::from(vec![
-                        Span::styled("board  ", self.st(pal.muted)),
-                        Span::styled(super::command::quoted(&self.dash.spec.to_string_lossy()), self.st(pal.text)),
-                    ]));
+                    l.extend(self.exact(
+                        Line::from(vec![
+                            Span::styled("board  ", self.st(pal.muted)),
+                            Span::styled(super::command::quoted(&self.dash.spec.to_string_lossy()), self.st(pal.text)),
+                        ]),
+                        area,
+                    ));
                     l.push(Line::from(""));
                 }
                 if !tools.is_empty() {
@@ -2801,12 +2807,15 @@ impl Dash {
                         self.st(pal.text),
                     )));
                     l.push(Line::from(""));
-                    l.extend(tools.iter().map(|t| {
-                        Line::from(vec![
-                            Span::styled("• ", self.st(pal.accent)),
-                            Span::styled(t.clone(), self.st(pal.text)),
-                        ])
-                    }));
+                    for t in tools {
+                        l.extend(self.exact(
+                            Line::from(vec![
+                                Span::styled("• ", self.st(pal.accent)),
+                                Span::styled(t.clone(), self.st(pal.text)),
+                            ]),
+                            area,
+                        ));
+                    }
                     l.push(Line::from(""));
                 }
                 if !commands.is_empty() {
@@ -2867,7 +2876,8 @@ impl Dash {
             .clamp(30, 90)
             .min(area.width.saturating_sub(2) as usize) as u16;
         // Long lines wrap: the confirm shows the whole tool and every
-        // argument, cut by character so no space hides at a row's end.
+        // argument, cut by character so no space hides at a row's end. The
+        // read-only question cut its values above, and lets its own words wrap.
         let lines: Vec<Line> = match popup {
             Popup::Confirm { .. } => lines
                 .into_iter()

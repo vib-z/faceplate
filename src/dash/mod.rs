@@ -2676,6 +2676,297 @@ kind = "text"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A popup as a person sees it at `w`×`h`: every row of its body, paged
+    /// through with PgDn, and whether `y` then takes it. No rows when the
+    /// popup has no room for any.
+    fn look(d: &mut Dash, w: u16, h: u16) -> (Vec<String>, bool) {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let mut body: Vec<Option<String>> = vec![];
+        let mut cells = None;
+        loop {
+            t.draw(|f| d.draw(f)).unwrap();
+            let r = d.review().expect("a question is open");
+            if r.page == 0 {
+                body.clear();
+                break;
+            }
+            // The popup's box is every cell drawn as the popup; its body
+            // starts a row below its top border, two cells in from each side.
+            let (x0, y0, x1) = *cells.get_or_insert_with(|| {
+                let (mut x0, mut y0, mut x1) = (u16::MAX, u16::MAX, 0);
+                for y in 0..h {
+                    for x in 0..w {
+                        if d.hit_at(x, y) == Some(ui::Hit::Popup) {
+                            (x0, y0, x1) = (x0.min(x), y0.min(y), x1.max(x));
+                        }
+                    }
+                }
+                (x0, y0, x1)
+            });
+            let Some(Popup::Confirm { scroll, .. } | Popup::ReadOnly { scroll, .. }) = &d.popup else { unreachable!() };
+            let top = (*scroll).min(r.rows.saturating_sub(r.page));
+            body.resize(r.rows, None);
+            let buf = t.backend().buffer();
+            for k in 0..r.page.min(r.rows - top) {
+                let y = y0 + 1 + k as u16;
+                body[top + k] = Some((x0 + 2..x1.saturating_sub(1)).map(|x| buf[(x, y)].symbol()).collect());
+            }
+            if top + r.page >= r.rows {
+                break;
+            }
+            d.key(KeyEvent::from(KeyCode::PageDown));
+        }
+        d.a_moment_later();
+        let yes = matches!(
+            d.key(KeyEvent::from(KeyCode::Char('y'))),
+            Some(Effect::Run { .. } | Effect::ReadOnly(true))
+        );
+        let body = body.into_iter().collect::<Option<Vec<_>>>().expect("every row was on screen");
+        (body, yes)
+    }
+
+    /// Is `line` drawn exactly, from the start of a row, its wrapped rows
+    /// joined cell by cell? Each line that shows a value ends in a quote or
+    /// JSON's own punctuation, so only the padding after it is let go.
+    fn drawn_exactly(body: &[String], line: &str) -> bool {
+        let cw = body.first().map_or(0, |r| r.chars().count());
+        if cw == 0 {
+            return false;
+        }
+        let n = line.chars().count().div_ceil(cw);
+        body.windows(n).any(|rows| rows.concat().trim_end_matches(' ') == line)
+    }
+
+    /// The whole class of round 1 to 4 findings at once: for every popup
+    /// whose `y` approves or runs something, at every width up to 160 and
+    /// two heights, each value is drawn exactly, read back from the cells,
+    /// or `y` is refused; and two boards one character apart never draw the
+    /// same question that `y` takes.
+    fn every_value_drawn_exactly(only: &str) {
+        let dir = scratch(&format!("sweep-{}", only.replace(|c: char| !c.is_ascii_alphanumeric(), "-")));
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        fake_server(&dir);
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let q = |s: &str| serde_json::to_string(s).unwrap(); // a TOML basic string too
+        let list = |v: &[String]| v.iter().map(|s| q(s)).collect::<Vec<_>>().join(", ");
+        // Words of 1 to 14 letters, one space apart: at most widths some
+        // space falls at a row's end.
+        let words = (1..=14).map(|n| &"abcdefghijklmn"[..n]).collect::<Vec<_>>().join(" ");
+        let gap = format!("{} b", "a".repeat(82));
+        let awkward = |gap: &str| -> Vec<String> {
+            vec![
+                words.clone(),
+                gap.into(),
+                "  lead".into(),
+                "trail  ".into(),
+                "dou  ble".into(),
+                "   ".into(),
+                "z".repeat(130),
+                "e\u{754c}".into(),
+                "e\\u{754c}".into(),
+                "back\\slash".into(),
+            ]
+        };
+        let (main, twin) = (awkward(&gap), awkward(&gap.replace(" b", "b")));
+        let srv = |v: &[String]| list(&[&["./srv.sh".to_string()][..], v].concat());
+        let command = |v: &[String]| {
+            let mut l = vec![
+                format!("in       {}", command::quoted(&real.to_string_lossy())),
+                format!("program  {}", command::quoted(&real.join("srv.sh").to_string_lossy())),
+            ];
+            l.extend(v.iter().enumerate().map(|(i, a)| format!("{:<8} {}", i + 1, command::quoted(a))));
+            l
+        };
+        // An action's args: each awkward value under an awkward key.
+        let args = |v: &[String]| -> (String, Vec<String>) {
+            let mut kv: Vec<(String, String)> = v.iter().map(|s| (format!("k{s}"), s.clone())).collect();
+            kv.sort();
+            let toml = kv.iter().map(|(k, s)| format!("{} = {}", q(k), q(s))).collect::<Vec<_>>().join(", ");
+            let json: serde_json::Map<String, Value> = kv.into_iter().map(|(k, s)| (k, Value::String(s))).collect();
+            let shown = serde_json::to_string_pretty(&json).unwrap().lines().map(|l| format!("  {}", command::ascii(l))).collect();
+            (format!("args = {{ {toml} }}\n"), shown)
+        };
+        let kpi = |id: &str| format!("[[panel]]\ntitle = \"N\"\nsource = \"{id}\"\nkind = \"kpi\"\nvalue = \"n\"\n");
+        let text = "[[source]]\nid = \"f\"\nfile = \"d.json\"\n[[panel]]\ntitle = \"N\"\nsource = \"f\"\nkind = \"text\"\n";
+        std::fs::write(dir.join("d.json"), "{}").unwrap();
+        let tool = "list  items ";
+        // An action fills `{...}` from a row, so its own values hold no brace.
+        let plain = |v: &[String]| -> Vec<String> { v.iter().filter(|s| !s.contains('{')).cloned().collect() };
+        // Each popup as (name, the key that opens it or none for a refresh,
+        // then for each of a board and its twin: its spec and the lines that
+        // must show each value the yes covers).
+        type Board = (String, Vec<String>);
+        let mut cases: Vec<(&str, Option<char>, Board, Board)> = vec![];
+        let mut each = |name, key, spec: &dyn Fn(&[String]) -> Board| cases.push((name, key, spec(&main), spec(&twin)));
+        each("exec source", None, &|v| {
+            (format!("title = \"t\"\n[[source]]\nid = \"s\"\nexec = [{}]\n{}", srv(v), kpi("s")), command(v))
+        });
+        each("MCP stdio source", None, &|v| {
+            (format!("title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [{}]\ntool = \"stats\"\n{}", srv(v), kpi("s")), command(v))
+        });
+        each("connector", None, &|v| {
+            let mut spec = "title = \"t\"\n".to_string();
+            let mut shown = vec![];
+            for (i, server) in v.iter().enumerate() {
+                let tool = &v[(i + 1) % v.len()];
+                spec += &format!("[[source]]\nid = \"c{i}\"\nconnector = {}\ntool = {}\n{}", q(server), q(tool), kpi(&format!("c{i}")));
+                shown.push(format!("• {} {}", command::quoted(server), command::quoted(tool)));
+            }
+            (spec, shown)
+        });
+        each("exec action", Some('e'), &|v| {
+            let v = &plain(v);
+            (format!("title = \"t\"\n{text}[[action]]\nkey = \"e\"\nlabel = \"Run\"\nexec = [{}]\nconfirm = \"Run it?\"\n", srv(v)), command(v))
+        });
+        // Its args are drawn as an HTTP action's are, swept below.
+        each("MCP stdio action", Some('e'), &|v| {
+            let v = &plain(v);
+            let on = [&["./srv.sh".to_string()][..], v].concat().iter().map(|s| command::quoted(s)).collect::<Vec<_>>().join(" ");
+            let mut shown = vec![format!("tool  {} on {on}", command::quoted(tool))];
+            shown.extend(command(v));
+            (
+                format!("title = \"t\"\n{text}[[action]]\nkey = \"e\"\nlabel = \"Note\"\ncommand = [{}]\ntool = {}\nconfirm = \"Note it?\"\n", srv(v), q(tool)),
+                shown,
+            )
+        });
+        // An HTTP action, whose twin differs only in its URL: the round-4
+        // URL, and one with a space at many places.
+        let site = "https://example.invalid/";
+        let urls = [
+            ("MCP HTTP action", format!("{site}{}b", "a".repeat(49)), format!("{site}{} b", "a".repeat(49))),
+            ("MCP HTTP action, spaced URL", format!("{site}{words}"), format!("{site}{}", words.replacen(" abcdefghij", "abcdefghij", 1))),
+        ];
+        for (name, a, b) in urls {
+            let (args, shown) = args(&plain(&main));
+            let post = |url: &str| {
+                let mut shown = shown.clone();
+                shown.push(format!("tool  {} on {}", command::quoted(tool), command::quoted(url)));
+                (format!("title = \"t\"\n{text}[[action]]\nkey = \"e\"\nlabel = \"Post\"\nurl = {}\ntool = {}\n{args}confirm = \"Post it?\"\n", q(url), q(tool)), shown)
+            };
+            cases.push((name, Some('e'), post(&b), post(&a)));
+        }
+        let mut boards = vec![];
+        for (i, (name, key, a, b)) in cases.into_iter().enumerate() {
+            assert_ne!(a, b, "{name}: a twin one character apart");
+            let path = |spec: &str, twin: bool| {
+                let p = dir.join(format!("{i}{}.toml", if twin { "b" } else { "a" }));
+                std::fs::write(&p, spec).unwrap();
+                load(&p.to_string_lossy()).unwrap_or_else(|e| panic!("{name}: {e:#}")).1
+            };
+            boards.push((name, key, (path(&a.0, false), a.1), (path(&b.0, true), b.1)));
+        }
+        // The sessions board: its path, a folder each value deep.
+        let sessions = |gap: &str| {
+            let mut p = dir.join("sessions");
+            for v in awkward(gap) {
+                p = p.join(v);
+            }
+            std::fs::create_dir_all(&p).unwrap();
+            let p = std::fs::canonicalize(p).unwrap().join("b.toml");
+            std::fs::write(&p, format!("title = \"t\"\n[[source]]\nid = \"a\"\nbuiltin = \"agents\"\n{}", kpi("a").replace("\"n\"", "\"summary.sessions\""))).unwrap();
+            let dash = load(&p.to_string_lossy()).unwrap().1;
+            assert_eq!(dash.spec, p);
+            let shown = vec![format!("board  {}", command::quoted(&p.to_string_lossy()))];
+            (dash, shown)
+        };
+        boards.push(("sessions board", None, sessions(&gap), sessions(&gap.replace(" b", "b"))));
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, _rx) = channel::<Msg>();
+        let open = |dash: &Dashboard, key: Option<char>| {
+            let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+            d.interactive = true;
+            match key {
+                Some(c) => assert_eq!(d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c))), None, "{:?}", d.status),
+                None => start_refresh(&mut d, &rt, &tx, (0..dash.sources.len()).collect(), &mut Pending::default()),
+            }
+            assert!(matches!(d.popup, Some(Popup::Confirm { .. } | Popup::ReadOnly { .. })), "no question");
+            d
+        };
+        // Each kind of failure: the first value it shows for, and every
+        // width and height it shows at.
+        let mut failed: BTreeMap<String, (String, Vec<(u16, u16)>)> = BTreeMap::new();
+        let mut fail = |what: String, w, h, why: String| {
+            failed.entry(what).or_insert((why, vec![])).1.push((w, h));
+        };
+        let mut accepted = 0;
+        for (name, key, (a, a_shown), (b, b_shown)) in boards.iter().filter(|b| b.0 == only) {
+            for h in [16, 50] {
+                for w in 1..=160 {
+                    let mut seen = vec![];
+                    for (dash, shown) in [(a, a_shown), (b, b_shown)] {
+                        let (body, yes) = look(&mut open(dash, *key), w, h);
+                        let wrong: Vec<&String> = shown.iter().filter(|l| !drawn_exactly(&body, l)).collect();
+                        if yes && !wrong.is_empty() {
+                            fail(format!("{name}: y took a value not drawn exactly"), w, h, format!("{:?}", wrong[0]));
+                        }
+                        if !yes && wrong.is_empty() && w >= 40 {
+                            fail(format!("{name}: y refused a question drawn exactly"), w, h, String::new());
+                        }
+                        accepted += yes as usize;
+                        seen.push((body, yes));
+                    }
+                    if seen[0].1 && seen[1].1 && seen[0].0 == seen[1].0 {
+                        fail(format!("{name}: two boards one space apart drew the same question"), w, h, String::new());
+                    }
+                }
+            }
+        }
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let report: Vec<String> = failed
+            .iter()
+            .map(|(what, (why, at))| {
+                let at: Vec<String> = at.iter().map(|(w, h)| format!("{w}x{h}")).collect();
+                format!("{what} {why}\n  at {} sizes: {}", at.len(), at.join(" "))
+            })
+            .collect();
+        assert!(report.is_empty(), "{}", report.join("\n"));
+        assert!(accepted > 0, "no {only}");
+    }
+
+    // The sweep, one popup per test so they run side by side.
+    #[test]
+    fn every_value_drawn_exactly_exec_source() {
+        every_value_drawn_exactly("exec source");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_mcp_stdio_source() {
+        every_value_drawn_exactly("MCP stdio source");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_connector() {
+        every_value_drawn_exactly("connector");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_sessions_board() {
+        every_value_drawn_exactly("sessions board");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_exec_action() {
+        every_value_drawn_exactly("exec action");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_mcp_stdio_action() {
+        every_value_drawn_exactly("MCP stdio action");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_mcp_http_action() {
+        every_value_drawn_exactly("MCP HTTP action");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_mcp_http_action_spaced_url() {
+        every_value_drawn_exactly("MCP HTTP action, spaced URL");
+    }
+
     #[test]
     fn an_mcp_action_whose_server_cannot_be_prepared_says_why() {
         let dir = scratch("server-why");

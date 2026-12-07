@@ -149,26 +149,27 @@ pub fn visible(s: &str) -> String {
         .collect()
 }
 
-/// A confirm's line cut into rows exactly `w` cells wide, character by
-/// character: word wrap would hide a space at the end of a row.
+/// A line that shows a value a yes covers, cut into rows exactly `w` cells
+/// wide, character by character, each keeping its span's style. Word wrap
+/// could drop a space at a row's end, and two values would draw alike.
 pub fn hard_wrap(line: Line<'_>, w: usize) -> Vec<Line<'static>> {
-    let style = line.spans.first().map(|s| s.style).unwrap_or_default();
-    if w == 0 || line.width() <= w || line.spans.len() != 1 {
-        let spans = line.spans.into_iter().map(|s| Span::styled(s.content.into_owned(), s.style));
-        return vec![Line::from(spans.collect::<Vec<_>>())];
-    }
-    let mut rows = vec![String::new()];
+    let mut rows: Vec<Vec<Span<'static>>> = vec![vec![]];
     let mut used = 0;
-    for c in line.spans[0].content.chars() {
-        let cw = Span::raw(c.to_string()).width();
-        if used + cw > w {
-            rows.push(String::new());
-            used = 0;
+    for span in &line.spans {
+        let mut piece = String::new();
+        for c in span.content.chars() {
+            let cw = Span::raw(c.to_string()).width();
+            if w > 0 && used > 0 && used + cw > w {
+                rows.last_mut().unwrap().push(Span::styled(std::mem::take(&mut piece), span.style));
+                rows.push(vec![]);
+                used = 0;
+            }
+            piece.push(c);
+            used += cw;
         }
-        rows.last_mut().unwrap().push(c);
-        used += cw;
+        rows.last_mut().unwrap().push(Span::styled(piece, span.style));
     }
-    rows.into_iter().map(|r| Line::from(Span::styled(r, style))).collect()
+    rows.into_iter().map(Line::from).collect()
 }
 
 #[cfg(unix)]

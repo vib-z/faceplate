@@ -4,7 +4,11 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
-use ratatui::text::{Line, Span};
+use ratatui::{
+    buffer::CellWidth,
+    style::Style,
+    text::{Line, Span},
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -138,33 +142,54 @@ pub fn ascii(s: &str) -> String {
         .collect()
 }
 
-/// Text from data with invisible characters (bidi controls, zero widths,
-/// soft hyphens) written as escapes. JSON already escapes ASCII controls.
+/// The board author's words, with controls and invisible format characters
+/// written as escapes. Keep letters, including their combining marks.
 pub fn visible(s: &str) -> String {
-    s.chars()
-        .map(|c| match c.escape_debug().to_string() {
-            e if !c.is_ascii() && e.starts_with('\\') => e,
-            _ => c.to_string(),
-        })
-        .collect()
+    let mut out = String::new();
+    for c in s.chars() {
+        // Unicode's Default_Ignorable_Code_Point, plus line and paragraph
+        // separators. https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+        if c.is_control() || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' |
+            '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' |
+            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' |
+            '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' |
+            '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}' |
+            '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}'
+        ) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    // A mark with a base is visible. A grapheme with no cells would vanish.
+    let text = Span::raw(out);
+    let mut visible = String::new();
+    for g in text.styled_graphemes(Style::default()) {
+        if g.symbol.cell_width() == 0 {
+            visible.extend(g.symbol.chars().flat_map(char::escape_unicode));
+        } else {
+            visible.push_str(g.symbol);
+        }
+    }
+    visible
 }
 
-/// A line that shows a value a yes covers, cut into rows exactly `w` cells
-/// wide, character by character, each keeping its span's style. Word wrap
-/// could drop a space at a row's end, and two values would draw alike.
+/// Cut at cell boundaries, keeping span styles and graphemes. ASCII values
+/// cut character by character, with spaces at the ends of rows preserved.
 pub fn hard_wrap(line: Line<'_>, w: usize) -> Vec<Line<'static>> {
     let mut rows: Vec<Vec<Span<'static>>> = vec![vec![]];
     let mut used = 0;
     for span in &line.spans {
         let mut piece = String::new();
-        for c in span.content.chars() {
-            let cw = Span::raw(c.to_string()).width();
+        for g in span.styled_graphemes(Style::default()) {
+            let cw = g.symbol.cell_width() as usize;
             if w > 0 && used > 0 && used + cw > w {
                 rows.last_mut().unwrap().push(Span::styled(std::mem::take(&mut piece), span.style));
                 rows.push(vec![]);
                 used = 0;
             }
-            piece.push(c);
+            piece.push_str(g.symbol);
             used += cw;
         }
         rows.last_mut().unwrap().push(Span::styled(piece, span.style));

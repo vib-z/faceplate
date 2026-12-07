@@ -19,7 +19,7 @@ Faceplate locks the approval store while it saves a yes, so simultaneous saves k
 
 ## Actions
 
-An action runs only from its key or button, after a y/N that shows the exact tool and its final arguments (and the command that starts its MCP server, when it has one), or the exact program and arguments. Names and values are shown in plain ASCII, with every other character escaped as `\u{...}`, as in the prompt above. An action's `label` and `confirm` text are the board author's own words and are shown as written: they are not covered by a yes and cannot change what runs. Never during a refresh, never in `--print` or `--json`, never without a terminal.
+An action runs only from its key or button, after a y/N that shows the exact tool and its final arguments (and the command that starts its MCP server, when it has one), or the exact program and arguments. Names and values are shown in plain ASCII, with every other character escaped as `\u{...}`, as in the prompt above. The action's label is in the popup border. Each row of the board author's question starts with a vertical bar, including wrapped rows. Ordinary text keeps its script and width. Controls and invisible format characters are shown as escapes like `\u{200b}`. If the action asks for text first, its Input popup shows the selected row's target in the same ASCII escapes as the confirm and wraps it by character. Enter opens the confirm. Never during a refresh, never in `--print` or `--json`, never without a terminal.
 
 ## Untrusted content
 

@@ -3099,7 +3099,10 @@ fields = { at = "start", what = "title" }
             let (mut d, dir) = stub_dash(send, "block:a3");
             d.request_action(0);
             let (_, s) = render(&d, 100, 30);
-            assert!(s.contains("for  lead") && s.contains("block_id \"block:a3\""), "the popup names its target:\n{s}");
+            assert!(
+                s.contains(r#"for  "lead \u{b7} blocked" | "block_id": "block:a3""#),
+                "the popup names its target:\n{s}"
+            );
             for c in "yes".chars() {
                 key(&mut d, KeyCode::Char(c));
             }

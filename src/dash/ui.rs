@@ -751,13 +751,20 @@ impl Dash {
             let target = match (action.panel, &row) {
                 (Some(p), Some(r)) => {
                     let ps = &self.panels[p];
-                    let caption = ps.data.as_ref().ok().and_then(|d| d.caption(ps.selected, &self.dash.panels[p].fmt));
-                    let ids = super::command::target(&action.args, r)
-                        .iter()
-                        .map(|(k, v)| format!("{k} {}", super::command::visible(&v.to_string())))
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    caption.into_iter().chain((!ids.is_empty()).then_some(ids)).collect::<Vec<_>>().join(" · ")
+                    use super::command::{ascii, quoted};
+                    let caption = ps.data.as_ref()
+                        .ok()
+                        .and_then(|d| d.caption(ps.selected, &self.dash.panels[p].fmt))
+                        .map(|caption| quoted(&caption));
+                    let targets = super::command::target(&action.args, r);
+                    let ids = targets.iter().map(|(k, v)| {
+                        let value = match action.via {
+                            Via::Exec => quoted(&super::exec_arg(v)),
+                            _ => ascii(&v.to_string()),
+                        };
+                        format!("{}: {value}", quoted(k))
+                    });
+                    caption.into_iter().chain(ids).collect::<Vec<_>>().join(" | ")
                 }
                 _ => String::new(),
             };
@@ -1295,9 +1302,8 @@ impl Dash {
         Style::default().fg(fg)
     }
 
-    /// A line of the read-only question that shows a value a yes covers,
-    /// cut by character, as a confirm is, so no space hides at a row's end;
-    /// never wider than the popup can be.
+    /// A value line cut by character so no space hides at a row's end.
+    /// The cut is never wider than the popup can be.
     fn exact(&self, line: Line<'static>, area: Rect) -> Vec<Line<'static>> {
         super::command::hard_wrap(line, area.width.saturating_sub(2).min(90).saturating_sub(4) as usize)
     }
@@ -2582,6 +2588,17 @@ impl Dash {
             return self.draw_inspector(f, area, *i, title, lines, *scroll);
         }
         let pal = &self.palette;
+        let words = match popup {
+            Popup::Confirm { action, .. } => Some(self.dash.actions[*action].confirm.as_str()),
+            Popup::Input { action, .. } => self.dash.actions[*action].input.as_deref(),
+            _ => None,
+        }
+        .map(|text| {
+            Span::styled(
+                super::command::visible(text),
+                self.st(pal.text).add_modifier(Modifier::BOLD),
+            )
+        });
         let (title, color, lines, buttons, scroll): PopupParts = match popup {
             Popup::Commands { .. } => unreachable!("drawn by draw_commands above"),
             Popup::Detail {
@@ -2665,16 +2682,15 @@ impl Dash {
                 ..
             } => {
                 let a = &self.dash.actions[*action];
-                let ask = a.input.clone().unwrap_or_default();
-                let mut l = vec![Line::from(Span::styled(
-                    ask,
-                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                ))];
+                let mut l = vec![];
                 if !target.is_empty() {
-                    l.push(Line::from(vec![
-                        Span::styled("for  ", self.st(pal.muted)),
-                        Span::styled(target.clone(), self.st(pal.accent)),
-                    ]));
+                    l.extend(self.exact(
+                        Line::from(vec![
+                            Span::styled("for  ", self.st(pal.muted)),
+                            Span::styled(target.clone(), self.st(pal.accent)),
+                        ]),
+                        area,
+                    ));
                 }
                 l.extend([
                     Line::from(""),
@@ -2689,7 +2705,7 @@ impl Dash {
                         self.st(pal.muted),
                     )),
                 ]);
-                (a.label.clone(), pal.accent, l, vec![], 0)
+                (super::command::visible(&a.label), pal.accent, l, vec![], 0)
             }
             Popup::Confirm {
                 action,
@@ -2699,10 +2715,6 @@ impl Dash {
             } if matches!(self.dash.actions[*action].via, Via::Exec) => {
                 let a = &self.dash.actions[*action];
                 let mut l = vec![
-                    Line::from(Span::styled(
-                        a.confirm.clone(),
-                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                    )),
                     Line::from(""),
                     Line::from(Span::styled(
                         "runs, without a shell, each argument as written:",
@@ -2711,7 +2723,7 @@ impl Dash {
                 ];
                 l.extend(c.lines().into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
                 (
-                    a.label.clone(),
+                    super::command::visible(&a.label),
                     pal.warn,
                     l,
                     vec![
@@ -2730,10 +2742,6 @@ impl Dash {
             } => {
                 let a = &self.dash.actions[*action];
                 let mut l = vec![
-                    Line::from(Span::styled(
-                        a.confirm.clone(),
-                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                    )),
                     Line::from(""),
                     Line::from(vec![
                         Span::styled("tool  ", self.st(pal.muted)),
@@ -2766,7 +2774,7 @@ impl Dash {
                     l.extend(c.lines().into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
                 }
                 (
-                    format!("{} {}", self.breathe(), a.label),
+                    format!("{} {}", self.breathe(), super::command::visible(&a.label)),
                     pal.warn,
                     l,
                     vec![
@@ -2871,28 +2879,50 @@ impl Dash {
             .map(|l| l.width())
             .max()
             .unwrap_or(20)
+            .max(words.as_ref().map_or(0, |s| s.width() + 2))
             .max(title.chars().count() + 6);
         let w = (widest + 4)
             .clamp(30, 90)
             .min(area.width.saturating_sub(2) as usize) as u16;
         // Long lines wrap: the confirm shows the whole tool and every
-        // argument, cut by character so no space hides at a row's end. The
-        // read-only question cut its values above, and lets its own words wrap.
+        // argument, cut by character so no space hides at a row's end.
+        // The read-only question and Input popup cut their value lines above.
+        let body_width = w.saturating_sub(4) as usize;
         let lines: Vec<Line> = match popup {
             Popup::Confirm { .. } => lines
                 .into_iter()
-                .flat_map(|l| super::command::hard_wrap(l, w.saturating_sub(4) as usize))
+                .flat_map(|l| super::command::hard_wrap(l, body_width))
                 .collect(),
             _ => lines,
         };
+        // Mark every row of the author's words, even after a wrap. A row
+        // that cannot fit with its mark is left out and keeps y from working.
+        let mut words_fit = true;
+        let mut marked = vec![];
+        if let Some(words) = words {
+            let room = body_width.saturating_sub(2);
+            let gutter = Span::styled(symbols::line::VERTICAL, self.st(pal.muted));
+            for mut row in super::command::hard_wrap(Line::from(words), room) {
+                if body_width < 2 || row.width() > room {
+                    words_fit = false;
+                    continue;
+                }
+                row.spans.splice(..0, [gutter.clone(), Span::raw(" ")]);
+                marked.push(row);
+            }
+        }
+        marked.extend(lines);
         // Ratatui leaves out a character wider than the body, so `y` waits
         // for a body every character fits.
         let fits = {
             use ratatui::buffer::CellWidth;
             let most = w.saturating_sub(4);
-            lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).all(|g| g.symbol.cell_width() <= most)
+            words_fit
+                && marked.iter()
+                    .flat_map(|l| l.styled_graphemes(Style::default()))
+                    .all(|g| g.symbol.cell_width() <= most)
         };
-        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let body = Paragraph::new(marked).wrap(Wrap { trim: false });
         let rows = body.line_count(w.saturating_sub(4));
         let extra = if buttons.is_empty() { 2 } else { 4 };
         let h = (rows + extra).min(area.height.saturating_sub(2) as usize) as u16;
@@ -3445,6 +3475,52 @@ mod tests {
         let t = render(&d, 100, 50);
         let zoe = find(&t, "Zoe Adams");
         assert_eq!(d.hit_at(zoe.0, zoe.1), Some(Hit::Item(6, 7)));
+    }
+
+    #[test]
+    fn author_words_stay_marked_when_the_confirm_wraps() {
+        let mut d = sample();
+        let a = &mut d.dash.actions[0];
+        a.label = "\u{301}Receipt\u{202e}界".into();
+        a.confirm = format!("{}tool  \"example\"\n\u{200b}\t界 Cafe\u{301}", "x".repeat(22));
+        d.request_action(0);
+        let narrow = render(&d, 30, 80);
+        find(&narrow, "│ tool  \"example\"");
+        let wide = render(&d, 120, 40);
+        find(&wide, "\\u{301}Receipt\\u{202e}界");
+        find(&wide, "\\u{a}\\u{200b}\\u{9}界");
+        find(&wide, "Cafe\u{301}");
+        find(&wide, "tool  \"send_receipt\"");
+    }
+
+    #[test]
+    fn input_target_draws_the_same_escaped_value_as_the_confirm() {
+        let mut d = Dash::new(spec(), Palette::preset(Preset::Terminal), vec![]);
+        let a = &mut d.dash.actions[0];
+        a.args = json!({"chosen": "{customer.email}", "message": "{input}"});
+        a.input = Some("Message?".into());
+        let value = "Alpha Beta    Gamma Delta 界\u{200b}\n";
+        let mut row = charge("Ana Lima", "Pro", 49.0);
+        row["customer"]["email"] = json!(value);
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: text_result(json!({"data": [row]})),
+        });
+        d.request_action(0);
+        assert!(matches!(d.popup, Some(Popup::Input { .. })));
+        let escaped = r#""Alpha Beta    Gamma Delta \u{754c}\u{200b}\n""#;
+        let narrow = render(&d, 30, 80);
+        let (x, y) = find(&narrow, "for  ");
+        let buf = narrow.backend().buffer();
+        let target: String = (y..y + 6)
+            .flat_map(|y| (x..x + 24).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+        assert!(target.contains(escaped), "{target:?}");
+        d.key(key(KeyCode::Char('x')));
+        d.key(key(KeyCode::Enter));
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        let wide = render(&d, 120, 40);
+        find(&wide, &format!("\"chosen\": {escaped}"));
     }
 
     #[test]

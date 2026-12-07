@@ -871,12 +871,12 @@ fn spawn_action(
 /// as they print.
 pub fn exec_argv(args: &Value) -> Vec<String> {
     args.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|v| v.as_str().map_or_else(|| mapping::display(v, &mapping::NumFmt::default()), String::from))
-                .collect()
-        })
+        .map(|a| a.iter().map(exec_arg).collect())
         .unwrap_or_default()
+}
+
+fn exec_arg(v: &Value) -> String {
+    v.as_str().map_or_else(|| mapping::display(v, &mapping::NumFmt::default()), String::from)
 }
 
 fn result_lines(result: &Value) -> Vec<String> {
@@ -3082,6 +3082,18 @@ kind = "text"
             }
             (spec, shown)
         });
+        each("connector action", Some('e'), &|v| {
+            let server = &v[1];
+            let (args, mut shown) = args(&plain(&main));
+            shown.push(format!(
+                "tool  {} {} (claude.ai connector, via claude -p)",
+                command::quoted(server), command::quoted(tool)
+            ));
+            (
+                format!("title = \"t\"\n{text}[[action]]\nkey = \"e\"\nlabel = \"Note\"\nconnector = {}\ntool = {}\n{args}confirm = \"Note it?\"\n", q(server), q(tool)),
+                shown,
+            )
+        });
         each("exec action", Some('e'), &|v| {
             let v = &plain(v);
             (format!("title = \"t\"\n{text}[[action]]\nkey = \"e\"\nlabel = \"Run\"\nexec = [{}]\nconfirm = \"Run it?\"\n", srv(v)), command(v))
@@ -3207,6 +3219,11 @@ kind = "text"
     #[test]
     fn every_value_drawn_exactly_connector() {
         every_value_drawn_exactly("connector");
+    }
+
+    #[test]
+    fn every_value_drawn_exactly_connector_action() {
+        every_value_drawn_exactly("connector action");
     }
 
     #[test]

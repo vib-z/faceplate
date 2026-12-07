@@ -26,6 +26,7 @@ use crossterm::event;
 use ratatui::{Terminal, backend::TestBackend};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use serde_json::value::{RawValue, to_raw_value};
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -340,10 +341,10 @@ fn spec_is_utf8(dash: &Dashboard) -> Result<()> {
 /// One yes the owner gave, typed by what it lets run, so no answer for one
 /// kind of source can ever stand for another: a connector named `agents` or
 /// `exec` is still only a connector, and a command's yes never starts an MCP
-/// server, nor a server's runs a command. A connector's yes saves the server
-/// and tool names in separate fields.
+/// server, nor a server's runs a command. A connector's yes names both the
+/// server and the tool.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Approval {
     Connector { server: String, tool: String },
     Exec(String),
@@ -351,6 +352,19 @@ enum Approval {
     /// An MCP server a board starts from a command: its program's path,
     /// folder and arguments.
     Mcp(String),
+}
+
+impl Approval {
+    fn saved_entry(&self) -> serde_json::Result<Box<RawValue>> {
+        // v0.1.1 can read the joined label when the separator is unambiguous.
+        if let Self::Connector { server, tool } = self
+            && !server.contains(' ')
+            && !tool.contains(' ')
+        {
+            return to_raw_value(&json!({ "connector": format!("{server} {tool}") }));
+        }
+        to_raw_value(self)
+    }
 }
 
 /// An entry of the answers file. Older connector answers joined their names
@@ -404,17 +418,28 @@ fn confirmed() -> Vec<Approval> {
 }
 
 fn confirmed_in(path: &Path) -> Vec<Approval> {
-    let all: Vec<Approval> = std::fs::read_to_string(path)
+    read_approvals(path).0
+}
+
+fn read_approvals(path: &Path) -> (Vec<Approval>, Vec<Box<RawValue>>) {
+    let entries: Vec<Box<RawValue>> = std::fs::read_to_string(path)
         .ok()
-        .and_then(|t| serde_json::from_str::<Vec<Saved>>(&t).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(Saved::approval)
-        .collect();
-    match views::moved_config() {
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut all = Vec::new();
+    let mut unrecognised = Vec::new();
+    for entry in entries {
+        match serde_json::from_str::<Saved>(entry.get()) {
+            Ok(saved) => all.extend(saved.approval()),
+            // Keep the original JSON, including any fields we cannot decode.
+            Err(_) => unrecognised.push(entry),
+        }
+    }
+    let all = match views::moved_config() {
         Some((old, new)) => carry_over(all, &old, &new),
         None => all,
-    }
+    };
+    (all, unrecognised)
 }
 
 /// A command confirmed before the rename names its folder under the old
@@ -472,7 +497,7 @@ fn moved_exec(key: &str, old: &str, new: &str) -> Option<String> {
     Some(json!({ "exec": { "program": program, "cwd": cwd, "args": args } }).to_string())
 }
 
-/// Saves every answer typed, so a file written once is all typed after.
+/// Saves typed answers and carries unrecognised entries through unchanged.
 fn remember_read_only(yes: &[Approval]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -488,13 +513,15 @@ fn remember_read_only(yes: &[Approval]) -> Result<()> {
         .context("opening the approval store lock")?;
     lock.lock().context("locking the approval store")?;
 
-    let mut all = confirmed_in(&path);
+    let (mut all, unrecognised) = read_approvals(&path);
     for a in yes {
         if !all.contains(a) {
             all.push(a.clone());
         }
     }
-    views::write_json(&path, &all)
+    let mut entries = all.iter().map(Approval::saved_entry).collect::<serde_json::Result<Vec<_>>>()?;
+    entries.extend(unrecognised);
+    views::write_json(&path, &entries)
 }
 
 /// Connector, command and command-server sources among `ids` the owner has
@@ -2099,6 +2126,94 @@ tool = "other"
         assert_eq!(unconfirmed(&board, &[0, 1, 2, 3]), [0, 1]);
         remember_read_only(&[trust_label(&board.sources[0], &board).unwrap()]).unwrap();
         assert_eq!(unconfirmed(&board, &[0, 1, 2, 3]), [1]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn v011_reads_every_answer_in_a_new_store_with_space_free_names() {
+        // The typed entries read by v0.1.1 at f77710f.
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum ApprovalV011 {
+            Connector(String),
+            Exec(String),
+            Agents(String),
+            Mcp(String),
+        }
+
+        let dir = scratch("store-read-by-v011");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        std::fs::write(&store, r#"[{"connector":"Gmail search_threads"}]"#).unwrap();
+        let exec = r#"{"exec":{"args":[],"cwd":"/tmp","program":"/bin/ls"}}"#;
+        let mcp = r#"{"args":["--stdio"],"cwd":"/tmp","program":"/tmp/server"}"#;
+        remember_read_only(&[
+            Approval::Connector { server: "GitHub".into(), tool: "list_issues".into() },
+            Approval::Exec(exec.into()),
+            Approval::Agents("/board.toml".into()),
+            Approval::Mcp(mcp.into()),
+        ]).unwrap();
+        let text = std::fs::read_to_string(&store).unwrap();
+        let old_reader: Vec<ApprovalV011> = serde_json::from_str(&text).expect("v0.1.1 reads the entire store");
+        assert_eq!(old_reader, [
+            ApprovalV011::Connector("Gmail search_threads".into()),
+            ApprovalV011::Connector("GitHub list_issues".into()),
+            ApprovalV011::Exec(exec.into()),
+            ApprovalV011::Agents("/board.toml".into()),
+            ApprovalV011::Mcp(mcp.into()),
+        ]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_older_stores_even_with_an_unrecognised_entry() {
+        let dir = scratch("older-stores");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        let exec = r#"{"exec":{"args":[],"cwd":"/tmp","program":"/bin/ls"}}"#;
+        let mcp = r#"{"args":["--stdio"],"cwd":"/tmp","program":"/tmp/server"}"#;
+        let entries = [
+            json!({"connector": "Gmail search_threads"}),
+            json!({"exec": exec}),
+            json!({"agents": "/board.toml"}),
+            json!({"mcp": mcp}),
+        ];
+        let expected = [
+            Approval::Connector { server: "Gmail".into(), tool: "search_threads".into() },
+            Approval::Exec(exec.into()),
+            Approval::Agents("/board.toml".into()),
+            Approval::Mcp(mcp.into()),
+        ];
+        // v0.1.0 wrote the first three kinds; v0.1.1 also wrote MCP approvals.
+        for (version, count) in [("v0.1.0", 3), ("v0.1.1", 4)] {
+            let mut entries = entries[..count].to_vec();
+            std::fs::write(&store, serde_json::to_vec_pretty(&entries).unwrap()).unwrap();
+            assert_eq!(confirmed(), expected[..count], "{version} store");
+            entries.insert(1, json!({"future": "/other.toml"}));
+            std::fs::write(&store, serde_json::to_vec_pretty(&entries).unwrap()).unwrap();
+            assert_eq!(confirmed(), expected[..count], "{version} store with an unrecognised entry");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_and_malformed_entries_survive_a_save_without_granting_approval() {
+        let dir = scratch("unrecognised-approvals");
+        let store = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(store.clone()));
+        let future = r#"{"future": { "cwd": "/tmp", "number": 123456789012345678901234567890 }}"#;
+        let malformed = r#"{"connector":{"server":"Gmail","tool":"search_threads","tool":"list_labels"}}"#;
+        let known = Approval::Agents("/known.toml".into());
+        let new = Approval::Connector { server: "Google Calendar".into(), tool: "list_events".into() };
+        std::fs::write(&store, format!(r#"[{future},{{"agents":"/known.toml"}},{malformed}]"#)).unwrap();
+        assert_eq!(confirmed(), [known.clone()]);
+        remember_read_only(&[new.clone()]).unwrap();
+        let text = std::fs::read_to_string(&store).unwrap();
+        assert!(text.contains(future), "{text}");
+        assert!(text.contains(malformed), "{text}");
+        let entries: Vec<Value> = serde_json::from_str(&text).unwrap();
+        assert!(entries.contains(&json!({"connector": {"server": "Google Calendar", "tool": "list_events"}})));
+        assert_eq!(confirmed(), [known, new]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -139,9 +139,13 @@ fn source_key(s: &spec::Source, dir: &Path) -> String {
     let v = match &s.fetch {
         Fetch::File(p) => {
             let p = dir.join(p);
-            json!({ "file": path(&std::fs::canonicalize(&p).unwrap_or(p)) })
+            let p = std::fs::canonicalize(&p).unwrap_or(p);
+            // Not UTF-8: quoted with each odd byte escaped, so two files never
+            // share a key (a canonical path starts with '/', never a quote).
+            json!({ "file": p.to_str().map_or_else(|| format!("{p:?}"), str::to_string) })
         }
         Fetch::Exec(argv) => match &s.run {
+            // Lossless: `Command::resolve` refuses a folder that is not UTF-8.
             Some(Ok(c)) => {
                 json!({ "exec": { "program": c.program, "cwd": path(&c.cwd), "args": c.args } })
             }
@@ -302,6 +306,7 @@ fn trust_label(s: &spec::Source, dash: &Dashboard) -> Option<Approval> {
 
 /// The yes that lets a board start an MCP server from this command.
 fn server_label(c: &command::Command) -> Approval {
+    // Lossless: `Command::resolve` refuses a folder that is not UTF-8.
     let cwd = c.cwd.to_string_lossy();
     Approval::Mcp(json!({ "program": c.program, "cwd": cwd, "args": c.args }).to_string())
 }
@@ -827,7 +832,7 @@ fn start_refresh(
     rt: &tokio::runtime::Runtime,
     tx: &Sender<Msg>,
     ids: Vec<usize>,
-    pending: &mut Vec<usize>,
+    pending: &mut Pending,
 ) {
     let ids: Vec<usize> = ids
         .into_iter()
@@ -858,12 +863,19 @@ fn start_refresh(
         let sessions = ask
             .iter()
             .any(|i| matches!(d.dash.sources[*i].fetch, Fetch::Agents(_)));
-        *pending = ids;
-        for i in ask {
-            if !pending.contains(&i) {
-                pending.push(i);
+        let mut shown: Vec<Approval> = vec![];
+        for l in ask.iter().filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash)) {
+            if !shown.contains(&l) {
+                shown.push(l);
             }
         }
+        let mut ids = ids;
+        for i in ask {
+            if !ids.contains(&i) {
+                ids.push(i);
+            }
+        }
+        *pending = Pending { ids, shown };
         d.popup = Some(Popup::ReadOnly {
             tools,
             commands,
@@ -881,21 +893,27 @@ fn start_refresh(
     launch(d, rt, tx, &run, false);
 }
 
-/// After the read-only question: remember a yes, fail what is still not
-/// confirmed, and fetch the rest.
+/// What waits on the read-only question: the sources to fetch after it,
+/// and exactly the approvals it showed.
+#[derive(Default)]
+struct Pending {
+    ids: Vec<usize>,
+    shown: Vec<Approval>,
+}
+
+/// After the read-only question: a yes saves exactly what the question
+/// showed, nothing else. Then every waiting source is checked against the
+/// saved answers again: what is still not confirmed fails, the rest fetch.
 fn resume(
     d: &mut Dash,
     rt: &tokio::runtime::Runtime,
     tx: &Sender<Msg>,
-    ids: Vec<usize>,
+    pending: Pending,
     yes: bool,
 ) -> Result<()> {
+    let Pending { ids, shown } = pending;
     if yes {
-        let labels: Vec<Approval> = unconfirmed(&d.dash, &ids)
-            .iter()
-            .filter_map(|i| trust_label(&d.dash.sources[*i], &d.dash))
-            .collect();
-        remember_read_only(&labels)?;
+        remember_read_only(&shown)?;
     }
     let ask = unconfirmed(&d.dash, &ids);
     for i in &ask {
@@ -997,7 +1015,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
     }
     let rt = tokio::runtime::Runtime::new()?;
     let (tx, rx) = channel::<Msg>();
-    let mut pending: Vec<usize> = vec![];
+    let mut pending = Pending::default();
 
     if o.print {
         let stale = d.stale(views::now());
@@ -1773,7 +1791,7 @@ mod tests {
         // A live fetch of source 0 is in flight (its answer not yet applied)
         // when the owner answers a question that also held source 0.
         launch(&mut d, &rt, &tx, &[0], true);
-        resume(&mut d, &rt, &tx, vec![0, 1], false).unwrap();
+        resume(&mut d, &rt, &tx, Pending { ids: vec![0, 1], shown: vec![] }, false).unwrap();
         let mut starts = [0; 3];
         while let Ok(m) = rx.recv_timeout(Duration::from_millis(500)) {
             if let Msg::Fetched(i, _) | Msg::Failed(i, _) = m {
@@ -1811,13 +1829,13 @@ mod tests {
         let (tx, rx) = channel::<Msg>();
         let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.print = true;
-        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut Pending::default());
         assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !ran.exists());
         // In a terminal it asks first, showing the program, each argument and the folder.
         let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.interactive = true;
-        let mut pending = vec![];
+        let mut pending = Pending::default();
         start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
         let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
             panic!("no question")
@@ -2004,13 +2022,13 @@ mod tests {
         let (tx, rx) = channel::<Msg>();
         let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.print = true;
-        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut Pending::default());
         assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
         // In a terminal it asks, saying what it reads.
         let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.interactive = true;
-        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut Pending::default());
         assert!(matches!(d.popup, Some(Popup::ReadOnly { sessions: true, .. })));
         let t = Terminal::new(TestBackend::new(100, 20)).unwrap();
         let mut t = t;
@@ -2110,7 +2128,7 @@ kind = "text"
         let (tx, rx) = channel::<Msg>();
         let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
         d.interactive = true;
-        let mut pending = vec![];
+        let mut pending = Pending::default();
         start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
         let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
             panic!("no question")
@@ -2173,7 +2191,7 @@ kind = "text"
         };
         // A refresh of one source asks about all three, in one question.
         let mut d = open();
-        let mut pending = vec![];
+        let mut pending = Pending::default();
         start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
         let Some(Popup::ReadOnly { commands, .. }) = &d.popup else {
             panic!("no question")
@@ -2208,12 +2226,12 @@ kind = "text"
         got.sort();
         assert_eq!(got, [0, 1, 2]);
         let mut d = open();
-        start_refresh(&mut d, &rt, &tx, vec![0, 1, 2], &mut vec![]);
+        start_refresh(&mut d, &rt, &tx, vec![0, 1, 2], &mut Pending::default());
         assert!(d.popup.is_none(), "asked again");
         // n refuses them all, and stores nothing.
         std::fs::remove_file(dir.join("read-only.json")).unwrap();
         let mut d = open();
-        let mut pending = vec![];
+        let mut pending = Pending::default();
         start_refresh(&mut d, &rt, &tx, vec![2], &mut pending);
         resume(&mut d, &rt, &tx, pending, false).unwrap();
         assert!(
@@ -2284,13 +2302,33 @@ kind = "text"
         assert_eq!(v["sources"][2]["refresh_every"], 30);
     }
 
-    /// A stand-in MCP server: it writes its folder and arguments next to
-    /// itself when it starts, then exits. Returns that marker's path.
+    /// A stand-in MCP server: when it starts it appends a record next to
+    /// itself, then exits. Returns that marker's path. A record is the count
+    /// of arguments, the folder, then each argument, every one ending in a
+    /// NUL (which no argument can hold), so their bounds are exact.
     fn fake_server(dir: &Path) -> PathBuf {
         let srv = dir.join("srv.sh");
-        std::fs::write(&srv, "#!/bin/sh\necho \"$PWD $*\" >> \"$0.started\"\n").unwrap();
+        std::fs::write(&srv, "#!/bin/sh\nprintf '%s\\0' \"$#\" \"$PWD\" \"$@\" >> \"$0.started\"\n").unwrap();
         std::process::Command::new("chmod").arg("+x").arg(&srv).status().unwrap();
         dir.join("srv.sh.started")
+    }
+
+    /// Each start the marker recorded: its folder, then each argument.
+    fn starts(marker: &Path) -> Vec<Vec<String>> {
+        let text = std::fs::read_to_string(marker).unwrap_or_default();
+        let mut fields = text.split('\0');
+        let mut out = vec![];
+        while let Some(n) = fields.next().filter(|n| !n.is_empty()) {
+            let n: usize = n.parse().unwrap();
+            out.push(fields.by_ref().take(n + 1).map(str::to_string).collect());
+        }
+        out
+    }
+
+    fn start(dir: &Path, args: &[&str]) -> Vec<String> {
+        let mut v = vec![dir.display().to_string()];
+        v.extend(args.iter().map(|a| a.to_string()));
+        v
     }
 
     /// A board in `dir` whose one source starts `./srv.sh --stdio <arg>`.
@@ -2330,7 +2368,7 @@ kind = "text"
         let (tx, rx) = channel::<Msg>();
         let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.print = true;
-        start_refresh(&mut d, &rt, &tx, vec![0], &mut vec![]);
+        start_refresh(&mut d, &rt, &tx, vec![0], &mut Pending::default());
         assert_eq!(d.sources[0].error.as_deref(), Some(NOT_OPENED));
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
         // Whatever calls it, the door itself stays shut.
@@ -2339,7 +2377,7 @@ kind = "text"
         // In a terminal it asks first, as for a command: folder, program, each argument.
         let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
         d.interactive = true;
-        let mut pending = vec![];
+        let mut pending = Pending::default();
         start_refresh(&mut d, &rt, &tx, vec![0], &mut pending);
         let Some(Popup::ReadOnly { commands, servers, .. }) = &d.popup else {
             panic!("no question")
@@ -2365,7 +2403,7 @@ kind = "text"
         // The stand-in is no real server: the call fails, but it started.
         assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Failed(0, _) | Msg::Fetched(0, _))));
         // In the spec's folder, with exactly those arguments.
-        assert_eq!(std::fs::read_to_string(&started).unwrap(), format!("{} --stdio a\tb\n", real.display()));
+        assert_eq!(starts(&started), [start(&real, &["--stdio", "a\tb"])]);
         assert!(unconfirmed(&dash, &[0]).is_empty());
         // The yes is for this command: another argument asks again.
         let (_, changed) = load(&server_board(&dir, "a b")).unwrap();
@@ -2378,6 +2416,114 @@ kind = "text"
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    #[test]
+    fn a_yes_saves_only_what_the_question_showed() {
+        let dir = scratch("server-shown");
+        let answers = dir.join("read-only.json");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(answers.clone()));
+        let started = fake_server(&dir);
+        std::fs::write(
+            dir.join("t.toml"),
+            "title = \"t\"\n\
+             [[source]]\nid = \"a\"\ncommand = [\"./srv.sh\", \"A\"]\ntool = \"stats\"\n\
+             [[source]]\nid = \"b\"\ncommand = [\"./srv.sh\", \"B\"]\ntool = \"stats\"\n\
+             [[panel]]\ntitle = \"A\"\nsource = \"a\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+             [[panel]]\ntitle = \"B\"\nsource = \"b\"\nkind = \"kpi\"\nvalue = \"n\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        let (a, b) = (trust_label(&dash.sources[0], &dash).unwrap(), trust_label(&dash.sources[1], &dash).unwrap());
+        // B already has its yes, so the question shows A alone.
+        remember_read_only(&[b.clone()]).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        let mut pending = Pending::default();
+        start_refresh(&mut d, &rt, &tx, vec![0, 1], &mut pending);
+        let Some(Popup::ReadOnly { servers, .. }) = &d.popup else { panic!("no question") };
+        assert_eq!(servers, &[command_lines(&dash.sources[0]).unwrap()]);
+        // While it is open, B's yes is taken back.
+        std::fs::write(&answers, "[]").unwrap();
+        let y = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('y'));
+        Terminal::new(TestBackend::new(120, 40)).unwrap().draw(|f| d.draw(f)).unwrap();
+        d.a_moment_later();
+        assert!(matches!(d.key(y), Some(Effect::ReadOnly(true))));
+        resume(&mut d, &rt, &tx, pending, true).unwrap();
+        // A starts; B, never shown, stays blocked and its yes stays gone.
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Failed(0, _) | Msg::Fetched(0, _))));
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+        assert_eq!(d.sources[1].error.as_deref(), Some(NOT_CONFIRMED));
+        assert_eq!(confirmed(), [a]);
+        assert_eq!(unconfirmed(&dash, &[0, 1]), [1]);
+        let real = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(starts(&started), [start(&real, &["A"])]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_ticks_and_actions_that_reuse_a_source_start_its_server_only_after_a_yes() {
+        let dir = scratch("server-reuse");
+        ANSWERS.with(|a| *a.borrow_mut() = Some(dir.join("read-only.json")));
+        let started = fake_server(&dir);
+        std::fs::write(
+            dir.join("t.toml"),
+            "title = \"t\"\n[[source]]\nid = \"s\"\ncommand = [\"./srv.sh\", \"--stdio\", \"x y\"]\ntool = \"stats\"\n\
+             refresh_every = \"5s\"\n\
+             [[panel]]\ntitle = \"N\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n\
+             [[action]]\nkey = \"e\"\nlabel = \"Note\"\nsource = \"s\"\ntool = \"note\"\nconfirm = \"Note it?\"\n",
+        )
+        .unwrap();
+        let (_, dash) = load(&dir.join("t.toml").to_string_lossy()).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<Msg>();
+        // A live tick in the terminal never asks and never starts it.
+        let mut d = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        assert_eq!(d.due(Instant::now()), [0]);
+        start_live(&mut d, &rt, &tx);
+        // Nor do --follow's ticks after its first snapshot.
+        let mut f = Dash::new(dash.clone(), Palette::preset(Preset::Terminal), vec![]);
+        f.print = true;
+        let mut ticks = 0;
+        follow::run(&mut f, None, &mut Vec::new(), |_| {
+            ticks += 1;
+            ticks <= 3
+        })
+        .unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err() && !started.exists());
+        // The action that reuses the source shows its server and starts it
+        // only after that yes, from the spec's folder with those arguments.
+        let key = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('e'));
+        assert_eq!(d.key(key), None, "{:?}", d.status);
+        let Some(Popup::Confirm { command: Some(c), .. }) = &d.popup else { panic!("no confirm") };
+        assert_eq!(Some(c.lines()), command_lines(&dash.sources[0]));
+        let c = c.clone();
+        let ran = |command| {
+            spawn_action(&rt, 0, &dash.actions[0], json!({}), command, &tx);
+            loop {
+                match rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Msg::ActionDone { result, .. }) => return result,
+                    Ok(_) => continue,
+                    Err(_) => panic!("no answer"),
+                }
+            }
+        };
+        assert_eq!(ran(Some(c.clone())), Err(NOT_CONFIRMED.into()));
+        assert!(!started.exists());
+        remember_read_only(&[server_label(&c)]).unwrap();
+        let _ = ran(Some(c));
+        let real = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(starts(&started), [start(&real, &["--stdio", "x y"])]);
+        // That yes is the source's too: the next live tick starts it.
+        start_live(&mut d, &rt, &tx);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Msg::Failed(0, _) | Msg::Fetched(0, _))));
+        assert_eq!(starts(&started), [start(&real, &["--stdio", "x y"]), start(&real, &["--stdio", "x y"])]);
+        ANSWERS.with(|a| *a.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2487,7 +2633,7 @@ kind = "text"
         // The run loop keeps the confirm's yes, as it does before it spawns.
         remember_read_only(&[server_label(&c)]).unwrap();
         let _ = ran(Some(c));
-        assert_eq!(std::fs::read_to_string(&started).unwrap(), format!("{} --stdio\n", real.display()));
+        assert_eq!(starts(&started), [start(&real, &["--stdio"])]);
         ANSWERS.with(|a| *a.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&dir);
     }

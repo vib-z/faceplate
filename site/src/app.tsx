@@ -6,7 +6,8 @@ import { decode, wordmark } from "./motion";
 import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
-const INSTALL = `cargo install --git ${REPO} --locked`;
+const INSTALL = "brew install vib-z/tap/faceplate";
+const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
 const NAV = ["why", "kinds", "recipes", "watch", "agents", "safety", "install"] as const;
 const DOCS = [
   ["Repository and README", REPO],
@@ -180,9 +181,11 @@ export function App() {
         </Pane>
 
         <div class="pair" id="install">
-          <Pane title="install" meta="Rust 1.90 or newer" lit={on === "install"}>
+          <Pane title="install" meta="macOS · Linux" lit={on === "install"}>
             <h2>Install it. <span>One command, then open the gallery.</span></h2>
             <Cmd lines={[INSTALL]} />
+            <p class="lead2">On Linux without Homebrew, the shell installer:</p>
+            <Cmd lines={[CURL]} />
             <Cmd lines={["faceplate dash gallery"]} />
             <dl class="next">
               <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>

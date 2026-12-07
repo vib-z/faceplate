@@ -28,7 +28,7 @@ export function Copy({ text, label = "Copy", cls = "" }: { text: string; label?:
 export function Cmd({ lines, copy }: { lines: string[]; copy?: string }) {
   return (
     <div class="cmd">
-      <pre>{lines.map((l, i) => <span class={lines[i - 1]?.endsWith("\\") ? "cmd__l" : "cmd__l cmd__l--p"}>{l.split(/(?<=\S) (?=\S)/).map((w, j) => <>{j ? " " : ""}<span class="nw">{w}</span></>)}{"\n"}</span>)}</pre>
+      <pre>{lines.map((l, i) => <span class={lines[i - 1]?.endsWith("\\") ? "cmd__l" : "cmd__l cmd__l--p"}>{l.split(/(?<=\S) (?=\S)/).map((w, j) => <>{j ? " " : ""}{w.length > 32 ? w : <span class="nw">{w}</span>}</>)}{"\n"}</span>)}</pre>
       <Copy text={copy ?? lines.join("\n")} />
     </div>
   );

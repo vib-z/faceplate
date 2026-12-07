@@ -2620,6 +2620,10 @@ mod tests {
     /// A dashboard of the gallery's panels `keep`, fed from its files the way
     /// a file source wraps them.
     fn dash(keep: &[usize]) -> Dash {
+        // The gallery's events and sessions carry fixed times on 5 and 6 Dec
+        // 2026, so the clock is pinned just after the last of them: Today and
+        // Yesterday then mean the same on every run, on any date.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_590_800))); // Sun 6 Dec 2026 21:00 UTC
         let mut spec = gallery();
         let all = std::mem::take(&mut spec.panels);
         spec.panels = keep.iter().map(|&k| all[k].clone()).collect();

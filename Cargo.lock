@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "faceplate"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "a2ui-base",
  "a2ui-tui",

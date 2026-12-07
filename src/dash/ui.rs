@@ -3485,7 +3485,7 @@ mod tests {
         a.confirm = format!("{}tool  \"example\"\n\u{200b}\t界 Cafe\u{301}", "x".repeat(22));
         d.request_action(0);
         let narrow = render(&d, 30, 80);
-        find(&narrow, "│ tool  \"example\"");
+        find(&narrow, "│ │ tool  \"example\"");
         let wide = render(&d, 120, 40);
         find(&wide, "\\u{301}Receipt\\u{202e}界");
         find(&wide, "\\u{a}\\u{200b}\\u{9}界");

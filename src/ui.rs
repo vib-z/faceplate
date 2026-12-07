@@ -21,7 +21,8 @@ use std::cell::Cell;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use crate::dash::command::{hard_wrap, quoted};
+use crate::dash::command::{Review, hard_wrap, quoted};
+use crate::dash::ui::scroll;
 use crate::{rex, theme::Palette, translate::SURFACE};
 
 /// An A2UI surface ready to draw.
@@ -137,6 +138,7 @@ pub struct App {
     /// Item awaiting a y/N confirm, with the question.
     confirm: Option<(usize, String)>,
     confirm_fits: Cell<bool>,
+    confirm_review: Review,
     pub keys: &'static str,
     pub quit: bool,
     started: Instant,
@@ -158,6 +160,7 @@ impl App {
             status: Status::idle("ready"),
             confirm: None,
             confirm_fits: Cell::new(false),
+            confirm_review: Review::default(),
             keys: "↑↓ scroll · q quit",
             quit: false,
             started: Instant::now(),
@@ -225,17 +228,29 @@ impl App {
         );
         self.confirm = Some((i, question));
         self.confirm_fits.set(false);
+        self.confirm_review = Review::default();
         self.status = Status::idle("waiting for confirm");
+    }
+
+    fn confirm_written(&mut self) {
+        if self.confirm.is_some() && self.confirm_fits.get() {
+            self.confirm_review.shown.get_or_insert_with(Instant::now);
+        } else {
+            self.confirm_review = Review::default();
+        }
     }
 
     pub fn key(&mut self, code: KeyCode) -> Option<Action> {
         if let Some((i, _)) = &self.confirm {
             let i = *i;
             match code {
-                KeyCode::Char('y' | 'Y') if self.confirm_fits.get() => {
+                KeyCode::Char('y' | 'Y')
+                    if self.confirm_fits.get() && self.confirm_review.too_soon().is_none() =>
+                {
                     self.confirm = None;
                     return Some(Action::Confirmed(i));
                 }
+                KeyCode::Char('n' | 'N') if self.confirm_review.too_soon().is_some() => {}
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
                     self.confirm = None;
                     self.status = Status::idle("cancelled");
@@ -489,22 +504,32 @@ pub fn run(
                 last = Some(app.status.clone());
             }
             term.draw(|f| draw(f, &app))?;
+            app.confirm_written();
             if !event::poll(Duration::from_millis(100))? {
                 continue;
             }
-            match event::read()? {
-                Event::Key(k) if k.kind == KeyEventKind::Press => {
-                    if let Some(a) = app.key(k.code) {
-                        on_action(a, &mut app);
+            for input in scroll::drain(event::read()?)? {
+                match input {
+                    Event::Key(k) if k.kind == KeyEventKind::Press => {
+                        if let Some(a) = app.key(k.code) {
+                            on_action(a, &mut app);
+                        }
                     }
-                }
-                // The wheel scrolls the result; it never moves the selection.
-                Event::Mouse(m) => match m.kind {
-                    MouseEventKind::ScrollDown => app.scroll_by(3),
-                    MouseEventKind::ScrollUp => app.scroll_by(-3),
+                    // The wheel scrolls the result; it never moves the selection.
+                    Event::Mouse(m) => match m.kind {
+                        MouseEventKind::ScrollDown => app.scroll_by(3),
+                        MouseEventKind::ScrollUp => app.scroll_by(-3),
+                        _ => {}
+                    },
+                    Event::Resize(..) => {
+                        app.confirm_fits.set(false);
+                        app.confirm_review = Review::default();
+                    }
                     _ => {}
-                },
-                _ => {}
+                }
+                if app.quit {
+                    break;
+                }
             }
         }
         Ok(())
@@ -657,6 +682,27 @@ mod tests {
     }
 
     #[test]
+    fn connect_confirmation_ignores_typeahead_until_the_question_has_been_shown() {
+        let msgs = translate(&json!("x"), "t", None);
+        let mut app = App::new(Palette::preset(Preset::Terminal), "server", &msgs).unwrap();
+        app.items.push(Item {
+            label: "write".into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        assert!(matches!(app.key(KeyCode::Enter), Some(Action::Call(0))));
+        app.confirm_call(0);
+        assert!(app.key(KeyCode::Char('y')).is_none());
+        let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        app.confirm_written();
+        assert!(app.key(KeyCode::Char('y')).is_none(), "a queued y approved the call");
+        app.key(KeyCode::Char('n'));
+        assert!(app.confirm.is_some(), "a queued n cancelled the call");
+        app.confirm_review.shown = Some(Instant::now() - crate::dash::command::GUARD);
+        assert!(matches!(app.key(KeyCode::Char('Y')), Some(Action::Confirmed(0))));
+    }
+
+    #[test]
     fn confirm_keys() {
         let msgs = translate(&json!("x"), "t", None);
         let mut app = App::new(Palette::preset(Preset::Terminal), "t", &msgs).unwrap();
@@ -674,6 +720,8 @@ mod tests {
         app.confirm_call(0);
         let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
         term.draw(|f| draw(f, &app)).unwrap();
+        app.confirm_written();
+        app.confirm_review.shown = Some(Instant::now() - crate::dash::command::GUARD);
         assert!(matches!(
             app.key(KeyCode::Char('y')),
             Some(Action::Confirmed(0))

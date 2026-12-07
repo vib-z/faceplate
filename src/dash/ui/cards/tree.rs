@@ -21,6 +21,7 @@ use crate::dash::ui::{Dash, Effect, Hit, charts};
 
 /// The size bar's cells when there is room for it.
 const BAR: usize = 10;
+const NAME_CELLS: usize = 4;
 
 impl Dash {
     fn tree_of(&self, i: usize) -> Option<&[Node]> {
@@ -115,20 +116,32 @@ impl Dash {
         }
         let has_next = |k: usize| last.get(&t[k].parent) != Some(&k);
         let open = |p: usize| vis.get(p + 1).is_some_and(|&j| t[j].parent == Some(vis[p]));
+        let branch_width = |n: &Node| if n.depth > 0 { 3 } else { 0 };
+        let marks = |k: usize| {
+            let n = &t[k];
+            let fold = if n.folder(k) { 2 } else { 0 };
+            let state = if !n.folder(k) || n.state().is_some() { 2 } else { 0 };
+            branch_width(n) + fold + state
+        };
         // The right side: a bar while there is room, and the value.
         let values: Vec<String> = if hide_values {
             Vec::new()
         } else {
             vis.iter().map(|&k| fmt_num(t[k].value, fmt)).collect()
         };
-        // A value too wide to leave a name six cells is left to hover: a
-        // number is never cut. The bar goes before it.
+        // Leave room for row marks and a few name cells. Values that do
+        // not fit stay in the caption, and the bar goes before the values.
+        let min_left = vis.iter()
+            .map(|&k| marks(k) + width(&t[k].name).min(NAME_CELLS))
+            .max()
+            .unwrap_or(0)
+            .max(6);
         let vw = values.iter().map(|v| width(v)).max().unwrap_or(0);
-        let vw = if vw + 7 <= w { vw } else { 0 };
+        let vw = if vw + min_left + 1 <= w { vw } else { 0 };
         let bar_w = match w {
             _ if vw == 0 => 0,
-            40.. if vw + BAR + 8 <= w => BAR,
-            30.. if vw + 6 + 8 <= w => 6,
+            40.. if vw + BAR + min_left + 2 <= w => BAR,
+            30.. if vw + 6 + min_left + 2 <= w => 6,
             _ => 0,
         };
         let right = vw + if bar_w > 0 { bar_w + 1 } else { 0 };
@@ -190,8 +203,7 @@ impl Dash {
                 st = st.add_modifier(Modifier::BOLD);
             }
             let keep = |s| if picked { st } else { s };
-            // Guides: a bar for each ancestor with more to come, then this
-            // node's own branch.
+            // Keep the guides nearest the row's own branch.
             let mut guide = String::new();
             let mut up = n.parent;
             let mut chain = vec![];
@@ -199,26 +211,35 @@ impl Dash {
                 chain.push(a);
                 up = t[a].parent;
             }
-            for &a in chain.iter().rev().skip(1) {
+            let name_cells = width(&n.name)
+                .min(NAME_CELLS)
+                .min(name_end.saturating_sub(branch_width(n)));
+            let ancestors = name_end.saturating_sub(marks(k) + name_cells) / 3;
+            let skip = chain.len().saturating_sub(ancestors).max(1);
+            for &a in chain.iter().rev().skip(skip) {
                 guide.push_str(if has_next(a) { "│  " } else { "   " });
             }
             if n.depth > 0 {
                 guide.push_str(if has_next(k) { "├─ " } else { "└─ " });
             }
-            let mut x = buf.set_stringn(r.x, y, &guide, name_end, keep(self.st(pal.line))).0;
+            let marks_end = name_end.saturating_sub(name_cells);
+            let mut x = buf.set_stringn(r.x, y, &guide, marks_end, keep(self.st(pal.line))).0;
             let room = |x: u16| name_end.saturating_sub((x - r.x) as usize);
-            if n.folder(k) {
+            let marker_fits = |x: u16| room(x) >= name_cells + 2;
+            if n.folder(k) && marker_fits(x) {
                 let shut = !open(p);
                 let g_st = if shut && n.hides > 0 { self.st(pal.bad) } else { self.st(color) };
                 x = buf.set_stringn(x, y, if shut { "▸ " } else { "▾ " }, room(x), keep(g_st)).0;
             }
-            match n.state() {
-                Some(s) => {
-                    let (g, c) = self.task_glyph(s);
-                    x = buf.set_stringn(x, y, format!("{g} "), room(x), keep(self.st(c))).0;
+            if marker_fits(x) {
+                match n.state() {
+                    Some(s) => {
+                        let (g, c) = self.task_glyph(s);
+                        x = buf.set_stringn(x, y, format!("{g} "), room(x), keep(self.st(c))).0;
+                    }
+                    None if !n.folder(k) => x = buf.set_stringn(x, y, "· ", room(x), keep(self.st(pal.muted))).0,
+                    None => {}
                 }
-                None if !n.folder(k) => x = buf.set_stringn(x, y, "· ", room(x), keep(self.st(pal.muted))).0,
-                None => {}
             }
             let name_st = if n.folder(k) { st.add_modifier(Modifier::BOLD) } else { st };
             buf.set_stringn(x, y, charts::trunc(&n.name, room(x)), room(x), name_st);
@@ -402,6 +423,20 @@ format = "int"
         }
         assert_eq!(rows(&shown, 44, 6), rows(&default, 44, 6));
         assert_eq!(nodes(&hidden)[0].value, 4321.0);
+    }
+
+    #[test]
+    fn a_narrow_tree_keeps_the_branch_and_name_of_deep_rows() {
+        for bars in [true, false] {
+            let mut d = fed(&format!("{SPEC}bars = {bars}\n"), files(900, false), 100);
+            d.hold_still();
+            for w in [12, 14, 16] {
+                let r = rows(&d, w, 12);
+                assert!(r[3].contains("├─ ✓ tab"), "width {w}, bars {bars}: {r:?}");
+            }
+            let r = rows(&d, 14, 12);
+            assert!(!r[3].starts_with("│  │"), "{r:?}");
+        }
     }
 
     #[test]

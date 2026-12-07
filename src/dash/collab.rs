@@ -47,6 +47,8 @@ pub fn default_size(kind: Kind) -> Size {
     }
 }
 
+const DIFF_FIELDS: [&str; 3] = ["diff", "patch", "text"];
+
 /// Each kind's roles and the paths tried, in order, when `fields` leaves one out.
 fn roles(kind: Kind) -> &'static [(&'static str, &'static str)] {
     match kind {
@@ -854,7 +856,7 @@ pub fn evaluate(kind: Kind, cfg: &Config, root: &Value) -> Result<Collab, String
             let patch = match items(cfg, root) {
                 Value::String(t) => t,
                 Value::Array(a) => a.iter().map(raw).collect::<Vec<_>>().join("\n"),
-                Value::Object(o) => ["diff", "patch", "text"]
+                Value::Object(o) => DIFF_FIELDS
                     .iter()
                     .find_map(|k| o.get(*k)?.as_str().map(String::from))
                     .unwrap_or_default(),
@@ -1931,11 +1933,13 @@ mod tests {
     use crate::dash::model::{PanelData, evaluate as eval_panel};
     use crate::dash::spec::Dashboard;
 
-    #[test]
-    fn the_people_and_agents_table_matches_every_kinds_default_roles() {
+    fn people_section() -> &'static str {
         let docs = include_str!("../../docs/DASHBOARDS.md");
         let (_, section) = docs.split_once("## Panels for people and agents\n").unwrap();
-        let (table, _) = section.split_once("\nWhere a motion kind").unwrap();
+        section.split_once("\nWhere a motion kind").unwrap().0
+    }
+
+    fn assert_people_roles(table: &str) {
         let mut kinds = std::collections::BTreeSet::new();
         for row in table.lines().filter(|row| row.starts_with("| `")) {
             let mut columns = row.trim_matches('|').split('|').map(str::trim);
@@ -1943,7 +1947,7 @@ mod tests {
             let kind: Kind = serde_json::from_value(json!(name)).unwrap();
             assert!(kind.is_collab() && kinds.insert(name), "{name}");
             let documented: Vec<_> = columns.nth(1).unwrap().split("<br>").collect();
-            let expected: Vec<_> = roles(kind)
+            let mut expected: Vec<_> = roles(kind)
                 .iter()
                 .map(|(role, paths)| {
                     let names = paths.split(" ?? ").map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
@@ -1951,13 +1955,67 @@ mod tests {
                 })
                 .collect();
             if expected.is_empty() {
-                assert_eq!(documented[0], "None.", "{name}");
-            } else {
-                assert!(documented.starts_with(&expected.iter().map(String::as_str).collect::<Vec<_>>()),
-                    "{name}: expected {expected:?}, found {documented:?}");
+                expected.push("None.".into());
             }
+            assert_eq!(documented, expected, "roles for {name}");
         }
         assert_eq!(kinds.len(), 17);
+    }
+
+    #[test]
+    fn the_people_and_agents_table_matches_every_kinds_default_roles() {
+        assert_people_roles(people_section());
+    }
+
+    #[test]
+    #[should_panic(expected = "roles for agents")]
+    fn the_roles_table_rejects_an_extra_role_line() {
+        let section = people_section();
+        let row = section.lines().find(|row| row.starts_with("| `agents` |")).unwrap();
+        let extra = format!("{}<br>`invented` → `invented` |", row.trim_end_matches('|').trim_end());
+        assert_people_roles(&section.replacen(row, &extra, 1));
+    }
+
+    #[test]
+    fn the_people_and_agents_table_documents_the_options_it_uses() {
+        let section = people_section();
+        let example = section.split_once("```toml\n").unwrap().1.split_once("\n```").unwrap().0;
+        let source = "title = \"t\"\n[[source]]\nid = \"fleet\"\nfile = \"fleet.json\"\n";
+        let board = Dashboard::parse(&format!("{source}{example}")).unwrap();
+        let panel = &board.panels[0];
+        let root = json!({"panes": [{"display_name": "Worker", "latest_message": "Done"}]});
+        let Collab::Agents(agents) = evaluate(panel.kind, panel.collab.as_ref().unwrap(), &root).unwrap() else {
+            panic!("the example should draw agents");
+        };
+        assert_eq!((agents[0].label.as_str(), agents[0].last.as_str()), ("Worker", "Done"));
+
+        let note = |kind: &str| {
+            let start = format!("| `{kind}` |");
+            let row = section.lines().find_map(|row| row.strip_prefix(&start)).unwrap();
+            let shows = row.split_once('|').unwrap().0.trim();
+            shows.split_once("<br>").unwrap().1
+        };
+        let option = |kind: &str, tail: &str, values: &str| {
+            let (key, text) = note(kind).strip_prefix('`').unwrap().split_once('`').unwrap();
+            assert_eq!(text, tail, "{kind} note");
+            Dashboard::parse(&format!(
+                "{source}[[panel]]\ntitle = \"{kind}\"\nsource = \"fleet\"\nkind = \"{kind}\"\n{key} = {values}"
+            ))
+            .unwrap()
+        };
+        let kanban = option("kanban", " sets the lane order.", r#"["Done", "Ready"]"#);
+        let panel = &kanban.panels[0];
+        let root = json!([{"status": "Ready"}, {"status": "Done"}]);
+        let Collab::Kanban { lanes, cards } = evaluate(panel.kind, panel.collab.as_ref().unwrap(), &root).unwrap() else {
+            panic!("the lanes note should apply to kanban");
+        };
+        assert_eq!(lanes, ["Done", "Ready"]);
+        assert_eq!(cards[0].row["status"], "Done");
+        let clock = option("clock", " shows other time zones.", r#"["UTC", "America/New_York"]"#);
+        let zones = &clock.panels[0].collab.as_ref().unwrap().zones;
+        assert_eq!(zones.iter().map(|zone| zone.label.as_str()).collect::<Vec<_>>(), ["UTC", "New York"]);
+        let names = DIFF_FIELDS.map(|key| format!("`{key}`")).join(", ");
+        assert_eq!(note("diff"), format!("Reads text directly or tries {names} in an object."));
     }
 
     #[test]

@@ -569,7 +569,7 @@ fn connect(
             app: AppLink::from_tool(t).is_some(),
         };
         push(
-            t["name"].as_str().unwrap_or("?").to_string(),
+            t["name"].as_str().expect("inventory tool name").to_string(),
             kind,
             t.clone(),
         );
@@ -597,7 +597,7 @@ fn connect(
     );
     for p in &inv.prompts {
         push(
-            p["name"].as_str().unwrap_or("?").to_string(),
+            p["name"].as_str().expect("inventory prompt name").to_string(),
             ItemKind::Prompt,
             p.clone(),
         );
@@ -629,7 +629,7 @@ fn connect(
 
     let call_tool = |i: usize, app: &mut App| {
         let tool = detail[i].clone();
-        let name = tool["name"].as_str().unwrap_or("").to_string();
+        let name = app.items[i].label.clone();
         app.status = Status::working(format!("calling {name}"));
         let (peer, tx, args, resources) = (
             peer.clone(),

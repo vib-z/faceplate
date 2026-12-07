@@ -4,7 +4,10 @@ use anyhow::{Context, Result};
 use rmcp::{
     ClientHandler, RoleClient,
     model::{
-        CallToolRequestParams, ClientConfig, ProgressNotificationParam, ReadResourceRequestParams,
+        CallToolRequestParams, ClientConfig, ClientRequest, DEFAULT_LIST_ALL_MAX_PAGES,
+        ListPromptsRequest, ListPromptsResult, ListToolsRequest, ListToolsResult,
+        PaginatedRequestParams, ProgressNotificationParam,
+        ReadResourceRequestParams, ServerResult,
     },
     service::{ClientLifecycleMode, ClientServiceExt, NotificationContext, Peer, RunningService},
 };
@@ -92,6 +95,45 @@ pub struct Inventory {
     pub prompts: Vec<Value>,
 }
 
+/// rmcp gives a page with an invalid name back as a custom JSON result.
+/// Drop those entries before decoding the page as its usual list type.
+async fn list_named<T: serde::Serialize>(
+    peer: &Peer<RoleClient>,
+    request: impl Fn(PaginatedRequestParams) -> ClientRequest,
+    key: &str,
+    decode: impl Fn(Value) -> serde_json::Result<(Vec<T>, Option<String>)>,
+) -> Result<(Vec<Value>, usize)> {
+    let mut items = Vec::new();
+    let mut cursor = None;
+    let mut dropped = 0;
+    for _ in 0..DEFAULT_LIST_ALL_MAX_PAGES {
+        let params = PaginatedRequestParams::default().with_cursor(cursor);
+        let mut page = match peer.send_request(request(params)).await? {
+            ServerResult::CustomResult(raw) => raw.0,
+            page => serde_json::to_value(page)?,
+        };
+        let entries = page
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .context("expected a list page")?;
+        let before = entries.len();
+        entries.retain(|item| item["name"].is_string());
+        dropped += before - entries.len();
+        let (entries, next) = decode(page)?;
+        for item in entries {
+            items.push(serde_json::to_value(item)?);
+        }
+        cursor = next;
+        if cursor.is_none() {
+            return Ok((items, dropped));
+        }
+    }
+    Err(rmcp::ServiceError::ListPaginationExceeded {
+        max_pages: DEFAULT_LIST_ALL_MAX_PAGES,
+    }
+    .into())
+}
+
 pub async fn inventory(peer: &Peer<RoleClient>) -> Result<Inventory> {
     let caps = peer
         .peer_info()
@@ -102,18 +144,42 @@ pub async fn inventory(peer: &Peer<RoleClient>) -> Result<Inventory> {
             .map(|x| serde_json::to_value(x).unwrap_or_default())
             .collect()
     }
-    let tools = to_json(peer.list_all_tools().await.context("tools/list")?);
+    let (tools, dropped_tools) = list_named(
+        peer,
+        |params| ListToolsRequest::with_param(params).into(),
+        "tools",
+        |page| {
+            let page: ListToolsResult = serde_json::from_value(page)?;
+            Ok((page.tools, page.next_cursor))
+        },
+    )
+    .await
+    .context("tools/list")?;
     // Lists a server does not offer are empty, not errors.
     let resources = if caps.get("resources").is_some() {
         to_json(peer.list_all_resources().await.unwrap_or_default())
     } else {
         vec![]
     };
-    let prompts = if caps.get("prompts").is_some() {
-        to_json(peer.list_all_prompts().await.unwrap_or_default())
+    let (prompts, dropped_prompts) = if caps.get("prompts").is_some() {
+        list_named(
+            peer,
+            |params| ListPromptsRequest::with_param(params).into(),
+            "prompts",
+            |page| {
+                let page: ListPromptsResult = serde_json::from_value(page)?;
+                Ok((page.prompts, page.next_cursor))
+            },
+        )
+        .await
+        .unwrap_or_default()
     } else {
-        vec![]
+        (vec![], 0)
     };
+    let dropped = dropped_tools + dropped_prompts;
+    if dropped > 0 {
+        eprintln!("Skipped {dropped} entries in the server's tool and prompt lists because each needs a text name.");
+    }
     Ok(Inventory {
         tools,
         resources,
@@ -266,6 +332,7 @@ mod test_server;
 mod client_server {
     use super::*;
     use rmcp::ServiceExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     async fn start(lifecycle: Option<ClientLifecycleMode>, handler: Handler) -> Client {
         let (c, s) = tokio::io::duplex(1 << 16);
@@ -278,6 +345,47 @@ mod client_server {
             Some(mode) => handler.serve_with_lifecycle(c, mode).await.unwrap(),
             None => handler.serve(c).await.unwrap(),
         }
+    }
+
+    #[tokio::test]
+    async fn inventory_keeps_named_entries_on_pages_with_malformed_names() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut lines = BufReader::new(read).lines();
+            let pages = [
+                ("initialize", None, json!({
+                    "protocolVersion": "2025-11-25",
+                    "serverInfo": {"name": "fixture", "version": "1"},
+                    "capabilities": {"tools": {}, "prompts": {}}
+                })),
+                ("tools/list", None, json!({
+                    "resultType": "complete", "nextCursor": "",
+                    "tools": [{"name": "first", "inputSchema": {}}, {"inputSchema": {}}, {"name": 7, "inputSchema": {}}]
+                })),
+                ("tools/list", Some(""), json!({
+                    "tools": [{"name": "second", "inputSchema": {}}, {"name": null, "inputSchema": {}}]
+                })),
+                ("prompts/list", None, json!({"nextCursor": "more", "prompts": [{}, {"name": "prompt"}]})),
+                ("prompts/list", Some("more"), json!({"prompts": [{"name": false}, {"name": "next"}]})),
+            ];
+            for (method, cursor, result) in pages {
+                let mut request: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                if request["method"] == "notifications/initialized" {
+                    request = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                }
+                assert_eq!(request["method"], method);
+                assert_eq!(request["params"]["cursor"].as_str(), cursor);
+                let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            }
+        });
+        let client = Handler { progress: None }.serve(client).await.unwrap();
+        let inv = inventory(client.peer()).await.expect("malformed entries must not hide their pages");
+        let names = |items: &[Value]| items.iter().map(|item| item["name"].clone()).collect::<Vec<_>>();
+        assert_eq!(names(&inv.tools), [json!("first"), json!("second")]);
+        assert_eq!(names(&inv.prompts), [json!("prompt"), json!("next")]);
+        server.await.unwrap();
     }
 
     #[tokio::test]

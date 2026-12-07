@@ -260,6 +260,8 @@ mod tests {
     #[test]
     fn every_recipe_draws_and_sim_recipes_fill_every_panel() {
         use crate::dash::spec::Fetch;
+        // The frozen feeds' own moment, so their dates never age out.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut n = 0;
         for entry in std::fs::read_dir(root.join("recipes")).expect("recipes/") {

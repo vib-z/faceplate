@@ -59,9 +59,19 @@ pub fn links_on() -> bool {
     std::env::var_os("FACEPLATE_LINKS").is_none_or(|v| v != "0")
 }
 
-/// Text before a link: nothing, a space, an opening mark.
-fn opens(prev: Option<&str>) -> bool {
-    prev.is_none_or(|s| s.trim().is_empty() || ["‹", "<", "(", "[", "\"", "'", "`", "*", "_", "│", "|"].contains(&s))
+/// Where a link may start in `row`: after nothing, a space or an opening
+/// mark. `_` and `*` open one only at the start of a word, so `report.md`
+/// never links the tail of `weekly_report.md`.
+fn starts(row: &[&str]) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::with_capacity(row.len());
+    for s in 0..row.len() {
+        out.push(match s.checked_sub(1).map(|i| row[i]) {
+            None => true,
+            Some("*" | "_") => out[s - 1],
+            Some(p) => p.trim().is_empty() || ["‹", "<", "(", "[", "\"", "'", "`", "│", "|"].contains(&p),
+        });
+    }
+    out
 }
 
 /// Text after a link: nothing, a space or a border, after any closing marks
@@ -125,8 +135,9 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
                 }
             }
         };
+        let starts = starts(&row);
         for s in 0..row.len() {
-            if !opens(s.checked_sub(1).map(|i| row[i])) {
+            if !starts[s] {
                 continue;
             }
             let (mut h, mut e) = (FNV, s);
@@ -863,6 +874,18 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         assert_eq!(d.md_at(x, y).as_deref(), Some("b.md"));
         let (x, y) = at(&rows, "the plan");
         assert_eq!(d.md_at(x, y).as_deref(), Some("plan.md"), "a label in words still links");
+    }
+
+    #[test]
+    fn underscore_and_star_open_a_link_only_at_the_start_of_a_word() {
+        let row = "weekly_report.md x*report.md *report.md* _report.md_ __report.md (_report.md_)";
+        let b = buf(&[row]);
+        let xs: Vec<u16> = find(&b, &strs(&["report.md"])).iter().map(|l| l.area.x).collect();
+        let starts: Vec<u16> = [" *report", " _report", "__report", "(_report"]
+            .iter()
+            .map(|w| (row.find(w).unwrap() + w.len() - "report".len()) as u16)
+            .collect();
+        assert_eq!(xs, starts, "{row}");
     }
 
     #[test]

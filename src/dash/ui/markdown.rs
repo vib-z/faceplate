@@ -281,9 +281,14 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
                     note(&url);
-                    let link = style(bold, em)
-                        .fg(pal.accent)
-                        .add_modifier(Modifier::UNDERLINED);
+                    // A label that is itself an address or a path never
+                    // links somewhere else: it is drawn as plain text.
+                    let other = url != label && (super::links::is_web(&label) || super::links::is_md(&label));
+                    let link = if other {
+                        style(bold, em)
+                    } else {
+                        style(bold, em).fg(pal.accent).add_modifier(Modifier::UNDERLINED)
+                    };
                     out.push(Span::styled(label.clone(), link));
                     if !url.is_empty() && url != label {
                         out.push(Span::styled(format!(" ‹{url}›"), base.fg(pal.muted)));

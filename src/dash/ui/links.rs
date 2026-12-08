@@ -844,6 +844,28 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
     }
 
     #[test]
+    fn a_label_that_is_itself_an_address_or_a_path_links_nowhere_else() {
+        let dir = scratch("labels");
+        let spec = "title = \"L\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = '''\nGo [https://good.example/x](https://evil.example/y) or [a.md](b.md) or [the plan](plan.md).\n'''\n";
+        let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let (rows, _) = draw(&d);
+        let (x, y) = at(&rows, "https://good.example/x ");
+        let links = d.links.borrow().clone();
+        let on = |x: u16, y: u16| links.iter().filter(|l| l.area.contains(ratatui::layout::Position { x, y })).map(|l| l.target.clone()).collect::<Vec<_>>();
+        assert!(on(x, y).iter().all(|t| t != "https://evil.example/y"), "{:?}", on(x, y));
+        let (x, y) = at(&rows, "https://evil.example/y");
+        assert_eq!(on(x, y), ["https://evil.example/y"], "the address itself still links");
+        let (x, y) = at(&rows, "a.md ");
+        assert_ne!(d.md_at(x, y).as_deref(), Some("b.md"));
+        let (x, y) = at(&rows, "b.md");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("b.md"));
+        let (x, y) = at(&rows, "the plan");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("plan.md"), "a label in words still links");
+    }
+
+    #[test]
     fn the_reader_on_a_1_mb_file_of_links_draws_quickly() {
         let dir = scratch("big");
         let big: String = (0..20_000).map(|n| format!("line {n} with https://x.dev/{n} and doc{n}.md\n")).collect();

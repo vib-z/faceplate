@@ -132,7 +132,7 @@ pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
 
 impl Dash {
     /// The `.md` paths held as cell values by the table and tasks rows this
-    /// frame drew.
+    /// frame drew. A value with a space in it is a sentence, not a path.
     fn md_cells(&self) -> Vec<String> {
         let drawn: std::collections::HashSet<(usize, usize)> = self
             .hits
@@ -147,7 +147,9 @@ impl Dash {
         for (i, j) in drawn {
             let Ok(d) = &self.panels[i].data else { continue };
             if let Some(Value::Object(m)) = d.row(j) {
-                out.extend(m.values().filter_map(Value::as_str).filter(|s| is_md(s)).map(str::to_string));
+                out.extend(m.values().filter_map(Value::as_str)
+                    .filter(|s| is_md(s) && !s.contains(char::is_whitespace))
+                    .map(str::to_string));
             }
         }
         out
@@ -538,6 +540,24 @@ columns = ["[].name", "[].path"]
         click(&mut d, at(&rows, "b.md"));
         assert_eq!(d.panels[1].selected, 1, "the clicked row is selected");
         assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "b.md"), "{:?}", d.popup);
+    }
+
+    #[test]
+    fn a_cell_with_a_space_is_a_sentence_not_a_path() {
+        let dir = scratch("sentence");
+        let mut d = board(&dir);
+        let rows = r#"[{"name": "Write REPORT.md", "path": "guide.md"}, {"name": "writing docs/GALLERY.md", "path": "x"}]"#;
+        let result = serde_json::json!({"content": [{"type": "text", "text": rows}]});
+        d.set_fetched(0, super::super::Fetched { at: 1, result });
+        d.hold_still();
+        let (rows, b) = draw(&d);
+        let (x, y) = at(&rows, "REPORT.md");
+        assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED) && d.md_at(x, y).is_none());
+        let (x, y) = at(&rows, "GALLERY.md");
+        assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED) && d.md_at(x, y).is_none());
+        let (x, y) = at(&rows, "guide.md");
+        assert!(d.md_at(x, y).is_some());
+        assert!(d.readable.borrow().iter().all(|p| !p.contains(' ')), "{:?}", d.readable.borrow());
     }
 
     #[test]

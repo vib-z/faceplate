@@ -190,6 +190,7 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
     }
     let a = buf.area;
     let mut found = vec![];
+    let mut addresses: Vec<Rect> = vec![];
     for y in a.top()..a.bottom() {
         let row: Vec<&str> = (a.left()..a.right()).map(|x| buf[(x, y)].symbol()).collect();
         let chars: Vec<Option<char>> = row
@@ -232,14 +233,13 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
                 }
             }
         }
+        addresses.extend(here.iter().map(|&(s, n, _)| Rect::new(a.left() + s as u16, y, n as u16, 1)));
         for (s, n, t) in here {
-            let address = Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) };
-            let labels = if s >= 1 && row[s - 1] == "‹" { label(buf, y, s - 1, s + n) } else { vec![] };
-            if !labels.is_empty() {
-                found.push(address);
-                found.extend(labels.into_iter().map(|area| Link { target: t.clone(), area }));
-            } else {
-                found.push(address);
+            found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
+            if s >= 1 && row[s - 1] == "‹" {
+                // A label never covers a link found on its row or above.
+                let labels = label(buf, y, s - 1, s + n).into_iter().filter(|r| !addresses.iter().any(|l| l.intersects(*r)));
+                found.extend(labels.map(|area| Link { target: t.clone(), area }));
             }
         }
     }
@@ -1097,6 +1097,27 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         }
         let found = find(&b, &strs(&["https://x.dev/a"]));
         assert_eq!(found.iter().map(|l| l.area).collect::<Vec<_>>(), [Rect::new(2, 1, 15, 1), Rect::new(1, 0, 17, 1)]);
+    }
+
+    /// Review 3: an address at the end of the row above a link's label was
+    /// taken for the wrapped start of that label.
+    #[test]
+    fn a_label_never_covers_a_link_found_on_its_row_or_above() {
+        let dir = scratch("cover");
+        let text = "See the project page on the web, it is at <https://github.com/vib-z/faceplate>\n[REDDIT-FINAL.md](launch/REDDIT-FINAL.md)\n";
+        let spec = format!("title = \"C\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\nsize = \"full\"\ntext = '''\n{text}'''\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let (rows, _) = draw_at(&d, 80, 24);
+        let screen = rows.join("\n");
+        let (x, y) = at(&rows, "https://github.com/vib-z/faceplate");
+        assert_eq!(at(&rows, "REDDIT-FINAL.md ‹").1, y + 1, "the label is on the next row:\n{screen}");
+        for x in x..x + "https://github.com/vib-z/faceplate".len() as u16 {
+            assert_eq!(d.md_at(x, y), None, "column {x}:\n{screen}");
+        }
+        let (x, y) = at(&rows, "REDDIT-FINAL.md ‹");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("launch/REDDIT-FINAL.md"), "its own label still links");
     }
 
     #[test]

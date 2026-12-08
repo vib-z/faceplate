@@ -523,6 +523,24 @@ columns = ["[].name", "[].path"]
     }
 
     #[test]
+    fn a_click_on_a_md_cell_selects_its_row_then_opens_the_reader() {
+        let dir = scratch("select");
+        std::fs::write(dir.join("b.md"), "# B").unwrap();
+        let mut d = board(&dir);
+        let rows = r#"[{"name": "Alpha", "path": "a.txt"}, {"name": "Beta", "path": "b.md"}, {"name": "Gamma", "path": "c.txt"}]"#;
+        let result = serde_json::json!({"content": [{"type": "text", "text": rows}]});
+        d.set_fetched(0, super::super::Fetched { at: 1, result });
+        d.hold_still();
+        let (rows, _) = draw(&d);
+        click(&mut d, at(&rows, "Alpha"));
+        assert_eq!(d.panels[1].selected, 0);
+        let (rows, _) = draw(&d);
+        click(&mut d, at(&rows, "b.md"));
+        assert_eq!(d.panels[1].selected, 1, "the clicked row is selected");
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "b.md"), "{:?}", d.popup);
+    }
+
+    #[test]
     fn print_and_json_carry_no_osc8() {
         let dir = scratch("print");
         let d = board(&dir);

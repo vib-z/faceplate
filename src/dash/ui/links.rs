@@ -477,8 +477,8 @@ impl Dash {
             old => {
                 let d = std::rc::Rc::new(Drawn::new(text, pal, w));
                 // A new width keeps the same source line at the top, and
-                // about as far into it.
-                if let Some(old) = old {
+                // about as far into it. Empty text has no line to keep.
+                if let Some(old) = old.filter(|_| !d.rows.is_empty()) {
                     let top = scroll.get().min(old.rows.len().saturating_sub(inner.height as usize));
                     let line = old.starts.partition_point(|&s| s <= top).saturating_sub(1).min(d.starts.len() - 2);
                     let into = (top - old.starts[line]) * old.width as usize / w.max(1) as usize;
@@ -1170,6 +1170,24 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         draw(&d);
         let back = top_line(&draw(&d).0);
         assert!(back.abs_diff(wide) <= 1, "line {wide} at 150 columns, line {back} back at 150");
+    }
+
+    /// Review 3: an empty file has no rows, and a resize then took one from
+    /// zero and crashed the board.
+    #[test]
+    fn the_reader_on_an_empty_file_survives_a_resize() {
+        let dir = scratch("empty");
+        for (name, text) in [("empty.md", ""), ("cr.md", "\r")] {
+            std::fs::write(dir.join(name), text).unwrap();
+            let mut d = board(&dir);
+            d.open_reader(name);
+            assert!(d.status.is_none(), "{:?}", d.status);
+            draw_at(&d, 170, 30);
+            let (rows, _) = draw_at(&d, 150, 30);
+            assert!(rows.join("\n").contains(name), "{name}");
+            press(&mut d, KeyCode::End);
+            draw_at(&d, 170, 30);
+        }
     }
 
     #[test]

@@ -151,6 +151,8 @@ hc run --bg --name board faceplate --inline dash herdr.toml
 hc attach board
 ```
 
+The first open asks whether `hc ls --json` only reads; press `y`.
+
 A market board with an order book, depth and a trade tape (`recipes/trading-desk.toml`):
 
 ![Trading desk: tape, watchlist, candles, order book, depth and trades](docs/media/market.png)

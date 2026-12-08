@@ -422,7 +422,7 @@ exec = ["hc", "send", "--force", "{address}", "--", "{input}"]
 confirm = "Send this answer to the terminal?"
 ```
 
-`hc send` will not type into a blocked program without `--force`, so Answer passes it: you typed the answer and said yes to the exact command. On the terminals panel, `s` sends a message with `hc send` (no `--force`) and `i` runs `hc interrupt`. An answer that holds a write word such as `delete` or `rm`, or a word that looks like a secret, is refused before the confirm; answer in the terminal with `hc attach` instead. hc lists no question text or time for a status, so the card shows the program and folder instead.
+`hc send` will not type into a blocked program without `--force`, so Answer passes it: you typed the answer and said yes to the exact command. On the terminals panel, `s` sends a message with `hc send` (no `--force`) and `i` runs `hc interrupt`. An answer that is only a write word such as `approve`, `stop` or `delete`, one that starts with `-` and holds such a word, or one that holds a word that looks like a secret such as `token`, is refused before the confirm. Add a word (`approve it`), or answer in the terminal with `hc attach`. hc lists no question text or time for a status, so the card shows the program and folder instead.
 
 The board lists its own terminal too. Run these commands in an hc terminal or any shell that can reach the server:
 

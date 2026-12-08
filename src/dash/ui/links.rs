@@ -158,12 +158,23 @@ impl Dash {
     /// After a frame: find its links, underline its `.md` paths, and keep
     /// the paths for the palette.
     pub(super) fn frame_links(&self, buf: &mut Buffer) {
-        let mut targets = markdown::take();
+        let mut noted = markdown::take();
         let mut cells = self.md_cells();
         cells.sort();
-        targets.extend(cells);
-        let mut seen = std::collections::HashSet::new();
-        let readable: Vec<String> = targets.iter().filter(|t| is_md(t) && seen.insert(*t)).cloned().collect();
+        noted.extend(cells.into_iter().map(|c| (c, false)));
+        // A path is the spec's own only if nothing but the spec's text names it.
+        let mut own = std::collections::HashMap::new();
+        let mut readable: Vec<(String, bool)> = vec![];
+        for (t, o) in noted.iter().filter(|(t, _)| is_md(t)) {
+            own.entry(t.as_str()).and_modify(|was: &mut bool| *was &= *o).or_insert_with(|| {
+                readable.push((t.clone(), false));
+                *o
+            });
+        }
+        for (t, o) in &mut readable {
+            *o = own[t.as_str()];
+        }
+        let mut targets: Vec<String> = noted.into_iter().map(|(t, _)| t).collect();
         targets.sort();
         targets.dedup();
         let links = find(buf, &targets);
@@ -192,15 +203,19 @@ impl Dash {
     }
 
     /// Opens the reader on `path`: from the spec's folder, or from the
-    /// folder of the file the reader shows. A path missing or refused says
+    /// folder of the file the reader shows. Only a path the spec's own text
+    /// names may lead anywhere; one from a source's data or from a shown
+    /// file stays inside the board's folder. A path missing or refused says
     /// why on the footer instead.
     pub(super) fn open_reader(&mut self, path: &str) {
-        let dir = match &self.popup {
-            Some(Popup::Reader { path, .. }) => path.parent().map(|p| p.to_path_buf()),
+        let shown = match &self.popup {
+            Some(Popup::Reader { path, .. }) => Some(path.parent().map_or_else(|| self.dash.dir.clone(), |p| p.to_path_buf())),
             _ => None,
-        }
-        .unwrap_or_else(|| self.dash.dir.clone());
-        match crate::dash::read_markdown(&dir, path) {
+        };
+        let own = shown.is_none() && self.readable.borrow().iter().any(|(p, own)| p == path && *own);
+        let dir = shown.unwrap_or_else(|| self.dash.dir.clone());
+        let root = (!own).then_some(self.dash.dir.as_path());
+        match crate::dash::read_markdown(&dir, path, root) {
             Ok((path, text)) => {
                 let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 // Cleaned once here, whole: the reader shows every line.
@@ -250,7 +265,7 @@ impl Dash {
         let inner = block.inner(r);
         f.render_widget(block, r);
         self.hit(r, Hit::Popup);
-        let text = Paragraph::new(markdown::render(text, pal, inner.width))
+        let text = Paragraph::new(markdown::render(text, pal, inner.width, false))
             .wrap(Wrap { trim: false });
         let all = text.line_count(inner.width);
         let top = scroll.min(all.saturating_sub(inner.height as usize));
@@ -432,7 +447,9 @@ columns = ["[].name", "[].path"]
         let mut webs: Vec<String> = d.links.borrow().iter().filter(|l| is_web(&l.target)).map(|l| l.target.clone()).collect();
         webs.sort();
         assert_eq!(webs, ["https://x.dev/bare", "https://x.dev/run", "https://x.dev/run"], "bare, address and label");
-        assert_eq!(*d.readable.borrow(), ["plan.md", "notes/later.md", "guide.md"]);
+        let readable: Vec<(String, bool)> = d.readable.borrow().clone();
+        let readable: Vec<(&str, bool)> = readable.iter().map(|(p, o)| (p.as_str(), *o)).collect();
+        assert_eq!(readable, [("plan.md", true), ("notes/later.md", true), ("guide.md", false)]);
 
         // The label opens it too.
         click(&mut d, at(&rows, "the plan"));
@@ -518,7 +535,7 @@ columns = ["[].name", "[].path"]
             draw(&d);
         }
         let ms = t.elapsed().as_millis() / 3;
-        let readable = d.readable.borrow().clone();
+        let readable: Vec<String> = d.readable.borrow().iter().map(|(p, _)| p.clone()).collect();
         assert!(readable.contains(&"doc0.md".to_string()) && !readable.contains(&"doc19999.md".to_string()), "{readable:?}");
         assert!(readable.len() < 30, "only the rows in view: {}", readable.len());
         assert!(ms < 250, "a frame of a 20,000-row table took {ms} ms");
@@ -557,7 +574,67 @@ columns = ["[].name", "[].path"]
         assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED) && d.md_at(x, y).is_none());
         let (x, y) = at(&rows, "guide.md");
         assert!(d.md_at(x, y).is_some());
-        assert!(d.readable.borrow().iter().all(|p| !p.contains(' ')), "{:?}", d.readable.borrow());
+        assert!(d.readable.borrow().iter().all(|(p, _)| !p.contains(' ')), "{:?}", d.readable.borrow());
+    }
+
+    #[test]
+    fn a_path_from_data_or_a_shown_file_stays_in_the_boards_folder() {
+        let top = scratch("root");
+        let (dir, out) = (top.join("board"), top.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("free.md"), "# Free").unwrap();
+        std::fs::write(out.join("data.md"), "# Data").unwrap();
+        std::os::unix::fs::symlink(out.join("data.md"), dir.join("link.md")).unwrap();
+        std::fs::write(dir.join("inside.md"), "# Inside\n\nGo to ../outside/free.md now.\n").unwrap();
+        let spec = r#"
+title = "Root"
+[[source]]
+id = "docs"
+file = "docs.json"
+[[panel]]
+title = "Notes"
+kind = "text"
+text = "Read ../outside/free.md now."
+[[panel]]
+title = "Docs"
+kind = "table"
+source = "docs"
+columns = ["[].path"]
+"#;
+        let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+        dash.dir = dir.clone();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let rows = r#"[{"path": "../outside/data.md"}, {"path": "link.md"}, {"path": "inside.md"}]"#;
+        d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": rows}]}) });
+        d.hold_still();
+        let refused = |d: &Dash| {
+            let (msg, err) = d.status.clone().expect("a refusal");
+            assert!(err && msg.contains("outside the board's folder") && !msg.contains('\n'), "{msg}");
+        };
+        // The spec's own text may name any path.
+        let (rows, _) = draw(&d);
+        click(&mut d, at(&rows, "../outside/free.md"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "free.md"), "{:?} {:?}", d.popup, d.status);
+        press(&mut d, KeyCode::Esc);
+        // A cell's path, a link out, an absolute path or ~ from data: refused.
+        for cell in ["../outside/data.md", "link.md"] {
+            let (rows, _) = draw(&d);
+            click(&mut d, at(&rows, cell));
+            assert!(d.popup.is_none(), "{cell}");
+            refused(&d);
+        }
+        d.open_reader(out.join("data.md").to_str().unwrap());
+        assert!(d.popup.is_none());
+        refused(&d);
+        // A link inside a shown file: refused too, and the reader stays.
+        let (rows, _) = draw(&d);
+        click(&mut d, at(&rows, "inside.md"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "inside.md"), "{:?} {:?}", d.popup, d.status);
+        let (rows, _) = draw(&d);
+        click(&mut d, at(&rows, "../outside/free.md"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "inside.md"));
+        refused(&d);
     }
 
     #[test]

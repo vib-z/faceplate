@@ -302,8 +302,9 @@ pub struct Dash {
     hits: RefCell<Vec<(Rect, Hit)>>,
     /// Web addresses and `.md` paths on screen in the last frame.
     links: RefCell<Vec<links::Link>>,
-    /// The `.md` paths the last frame drew, for the palette.
-    readable: RefCell<Vec<String>>,
+    /// The `.md` paths the last frame drew, for the palette, each with
+    /// whether only the spec's own text names it.
+    readable: RefCell<Vec<(String, bool)>>,
     /// The palette's matches as last drawn: what `Hit::Command(k)` runs.
     drawn_commands: RefCell<Vec<commands::Item>>,
     /// Each table or list row hit as last drawn, (panel, index) to its
@@ -2605,7 +2606,9 @@ impl Dash {
     }
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
-        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
+        // A text panel without a source draws the spec's own text.
+        let own = self.dash.panels[i].source.is_none();
+        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width, own);
         let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         let all = text.line_count(r.width);
         // Rewrapped wider, an old offset can pass the end: keep the last lines.

@@ -172,7 +172,7 @@ impl Dash {
                 out.push(Row { spans: self.stages(x, w), entry: k, head: false });
             }
             // Notes wrap; their blank lines are for the whole entry.
-            let lines: Vec<Line<'static>> = super::super::markdown::render(&x.body, pal, w as u16)
+            let lines: Vec<Line<'static>> = super::super::markdown::render(&x.body, pal, w as u16, false)
                 .into_iter()
                 .filter(|l| l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty()))
                 .flat_map(|l| wrap(l, w))

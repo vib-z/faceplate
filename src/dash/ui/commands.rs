@@ -108,7 +108,7 @@ impl Dash {
                 });
             }
         }
-        for (k, path) in self.readable.borrow().iter().enumerate() {
+        for (k, (path, _)) in self.readable.borrow().iter().enumerate() {
             all.push(Found {
                 item: Item::Read(k),
                 kind: "file",
@@ -172,7 +172,7 @@ impl Dash {
             }
             Item::Key(k) => self.key(KeyEvent::from(k)),
             Item::Read(k) => {
-                let path = self.readable.borrow().get(k).cloned()?;
+                let path = self.readable.borrow().get(k)?.0.clone();
                 self.open_reader(&path);
                 None
             }

@@ -169,6 +169,8 @@ pub enum Popup {
         path: std::path::PathBuf,
         text: String,
         scroll: usize,
+        /// The text drawn at the last width, kept between frames.
+        drawn: std::cell::RefCell<Option<std::rc::Rc<links::Drawn>>>,
     },
     /// The command palette: what was typed and the chosen match.
     Commands {
@@ -1421,7 +1423,7 @@ impl Dash {
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             match p {
-                Popup::Reader { title, text, scroll, .. } => self.draw_reader(f, body, title, text, *scroll),
+                Popup::Reader { title, text, scroll, drawn, .. } => self.draw_reader(f, body, title, text, *scroll, drawn),
                 _ => self.draw_popup(f, area, p),
             }
             self.draw_scrollbar(f, true);

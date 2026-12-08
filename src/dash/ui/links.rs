@@ -22,6 +22,16 @@ use serde_json::Value;
 use super::{Dash, Hit, Popup, markdown};
 use crate::dash::spec::Kind;
 
+/// The reader's text drawn at one width: its lines, the notes each made,
+/// and the row each line starts on once wrapped (one more for the end).
+#[derive(Debug, PartialEq)]
+pub struct Drawn {
+    width: u16,
+    lines: Vec<Line<'static>>,
+    notes: Vec<Vec<(String, bool)>>,
+    starts: Vec<usize>,
+}
+
 /// What a link on screen points to, and where it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
@@ -70,8 +80,14 @@ fn closes(rest: &[&str]) -> bool {
 }
 
 /// Where each of `targets` is drawn whole in `buf`, and the underlined label
-/// drawn before a `label ‹target›`.
+/// drawn before a `label ‹target›`. Each word on screen is looked up in a
+/// set, so the cost follows the screen, not the number of targets; a target
+/// with a space in it (a rare Markdown link) is tried at each word start.
 pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
+    let words: std::collections::HashSet<&str> =
+        targets.iter().filter(|t| !t.contains(char::is_whitespace)).map(String::as_str).collect();
+    let spaced: Vec<Vec<char>> =
+        targets.iter().filter(|t| t.contains(char::is_whitespace)).map(|t| t.chars().collect()).collect();
     let a = buf.area;
     let mut found = vec![];
     for y in a.top()..a.bottom() {
@@ -80,29 +96,40 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
             let mut c = row[i].chars();
             c.next().filter(|_| c.next().is_none())
         };
-        for t in targets {
-            let want: Vec<char> = t.chars().collect();
-            let n = want.len();
-            for s in 0..(row.len() + 1).saturating_sub(n) {
-                if !(0..n).all(|i| one(s + i) == Some(want[i]))
-                    || !opens(s.checked_sub(1).map(|i| row[i]))
-                    || !closes(&row[s + n..])
-                {
-                    continue;
+        let mut here: Vec<(usize, usize, String)> = vec![];
+        for s in 0..row.len() {
+            if !opens(s.checked_sub(1).map(|i| row[i])) {
+                continue;
+            }
+            let mut word = String::new();
+            for e in s..row.len() {
+                match one(e) {
+                    Some(c) if !c.is_whitespace() => word.push(c),
+                    _ => break,
                 }
-                found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
-                if s >= 2 && row[s - 1] == "‹" && row[s - 2] == " " {
-                    let end = s - 2;
-                    let under = |i: usize| buf[(a.left() + i as u16, y)].modifier.contains(Modifier::UNDERLINED);
-                    let start = (0..end).rev().take_while(|&i| under(i)).last().unwrap_or(end);
-                    if start < end {
-                        found.push(Link {
-                            target: t.clone(),
-                            area: Rect::new(a.left() + start as u16, y, (end - start) as u16, 1),
-                        });
-                    }
+                if words.contains(word.as_str()) && closes(&row[e + 1..]) {
+                    here.push((s, e + 1 - s, word.clone()));
                 }
             }
+            for want in &spaced {
+                let n = want.len();
+                if s + n <= row.len() && (0..n).all(|i| one(s + i) == Some(want[i])) && closes(&row[s + n..]) {
+                    here.push((s, n, want.iter().collect()));
+                }
+            }
+        }
+        for (s, n, t) in here {
+            if s >= 2 && row[s - 1] == "‹" && row[s - 2] == " " {
+                let end = s - 2;
+                let under = |i: usize| buf[(a.left() + i as u16, y)].modifier.contains(Modifier::UNDERLINED);
+                let start = (0..end).rev().take_while(|&i| under(i)).last().unwrap_or(end);
+                if start < end {
+                    found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
+                    found.push(Link { target: t, area: Rect::new(a.left() + start as u16, y, (end - start) as u16, 1) });
+                    continue;
+                }
+            }
+            found.push(Link { target: t, area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
         }
     }
     found
@@ -224,7 +251,7 @@ impl Dash {
                 let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 // Cleaned once here, whole: the reader shows every line.
                 let text = crate::translate::strip(&text);
-                self.popup = Some(Popup::Reader { title, path, text, scroll: 0 });
+                self.popup = Some(Popup::Reader { title, path, text, scroll: 0, drawn: Default::default() });
                 self.status = None;
             }
             Err(e) => self.status = Some((format!("{e:#}"), true)),
@@ -254,8 +281,17 @@ impl Dash {
         .min(max);
     }
 
-    /// The reader fills the body, like a zoomed panel.
-    pub(super) fn draw_reader(&self, f: &mut Frame, r: Rect, title: &str, text: &str, scroll: usize) {
+    /// The reader fills the body, like a zoomed panel. The text is drawn
+    /// once a width, and each frame paints and notes only the lines in view.
+    pub(super) fn draw_reader(
+        &self,
+        f: &mut Frame,
+        r: Rect,
+        title: &str,
+        text: &str,
+        scroll: usize,
+        drawn: &std::cell::RefCell<Option<std::rc::Rc<Drawn>>>,
+    ) {
         let pal = &self.palette;
         self.clear(f, r);
         let block = Block::bordered()
@@ -269,12 +305,31 @@ impl Dash {
         let inner = block.inner(r);
         f.render_widget(block, r);
         self.hit(r, Hit::Popup);
-        let text = Paragraph::new(markdown::render(text, pal, inner.width, false))
-            .wrap(Wrap { trim: false });
-        let all = text.line_count(inner.width);
-        let top = scroll.min(all.saturating_sub(inner.height as usize));
-        self.wheel.popup.set((all, top, inner.height as usize));
-        f.render_widget(text.scroll((top.min(u16::MAX as usize) as u16, 0)), inner);
+        let w = inner.width;
+        let d = match drawn.borrow().clone() {
+            Some(d) if d.width == w => d,
+            _ => {
+                let (lines, notes) = markdown::render_by_line(text, pal, w);
+                let mut starts = vec![0];
+                for l in &lines {
+                    let rows = Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(w).max(1);
+                    starts.push(starts[starts.len() - 1] + rows);
+                }
+                std::rc::Rc::new(Drawn { width: w, lines, notes, starts })
+            }
+        };
+        *drawn.borrow_mut() = Some(d.clone());
+        let (all, view) = (d.starts[d.lines.len()], inner.height as usize);
+        let top = scroll.min(all.saturating_sub(view));
+        self.wheel.popup.set((all, top, view));
+        // The lines from the one holding row `top` to the last in view.
+        let first = d.starts.partition_point(|&s| s <= top).saturating_sub(1);
+        let last = d.starts.partition_point(|&s| s < top + view).min(d.lines.len());
+        for n in &d.notes[first..last] {
+            markdown::note_again(n);
+        }
+        let shown = Paragraph::new(d.lines[first..last].to_vec()).wrap(Wrap { trim: false });
+        f.render_widget(shown.scroll(((top - d.starts[first]).min(u16::MAX as usize) as u16, 0)), inner);
     }
 }
 
@@ -657,6 +712,25 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         draw(&d);
         let readable: Vec<String> = d.readable.borrow().iter().map(|(p, _)| p.clone()).collect();
         assert_eq!(readable, ["top.md"]);
+    }
+
+    #[test]
+    fn the_reader_on_a_1_mb_file_of_links_draws_quickly() {
+        let dir = scratch("big");
+        let big: String = (0..20_000).map(|n| format!("line {n} with https://x.dev/{n} and doc{n}.md\n")).collect();
+        std::fs::write(dir.join("big.md"), &big[..big.len().min((1 << 20) - 1)]).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("big.md");
+        assert!(d.status.is_none(), "{:?}", d.status);
+        draw(&d);
+        let t = std::time::Instant::now();
+        let (rows, _) = draw(&d);
+        let ms = t.elapsed().as_millis();
+        assert!(ms < 250, "a frame of the reader on 1 MB took {ms} ms");
+        let (x, y) = at(&rows, "https://x.dev/1 ");
+        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
+        let (x, y) = at(&rows, "doc1.md");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("doc1.md"));
     }
 
     #[test]

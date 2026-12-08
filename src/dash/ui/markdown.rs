@@ -59,16 +59,36 @@ fn note_word(chars: &[char]) {
 /// the spec's own, not a source's, for the paths it names.
 pub fn render(text: &str, pal: &Palette, width: u16, own: bool) -> Vec<Line<'static>> {
     OWN.set(own);
-    let out = lines(text, pal, width);
+    let out = lines(text, pal, width, &mut vec![]);
     OWN.set(false);
     out
 }
 
-fn lines(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
+/// `render` for a caller that keeps the lines and draws only some: one
+/// line a source line, each with the notes it made, which are taken out of
+/// the frame's list; `note_again` puts back those of the lines drawn.
+pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> (Vec<Line<'static>>, Vec<Vec<(String, bool)>>) {
+    let from = NOTED.with(|n| n.borrow().len());
+    let mut starts = vec![];
+    let out = lines(text, pal, width, &mut starts);
+    let made = NOTED.with(|n| n.borrow_mut().split_off(from));
+    starts.push(from + made.len());
+    let each = starts.windows(2).map(|w| made[w[0] - from..w[1] - from].to_vec()).collect();
+    (out, each)
+}
+
+/// Notes again what `render_by_line` noted for lines drawn this frame.
+pub fn note_again(notes: &[(String, bool)]) {
+    NOTED.with(|n| n.borrow_mut().extend_from_slice(notes));
+}
+
+/// One line a source line; `starts` gets where each line's notes begin.
+fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<usize>) -> Vec<Line<'static>> {
     let st = |c| Style::default().fg(c);
     let mut fence: Option<String> = None;
     let mut out = vec![];
     for raw in text.lines() {
+        starts.push(NOTED.with(|n| n.borrow().len()));
         let t = raw.trim_start();
         let indent = raw.len() - t.len();
         if let Some(marker) = &fence {

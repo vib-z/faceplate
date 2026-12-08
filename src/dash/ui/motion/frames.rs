@@ -69,8 +69,9 @@ impl Frames {
         self.dirty = false;
         self.second = d.wall();
         let next = term.current_buffer_mut();
-        // Links clickable on a person's terminal; never in --print or a pipe.
-        if d.interactive && !d.print && super::super::links::links_on() {
+        // Links clickable on a person's terminal; `interactive` is false in
+        // --print and a pipe.
+        if d.interactive && super::super::links::links_on() {
             d.hyperlink(next);
         }
         if self.shown.as_ref() == Some(next) {

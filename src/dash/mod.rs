@@ -1808,6 +1808,7 @@ mod tests {
             let e = format!("{:#}", read_markdown(&dir, path, None).unwrap_err());
             assert!(e.contains(why) && !e.contains('\n'), "{path}: {e}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

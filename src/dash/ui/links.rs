@@ -547,11 +547,27 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn scratch(name: &str) -> std::path::PathBuf {
+    /// A test's own empty folder, removed when the test ends, failed or not.
+    struct Scratch(std::path::PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = std::path::Path;
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
         let d = std::env::temp_dir().join(format!("faceplate-links-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        Scratch(d)
     }
 
     /// A board in `dir`: a text panel with a web link, a `.md` link and a
@@ -609,6 +625,16 @@ columns = ["[].name", "[].path"]
 
     fn press(d: &mut Dash, k: KeyCode) {
         d.key(KeyEvent::from(k));
+    }
+
+    #[test]
+    fn a_tests_scratch_folder_goes_when_the_test_ends() {
+        let path = {
+            let dir = scratch("gone");
+            std::fs::write(dir.join("a.md"), "# A").unwrap();
+            dir.to_path_buf()
+        };
+        assert!(!path.exists(), "{} is left behind", path.display());
     }
 
     #[test]

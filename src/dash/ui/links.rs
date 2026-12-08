@@ -215,7 +215,11 @@ impl Dash {
             }
         }
         *self.links.borrow_mut() = links;
-        *self.readable.borrow_mut() = readable;
+        // The palette's box covers part of the board: while it is open it
+        // lists what the board showed when it opened.
+        if !matches!(self.popup, Some(Popup::Commands { .. })) {
+            *self.readable.borrow_mut() = readable;
+        }
     }
 
     /// The last frame's web links as OSC 8, for a terminal.
@@ -712,6 +716,30 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         draw(&d);
         let readable: Vec<String> = d.readable.borrow().iter().map(|(p, _)| p.clone()).collect();
         assert_eq!(readable, ["top.md"]);
+    }
+
+    #[test]
+    fn the_palette_keeps_and_opens_a_path_its_box_covers() {
+        let dir = scratch("under");
+        let text: String = (1..=20).map(|n| format!("{}p{n}.md\n\n", "filler ".repeat(10))).collect();
+        std::fs::write(dir.join("p5.md"), "# Five").unwrap();
+        let spec = format!("title = \"Under\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = '''\n{text}'''\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        draw(&d);
+        let before = d.readable.borrow().clone();
+        assert!(before.iter().any(|(p, _)| p == "p5.md"), "{before:?}");
+        press(&mut d, KeyCode::Char(':'));
+        let (rows, _) = draw(&d);
+        assert!(!rows.join("\n").contains("filler p5.md"), "the box covers p5.md:\n{}", rows.join("\n"));
+        assert_eq!(*d.readable.borrow(), before, "the palette lists what the board showed when it opened");
+        for c in "read p5.md".chars() {
+            press(&mut d, KeyCode::Char(c));
+            draw(&d);
+        }
+        press(&mut d, KeyCode::Enter);
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "p5.md"), "{:?} {:?}", d.popup, d.status);
     }
 
     #[test]

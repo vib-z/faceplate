@@ -720,6 +720,13 @@ pub(crate) fn read_markdown(dir: &Path, spelled: &str, root: Option<&Path>) -> R
         bail!("{spelled} looks like it holds a secret, and dashboards never read secrets");
     }
     let path = dir.join(spec::expand_home(spelled));
+    // The name the path leads to must be a .md file too.
+    if let Ok(real) = std::fs::canonicalize(&path) {
+        let name = real.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        if !ui::links::is_md(&name) {
+            bail!("{spelled} leads to {name}, not a .md file, and the reader reads only those");
+        }
+    }
     let root = root.map(|r| (r, "a path from a source's data or a shown file"));
     let text = read_file(&path, root, MAX_MARKDOWN, "the reader reads")?;
     Ok((path, text))
@@ -1785,8 +1792,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("folder.md")).unwrap();
         std::fs::write(dir.join("big.md"), vec![b'a'; (MAX_MARKDOWN + 1) as usize]).unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("notes.txt"), dir.join("txt-link.md")).unwrap();
         for (path, why) in [
             ("notes.txt", "not a .md file"),
+            ("txt-link.md", "leads to notes.txt, not a .md file"),
             ("token.md", "secret"),
             ("innocent.md", "secret"),
             ("folder.md", "not a regular file"),

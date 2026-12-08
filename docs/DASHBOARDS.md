@@ -398,7 +398,7 @@ confirm = "Send this answer to the pane?"
 
 ### Herdr terminals
 
-`hc ls --json` lists the live terminals of a herdr-core server: each one's address (`t7`), name, program, folder, its `state` (`live` or `finished`) and, when its program reports one, its `status` word (`idle`, `working`, `done`, `blocked` or `error`). `gallery/herdr.toml` builds a board on it with no terminal named in the file. Blocked and failed terminals get a needs card; every terminal gets a row with its status and program. A terminal with no name shows its address, and one whose program reports nothing reads `unknown`:
+`hc ls --json` lists the live terminals of a herdr-core server: each one's address (`t7`), name, program, folder, its `state` and, when its program reports one, its `status` word (`idle`, `working`, `done`, `blocked` or `error`). `gallery/herdr.toml` builds a board on it with no terminal named in the file. Blocked and failed terminals get a needs card; every terminal gets a row with its status and program. A terminal with no name shows its address, and one whose program reports nothing reads `unknown`:
 
 ```toml
 [[source]]
@@ -422,7 +422,15 @@ exec = ["hc", "send", "--force", "{address}", "--", "{input}"]
 confirm = "Send this answer to the terminal?"
 ```
 
-`hc send` will not type into a blocked program without `--force`, so Answer passes it: you typed the answer and said yes to the exact command. On the terminals panel, `s` sends a message with `hc send` (no `--force`) and `i` runs `hc interrupt`. hc lists no question text or time for a status, so the card shows the program and folder instead. Run the board in an hc terminal (`hc run --bg faceplate --inline dash gallery/herdr.toml`) or any shell that can reach the server; it lists its own terminal too.
+`hc send` will not type into a blocked program without `--force`, so Answer passes it: you typed the answer and said yes to the exact command. On the terminals panel, `s` sends a message with `hc send` (no `--force`) and `i` runs `hc interrupt`. An answer that holds a write word such as `delete` or `rm`, or a word that looks like a secret, is refused before the confirm; answer in the terminal with `hc attach` instead. hc lists no question text or time for a status, so the card shows the program and folder instead.
+
+The board lists its own terminal too. Run these commands in an hc terminal or any shell that can reach the server:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/vib-z/faceplate/main/gallery/herdr.toml
+hc run --bg --name board faceplate --inline dash herdr.toml
+hc attach board
+```
 
 ### A job folder
 

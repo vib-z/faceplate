@@ -1,7 +1,7 @@
 # herdr-core terminals as an agent board: the ones waiting on you, then every
 # live terminal with the status its program reports. Run it in an hc terminal
 # or any shell that can reach the core:
-#   faceplate dash gallery/herdr.toml
+#   faceplate --inline dash gallery/herdr.toml
 # hc ls reads the core live; this file names no terminal.
 title = "Herdr"
 refresh_every = "5s"

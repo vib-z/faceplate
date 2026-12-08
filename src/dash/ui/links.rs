@@ -173,11 +173,13 @@ const FNV: u64 = 0xcbf29ce484222325;
 /// never past the longest target word, and looked up by that hash; the text
 /// is compared only on a hit. A target with a space in it is keyed by its
 /// first word, and only a word that is one goes on hashing past the space.
-/// So the cost follows the screen, not the number of targets.
+/// A word starts only at a cell some target starts with. So the cost
+/// follows the screen, not the number of targets.
 pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
     let mut whole: std::collections::HashMap<u64, Vec<Vec<char>>> = Default::default();
     let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
     let mut longest = 0;
+    let firsts: std::collections::HashSet<char> = targets.iter().filter_map(|t| t.chars().next()).collect();
     for t in targets {
         let chars: Vec<char> = t.chars().collect();
         let k = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
@@ -210,7 +212,7 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
         };
         let starts = starts(&row);
         for s in 0..row.len() {
-            if !starts[s] {
+            if !starts[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
                 continue;
             }
             let (mut h, mut e) = (FNV, s);
@@ -964,6 +966,23 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         let t = ms(|| found = find(&b, &spaced));
         assert!(t < 500, "find with 20,000 spaced targets took {t} ms");
         assert_eq!(found.iter().filter(|l| l.area.y == 0).map(|l| l.target.as_str()).collect::<Vec<_>>(), ["my notes 7.md", "my notes 19999.md"]);
+    }
+
+    /// Review 3 (debug): with an address of 214 letters noted, 400x100 of
+    /// `(` took 1135 ms against 11 ms for a screen of `a`. Measured against
+    /// that screen, so a loaded machine does not fail it.
+    #[test]
+    fn find_is_quick_on_runs_of_marks_with_a_long_target_noted() {
+        for n in [64, 214] {
+            let long = strs(&[&format!("https://x.dev/{}", "a".repeat(n - 14))]);
+            let time = |c: &str| {
+                let row = c.repeat(400);
+                let b = buf(&vec![row.as_str(); 100]);
+                ms(|| assert!(find(&b, &long).is_empty()))
+            };
+            let (plain, marks) = (time("a"), time("("));
+            assert!(marks < 5 * plain + 50, "with {n} letters noted, 400x100 of ( took {marks} ms, of a {plain} ms");
+        }
     }
 
     /// The time of a frame after the first, on a board of one panel.

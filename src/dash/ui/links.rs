@@ -91,7 +91,11 @@ const FNV: u64 = 0xcbf29ce484222325;
 /// first word, and only a word that is one goes on hashing past the space.
 /// A word starts only at a cell some target starts with. So the cost
 /// follows the screen, not the number of targets.
-pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
+///
+/// `areas` are the frame's panels and popups in the order drawn, each as
+/// its rect and the rect of its text inside: a later one covers an earlier
+/// one. A link lies in one text area, and its label only in the address's.
+pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Link> {
     let mut whole: std::collections::HashMap<u64, Vec<Vec<char>>> = Default::default();
     let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
     let mut longest = 0;
@@ -107,6 +111,18 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
         whole.entry(chars.iter().fold(FNV, |h, &c| fnv(h, c))).or_default().push(chars);
     }
     let a = buf.area;
+    // Which text area owns each cell: none on a box, the header or footer.
+    let mut owner: Vec<Option<usize>> = vec![None; a.area() as usize];
+    for (k, &(outer, inner)) in areas.iter().enumerate() {
+        for (r, o) in [(outer, None), (inner, Some(k))] {
+            let r = r.intersection(a);
+            for y in r.top()..r.bottom() {
+                let row = (y - a.y) as usize * a.width as usize;
+                owner[row + (r.x - a.x) as usize..row + (r.right() - a.x) as usize].fill(o);
+            }
+        }
+    }
+    let own = |x: usize, y: u16| owner[(y - a.y) as usize * a.width as usize + x];
     let mut found = vec![];
     let mut addresses: Vec<Rect> = vec![];
     for y in a.top()..a.bottom() {
@@ -121,7 +137,7 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
         let mut here: Vec<(usize, usize, String)> = vec![];
         let mut hit = |s: usize, e: usize, h: u64| {
             for t in whole.get(&h).into_iter().flatten().filter(|t| t.len() == e - s) {
-                if t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c) && closes(&row[e..]) {
+                if t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c) && closes(&row[e..]) && (s..e).all(|x| own(x, y) == own(s, y)) {
                     here.push((s, t.len(), t.iter().collect()));
                 }
             }
@@ -154,9 +170,9 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
         addresses.extend(here.iter().map(|&(s, n, _)| Rect::new(a.left() + s as u16, y, n as u16, 1)));
         for (s, n, t) in here {
             found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
-            if s >= 1 && row[s - 1] == "‹" {
+            if let Some(k) = own(s, y).filter(|_| s >= 1 && row[s - 1] == "‹") {
                 // A label never covers a link found on its row or above.
-                let labels = label(buf, y, s - 1, s + n).into_iter().filter(|r| !addresses.iter().any(|l| l.intersects(*r)));
+                let labels = label(buf, &|x, y| own(x, y) == Some(k), areas[k].1, y, s - 1, s + n).into_iter().filter(|r| !addresses.iter().any(|l| l.intersects(*r)));
                 found.extend(labels.map(|area| Link { target: t.clone(), area }));
             }
         }
@@ -169,31 +185,39 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
 /// or, when the address wrapped to start its row, at the end of the row
 /// above, and on up while the label itself wrapped. A row above counts only
 /// if what starts the row below could not have fit after it, so a heading
-/// over an address at the start of a line is no label. The edges of a row
-/// are the buffer's or a `│`.
-fn label(buf: &Buffer, y: u16, mark: usize, end: usize) -> Vec<Rect> {
+/// over an address at the start of a line is no label. The label lies in
+/// the address's text area, `text`, in the cells `inside` says are its own,
+/// whether or not its box is drawn.
+fn label(buf: &Buffer, inside: &dyn Fn(usize, u16) -> bool, text: Rect, y: u16, mark: usize, end: usize) -> Vec<Rect> {
     let a = buf.area;
+    let (lo, right) = ((text.left() - a.left()) as usize, (text.right() - a.left()) as usize);
+    if mark < lo || end > right {
+        return vec![];
+    }
     let cell = |x: usize, y: u16| &buf[(a.left() + x as u16, y)];
     let blank = |x: usize, y: u16| cell(x, y).symbol().trim().is_empty();
-    let under = |x: usize, y: u16| cell(x, y).modifier.contains(Modifier::UNDERLINED);
-    // Nothing but blanks from `x` back to the row's left edge.
-    let starts_row = |x: usize, y: u16| (0..x).rev().take_while(|&i| cell(i, y).symbol() != "│").all(|i| blank(i, y));
-    let right = (end..a.width as usize).find(|&i| cell(i, y).symbol() == "│").unwrap_or(a.width as usize);
+    let under = |x: usize, y: u16| inside(x, y) && cell(x, y).modifier.contains(Modifier::UNDERLINED);
+    // Nothing but blanks from `x` back to the text's left edge.
+    let starts_row = |x: usize, y: u16| (lo..x).all(|i| inside(i, y) && blank(i, y));
     let word = |x: usize, y: u16| (x..right).take_while(|&i| !blank(i, y)).count();
     let rect = |from: usize, to: usize, y: u16| Rect::new(a.left() + from as u16, y, (to - from) as u16, 1);
     let mut out = vec![];
     // On the row and its left: `label ‹address›`.
     let (mut left, mut need, mut y) = (mark, word(mark, y) + 1, y);
-    if mark >= 1 && cell(mark - 1, y).symbol() == " " {
-        let start = (0..mark - 1).rev().take_while(|&i| under(i, y)).last().unwrap_or(mark - 1);
+    if mark > lo && cell(mark - 1, y).symbol() == " " {
+        let start = (lo..mark - 1).rev().take_while(|&i| under(i, y)).last().unwrap_or(mark - 1);
         if start < mark - 1 {
             out.push(rect(start, mark - 1, y));
             (left, need) = (start, word(start, y));
         }
     }
     // The row above, while what starts this row would not have fit on it.
-    while starts_row(left, y) && y > a.top() {
+    while starts_row(left, y) && y > text.top() {
         y -= 1;
+        // A popup over the text's row hides where the row ends.
+        if !(left..right).all(|i| inside(i, y)) {
+            break;
+        }
         let mut e = right;
         while e > left && blank(e - 1, y) && !under(e - 1, y) {
             e -= 1;
@@ -283,7 +307,16 @@ impl Dash {
         let mut targets: Vec<String> = noted.into_iter().map(|(t, _)| t).collect();
         targets.sort();
         targets.dedup();
-        let mut links = find(buf, &targets);
+        // Each panel's text sits inside its box, drawn or not; a popup
+        // covers what it is drawn over.
+        let areas: Vec<(Rect, Rect)> = self
+            .hits
+            .borrow()
+            .iter()
+            .filter(|(_, h)| matches!(h, Hit::Panel(_) | Hit::Popup))
+            .map(|&(r, _)| (r, Rect { x: r.x + 1, width: r.width.saturating_sub(2), ..r }))
+            .collect();
+        let mut links = find(buf, &targets, &areas);
         // The reader's own title, in its top border, is no link.
         if matches!(self.popup, Some(Popup::Reader { .. })) {
             let tops: Vec<u16> = self.hits.borrow().iter().filter(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y).collect();
@@ -340,6 +373,23 @@ pub(in crate::dash::ui) mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// The whole buffer is one panel's text.
+    fn whole(b: &Buffer) -> [(Rect, Rect); 1] {
+        [(b.area, b.area)]
+    }
+
+    /// The whole buffer is one panel, its text inside a column of box on
+    /// each side.
+    fn boxed(b: &Buffer) -> [(Rect, Rect); 1] {
+        [(b.area, Rect { x: 1, width: b.area.width - 2, ..b.area })]
+    }
+
+    fn underline(b: &mut Buffer, y: u16, xs: std::ops::Range<u16>) {
+        for x in xs {
+            b[(x, y)].modifier.insert(Modifier::UNDERLINED);
+        }
+    }
+
     #[test]
     fn only_http_and_https_addresses_are_links() {
         assert!(is_web("https://x.dev/a?b=1"));
@@ -359,7 +409,7 @@ pub(in crate::dash::ui) mod tests {
         for x in 4..15 {
             b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
         }
-        let found = find(&b, &strs(&["https://x.dev/run", "docs/plan.md"]));
+        let found = find(&b, &strs(&["https://x.dev/run", "docs/plan.md"]), &whole(&b));
         let at: Vec<(&str, Rect)> = found.iter().map(|l| (l.target.as_str(), l.area)).collect();
         assert_eq!(
             at,
@@ -374,7 +424,7 @@ pub(in crate::dash::ui) mod tests {
     #[test]
     fn each_linked_cell_carries_its_own_osc8_and_keeps_its_width() {
         let mut b = buf(&["go https://x.dev now"]);
-        let links = find(&b, &strs(&["https://x.dev"]));
+        let links = find(&b, &strs(&["https://x.dev"]), &whole(&b));
         hyperlink(&mut b, &links);
         let c = &b[(3, 0)];
         assert!(c.symbol().starts_with("\x1b]8;id=") && c.symbol().ends_with("h\x1b]8;;\x1b\\"), "{:?}", c.symbol());
@@ -388,7 +438,7 @@ pub(in crate::dash::ui) mod tests {
         let row = "see https://x.dev/foo_bar and https://x.dev/foo ok, https://x.dev/Foo_(bar) and https://x.dev/Foo.";
         let mut b = buf(&[row]);
         let all = strs(&["https://x.dev/foo", "https://x.dev/foo_bar", "https://x.dev/Foo", "https://x.dev/Foo_(bar)"]);
-        let mut at: Vec<(String, u16)> = find(&b, &all).into_iter().map(|l| (l.target, l.area.x)).collect();
+        let mut at: Vec<(String, u16)> = find(&b, &all, &whole(&b)).into_iter().map(|l| (l.target, l.area.x)).collect();
         at.sort_by_key(|a| a.1);
         let x = |t: &str| row.find(t).unwrap() as u16;
         assert_eq!(
@@ -401,11 +451,11 @@ pub(in crate::dash::ui) mod tests {
             ]
         );
         // Only the short address noted: it never links the start of the long one.
-        let short = find(&b, &strs(&["https://x.dev/foo"]));
+        let short = find(&b, &strs(&["https://x.dev/foo"]), &whole(&b));
         assert_eq!(short.iter().map(|l| l.area.x).collect::<Vec<_>>(), [x("https://x.dev/foo ")]);
         // Each cell is wrapped once and keeps its own width, even if a link is
         // listed twice.
-        let mut twice = find(&b, &all);
+        let mut twice = find(&b, &all, &whole(&b));
         twice.extend(twice.clone());
         hyperlink(&mut b, &twice);
         for c in b.content() {
@@ -764,14 +814,14 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         for mark in ["(", "|", "\"", "*", "_", "["] {
             let row = mark.repeat(400);
             let b = buf(&vec![row.as_str(); 100]);
-            let t = ms(|| assert!(find(&b, &one).is_empty()));
+            let t = ms(|| assert!(find(&b, &one, &whole(&b)).is_empty()));
             assert!(t < 1000, "find on 400x100 of {mark} took {t} ms");
         }
         let spaced: Vec<String> = (0..20_000).map(|n| format!("my notes {n}.md")).collect();
         let row = "see my notes 7.md and my notes 19999.md, then more words to fill the row out to its end here and there ok";
         let b = buf(&vec![row; 60]);
         let mut found = vec![];
-        let t = ms(|| found = find(&b, &spaced));
+        let t = ms(|| found = find(&b, &spaced, &whole(&b)));
         assert!(t < 500, "find with 20,000 spaced targets took {t} ms");
         assert_eq!(found.iter().filter(|l| l.area.y == 0).map(|l| l.target.as_str()).collect::<Vec<_>>(), ["my notes 7.md", "my notes 19999.md"]);
     }
@@ -786,7 +836,7 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
             let time = |c: &str| {
                 let row = c.repeat(400);
                 let b = buf(&vec![row.as_str(); 100]);
-                ms(|| assert!(find(&b, &long).is_empty()))
+                ms(|| assert!(find(&b, &long, &whole(&b)).is_empty()))
             };
             let (plain, marks) = (time("a"), time("("));
             assert!(marks < 5 * plain + 50, "with {n} letters noted, 400x100 of ( took {marks} ms, of a {plain} ms");
@@ -894,7 +944,7 @@ G [the notes in notes.md](docs/notes.md)
     fn underscore_and_star_open_a_link_only_at_the_start_of_a_word() {
         let row = "weekly_report.md x*report.md *report.md* _report.md_ __report.md (_report.md_)";
         let b = buf(&[row]);
-        let xs: Vec<u16> = find(&b, &strs(&["report.md"])).iter().map(|l| l.area.x).collect();
+        let xs: Vec<u16> = find(&b, &strs(&["report.md"]), &whole(&b)).iter().map(|l| l.area.x).collect();
         let want: Vec<u16> = [" *report", " _report", "__report", "(_report"]
             .iter()
             .map(|w| (row.find(w).unwrap() + w.len() - "report".len()) as u16)
@@ -956,14 +1006,14 @@ G [the notes in notes.md](docs/notes.md)
         for x in 1..5 {
             b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
         }
-        let found = find(&b, &strs(&["https://x.dev/a"]));
+        let found = find(&b, &strs(&["https://x.dev/a"]), &boxed(&b));
         assert_eq!(found.iter().map(|l| l.area).collect::<Vec<_>>(), [Rect::new(2, 1, 15, 1)]);
         // Wrapped: the label fills the row, and the address cannot fit after it.
         let mut b = buf(&["│a long label here   │", "│‹https://x.dev/a›   │"]);
         for x in 1..18 {
             b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
         }
-        let found = find(&b, &strs(&["https://x.dev/a"]));
+        let found = find(&b, &strs(&["https://x.dev/a"]), &boxed(&b));
         assert_eq!(found.iter().map(|l| l.area).collect::<Vec<_>>(), [Rect::new(2, 1, 15, 1), Rect::new(1, 0, 17, 1)]);
     }
 
@@ -986,6 +1036,120 @@ G [the notes in notes.md](docs/notes.md)
         }
         let (x, y) = at(&rows, "REDDIT-FINAL.md ‹");
         assert_eq!(d.md_at(x, y).as_deref(), Some("launch/REDDIT-FINAL.md"), "its own label still links");
+    }
+
+    /// Review 4: with minimal chrome hidden, a panel's box is blank, so a
+    /// label's rows ran on into the panel beside it.
+    #[test]
+    fn a_label_is_sought_only_in_its_own_panel() {
+        // Two panels side by side, their boxes hidden: blank cells.
+        let (left, right) = (Rect::new(0, 0, 20, 3), Rect::new(20, 0, 20, 3));
+        let inset = |r: Rect| Rect { x: r.x + 1, width: r.width - 2, ..r };
+        let two = [(left, inset(left)), (right, inset(right))];
+        let mut b = buf(&[&format!(" notes in the long{}the plan here  ", " ".repeat(7)), " text are these", " ‹a.md›"]);
+        // A label in the right panel, at the end of the row above the address.
+        underline(&mut b, 0, 25..38);
+        underline(&mut b, 1, 1..15);
+        let at: Vec<Rect> = find(&b, &strs(&["a.md"]), &two).iter().map(|l| l.area).collect();
+        assert_eq!(at, [Rect::new(2, 2, 4, 1), Rect::new(1, 1, 14, 1)], "the label is the left panel's, never the plan");
+
+    }
+
+    /// Review 4: the row above ran on into the next panel, so underlined
+    /// text at its end, such as another link's label, became this label.
+    #[test]
+    fn underlined_text_outside_the_addresss_panel_is_never_its_label() {
+        let (left, right) = (Rect::new(0, 0, 20, 3), Rect::new(20, 0, 20, 3));
+        let inset = |r: Rect| Rect { x: r.x + 1, width: r.width - 2, ..r };
+        let two = [(left, inset(left)), (right, inset(right))];
+        // The address would have fit on the row above in its own panel: no
+        // label, and never the plan beside it.
+        let mut b = buf(&["", &format!(" short{}the plan here  ", " ".repeat(19)), " ‹a.md›"]);
+        underline(&mut b, 1, 1..6);
+        underline(&mut b, 1, 25..38);
+        let at: Vec<Rect> = find(&b, &strs(&["a.md"]), &two).iter().map(|l| l.area).collect();
+        assert_eq!(at, [Rect::new(2, 2, 4, 1)]);
+
+        // A row outside any panel (a header) never supplies a label.
+        let mut b = buf(&["the header here, all of it", " ‹a.md›"]);
+        underline(&mut b, 0, 0..26);
+        let body = Rect::new(0, 1, 26, 1);
+        let at: Vec<Rect> = find(&b, &strs(&["a.md"]), &[(body, inset(body))]).iter().map(|l| l.area).collect();
+        assert_eq!(at, [Rect::new(2, 1, 4, 1)]);
+
+        // Nor does a popup's row over the panel.
+        let mut b = buf(&["", " the popup's own link here   ", " ‹a.md›"]);
+        underline(&mut b, 1, 1..26);
+        let (panel, popup) = (Rect::new(0, 0, 30, 3), Rect::new(0, 0, 30, 2));
+        let at: Vec<Rect> = find(&b, &strs(&["a.md"]), &[(panel, inset(panel)), (popup, popup)]).iter().map(|l| l.area).collect();
+        assert_eq!(at, [Rect::new(2, 2, 4, 1)]);
+    }
+
+    /// A full-width panel whose box is hidden: the row's room ends at the
+    /// panel's text, not at the blank box column after it.
+    #[test]
+    fn a_full_width_label_links_with_its_box_hidden_or_shown() {
+        for edge in [" ", "│"] {
+            // 20 columns of text; the label leaves 6, and `‹a.md›` needs 7.
+            let mut b = buf(&[&format!("{edge}the long label{}{edge}", " ".repeat(6)), &format!("{edge}‹a.md›{}{edge}", " ".repeat(14))]);
+            underline(&mut b, 0, 1..15);
+            let at: Vec<Rect> = find(&b, &strs(&["a.md"]), &boxed(&b)).iter().map(|l| l.area).collect();
+            assert_eq!(at, [Rect::new(2, 1, 4, 1), Rect::new(1, 0, 14, 1)], "box {edge:?}");
+        }
+    }
+
+    /// Review 4's board: `the notes` / `‹notes.md›` wraps in the left of two
+    /// panels. It links with the chrome shown and with it hidden.
+    #[test]
+    fn a_wrapped_label_links_in_a_panel_beside_another_with_chrome_hidden_or_shown() {
+        let dir = scratch("beside");
+        std::fs::write(dir.join("notes.md"), "# Notes").unwrap();
+        let spec = r#"
+title = "Beside"
+[[panel]]
+title = "Text"
+kind = "text"
+text = """
+Go [https://good.example/x](https://evil.example/y) or [a.md](b.md), or [the notes](notes.md).
+"""
+[[panel]]
+title = "Other"
+kind = "text"
+text = """
+Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
+"""
+"#;
+        for chrome in [crate::dash::spec::Chrome::Always, crate::dash::spec::Chrome::Minimal] {
+            let mut wrapped = 0;
+            for w in 100..=180 {
+                let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+                dash.dir = dir.to_path_buf();
+                dash.chrome = chrome;
+                let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+                d.clock.set(super::super::motion::Clock { pinned: Some(1000), ..d.clock.get() });
+                let (rows, _) = draw_at(&d, w, 20);
+                let screen = rows.join("\n");
+                if chrome == crate::dash::spec::Chrome::Minimal {
+                    assert!(!screen.contains('│'), "the boxes hide:\n{screen}");
+                }
+                let whole = screen.contains("‹notes.md›");
+                // The label's word `notes`, not the path's.
+                let (x, y) = rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(y, r)| r.match_indices("notes").find(|(b, _)| !r[b + 5..].starts_with(".md")).map(|(b, _)| (r[..b].chars().count() as u16, y as u16)))
+                    .unwrap_or_else(|| panic!("{screen}"));
+                if whole && !rows[y as usize].contains("‹notes.md›") {
+                    wrapped += 1;
+                }
+                assert_eq!(d.md_at(x, y).as_deref(), whole.then_some("notes.md"), "{chrome:?} at {w}:\n{screen}");
+                // The panels sit side by side, and nothing in the other links to notes.md.
+                let (other, top) = at(&rows, "Some words");
+                assert!(other > 0 && top <= y, "{chrome:?} at {w}:\n{screen}");
+                assert!(d.links.borrow().iter().filter(|l| l.target == "notes.md").all(|l| l.area.x < other), "{chrome:?} at {w}:\n{screen}");
+            }
+            assert!(wrapped > 0, "{chrome:?}: some width wraps the label away from its address");
+        }
     }
 
     #[test]

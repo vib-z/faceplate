@@ -56,7 +56,7 @@ impl Drawn {
                 *own.entry(t.as_str()).or_default() |= *o;
             }
             let targets: Vec<String> = own.keys().map(|t| t.to_string()).collect();
-            for l in find(&b, &targets) {
+            for l in find(&b, &targets, &[(b.area, b.area)]) {
                 let row = &mut d.notes[base + l.area.y as usize];
                 if !row.iter().any(|(t, _)| *t == l.target) {
                     let o = own[l.target.as_str()];

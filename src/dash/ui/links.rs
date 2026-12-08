@@ -1022,6 +1022,47 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         assert_eq!(d.md_at(x, y).as_deref(), Some("plan.md"), "a label in words still links");
     }
 
+    /// Review 3's table: a space or a word beside the address in a label got
+    /// it past the rule above.
+    #[test]
+    fn a_label_with_an_address_or_a_path_in_any_word_links_nowhere_else() {
+        let dir = scratch("words");
+        let text = "\
+A [https://good.example/1 ](https://evil.example/y)
+
+B [ https://good.example/2](https://evil.example/y)
+
+C [see https://good.example/3](https://evil.example/y)
+
+D [a.md ](b.md)
+
+E [plan.md](plan.md) ‹<https://evil.example/y>›
+
+F [(c.md)](d.md)
+
+G [the notes in notes.md](docs/notes.md)
+";
+        let spec = format!("title = \"W\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\nsize = \"full\"\ntext = '''\n{text}'''\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let (rows, _) = draw(&d);
+        let screen = rows.join("\n");
+        let links = d.links.borrow().clone();
+        let on = |(x, y): (u16, u16)| links.iter().filter(|l| l.area.contains(ratatui::layout::Position { x, y })).map(|l| l.target.clone()).collect::<Vec<_>>();
+        for word in ["https://good.example/1", "https://good.example/2", "see https", "https://good.example/3"] {
+            assert_eq!(on(at(&rows, word)), Vec::<String>::new(), "{word}:\n{screen}");
+        }
+        assert_eq!(on(at(&rows, "plan.md ‹")), ["plan.md"], "its own path, not the address beside it:\n{screen}");
+        assert_eq!(on(at(&rows, "https://evil.example/y")), ["https://evil.example/y"], "the address itself still links");
+        for (word, path) in [("D a.md", "b.md"), ("F (c.md)", "d.md")] {
+            let (x, y) = at(&rows, word);
+            assert_eq!(d.md_at(x + 2, y), None, "{word} must not open {path}:\n{screen}");
+        }
+        let (x, y) = at(&rows, "the notes in");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("docs/notes.md"), "a label naming its own file still links");
+    }
+
     #[test]
     fn underscore_and_star_open_a_link_only_at_the_start_of_a_word() {
         let row = "weekly_report.md x*report.md *report.md* _report.md_ __report.md (_report.md_)";

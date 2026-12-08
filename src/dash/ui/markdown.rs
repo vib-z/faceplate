@@ -282,8 +282,10 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     let url: String = chars[m + 2..e].iter().collect();
                     note(&url);
                     // A label that is itself an address or a path never
-                    // links somewhere else: it is drawn as plain text.
-                    let other = url != label && (super::links::is_web(&label) || super::links::is_md(&label));
+                    // links somewhere else: it is drawn as plain text. A
+                    // `.md` label may name its own file from another folder.
+                    let named = url.ends_with(&format!("/{label}"));
+                    let other = url != label && (super::links::is_web(&label) || (super::links::is_md(&label) && !named));
                     let link = if other {
                         style(bold, em)
                     } else {

@@ -233,20 +233,67 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
             }
         }
         for (s, n, t) in here {
-            if s >= 2 && row[s - 1] == "‹" && row[s - 2] == " " {
-                let end = s - 2;
-                let under = |i: usize| buf[(a.left() + i as u16, y)].modifier.contains(Modifier::UNDERLINED);
-                let start = (0..end).rev().take_while(|&i| under(i)).last().unwrap_or(end);
-                if start < end {
-                    found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
-                    found.push(Link { target: t, area: Rect::new(a.left() + start as u16, y, (end - start) as u16, 1) });
-                    continue;
-                }
+            let address = Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) };
+            let labels = if s >= 1 && row[s - 1] == "‹" { label(buf, y, s - 1, s + n) } else { vec![] };
+            if !labels.is_empty() {
+                found.push(address);
+                found.extend(labels.into_iter().map(|area| Link { target: t.clone(), area }));
+            } else {
+                found.push(address);
             }
-            found.push(Link { target: t, area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
         }
     }
     found
+}
+
+/// The underlined label of the `label ‹address›` whose `‹` is at column
+/// `mark` of row `y`, the address ending before `end`: on the same row,
+/// or, when the address wrapped to start its row, at the end of the row
+/// above, and on up while the label itself wrapped. A row above counts only
+/// if what starts the row below could not have fit after it, so a heading
+/// over an address at the start of a line is no label. The edges of a row
+/// are the buffer's or a `│`.
+fn label(buf: &Buffer, y: u16, mark: usize, end: usize) -> Vec<Rect> {
+    let a = buf.area;
+    let cell = |x: usize, y: u16| &buf[(a.left() + x as u16, y)];
+    let blank = |x: usize, y: u16| cell(x, y).symbol().trim().is_empty();
+    let under = |x: usize, y: u16| cell(x, y).modifier.contains(Modifier::UNDERLINED);
+    // Nothing but blanks from `x` back to the row's left edge.
+    let starts_row = |x: usize, y: u16| (0..x).rev().take_while(|&i| cell(i, y).symbol() != "│").all(|i| blank(i, y));
+    let right = (end..a.width as usize).find(|&i| cell(i, y).symbol() == "│").unwrap_or(a.width as usize);
+    let word = |x: usize, y: u16| (x..right).take_while(|&i| !blank(i, y)).count();
+    let rect = |from: usize, to: usize, y: u16| Rect::new(a.left() + from as u16, y, (to - from) as u16, 1);
+    let mut out = vec![];
+    // On the row and its left: `label ‹address›`.
+    let (mut left, mut need, mut y) = (mark, word(mark, y) + 1, y);
+    if mark >= 1 && cell(mark - 1, y).symbol() == " " {
+        let start = (0..mark - 1).rev().take_while(|&i| under(i, y)).last().unwrap_or(mark - 1);
+        if start < mark - 1 {
+            out.push(rect(start, mark - 1, y));
+            (left, need) = (start, word(start, y));
+        }
+    }
+    // The row above, while what starts this row would not have fit on it.
+    while starts_row(left, y) && y > a.top() {
+        y -= 1;
+        let mut e = right;
+        while e > left && blank(e - 1, y) && !under(e - 1, y) {
+            e -= 1;
+        }
+        let mut start = e;
+        while start > left && under(start - 1, y) {
+            start -= 1;
+        }
+        if right - e >= need || start == e {
+            break;
+        }
+        out.push(rect(start, e, y));
+        if start > left {
+            break;
+        }
+        need = word(left, y);
+    }
+    out
 }
 
 /// Wraps each cell of every web link in `buf` in its own OSC 8 hyperlink.
@@ -985,6 +1032,71 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
             .map(|w| (row.find(w).unwrap() + w.len() - "report".len()) as u16)
             .collect();
         assert_eq!(xs, starts, "{row}");
+    }
+
+    /// The try board's text, from the lead's own test in Rex.
+    const TRY: &str = "## Your launch files (click a name to read it, Esc to come back)
+- A web one: [the faceplate repository on GitHub, its releases](https://github.com/vib-z/faceplate/releases)
+- The X thread: [X-THREAD-FINAL.md](../../launch/X-THREAD-FINAL.md)
+- The Reddit post so far: [REDDIT-CLAUDECODE-FINAL.md](../../launch/REDDIT-CLAUDECODE-FINAL.md)
+- The day-by-day plan: [LAUNCH-CALENDAR.md](../../../jobs/2026-12-06-faceplate-distribution/LAUNCH-CALENDAR.md)
+.
+.
+.
+.
+.
+.
+";
+
+    #[test]
+    fn a_label_links_when_its_address_wrapped_onto_the_next_row() {
+        let dir = scratch("wrapped");
+        let spec = format!("title = \"Try\"\n[[panel]]\ntitle = \"Click these\"\nkind = \"text\"\nsize = \"full\"\ntext = '''\n{TRY}'''\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        for w in [80, 60, 50] {
+            let (rows, _) = draw_at(&d, w, 30);
+            let screen = rows.join("\n");
+            for (label, target) in [
+                ("REDDIT-CLAUDECODE-FINAL.md", "../../launch/REDDIT-CLAUDECODE-FINAL.md"),
+                ("LAUNCH-CALENDAR.md", "../../../jobs/2026-12-06-faceplate-distribution/LAUNCH-CALENDAR.md"),
+            ] {
+                let (x, y) = at(&rows, label);
+                // Only where the address is drawn whole does its label link.
+                let whole = rows.iter().any(|r| r.contains(&format!("‹{target}›")));
+                assert_eq!(d.md_at(x, y).as_deref(), whole.then_some(target), "{w} columns, {label}:\n{screen}");
+            }
+            // The web label, on every row it wraps across.
+            let whole = rows.iter().any(|r| r.contains("‹https://github.com/vib-z/faceplate/releases›"));
+            for word in ["the faceplate", "releases"] {
+                let (x, y) = at(&rows, word);
+                let web = d.links.borrow().iter().any(|l| l.target == "https://github.com/vib-z/faceplate/releases" && l.area.contains(ratatui::layout::Position { x, y }));
+                assert_eq!(web, whole, "{w} columns, {word} of the web label:\n{screen}");
+            }
+            if w == 80 {
+                assert!(rows.iter().any(|r| r.trim_start_matches('│').trim_start().starts_with("‹../../launch/REDDIT")), "the address wraps at 80:\n{screen}");
+            }
+        }
+    }
+
+    /// A heading that happens to sit over an address at the start of a line
+    /// is not a label: the address would have fit after it.
+    #[test]
+    fn a_row_above_an_address_is_a_label_only_if_the_address_wrapped() {
+        let mut b = buf(&["│Docs                                │", "│‹https://x.dev/a›                   │"]);
+        for x in 1..5 {
+            b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
+        }
+        let found = find(&b, &strs(&["https://x.dev/a"]));
+        assert_eq!(found.iter().map(|l| l.area).collect::<Vec<_>>(), [Rect::new(2, 1, 15, 1)]);
+        // Wrapped: the label fills the row, and the address cannot fit after it.
+        let mut b = buf(&["│a long label here   │", "│‹https://x.dev/a›   │"]);
+        for x in 1..18 {
+            b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
+        }
+        let found = find(&b, &strs(&["https://x.dev/a"]));
+        assert_eq!(found.iter().map(|l| l.area).collect::<Vec<_>>(), [Rect::new(2, 1, 15, 1), Rect::new(1, 0, 17, 1)]);
     }
 
     #[test]

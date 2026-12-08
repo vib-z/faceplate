@@ -30,21 +30,21 @@ pub struct Drawn {
     width: u16,
     rows: Vec<Line<'static>>,
     notes: Vec<Vec<(String, bool)>>,
-    starts: Vec<usize>,
+    first_rows: Vec<usize>,
 }
 
 impl Drawn {
     /// Renders and wraps `text` at width `w`, a source line at a time.
     fn new(text: &str, pal: &crate::theme::Palette, w: u16) -> Drawn {
         let (lines, noted) = markdown::render_by_line(text, pal, w);
-        let mut d = Drawn { width: w, rows: vec![], notes: vec![], starts: vec![0] };
+        let mut d = Drawn { width: w, rows: vec![], notes: vec![], first_rows: vec![0] };
         for (line, mut noted) in lines.into_iter().zip(noted) {
             // A line that fits is its own row, and draws its notes there.
             if line.width() <= w as usize {
                 noted.dedup();
                 d.rows.push(line);
                 d.notes.push(noted);
-                d.starts.push(d.rows.len());
+                d.first_rows.push(d.rows.len());
                 continue;
             }
             let p = Paragraph::new(line).wrap(Wrap { trim: false });
@@ -57,7 +57,7 @@ impl Drawn {
             d.rows.extend((0..h).map(|y| row_line(&b, y)));
             d.notes.extend((0..h).map(|_| vec![]));
             if noted.is_empty() {
-                d.starts.push(d.rows.len());
+                d.first_rows.push(d.rows.len());
                 continue;
             }
             let mut own: std::collections::HashMap<&str, bool> = Default::default();
@@ -72,7 +72,7 @@ impl Drawn {
                     row.push((l.target, o));
                 }
             }
-            d.starts.push(d.rows.len());
+            d.first_rows.push(d.rows.len());
         }
         d
     }
@@ -134,7 +134,7 @@ pub fn links_on() -> bool {
 /// Where a link may start in `row`: after nothing, a space or an opening
 /// mark. `_` and `*` open one only at the start of a word, so `report.md`
 /// never links the tail of `weekly_report.md`.
-fn starts(row: &[&str]) -> Vec<bool> {
+fn link_starts(row: &[&str]) -> Vec<bool> {
     let mut out: Vec<bool> = Vec::with_capacity(row.len());
     for s in 0..row.len() {
         out.push(match s.checked_sub(1).map(|i| row[i]) {
@@ -210,9 +210,9 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
                 }
             }
         };
-        let starts = starts(&row);
+        let open = link_starts(&row);
         for s in 0..row.len() {
-            if !starts[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
+            if !open[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
                 continue;
             }
             let (mut h, mut e) = (FNV, s);
@@ -487,9 +487,9 @@ impl Dash {
                 // about as far into it. Empty text has no line to keep.
                 if let Some(old) = old.filter(|_| !d.rows.is_empty()) {
                     let top = scroll.get().min(old.rows.len().saturating_sub(inner.height as usize));
-                    let line = old.starts.partition_point(|&s| s <= top).saturating_sub(1).min(d.starts.len() - 2);
-                    let into = (top - old.starts[line]) * old.width as usize / w.max(1) as usize;
-                    scroll.set(d.starts[line] + into.min((d.starts[line + 1] - d.starts[line]).saturating_sub(1)));
+                    let line = old.first_rows.partition_point(|&s| s <= top).saturating_sub(1).min(d.first_rows.len() - 2);
+                    let into = (top - old.first_rows[line]) * old.width as usize / w.max(1) as usize;
+                    scroll.set(d.first_rows[line] + into.min((d.first_rows[line + 1] - d.first_rows[line]).saturating_sub(1)));
                 }
                 *drawn.borrow_mut() = Some(d.clone());
                 d
@@ -1132,11 +1132,11 @@ G [the notes in notes.md](docs/notes.md)
         let row = "weekly_report.md x*report.md *report.md* _report.md_ __report.md (_report.md_)";
         let b = buf(&[row]);
         let xs: Vec<u16> = find(&b, &strs(&["report.md"])).iter().map(|l| l.area.x).collect();
-        let starts: Vec<u16> = [" *report", " _report", "__report", "(_report"]
+        let want: Vec<u16> = [" *report", " _report", "__report", "(_report"]
             .iter()
             .map(|w| (row.find(w).unwrap() + w.len() - "report".len()) as u16)
             .collect();
-        assert_eq!(xs, starts, "{row}");
+        assert_eq!(xs, want, "{row}");
     }
 
     /// The try board's text, from the lead's own test in Rex.

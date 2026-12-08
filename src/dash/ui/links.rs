@@ -367,7 +367,12 @@ impl Dash {
         let mut targets: Vec<String> = noted.into_iter().map(|(t, _)| t).collect();
         targets.sort();
         targets.dedup();
-        let links = find(buf, &targets);
+        let mut links = find(buf, &targets);
+        // The reader's own title, in its top border, is no link.
+        if matches!(self.popup, Some(Popup::Reader { .. })) {
+            let tops: Vec<u16> = self.hits.borrow().iter().filter(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y).collect();
+            links.retain(|l| !tops.contains(&l.area.y));
+        }
         // The palette lists only what is on screen, not a text panel's
         // scrolled-off lines.
         let shown: std::collections::HashSet<&str> = links.iter().map(|l| l.target.as_str()).collect();
@@ -786,6 +791,22 @@ columns = ["[].name", "[].path"]
         assert!(top(&d) > 0);
         press(&mut d, KeyCode::Esc);
         assert!(d.popup.is_none());
+    }
+
+    /// Review 3: the file's name in the reader's top border linked to itself.
+    #[test]
+    fn the_readers_own_title_is_no_link() {
+        let dir = scratch("title");
+        std::fs::write(dir.join("plan.md"), "# The plan\n\nSee plan.md again.\n").unwrap();
+        let mut d = board(&dir);
+        d.open_reader("plan.md");
+        let (rows, b) = draw(&d);
+        let y = rows.iter().position(|r| r.contains('╭') && r.contains(" plan.md ")).unwrap_or_else(|| panic!("{}", rows.join("\n")));
+        let x = rows[y][..rows[y].find(" plan.md ").unwrap()].chars().count() as u16 + 1;
+        assert_eq!(d.md_at(x, y as u16), None, "{}", rows[y]);
+        assert!(!b[(x, y as u16)].modifier.contains(Modifier::UNDERLINED));
+        let (x, y) = at(&rows, "plan.md again");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("plan.md"), "a path in the text still links");
     }
 
     #[test]

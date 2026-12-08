@@ -141,6 +141,12 @@ An agent fleet: who is working, who is blocked, what waits on you, and what it c
 
 ![Agent fleet: states, approvals, plan, cost by agent and a shared log](docs/media/agents.png)
 
+faceplate runs in a herdr-core terminal (`hc`). `gallery/herdr.toml` shows your hc terminals with the status each program reports, puts the blocked ones first, and answers one with `hc send` after you confirm the exact command:
+
+```sh
+hc run --bg faceplate --inline dash gallery/herdr.toml
+```
+
 A market board with an order book, depth and a trade tape (`recipes/trading-desk.toml`):
 
 ![Trading desk: tape, watchlist, candles, order book, depth and trades](docs/media/market.png)

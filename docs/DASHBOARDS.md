@@ -396,6 +396,34 @@ exec = ["rex", "send", "--submit", "-b", "{block_id}", "{input}"]
 confirm = "Send this answer to the pane?"
 ```
 
+### Herdr terminals
+
+`hc ls --json` lists the live terminals of a herdr-core server: each one's address (`t7`), name, program, folder, its `state` (`live` or `finished`) and, when its program reports one, its `status` word (`idle`, `working`, `done`, `blocked` or `error`). `gallery/herdr.toml` builds a board on it with no terminal named in the file. Blocked and failed terminals get a needs card; every terminal gets a row with its status and program. A terminal with no name shows its address, and one whose program reports nothing reads `unknown`:
+
+```toml
+[[source]]
+id = "hc"
+exec = ["hc", "ls", "--json"]
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "hc"
+kind = "needs"
+items = "terminals"
+fields = { label = "name ?? address", state = "status", question = "agent", where = "cwd" }
+
+[[action]]
+key = "m"
+label = "Answer"
+panel = "needs"
+input = "Your answer (Enter submits it in that terminal)"
+exec = ["hc", "send", "--force", "{address}", "--", "{input}"]
+confirm = "Send this answer to the terminal?"
+```
+
+`hc send` will not type into a blocked program without `--force`, so Answer passes it: you typed the answer and said yes to the exact command. On the terminals panel, `s` sends a message with `hc send` (no `--force`) and `i` runs `hc interrupt`. hc lists no question text or time for a status, so the card shows the program and folder instead. Run the board in an hc terminal (`hc run --bg faceplate --inline dash gallery/herdr.toml`) or any shell that can reach the server; it lists its own terminal too.
+
 ### A job folder
 
 `gallery/job.toml` shows a job folder of agent lanes: each subfolder with a `BRIEF.md`. It runs `gallery/job.py`, a small stdlib script. For each lane it shows the state of the Rex pane labelled after it (`charts`, or `night-charts`), whether it has a `REPORT.md`, an open `QUESTION*.md` (one whose name does not say `answered`) verbatim in a needs card, the newest commit of the worktree its brief names ("Worktree `path`, branch `name`"), and when anything in it last changed. The spec names no job. Give the folder in the environment, or add it after `job.py` in the spec:

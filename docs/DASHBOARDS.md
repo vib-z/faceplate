@@ -305,7 +305,7 @@ Chrome shows for about 3 seconds when a board opens, then fades, so you see what
 
 In every mode chrome shows for 5 seconds after a key, and while a popup, the palette, help, the inspector, a filter prompt, a filter menu or a confirm is open.
 
-While it shows, the panel under the mouse (else the focused one) has its full box and the others dim boxes, so the grid reads without every frame competing. Losing focus hides it at once. With click or both, when chrome is hidden a tap or click only reveals it and does nothing else, as on a video player; the next one acts. A tap on empty space while it shows hides it. Only a real FocusGained counts as focus, so a phone, which reports none, never keeps chrome up for good. Keys always act, and show chrome as they do.
+While it shows, the panel under the mouse (else the focused one) has its full box and the others dim boxes, so the grid reads without every frame competing. Losing focus hides it at once. With click or both, when chrome is hidden a tap or click only reveals it and does nothing else, as on a video player; the next one acts. A click on a `.md` link is the exception: it opens the reader at once. A tap on empty space while it shows hides it. Only a real FocusGained counts as focus, so a phone, which reports none, never keeps chrome up for good. Keys always act, and show chrome as they do.
 
 On a board of several panels each panel keeps a faint `·` where its box's top-left corner was, so big boards stay apart at rest.
 

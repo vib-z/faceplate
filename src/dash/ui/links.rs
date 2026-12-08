@@ -725,6 +725,30 @@ columns = ["[].name", "[].path"]
         assert!(err && msg.contains("notes/later.md") && !msg.contains('\n'), "{msg}");
     }
 
+    /// Review 3: with minimal chrome hidden, a press only revealed it, so the
+    /// first click on a link on an idle board looked dead.
+    #[test]
+    fn a_click_on_a_md_link_opens_the_reader_while_minimal_chrome_hides() {
+        let dir = scratch("minimal");
+        std::fs::write(dir.join("plan.md"), "# The plan").unwrap();
+        let mut d = board(&dir);
+        d.dash.chrome = crate::dash::spec::Chrome::Minimal;
+        let frame = |d: &Dash, f: u64| d.clock.set(super::super::motion::Clock { pinned: Some(f), ..d.clock.get() });
+        frame(&d, 1000);
+        let (rows, _) = draw(&d);
+        assert!(!rows.join("\n").contains("? help"), "the chrome hides:\n{}", rows.join("\n"));
+        // Any other click still only reveals it.
+        let before = (d.focus, d.panels[1].selected);
+        click(&mut d, at(&rows, "Guide"));
+        assert_eq!((d.focus, d.panels[1].selected), before, "the first click elsewhere only reveals");
+        assert!(d.popup.is_none());
+        frame(&d, 1000 + super::super::chrome::TAP + 10);
+        let (rows, _) = draw(&d);
+        assert!(!rows.join("\n").contains("? help"), "hidden again:\n{}", rows.join("\n"));
+        click(&mut d, at(&rows, "the plan"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "plan.md"), "{:?} {:?}", d.popup, d.status);
+    }
+
     #[test]
     fn the_palette_opens_the_reader_which_scrolls_and_goes_back() {
         let dir = scratch("palette");

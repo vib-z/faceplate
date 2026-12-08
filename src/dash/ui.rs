@@ -1099,7 +1099,10 @@ impl Dash {
 
     pub fn mouse(&mut self, m: MouseEvent) -> Option<Effect> {
         let hit = self.hit_at(m.column, m.row);
-        if self.chrome_mouse(m.kind, hit) {
+        // A press on a `.md` link acts at once, even when it also reveals
+        // hidden chrome.
+        let link = m.kind == MouseEventKind::Down(MouseButton::Left) && self.md_at(m.column, m.row).is_some();
+        if self.chrome_mouse(m.kind, hit) && !link {
             return None;
         }
         match m.kind {

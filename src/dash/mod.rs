@@ -564,11 +564,11 @@ async fn fetch_local(s: &spec::Source, dir: &Path) -> Result<Value> {
     match &s.fetch {
         // Off the runtime's workers: a slow disk never holds a fetch thread.
         Fetch::File(p) => {
-            let path = dir.join(p);
+            let (path, shown) = (dir.join(p), p.display().to_string());
             let root = s.filled.then(|| dir.to_path_buf());
             let text = tokio::task::spawn_blocking(move || {
                 let root = root.as_deref().map(|r| (r, "a file path filled from a filter"));
-                read_file(&path, root, MAX_READ, "file sources read")
+                read_file(&path, &shown, root, MAX_READ, "file sources read")
             })
                 .await
                 .context("the file read stopped")??;
@@ -656,17 +656,23 @@ async fn run_command(c: &command::Command, name: &str) -> Result<Value> {
 /// names. The file a path leads to passes the same no-secrets name check as
 /// the spec's spelling, and only a regular file is read: a pipe or a device
 /// is refused before anything waits on it. A path filled from a filter must
-/// lead inside `root`, the board's folder, links and all.
-fn read_file(path: &Path, root: Option<(&Path, &str)>, cap: u64, who: &str) -> Result<String> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let reading = || format!("reading {}", path.display());
-    let real = std::fs::canonicalize(path).with_context(reading)?;
+/// lead inside `root`, the board's folder, links and all. Each refusal
+/// starts with `shown`, the path as written, and the reason, and ends with
+/// the full paths, so a narrow footer still shows why.
+fn read_file(path: &Path, shown: &str, root: Option<(&Path, &str)>, cap: u64, who: &str) -> Result<String> {
+    read_real(&resolve(path, shown, root)?, shown, cap, who)
+}
+
+/// Where `path` leads, links and all, checked: inside `root` when given,
+/// and with no secret-looking name.
+fn resolve(path: &Path, shown: &str, root: Option<(&Path, &str)>) -> Result<PathBuf> {
+    let failed = |e: std::io::Error, p: &Path| anyhow::anyhow!("{shown}: {e} ({})", p.display());
+    let real = std::fs::canonicalize(path).map_err(|e| failed(e, path))?;
     if let Some((root, rule)) = root
-        && !real.starts_with(std::fs::canonicalize(root).with_context(reading)?)
+        && !real.starts_with(std::fs::canonicalize(root).map_err(|e| failed(e, root))?)
     {
         bail!(
-            "{} leads to {}, outside the board's folder, and {rule} stays inside it",
+            "{shown} leads outside the board's folder, where {rule} must stay: {} is {}",
             path.display(),
             real.display()
         );
@@ -675,31 +681,30 @@ fn read_file(path: &Path, root: Option<(&Path, &str)>, cap: u64, who: &str) -> R
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
     if views::looks_secret(&name) {
-        bail!(
-            "{} leads to {name:?}, which looks like it holds a secret, and dashboards never read secrets",
-            path.display()
-        );
+        bail!("{shown} leads to {name:?}, which looks like it holds a secret, and dashboards never read secrets");
     }
-    // The checked path, opened without following a link or waiting on a
-    // pipe; then the opened file itself must be a regular file.
+    Ok(real)
+}
+
+/// The text of a file `resolve` checked, opened without following a link
+/// or waiting on a pipe; the opened file itself must be a regular file.
+fn read_real(real: &Path, shown: &str, cap: u64, who: &str) -> Result<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let failed = |e: std::io::Error| anyhow::anyhow!("{shown}: {e} ({})", real.display());
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(&real)
-        .with_context(reading)?;
-    if !file.metadata().with_context(reading)?.is_file() {
-        bail!(
-            "{} is not a regular file (a pipe or a device), so it is not read",
-            path.display()
-        );
+        .open(real)
+        .map_err(failed)?;
+    if !file.metadata().map_err(failed)?.is_file() {
+        bail!("{shown} is not a regular file (a pipe or a device), so it is not read");
     }
     let mut text = String::new();
-    file.take(cap + 1)
-        .read_to_string(&mut text)
-        .with_context(reading)?;
+    file.take(cap + 1).read_to_string(&mut text).map_err(failed)?;
     if text.len() as u64 > cap {
         let mb = cap >> 20;
-        bail!("{} is over {mb} MB; {who} up to {mb} MB", path.display());
+        bail!("{shown} is over {mb} MB; {who} up to {mb} MB");
     }
     Ok(text)
 }
@@ -720,15 +725,13 @@ pub(crate) fn read_markdown(dir: &Path, spelled: &str, root: Option<&Path>) -> R
         bail!("{spelled} looks like it holds a secret, and dashboards never read secrets");
     }
     let path = dir.join(spec::expand_home(spelled));
+    let real = resolve(&path, spelled, root.map(|r| (r, "a path from data or a shown file")))?;
     // The name the path leads to must be a .md file too.
-    if let Ok(real) = std::fs::canonicalize(&path) {
-        let name = real.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        if !ui::links::is_md(&name) {
-            bail!("{spelled} leads to {name}, not a .md file, and the reader reads only those");
-        }
+    let name = real.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    if !ui::links::is_md(&name) {
+        bail!("{spelled} leads to {name}, not a .md file, and the reader reads only those");
     }
-    let root = root.map(|r| (r, "a path from a source's data or a shown file"));
-    let text = read_file(&path, root, MAX_MARKDOWN, "the reader reads")?;
+    let text = read_real(&real, spelled, MAX_MARKDOWN, "the reader reads")?;
     Ok((path, text))
 }
 
@@ -1877,7 +1880,7 @@ mod tests {
         blocks::apply(&mut dash, None);
         let e = read(&dash).unwrap_err();
         let real = std::fs::canonicalize(out.join("east.json")).unwrap();
-        assert!(e.contains(&format!("east.json leads to {}, outside the board's folder", real.display())), "{e}");
+        assert!(e.starts_with("east.json leads outside the board's folder") && e.ends_with(&format!(" is {}", real.display())), "{e}");
         // A path written out in full still reads where its owner names.
         std::fs::write(dir.join("board.toml"), format!("title = \"t\"\n[[source]]\nid = \"s\"\nfile = {outside:?}\n[[panel]]\ntitle = \"P\"\nsource = \"s\"\nkind = \"kpi\"\nvalue = \"n\"\n")).unwrap();
         let (_, plain) = load(dir.join("board.toml").to_str().unwrap()).unwrap();

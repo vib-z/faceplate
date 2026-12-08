@@ -501,7 +501,11 @@ columns = ["[].name", "[].path"]
     }
 
     fn draw(d: &Dash) -> (Vec<String>, Buffer) {
-        let mut t = Terminal::new(TestBackend::new(150, 24)).unwrap();
+        draw_at(d, 150, 24)
+    }
+
+    fn draw_at(d: &Dash, w: u16, h: u16) -> (Vec<String>, Buffer) {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         let b = t.backend().buffer().clone();
         let rows = (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect()).collect();
@@ -717,6 +721,11 @@ columns = ["[].path"]
             click(&mut d, at(&rows, cell));
             assert!(d.popup.is_none(), "{cell}");
             refused(&d);
+            // The path as written and the reason lead, so they show at 100
+            // columns; the full paths come last.
+            let (rows, _) = draw_at(&d, 100, 24);
+            let foot = rows.last().unwrap();
+            assert!(foot.contains(&format!("{cell} leads outside the board's folder")), "{foot}");
         }
         d.open_reader(out.join("data.md").to_str().unwrap());
         assert!(d.popup.is_none());

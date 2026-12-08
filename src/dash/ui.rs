@@ -168,7 +168,8 @@ pub enum Popup {
         title: String,
         path: std::path::PathBuf,
         text: String,
-        scroll: usize,
+        /// The top row; a new width moves it to keep the same line.
+        scroll: std::cell::Cell<usize>,
         /// The text drawn at the last width, kept between frames.
         drawn: std::cell::RefCell<Option<std::rc::Rc<links::Drawn>>>,
     },
@@ -1423,7 +1424,7 @@ impl Dash {
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             match p {
-                Popup::Reader { title, text, scroll, drawn, .. } => self.draw_reader(f, body, title, text, *scroll, drawn),
+                Popup::Reader { title, text, scroll, drawn, .. } => self.draw_reader(f, body, title, text, scroll, drawn),
                 _ => self.draw_popup(f, area, p),
             }
             self.draw_scrollbar(f, true);

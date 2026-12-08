@@ -566,7 +566,7 @@ async fn fetch_local(s: &spec::Source, dir: &Path) -> Result<Value> {
         Fetch::File(p) => {
             let path = dir.join(p);
             let root = s.filled.then(|| dir.to_path_buf());
-            let text = tokio::task::spawn_blocking(move || read_file(&path, root.as_deref()))
+            let text = tokio::task::spawn_blocking(move || read_file(&path, root.as_deref(), MAX_READ, "file sources read"))
                 .await
                 .context("the file read stopped")??;
             Ok(json!({"content": [{"type": "text", "text": text}]}))
@@ -654,7 +654,7 @@ async fn run_command(c: &command::Command, name: &str) -> Result<Value> {
 /// the spec's spelling, and only a regular file is read: a pipe or a device
 /// is refused before anything waits on it. A path filled from a filter must
 /// lead inside `root`, the board's folder, links and all.
-fn read_file(path: &Path, root: Option<&Path>) -> Result<String> {
+fn read_file(path: &Path, root: Option<&Path>, cap: u64, who: &str) -> Result<String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let reading = || format!("reading {}", path.display());
@@ -691,16 +691,32 @@ fn read_file(path: &Path, root: Option<&Path>) -> Result<String> {
         );
     }
     let mut text = String::new();
-    file.take(MAX_READ + 1)
+    file.take(cap + 1)
         .read_to_string(&mut text)
         .with_context(reading)?;
-    if text.len() as u64 > MAX_READ {
-        bail!(
-            "{} is over 8 MB; file sources read up to 8 MB",
-            path.display()
-        );
+    if text.len() as u64 > cap {
+        let mb = cap >> 20;
+        bail!("{} is over {mb} MB; {who} up to {mb} MB", path.display());
     }
     Ok(text)
+}
+
+/// The reader reads up to 1 MB.
+const MAX_MARKDOWN: u64 = 1 << 20;
+
+/// A `.md` file for the reader, read fresh: the path from `dir` (the spec's
+/// folder), absolute, or under `~`, with a file source's checks: no secret
+/// name, a regular file only, and up to 1 MB. Returns where it is.
+pub(crate) fn read_markdown(dir: &Path, spelled: &str) -> Result<(PathBuf, String)> {
+    if !ui::links::is_md(spelled) {
+        bail!("{spelled} is not a .md file, and the reader reads only those");
+    }
+    if views::looks_secret(spelled) {
+        bail!("{spelled} looks like it holds a secret, and dashboards never read secrets");
+    }
+    let path = dir.join(spec::expand_home(spelled));
+    let text = read_file(&path, None, MAX_MARKDOWN, "the reader reads")?;
+    Ok((path, text))
 }
 
 /// Direct sources in parallel through rmcp, files and commands in parallel,
@@ -1737,6 +1753,43 @@ mod tests {
     fn fetch(f: Fetch) -> Result<Value> {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(fetch_local(&source(f, &fixtures()), &fixtures()))
+    }
+
+    #[test]
+    fn the_reader_reads_only_md_files_a_file_source_could_read() {
+        let dir = scratch("reader");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/plan.md"), "# Plan").unwrap();
+        // Relative to the spec's folder, or absolute.
+        let (path, text) = read_markdown(&dir, "docs/plan.md").unwrap();
+        assert_eq!((path, text.as_str()), (dir.join("docs/plan.md"), "# Plan"));
+        let abs = dir.join("docs/plan.md");
+        assert_eq!(read_markdown(Path::new("/"), abs.to_str().unwrap()).unwrap().1, "# Plan");
+        // Under ~: HOME in front.
+        let e = format!("{:#}", read_markdown(&dir, "~/faceplate-no-such-file.md").unwrap_err());
+        let home = std::env::var("HOME").unwrap();
+        assert!(e.contains(&format!("{home}/faceplate-no-such-file.md")), "{e}");
+        // Read fresh each time it opens.
+        std::fs::write(dir.join("docs/plan.md"), "# Plan, again").unwrap();
+        assert_eq!(read_markdown(&dir, "docs/plan.md").unwrap().1, "# Plan, again");
+        // Refused: not .md, a secret name, a link to one, not a regular
+        // file, over 1 MB, missing.
+        std::fs::write(dir.join("token.md"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("token.md"), dir.join("innocent.md")).unwrap();
+        std::fs::create_dir_all(dir.join("folder.md")).unwrap();
+        std::fs::write(dir.join("big.md"), vec![b'a'; (MAX_MARKDOWN + 1) as usize]).unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        for (path, why) in [
+            ("notes.txt", "not a .md file"),
+            ("token.md", "secret"),
+            ("innocent.md", "secret"),
+            ("folder.md", "not a regular file"),
+            ("big.md", "over 1 MB; the reader reads up to 1 MB"),
+            ("gone.md", "No such file"),
+        ] {
+            let e = format!("{:#}", read_markdown(&dir, path).unwrap_err());
+            assert!(e.contains(why) && !e.contains('\n'), "{path}: {e}");
+        }
     }
 
     #[test]

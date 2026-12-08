@@ -69,6 +69,10 @@ impl Frames {
         self.dirty = false;
         self.second = d.wall();
         let next = term.current_buffer_mut();
+        // Links clickable on a person's terminal; never in --print or a pipe.
+        if d.interactive && !d.print && super::super::links::links_on() {
+            d.hyperlink(next);
+        }
         if self.shown.as_ref() == Some(next) {
             // Nothing changed: leave the screen alone, not even a cursor
             // or style reset. What is on screen is this frame, so a confirm
@@ -136,6 +140,37 @@ mod tests {
         let before = tape.0.borrow().len();
         f.draw(t, d).unwrap();
         tape.0.borrow().len() - before
+    }
+
+    #[test]
+    fn web_links_go_out_as_osc8_and_move_no_column() {
+        let spec = "title = \"L\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\n\
+            text = \"see [the docs](https://x.dev/a) or https://x.dev/b, and 日本 [語](https://x.dev/c)\"\n";
+        let bytes = |interactive: bool| {
+            let dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+            let mut d = Dash::new(dash, crate::theme::Palette::preset(crate::theme::Preset::Terminal), vec![]);
+            d.interactive = interactive;
+            d.hold_still();
+            let (mut f, mut t) = (Frames::default(), term(100, 8));
+            tick(&mut f, &mut t, &d, 10);
+            String::from_utf8(t.1.0.borrow().clone()).unwrap()
+        };
+        let (on, off) = (bytes(true), bytes(false));
+        for url in ["https://x.dev/a", "https://x.dev/b", "https://x.dev/c"] {
+            assert!(on.contains(&format!(";{url}\x1b\\")), "{url} opens");
+        }
+        assert_eq!(on.matches("\x1b]8;;\x1b\\").count(), on.matches("\x1b]8;id=").count(), "each open is closed");
+        assert!(!off.contains("\x1b]8"), "no person at a terminal, no OSC 8");
+        // Without its OSC 8, the frame is byte for byte the one without links.
+        let mut bare = String::new();
+        let mut rest = on.as_str();
+        while let Some(i) = rest.find("\x1b]8;") {
+            bare.push_str(&rest[..i]);
+            let end = rest[i..].find("\x1b\\").unwrap() + i + 2;
+            rest = &rest[end..];
+        }
+        bare.push_str(rest);
+        assert_eq!(bare, off);
     }
 
     #[test]

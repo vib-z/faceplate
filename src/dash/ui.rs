@@ -36,6 +36,7 @@ mod compact;
 mod fresh;
 mod inspect;
 mod keys;
+pub mod links;
 mod markdown;
 mod motion;
 mod motion2;
@@ -162,6 +163,13 @@ pub enum Popup {
         scroll: usize,
     },
     Help,
+    /// A `.md` file read when it opened, drawn like a zoomed panel.
+    Reader {
+        title: String,
+        path: std::path::PathBuf,
+        text: String,
+        scroll: usize,
+    },
     /// The command palette: what was typed and the chosen match.
     Commands {
         query: String,
@@ -292,6 +300,10 @@ pub struct Dash {
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
+    /// Web addresses and `.md` paths on screen in the last frame.
+    links: RefCell<Vec<links::Link>>,
+    /// The `.md` paths the last frame drew, for the palette.
+    readable: RefCell<Vec<String>>,
     /// The palette's matches as last drawn: what `Hit::Command(k)` runs.
     drawn_commands: RefCell<Vec<commands::Item>>,
     /// Each table or list row hit as last drawn, (panel, index) to its
@@ -369,6 +381,8 @@ impl Dash {
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
+            links: RefCell::new(vec![]),
+            readable: RefCell::new(vec![]),
             drawn_commands: RefCell::new(vec![]),
             drawn_rows: RefCell::new(Default::default()),
             records: RefCell::new(Default::default()),
@@ -837,6 +851,10 @@ impl Dash {
         }
         let popup = self.popup.as_mut()?;
         match popup {
+            Popup::Reader { .. } => {
+                self.reader_key(code);
+                None
+            }
             Popup::Commands { .. } => self.commands_key(code),
             Popup::Confirm {
                 action,
@@ -1085,7 +1103,16 @@ impl Dash {
                 self.hover = hit;
                 None
             }
-            MouseEventKind::Down(MouseButton::Left) => self.click(hit),
+            MouseEventKind::Down(MouseButton::Left) => {
+                // A `.md` path opens the reader: from the board, or from the reader.
+                if matches!(self.popup, None | Some(Popup::Reader { .. }))
+                    && let Some(path) = self.md_at(m.column, m.row)
+                {
+                    self.open_reader(&path);
+                    return None;
+                }
+                self.click(hit)
+            }
             MouseEventKind::ScrollDown
             | MouseEventKind::ScrollUp
             | MouseEventKind::ScrollLeft
@@ -1344,6 +1371,7 @@ impl Dash {
 
     pub fn draw(&self, f: &mut Frame) {
         let tab = self.tab.get();
+        markdown::take();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
@@ -1353,6 +1381,7 @@ impl Dash {
             f.buffer_mut().reset();
             self.draw_frame(f);
         }
+        self.frame_links(f.buffer_mut());
     }
 
     fn draw_frame(&self, f: &mut Frame) {
@@ -1388,7 +1417,10 @@ impl Dash {
         self.draw_scrollbar(f, false);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
-            self.draw_popup(f, area, p);
+            match p {
+                Popup::Reader { title, text, scroll, .. } => self.draw_reader(f, body, title, text, *scroll),
+                _ => self.draw_popup(f, area, p),
+            }
             self.draw_scrollbar(f, true);
         }
     }
@@ -2612,6 +2644,7 @@ impl Dash {
         });
         let (title, color, lines, buttons, scroll): PopupParts = match popup {
             Popup::Commands { .. } => unreachable!("drawn by draw_commands above"),
+            Popup::Reader { .. } => unreachable!("drawn by draw_reader over the body"),
             Popup::Detail {
                 title,
                 lines,

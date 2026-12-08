@@ -3,6 +3,8 @@
 //! Headings, bullets (nested by indent), numbered items, task items,
 //! fenced code, quotes, rules, and inline bold, italic, code and links.
 //! A link keeps its address in sight, so a capture of the pane still has it.
+//! Every web address and `.md` path drawn is noted for the frame (`take`):
+//! the frame finds them on screen, to make them clickable.
 
 use ratatui::{
     style::{Modifier, Style},
@@ -10,6 +12,29 @@ use ratatui::{
 };
 
 use crate::theme::Palette;
+
+thread_local! {
+    static NOTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// The addresses and `.md` paths drawn since the last call.
+pub fn take() -> Vec<String> {
+    NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
+/// Notes `t` when it is a web address or a `.md` path.
+pub fn note(t: &str) {
+    if super::links::is_web(t) || super::links::is_md(t) {
+        NOTED.with(|n| n.borrow_mut().push(t.to_string()));
+    }
+}
+
+/// A bare word that is an address or a path, without the punctuation after it.
+fn note_word(chars: &[char]) {
+    let end = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
+    let word: String = chars[..end].iter().collect();
+    note(word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '`', '*', '_']));
+}
 
 /// Draws `text` as lines; a rule is `width` wide.
 pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
@@ -169,6 +194,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                 if let Some(end) = closes(k + 1, &['`']) {
                     flush(&mut buf, &mut out, style(bold, em));
                     let code: String = chars[k + 1..end].iter().collect();
+                    note(&code);
                     out.push(Span::styled(code, base.fg(pal.accent)));
                     k = end + 1;
                     continue;
@@ -199,6 +225,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     flush(&mut buf, &mut out, style(bold, em));
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
+                    note(&url);
                     let link = style(bold, em)
                         .fg(pal.accent)
                         .add_modifier(Modifier::UNDERLINED);
@@ -214,6 +241,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                 if let Some(e) = closes(k + 1, &['>']) {
                     let url: String = chars[k + 1..e].iter().collect();
                     if url.starts_with("http://") || url.starts_with("https://") {
+                        note(&url);
                         flush(&mut buf, &mut out, style(bold, em));
                         out.push(Span::styled(
                             url,
@@ -224,6 +252,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     }
                 }
             }
+            _ if k == 0 || chars[k - 1].is_whitespace() || "(*_\"'".contains(chars[k - 1]) => note_word(&chars[k..]),
             _ => {}
         }
         buf.push(c);

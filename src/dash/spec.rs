@@ -1249,7 +1249,7 @@ pub fn writer_word(argv: &[String]) -> Option<String> {
         .find(|w| views::write_verb(w) || WRITER_WORDS.contains(&w.as_str()))
 }
 
-fn expand_home(p: &str) -> PathBuf {
+pub(crate) fn expand_home(p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => {
             PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(rest)

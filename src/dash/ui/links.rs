@@ -1,0 +1,454 @@
+//! Links. Each frame finds on screen the web addresses and `.md` paths it
+//! drew (the Markdown renderer notes them; so do table and tasks cells).
+//! A web address, and a link's label before it, becomes an OSC 8 hyperlink
+//! on a terminal; a `.md` path is underlined and opens the reader.
+//!
+//! OSC 8 goes inside the cells' symbols after the frame is drawn, each cell
+//! wrapped on its own with its width forced, so ratatui's diff never counts
+//! the escape as columns and no link stays open past its cell.
+
+use std::num::NonZeroU16;
+
+use ratatui::{
+    Frame,
+    buffer::{Buffer, CellDiffOption},
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Paragraph, Wrap},
+};
+use serde_json::Value;
+
+use super::{Dash, Hit, Popup, markdown};
+use crate::dash::spec::Kind;
+
+/// What a link on screen points to, and where it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub target: String,
+    pub area: Rect,
+}
+
+/// An `http` or `https` address safe to put in an escape: printable ASCII only.
+pub fn is_web(t: &str) -> bool {
+    ["http://", "https://"].iter().any(|s| t.len() > s.len() && t.starts_with(s))
+        && t.chars().all(|c| c.is_ascii_graphic())
+}
+
+/// A path ending in `.md`, and nothing else such as an address.
+pub fn is_md(t: &str) -> bool {
+    t.len() > 3
+        && t.to_ascii_lowercase().ends_with(".md")
+        && t.trim() == t
+        && !t.contains("://")
+        && !t.chars().any(char::is_control)
+}
+
+/// OSC 8 is written unless `FACEPLATE_LINKS=0`.
+pub fn links_on() -> bool {
+    std::env::var_os("FACEPLATE_LINKS").is_none_or(|v| v != "0")
+}
+
+/// Text before a link: nothing, a space, an opening mark.
+fn opens(prev: Option<&str>) -> bool {
+    prev.is_none_or(|s| s.trim().is_empty() || ["‹", "<", "(", "[", "\"", "'", "`", "*", "_", "│", "|"].contains(&s))
+}
+
+/// Text after a link: nothing, a space, a closing mark, or punctuation that
+/// ends a sentence.
+fn closes(next: Option<&str>, after: Option<&str>) -> bool {
+    next.is_none_or(|s| {
+        s.trim().is_empty()
+            || ["›", ">", ")", "]", "\"", "'", "`", "*", "_", "│", "|"].contains(&s)
+            || ([".", ",", ";", ":", "!", "?"].contains(&s) && after.is_none_or(|a| a.trim().is_empty()))
+    })
+}
+
+/// Where each of `targets` is drawn whole in `buf`, and the underlined label
+/// drawn before a `label ‹target›`.
+pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
+    let a = buf.area;
+    let mut found = vec![];
+    for y in a.top()..a.bottom() {
+        let row: Vec<&str> = (a.left()..a.right()).map(|x| buf[(x, y)].symbol()).collect();
+        let one = |i: usize| {
+            let mut c = row[i].chars();
+            c.next().filter(|_| c.next().is_none())
+        };
+        for t in targets {
+            let want: Vec<char> = t.chars().collect();
+            let n = want.len();
+            for s in 0..(row.len() + 1).saturating_sub(n) {
+                if !(0..n).all(|i| one(s + i) == Some(want[i]))
+                    || !opens(s.checked_sub(1).map(|i| row[i]))
+                    || !closes(row.get(s + n).copied(), row.get(s + n + 1).copied())
+                {
+                    continue;
+                }
+                found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
+                if s >= 2 && row[s - 1] == "‹" && row[s - 2] == " " {
+                    let end = s - 2;
+                    let under = |i: usize| buf[(a.left() + i as u16, y)].modifier.contains(Modifier::UNDERLINED);
+                    let start = (0..end).rev().take_while(|&i| under(i)).last().unwrap_or(end);
+                    if start < end {
+                        found.push(Link {
+                            target: t.clone(),
+                            area: Rect::new(a.left() + start as u16, y, (end - start) as u16, 1),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Wraps each cell of every web link in `buf` in its own OSC 8 hyperlink.
+pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
+    for l in links.iter().filter(|l| is_web(&l.target)) {
+        // One id per address: a terminal lights the whole link on hover.
+        let id = l.target.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        let mut x = l.area.x;
+        while x < l.area.right() {
+            let cell = &mut buf[(x, l.area.y)];
+            let sym = cell.symbol().to_string();
+            let w = Span::raw(sym.as_str()).width().max(1) as u16;
+            cell.set_symbol(&format!("\x1b]8;id={id:x};{}\x1b\\{sym}\x1b]8;;\x1b\\", l.target));
+            cell.set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(w).expect("at least 1")));
+            x += w;
+        }
+    }
+}
+
+impl Dash {
+    /// The `.md` paths a table or tasks panel holds as cell values.
+    fn md_cells(&self) -> Vec<String> {
+        let mut out = vec![];
+        for (i, p) in self.dash.panels.iter().enumerate() {
+            if !matches!(p.kind, Kind::Table | Kind::Tasks) {
+                continue;
+            }
+            let Ok(d) = &self.panels[i].data else { continue };
+            for j in 0..d.len() {
+                if let Some(Value::Object(m)) = d.row(j) {
+                    out.extend(m.values().filter_map(Value::as_str).filter(|s| is_md(s)).map(str::to_string));
+                }
+            }
+        }
+        out
+    }
+
+    /// After a frame: find its links, underline its `.md` paths, and keep
+    /// the paths for the palette.
+    pub(super) fn frame_links(&self, buf: &mut Buffer) {
+        let mut targets = markdown::take();
+        targets.extend(self.md_cells());
+        let mut readable: Vec<String> = vec![];
+        for t in targets.iter().filter(|t| is_md(t)) {
+            if !readable.contains(t) {
+                readable.push(t.clone());
+            }
+        }
+        targets.sort();
+        targets.dedup();
+        let links = find(buf, &targets);
+        for l in links.iter().filter(|l| is_md(&l.target)) {
+            for x in l.area.left()..l.area.right() {
+                buf[(x, l.area.y)].modifier.insert(Modifier::UNDERLINED);
+            }
+        }
+        *self.links.borrow_mut() = links;
+        *self.readable.borrow_mut() = readable;
+    }
+
+    /// The last frame's web links as OSC 8, for a terminal.
+    pub fn hyperlink(&self, buf: &mut Buffer) {
+        hyperlink(buf, &self.links.borrow());
+    }
+
+    /// The `.md` path drawn at a cell in the last frame.
+    pub(super) fn md_at(&self, x: u16, y: u16) -> Option<String> {
+        let pos = ratatui::layout::Position { x, y };
+        self.links
+            .borrow()
+            .iter()
+            .find(|l| is_md(&l.target) && l.area.contains(pos))
+            .map(|l| l.target.clone())
+    }
+
+    /// Opens the reader on `path`: from the spec's folder, or from the
+    /// folder of the file the reader shows. A path missing or refused says
+    /// why on the footer instead.
+    pub(super) fn open_reader(&mut self, path: &str) {
+        let dir = match &self.popup {
+            Some(Popup::Reader { path, .. }) => path.parent().map(|p| p.to_path_buf()),
+            _ => None,
+        }
+        .unwrap_or_else(|| self.dash.dir.clone());
+        match crate::dash::read_markdown(&dir, path) {
+            Ok((path, text)) => {
+                let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                self.popup = Some(Popup::Reader { title, path, text, scroll: 0 });
+                self.status = None;
+            }
+            Err(e) => self.status = Some((format!("{e:#}"), true)),
+        }
+    }
+
+    /// The reader's keys: ↑ ↓ PgUp PgDn Home End, and Esc (or q) back.
+    pub(super) fn reader_key(&mut self, code: crossterm::event::KeyCode) {
+        use crossterm::event::KeyCode;
+        let (rows, _, view) = self.wheel.popup.get();
+        let max = rows.saturating_sub(view);
+        let Some(Popup::Reader { scroll, .. }) = &mut self.popup else { return };
+        let at = (*scroll).min(max);
+        *scroll = match code {
+            KeyCode::Down | KeyCode::Char('j') => at + 1,
+            KeyCode::Up | KeyCode::Char('k') => at.saturating_sub(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => at + view.max(1),
+            KeyCode::PageUp => at.saturating_sub(view.max(1)),
+            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::End | KeyCode::Char('G') => max,
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.popup = None;
+                return;
+            }
+            _ => at,
+        }
+        .min(max);
+    }
+
+    /// The reader fills the body, like a zoomed panel.
+    pub(super) fn draw_reader(&self, f: &mut Frame, r: Rect, title: &str, text: &str, scroll: usize) {
+        let pal = &self.palette;
+        self.clear(f, r);
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.st(pal.accent))
+            .title(Line::from(Span::styled(
+                format!(" {title} "),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+            )))
+            .title_bottom(Line::from(Span::styled(" ↑ ↓ PgUp PgDn Home End · Esc back ", self.st(pal.muted))));
+        let inner = block.inner(r);
+        f.render_widget(block, r);
+        self.hit(r, Hit::Popup);
+        let text = Paragraph::new(markdown::render(&crate::translate::clean(text), pal, inner.width))
+            .wrap(Wrap { trim: false });
+        let all = text.line_count(inner.width);
+        let top = scroll.min(all.saturating_sub(inner.height as usize));
+        self.wheel.popup.set((all, top, inner.height as usize));
+        f.render_widget(text.scroll((top.min(u16::MAX as usize) as u16, 0)), inner);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn buf(rows: &[&str]) -> Buffer {
+        let w = rows.iter().map(|r| r.chars().count()).max().unwrap() as u16;
+        let mut b = Buffer::empty(Rect::new(0, 0, w, rows.len() as u16));
+        for (y, r) in rows.iter().enumerate() {
+            b.set_string(0, y as u16, r, Style::default());
+        }
+        b
+    }
+
+    fn strs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_http_and_https_addresses_are_links() {
+        assert!(is_web("https://x.dev/a?b=1"));
+        assert!(is_web("http://x.dev"));
+        for no in ["https://", "ftp://x.dev", "javascript:alert(1)", "file:///etc/hosts", "https://x.dev/\x1b]8;;", "https://x.dev/ä"] {
+            assert!(!is_web(no), "{no:?}");
+        }
+        assert!(is_md("docs/plan.md") && is_md("~/notes/A.MD") && is_md("/tmp/x.md"));
+        for no in [".md", "plan.mdx", "https://x.dev/a.md", " a.md", "a\x1b.md"] {
+            assert!(!is_md(no), "{no:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_is_found_whole_with_its_label_and_never_as_part_of_a_longer_word() {
+        let mut b = buf(&["see the runbook ‹https://x.dev/run›.", "https://x.dev/runner and docs/plan.md, xdocs/plan.md"]);
+        for x in 4..15 {
+            b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
+        }
+        let found = find(&b, &strs(&["https://x.dev/run", "docs/plan.md"]));
+        let at: Vec<(&str, Rect)> = found.iter().map(|l| (l.target.as_str(), l.area)).collect();
+        assert_eq!(
+            at,
+            [
+                ("https://x.dev/run", Rect::new(17, 0, 17, 1)),
+                ("https://x.dev/run", Rect::new(4, 0, 11, 1)),
+                ("docs/plan.md", Rect::new(25, 1, 12, 1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_linked_cell_carries_its_own_osc8_and_keeps_its_width() {
+        let mut b = buf(&["go https://x.dev now"]);
+        let links = find(&b, &strs(&["https://x.dev"]));
+        hyperlink(&mut b, &links);
+        let c = &b[(3, 0)];
+        assert!(c.symbol().starts_with("\x1b]8;id=") && c.symbol().ends_with("h\x1b]8;;\x1b\\"), "{:?}", c.symbol());
+        assert_eq!(c.diff_option, CellDiffOption::ForcedWidth(NonZeroU16::new(1).unwrap()));
+        assert_eq!(b[(2, 0)].symbol(), " ");
+        assert_eq!(b[(16, 0)].symbol(), " ");
+    }
+
+    use crate::theme::{Palette, Preset};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("faceplate-links-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A board in `dir`: a text panel with a web link, a `.md` link and a
+    /// bare `.md` path, and a table whose cells name `.md` files.
+    fn board(dir: &std::path::Path) -> Dash {
+        let spec = r#"
+title = "Links"
+[[source]]
+id = "docs"
+file = "docs.json"
+[[panel]]
+title = "Notes"
+kind = "text"
+text = """
+See [the runbook](https://x.dev/run) and [the plan](plan.md).
+Also notes/later.md, and https://x.dev/bare here.
+"""
+[[panel]]
+title = "Docs"
+kind = "table"
+source = "docs"
+columns = ["[].name", "[].path"]
+"#;
+        let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let rows = r#"[{"name": "Guide", "path": "guide.md"}]"#;
+        let result = serde_json::json!({"content": [{"type": "text", "text": rows}]});
+        d.set_fetched(0, super::super::Fetched { at: 1, result });
+        d
+    }
+
+    fn draw(d: &Dash) -> (Vec<String>, Buffer) {
+        let mut t = Terminal::new(TestBackend::new(150, 24)).unwrap();
+        t.draw(|f| d.draw(f)).unwrap();
+        let b = t.backend().buffer().clone();
+        let rows = (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect()).collect();
+        (rows, b)
+    }
+
+    fn at(rows: &[String], word: &str) -> (u16, u16) {
+        rows.iter()
+            .enumerate()
+            .find_map(|(y, r)| r.find(word).map(|b| (r[..b].chars().count() as u16, y as u16)))
+            .unwrap_or_else(|| panic!("{word} not drawn:\n{}", rows.join("\n")))
+    }
+
+    fn click(d: &mut Dash, (x, y): (u16, u16)) {
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE });
+    }
+
+    fn press(d: &mut Dash, k: KeyCode) {
+        d.key(KeyEvent::from(k));
+    }
+
+    #[test]
+    fn links_keep_their_text_and_md_paths_are_underlined_and_clickable() {
+        let dir = scratch("click");
+        std::fs::write(dir.join("plan.md"), "# The plan\n\nStep one.\n").unwrap();
+        let mut d = board(&dir);
+        let (rows, b) = draw(&d);
+        let all = rows.join("\n");
+        assert!(all.contains("See the runbook ‹https://x.dev/run› and the plan ‹plan.md›."), "{all}");
+        assert!(all.contains("Also notes/later.md, and https://x.dev/bare here."), "{all}");
+        assert!(!all.contains('\x1b'), "a drawn frame holds no escape; only the terminal writer adds OSC 8");
+        for word in ["plan.md›", "notes/later.md", "guide.md"] {
+            let (x, y) = at(&rows, word);
+            assert!(b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{word}");
+            assert!(d.md_at(x, y).is_some(), "{word}");
+        }
+        let mut webs: Vec<String> = d.links.borrow().iter().filter(|l| is_web(&l.target)).map(|l| l.target.clone()).collect();
+        webs.sort();
+        assert_eq!(webs, ["https://x.dev/bare", "https://x.dev/run", "https://x.dev/run"], "bare, address and label");
+        assert_eq!(*d.readable.borrow(), ["plan.md", "notes/later.md", "guide.md"]);
+
+        // The label opens it too.
+        click(&mut d, at(&rows, "the plan"));
+        let Some(Popup::Reader { title, .. }) = &d.popup else { panic!("{:?}", d.popup) };
+        assert_eq!(title, "plan.md");
+        let (rows, _) = draw(&d);
+        assert!(rows.join("\n").contains("The plan") && rows.join("\n").contains("Step one."));
+        press(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none());
+
+        // A path that is missing says so in one line.
+        let (rows, _) = draw(&d);
+        click(&mut d, at(&rows, "notes/later.md"));
+        assert!(d.popup.is_none());
+        let (msg, err) = d.status.clone().unwrap();
+        assert!(err && msg.contains("notes/later.md") && !msg.contains('\n'), "{msg}");
+    }
+
+    #[test]
+    fn the_palette_opens_the_reader_which_scrolls_and_goes_back() {
+        let dir = scratch("palette");
+        let long: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(dir.join("guide.md"), format!("# Guide\n{long}")).unwrap();
+        let mut d = board(&dir);
+        draw(&d);
+        press(&mut d, KeyCode::Char(':'));
+        for c in "read guide".chars() {
+            press(&mut d, KeyCode::Char(c));
+        }
+        draw(&d);
+        press(&mut d, KeyCode::Enter);
+        let (rows, _) = draw(&d);
+        let screen = rows.join("\n");
+        assert!(screen.contains("guide.md") && screen.contains("line 1 "), "{screen}");
+        let top = |d: &Dash| match &d.popup {
+            Some(Popup::Reader { scroll, .. }) => *scroll,
+            p => panic!("{p:?}"),
+        };
+        press(&mut d, KeyCode::Down);
+        assert_eq!(top(&d), 1);
+        press(&mut d, KeyCode::PageDown);
+        assert!(top(&d) > 10);
+        press(&mut d, KeyCode::End);
+        let (rows, _) = draw(&d);
+        assert!(rows.join("\n").contains("line 60"));
+        press(&mut d, KeyCode::Home);
+        assert_eq!(top(&d), 0);
+        press(&mut d, KeyCode::PageUp);
+        assert_eq!(top(&d), 0);
+        // The wheel scrolls it too.
+        let (x, y) = at(&rows, "line 60");
+        d.mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert!(top(&d) > 0);
+        press(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none());
+    }
+
+    #[test]
+    fn print_and_json_carry_no_osc8() {
+        let dir = scratch("print");
+        let d = board(&dir);
+        let out = crate::dash::print(&d, 150);
+        assert!(out.contains("‹https://x.dev/run›") && !out.contains("\x1b]8"), "{out}");
+        let json = serde_json::to_string(&crate::dash::json_view(&d)).unwrap();
+        assert!(json.contains("https://x.dev/run") && !json.contains("\\u001b]8"), "{json}");
+    }
+}

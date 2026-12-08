@@ -409,6 +409,7 @@ impl Dash {
                 let max = if rows > 0 { rows.saturating_sub(view) } else { lines.len().saturating_sub(1) };
                 (scroll, max, view)
             }
+            Some(Popup::Reader { scroll, .. }) => (scroll, rows.saturating_sub(view), view),
             Some(Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. }) => {
                 let r = review.get();
                 (scroll, r.rows.saturating_sub(r.page), r.page)

@@ -226,6 +226,14 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
             out.push(Span::styled(std::mem::take(buf), st));
         }
     };
+    // Whether all since the line's start or the last space are opening
+    // marks: a word starts at the first letter after them, and is noted
+    // there once, never again at each mark of a long run.
+    let mark = |c: char| "([*_\"'`".contains(c);
+    let mut lead = vec![true];
+    for &c in &chars {
+        lead.push(c.is_whitespace() || (lead[lead.len() - 1] && mark(c)));
+    }
     let mut k = 0;
     while k < chars.len() {
         let c = chars[k];
@@ -299,7 +307,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     }
                 }
             }
-            _ if k == 0 || chars[k - 1].is_whitespace() || "([*_\"'".contains(chars[k - 1]) => note_word(&chars[k..]),
+            _ if lead[k] && !mark(c) => note_word(&chars[k..]),
             _ => {}
         }
         buf.push(c);

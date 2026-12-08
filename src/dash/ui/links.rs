@@ -79,42 +79,73 @@ fn closes(rest: &[&str]) -> bool {
     true
 }
 
+/// One step of the FNV-1a hash over a character's UTF-8 bytes.
+fn fnv(h: u64, c: char) -> u64 {
+    c.encode_utf8(&mut [0; 4]).bytes().fold(h, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+const FNV: u64 = 0xcbf29ce484222325;
+
 /// Where each of `targets` is drawn whole in `buf`, and the underlined label
-/// drawn before a `label ‹target›`. Each word on screen is looked up in a
-/// set, so the cost follows the screen, not the number of targets; a target
-/// with a space in it (a rare Markdown link) is tried at each word start.
+/// drawn before a `label ‹target›`. A word on screen is hashed as it grows,
+/// never past the longest target word, and looked up by that hash; the text
+/// is compared only on a hit. A target with a space in it is keyed by its
+/// first word, and only a word that is one goes on hashing past the space.
+/// So the cost follows the screen, not the number of targets.
 pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
-    let words: std::collections::HashSet<&str> =
-        targets.iter().filter(|t| !t.contains(char::is_whitespace)).map(String::as_str).collect();
-    let spaced: Vec<Vec<char>> =
-        targets.iter().filter(|t| t.contains(char::is_whitespace)).map(|t| t.chars().collect()).collect();
+    let mut whole: std::collections::HashMap<u64, Vec<Vec<char>>> = Default::default();
+    let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
+    let mut longest = 0;
+    for t in targets {
+        let chars: Vec<char> = t.chars().collect();
+        let k = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
+        longest = longest.max(k);
+        if k < chars.len() {
+            let most = spaced.entry(chars[..k].iter().fold(FNV, |h, &c| fnv(h, c))).or_default();
+            *most = (*most).max(chars.len());
+        }
+        whole.entry(chars.iter().fold(FNV, |h, &c| fnv(h, c))).or_default().push(chars);
+    }
     let a = buf.area;
     let mut found = vec![];
     for y in a.top()..a.bottom() {
         let row: Vec<&str> = (a.left()..a.right()).map(|x| buf[(x, y)].symbol()).collect();
-        let one = |i: usize| {
-            let mut c = row[i].chars();
-            c.next().filter(|_| c.next().is_none())
-        };
+        let chars: Vec<Option<char>> = row
+            .iter()
+            .map(|s| {
+                let mut c = s.chars();
+                c.next().filter(|_| c.next().is_none())
+            })
+            .collect();
         let mut here: Vec<(usize, usize, String)> = vec![];
+        let mut hit = |s: usize, e: usize, h: u64| {
+            for t in whole.get(&h).into_iter().flatten().filter(|t| t.len() == e - s) {
+                if t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c) && closes(&row[e..]) {
+                    here.push((s, t.len(), t.iter().collect()));
+                }
+            }
+        };
         for s in 0..row.len() {
             if !opens(s.checked_sub(1).map(|i| row[i])) {
                 continue;
             }
-            let mut word = String::new();
-            for e in s..row.len() {
-                match one(e) {
-                    Some(c) if !c.is_whitespace() => word.push(c),
+            let (mut h, mut e) = (FNV, s);
+            while e < row.len().min(s + longest) {
+                match chars[e] {
+                    Some(c) if !c.is_whitespace() => h = fnv(h, c),
                     _ => break,
                 }
-                if words.contains(word.as_str()) && closes(&row[e + 1..]) {
-                    here.push((s, e + 1 - s, word.clone()));
-                }
+                e += 1;
+                hit(s, e, h);
             }
-            for want in &spaced {
-                let n = want.len();
-                if s + n <= row.len() && (0..n).all(|i| one(s + i) == Some(want[i])) && closes(&row[s + n..]) {
-                    here.push((s, n, want.iter().collect()));
+            // A whole word that starts a target with a space: on past it.
+            if e > s && chars.get(e).is_some_and(|c| c.is_some_and(char::is_whitespace)) {
+                let Some(&most) = spaced.get(&h) else { continue };
+                while e < row.len().min(s + most) {
+                    let Some(c) = chars[e] else { break };
+                    h = fnv(h, c);
+                    e += 1;
+                    hit(s, e, h);
                 }
             }
         }
@@ -139,7 +170,7 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
 pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
     for l in links.iter().filter(|l| is_web(&l.target)) {
         // One id per address: a terminal lights the whole link on hover.
-        let id = l.target.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        let id = l.target.chars().fold(FNV, fnv);
         let mut x = l.area.x;
         while x < l.area.right() {
             let cell = &mut buf[(x, l.area.y)];
@@ -740,6 +771,67 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         }
         press(&mut d, KeyCode::Enter);
         assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "p5.md"), "{:?} {:?}", d.popup, d.status);
+    }
+
+    fn ms(f: impl FnOnce()) -> u128 {
+        let t = std::time::Instant::now();
+        f();
+        t.elapsed().as_millis()
+    }
+
+    /// Review 2's timings (debug build): a screen of opening marks took up
+    /// to 3.5 s, and 20,000 targets with a space 3 s. Now under 0.1 s each
+    /// when run alone; the bounds leave room for a loaded machine.
+    #[test]
+    fn find_is_quick_on_runs_of_opening_marks_and_many_spaced_targets() {
+        let one = strs(&["docs/plan.md"]);
+        for mark in ["(", "|", "\"", "*", "_", "["] {
+            let row = mark.repeat(400);
+            let b = buf(&vec![row.as_str(); 100]);
+            let t = ms(|| assert!(find(&b, &one).is_empty()));
+            assert!(t < 1000, "find on 400x100 of {mark} took {t} ms");
+        }
+        let spaced: Vec<String> = (0..20_000).map(|n| format!("my notes {n}.md")).collect();
+        let row = "see my notes 7.md and my notes 19999.md, then more words to fill the row out to its end here and there ok";
+        let b = buf(&vec![row; 60]);
+        let mut found = vec![];
+        let t = ms(|| found = find(&b, &spaced));
+        assert!(t < 500, "find with 20,000 spaced targets took {t} ms");
+        assert_eq!(found.iter().filter(|l| l.area.y == 0).map(|l| l.target.as_str()).collect::<Vec<_>>(), ["my notes 7.md", "my notes 19999.md"]);
+    }
+
+    /// The time of a frame after the first, on a board of one panel.
+    fn frame_ms(dir: &std::path::Path, panel: &str, data: Option<Value>) -> u128 {
+        let spec = format!("title = \"B\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"P\"\n{panel}\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        if let Some(v) = data {
+            d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": v.to_string()}]}) });
+        }
+        d.hold_still();
+        draw(&d);
+        ms(|| {
+            draw(&d);
+        })
+    }
+
+    /// A board frame on the same data, against the same board with plain
+    /// words (review 2: 0.4 s against 4 ms, and 1.6 s against 0.18 s).
+    #[test]
+    fn a_board_frame_is_quick_on_brackets_and_many_spaced_links() {
+        let dir = scratch("brackets");
+        let text = |c: &str| format!("kind = \"text\"\ntext = '''\n{}'''", c.repeat(3900));
+        let (marks, plain) = (frame_ms(&dir, &text("("), None), frame_ms(&dir, &text("a"), None));
+        assert!(marks < 5 * plain + 50, "a frame of 3900 brackets took {marks} ms, of letters {plain} ms");
+        let log = |path: &dyn Fn(usize) -> String| {
+            let changes: Vec<Value> = (0..3000)
+                .map(|n| serde_json::json!({"version": format!("v{n}"), "date": "2026-12-01", "body": format!("See [the notes]({}).", path(n))}))
+                .collect();
+            frame_ms(&dir, "kind = \"changelog\"\nsource = \"s\"\nitems = \"changes\"", Some(serde_json::json!({ "changes": changes })))
+        };
+        let (spaced, bare) = (log(&|n| format!("my notes {n}.md")), log(&|n| format!("notes-{n}.md")));
+        assert!(spaced < 2 * bare + 50, "a frame of 3000 entries took {spaced} ms with spaced links, {bare} ms with bare ones");
     }
 
     #[test]

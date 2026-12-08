@@ -37,6 +37,7 @@ mod fresh;
 mod inspect;
 mod keys;
 pub mod links;
+mod reader;
 mod markdown;
 mod motion;
 mod motion2;
@@ -171,7 +172,7 @@ pub enum Popup {
         /// The top row; a new width moves it to keep the same line.
         scroll: std::cell::Cell<usize>,
         /// The text drawn at the last width, kept between frames.
-        drawn: std::cell::RefCell<Option<std::rc::Rc<links::Drawn>>>,
+        drawn: std::cell::RefCell<Option<std::rc::Rc<reader::Drawn>>>,
     },
     /// The command palette: what was typed and the chosen match.
     Commands {

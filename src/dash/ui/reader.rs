@@ -1,0 +1,350 @@
+//! The reader: a `.md` file drawn whole over the body, like a zoomed panel,
+//! wrapped once a width. Its links are found as the board's are.
+
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Paragraph, Widget, Wrap},
+};
+
+use super::links::find;
+use super::{Dash, Hit, Popup, markdown};
+
+/// The reader's text drawn at one width: every screen row, wrapped once,
+/// the notes each row draws whole, and the row each source line starts on
+/// (one more for the end).
+#[derive(Debug, PartialEq)]
+pub struct Drawn {
+    width: u16,
+    rows: Vec<Line<'static>>,
+    notes: Vec<Vec<(String, bool)>>,
+    first_rows: Vec<usize>,
+}
+
+impl Drawn {
+    /// Renders and wraps `text` at width `w`, a source line at a time.
+    fn new(text: &str, pal: &crate::theme::Palette, w: u16) -> Drawn {
+        let (lines, noted) = markdown::render_by_line(text, pal, w);
+        let mut d = Drawn { width: w, rows: vec![], notes: vec![], first_rows: vec![0] };
+        for (line, mut noted) in lines.into_iter().zip(noted) {
+            // A line that fits is its own row, and draws its notes there.
+            if line.width() <= w as usize {
+                noted.dedup();
+                d.rows.push(line);
+                d.notes.push(noted);
+                d.first_rows.push(d.rows.len());
+                continue;
+            }
+            let p = Paragraph::new(line).wrap(Wrap { trim: false });
+            // ponytail: a line past 65,535 rows (1 MB under 16 columns) is
+            // cut there, as a Buffer's height is a u16.
+            let h = p.line_count(w).clamp(1, u16::MAX as usize) as u16;
+            let mut b = Buffer::empty(Rect::new(0, 0, w, h));
+            p.render(b.area, &mut b);
+            let base = d.rows.len();
+            d.rows.extend((0..h).map(|y| row_line(&b, y)));
+            d.notes.extend((0..h).map(|_| vec![]));
+            if noted.is_empty() {
+                d.first_rows.push(d.rows.len());
+                continue;
+            }
+            let mut own: std::collections::HashMap<&str, bool> = Default::default();
+            for (t, o) in &noted {
+                *own.entry(t.as_str()).or_default() |= *o;
+            }
+            let targets: Vec<String> = own.keys().map(|t| t.to_string()).collect();
+            for l in find(&b, &targets) {
+                let row = &mut d.notes[base + l.area.y as usize];
+                if !row.iter().any(|(t, _)| *t == l.target) {
+                    let o = own[l.target.as_str()];
+                    row.push((l.target, o));
+                }
+            }
+            d.first_rows.push(d.rows.len());
+        }
+        d
+    }
+}
+
+/// Row `y` of `b` as a line of spans: a wide letter's second cell left out,
+/// the blank cells at its end dropped, and no colour where the cell had
+/// none, so the reader's background shows through.
+fn row_line(b: &Buffer, y: u16) -> Line<'static> {
+    use ratatui::style::Color;
+    let some = |c: Color| (c != Color::Reset).then_some(c);
+    let mut cells: Vec<(&str, Style)> = vec![];
+    let mut x = b.area.left();
+    while x < b.area.right() {
+        let c = &b[(x, y)];
+        cells.push((c.symbol(), Style { fg: some(c.fg), bg: some(c.bg), underline_color: some(c.underline_color), add_modifier: c.modifier, sub_modifier: Modifier::empty() }));
+        x += Span::raw(c.symbol()).width().max(1) as u16;
+    }
+    while cells.last().is_some_and(|&(s, st)| s == " " && st == Style::default()) {
+        cells.pop();
+    }
+    let mut spans: Vec<Span<'static>> = vec![];
+    for (sym, st) in cells {
+        match spans.last_mut() {
+            Some(sp) if sp.style == st => sp.content.to_mut().push_str(sym),
+            _ => spans.push(Span::styled(sym.to_string(), st)),
+        }
+    }
+    Line::from(spans)
+}
+
+impl Dash {
+    /// Opens the reader on `path`: from the spec's folder, or from the
+    /// folder of the file the reader shows. Only a path the spec's own text
+    /// names may lead anywhere; one from a source's data or from a shown
+    /// file stays inside the board's folder. A path missing or refused says
+    /// why on the footer instead.
+    pub(super) fn open_reader(&mut self, path: &str) {
+        let shown = match &self.popup {
+            Some(Popup::Reader { path, .. }) => Some(path.parent().map_or_else(|| self.dash.dir.clone(), |p| p.to_path_buf())),
+            _ => None,
+        };
+        let own = shown.is_none() && self.readable.borrow().iter().any(|(p, own)| p == path && *own);
+        let dir = shown.unwrap_or_else(|| self.dash.dir.clone());
+        let root = (!own).then_some(self.dash.dir.as_path());
+        match crate::dash::read_markdown(&dir, path, root) {
+            Ok((path, text)) => {
+                let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                // Cleaned once here, whole: the reader shows every line.
+                let text = crate::translate::strip(&text);
+                self.popup = Some(Popup::Reader { title, path, text, scroll: Default::default(), drawn: Default::default() });
+                self.status = None;
+            }
+            Err(e) => self.status = Some((format!("{e:#}"), true)),
+        }
+    }
+
+    /// The reader's keys: ↑ ↓ PgUp PgDn Home End, and Esc (or q) back.
+    pub(super) fn reader_key(&mut self, code: crossterm::event::KeyCode) {
+        use crossterm::event::KeyCode;
+        let (rows, _, view) = self.wheel.popup.get();
+        let max = rows.saturating_sub(view);
+        let Some(Popup::Reader { scroll, .. }) = &self.popup else { return };
+        let at = scroll.get().min(max);
+        let to = match code {
+            KeyCode::Down | KeyCode::Char('j') => at + 1,
+            KeyCode::Up | KeyCode::Char('k') => at.saturating_sub(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => at + view.max(1),
+            KeyCode::PageUp => at.saturating_sub(view.max(1)),
+            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::End | KeyCode::Char('G') => max,
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.popup = None;
+                return;
+            }
+            _ => at,
+        };
+        scroll.set(to.min(max));
+    }
+
+    /// The reader fills the body, like a zoomed panel. The text is drawn
+    /// once a width, and each frame paints and notes only the lines in view.
+    pub(super) fn draw_reader(
+        &self,
+        f: &mut Frame,
+        r: Rect,
+        title: &str,
+        text: &str,
+        scroll: &std::cell::Cell<usize>,
+        drawn: &std::cell::RefCell<Option<std::rc::Rc<Drawn>>>,
+    ) {
+        let pal = &self.palette;
+        self.clear(f, r);
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.st(pal.accent))
+            .title(Line::from(Span::styled(
+                format!(" {title} "),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+            )))
+            .title_bottom(Line::from(Span::styled(" ↑ ↓ PgUp PgDn Home End · Esc back ", self.st(pal.muted))));
+        let inner = block.inner(r);
+        f.render_widget(block, r);
+        self.hit(r, Hit::Popup);
+        let w = inner.width;
+        let cached = drawn.borrow().clone();
+        let d = match cached {
+            Some(d) if d.width == w => d,
+            old => {
+                let d = std::rc::Rc::new(Drawn::new(text, pal, w));
+                // A new width keeps the same source line at the top, and
+                // about as far into it. Empty text has no line to keep.
+                if let Some(old) = old.filter(|_| !d.rows.is_empty()) {
+                    let top = scroll.get().min(old.rows.len().saturating_sub(inner.height as usize));
+                    let line = old.first_rows.partition_point(|&s| s <= top).saturating_sub(1).min(d.first_rows.len() - 2);
+                    let into = (top - old.first_rows[line]) * old.width as usize / w.max(1) as usize;
+                    scroll.set(d.first_rows[line] + into.min((d.first_rows[line + 1] - d.first_rows[line]).saturating_sub(1)));
+                }
+                *drawn.borrow_mut() = Some(d.clone());
+                d
+            }
+        };
+        let (all, view) = (d.rows.len(), inner.height as usize);
+        let top = scroll.get().min(all.saturating_sub(view));
+        self.wheel.popup.set((all, top, view));
+        let end = (top + view).min(all);
+        for n in &d.notes[top..end] {
+            markdown::note_again(n);
+        }
+        f.render_widget(Paragraph::new(d.rows[top..end].to_vec()), inner);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::links::tests::*;
+    use super::*;
+    use crossterm::event::{KeyCode, KeyModifiers, MouseEvent, MouseEventKind};
+
+    #[test]
+    fn the_palette_opens_the_reader_which_scrolls_and_goes_back() {
+        let dir = scratch("palette");
+        let long: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(dir.join("guide.md"), format!("# Guide\n{long}")).unwrap();
+        let mut d = board(&dir);
+        draw(&d);
+        press(&mut d, KeyCode::Char(':'));
+        for c in "read guide".chars() {
+            press(&mut d, KeyCode::Char(c));
+        }
+        draw(&d);
+        press(&mut d, KeyCode::Enter);
+        let (rows, _) = draw(&d);
+        let screen = rows.join("\n");
+        assert!(screen.contains("guide.md") && screen.contains("line 1 "), "{screen}");
+        let top = |d: &Dash| match &d.popup {
+            Some(Popup::Reader { scroll, .. }) => scroll.get(),
+            p => panic!("{p:?}"),
+        };
+        press(&mut d, KeyCode::Down);
+        assert_eq!(top(&d), 1);
+        press(&mut d, KeyCode::PageDown);
+        assert!(top(&d) > 10);
+        press(&mut d, KeyCode::End);
+        let (rows, _) = draw(&d);
+        assert!(rows.join("\n").contains("line 60"));
+        press(&mut d, KeyCode::Home);
+        assert_eq!(top(&d), 0);
+        press(&mut d, KeyCode::PageUp);
+        assert_eq!(top(&d), 0);
+        // The wheel scrolls it too.
+        let (x, y) = at(&rows, "line 60");
+        d.mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: x, row: y, modifiers: KeyModifiers::NONE });
+        assert!(top(&d) > 0);
+        press(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none());
+    }
+
+    #[test]
+    fn the_reader_shows_a_long_file_to_its_last_line() {
+        let dir = scratch("long");
+        let long: String = (1..=2000).map(|n| format!("line {n} of the file\n")).collect();
+        assert!(long.len() > 40_000);
+        std::fs::write(dir.join("guide.md"), long).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("guide.md");
+        draw(&d);
+        press(&mut d, KeyCode::End);
+        let (rows, _) = draw(&d);
+        let screen = rows.join("\n");
+        assert!(screen.contains("line 2000 of the file") && !screen.contains('…'), "{screen}");
+    }
+
+    #[test]
+    fn the_reader_on_a_1_mb_file_of_links_draws_quickly() {
+        let dir = scratch("big");
+        let big: String = (0..20_000).map(|n| format!("line {n} with https://x.dev/{n} and doc{n}.md\n")).collect();
+        std::fs::write(dir.join("big.md"), &big[..big.len().min((1 << 20) - 1)]).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("big.md");
+        assert!(d.status.is_none(), "{:?}", d.status);
+        draw(&d);
+        let t = std::time::Instant::now();
+        let (rows, _) = draw(&d);
+        let ms = t.elapsed().as_millis();
+        assert!(ms < 250, "a frame of the reader on 1 MB took {ms} ms");
+        let (x, y) = at(&rows, "https://x.dev/1 ");
+        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
+        let (x, y) = at(&rows, "doc1.md");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("doc1.md"));
+    }
+
+    /// Review 2: a 1 MB file that is one line was wrapped whole every frame,
+    /// 280 ms a frame (debug).
+    #[test]
+    fn the_reader_on_a_1_mb_file_of_one_line_draws_quickly() {
+        let dir = scratch("oneline");
+        let big: String = (0..40_000).map(|n| format!("word https://x.dev/{n} and doc{n}.md ")).collect();
+        std::fs::write(dir.join("big.md"), &big[..big.len().min((1 << 20) - 1)]).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("big.md");
+        assert!(d.status.is_none(), "{:?}", d.status);
+        draw(&d);
+        let mut rows = vec![];
+        let t = ms(|| rows = draw(&d).0);
+        assert!(t < 100, "a frame of the reader on one 1 MB line took {t} ms");
+        let (x, y) = at(&rows, "https://x.dev/1 ");
+        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
+        let (x, y) = at(&rows, "doc1.md");
+        assert_eq!(d.md_at(x, y).as_deref(), Some("doc1.md"));
+        // Further down, the links are still found.
+        press(&mut d, KeyCode::PageDown);
+        let (rows, _) = draw(&d);
+        let word = rows.iter().find_map(|r| r.split(' ').find(|w| w.starts_with("doc") && w.ends_with(".md")).map(str::to_string)).unwrap();
+        let (x, y) = at(&rows, &format!("{word} "));
+        assert_eq!(d.md_at(x, y), Some(word));
+    }
+
+    /// The source line at the top of the reader.
+    fn top_line(rows: &[String]) -> usize {
+        rows.iter()
+            .find_map(|r| r.split("line ").nth(1).and_then(|t| t.split(' ').next()?.parse().ok()))
+            .unwrap_or_else(|| panic!("{}", rows.join("\n")))
+    }
+
+    #[test]
+    fn the_reader_stays_near_its_line_across_a_resize() {
+        let dir = scratch("resize");
+        let long: String = (1..=2000).map(|n| format!("line {n} of the file, with words enough to wrap at forty columns\n")).collect();
+        std::fs::write(dir.join("guide.md"), long).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("guide.md");
+        draw(&d);
+        for _ in 0..50 {
+            press(&mut d, KeyCode::PageDown);
+        }
+        let wide = top_line(&draw(&d).0);
+        assert!(wide > 500, "{wide}");
+        draw_at(&d, 40, 24);
+        let narrow = top_line(&draw_at(&d, 40, 24).0);
+        assert!(narrow.abs_diff(wide) <= 1, "line {wide} at 150 columns, line {narrow} at 40");
+        draw(&d);
+        let back = top_line(&draw(&d).0);
+        assert!(back.abs_diff(wide) <= 1, "line {wide} at 150 columns, line {back} back at 150");
+    }
+
+    /// Review 3: an empty file has no rows, and a resize then took one from
+    /// zero and crashed the board.
+    #[test]
+    fn the_reader_on_an_empty_file_survives_a_resize() {
+        let dir = scratch("empty");
+        for (name, text) in [("empty.md", ""), ("cr.md", "\r")] {
+            std::fs::write(dir.join(name), text).unwrap();
+            let mut d = board(&dir);
+            d.open_reader(name);
+            assert!(d.status.is_none(), "{:?}", d.status);
+            draw_at(&d, 170, 30);
+            let (rows, _) = draw_at(&d, 150, 30);
+            assert!(rows.join("\n").contains(name), "{name}");
+            press(&mut d, KeyCode::End);
+            draw_at(&d, 170, 30);
+        }
+    }
+}

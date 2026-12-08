@@ -54,14 +54,19 @@ fn opens(prev: Option<&str>) -> bool {
     prev.is_none_or(|s| s.trim().is_empty() || ["‹", "<", "(", "[", "\"", "'", "`", "*", "_", "│", "|"].contains(&s))
 }
 
-/// Text after a link: nothing, a space, a closing mark, or punctuation that
-/// ends a sentence.
-fn closes(next: Option<&str>, after: Option<&str>) -> bool {
-    next.is_none_or(|s| {
-        s.trim().is_empty()
-            || ["›", ">", ")", "]", "\"", "'", "`", "*", "_", "│", "|"].contains(&s)
-            || ([".", ",", ";", ":", "!", "?"].contains(&s) && after.is_none_or(|a| a.trim().is_empty()))
-    })
+/// Text after a link: nothing, a space or a border, after any closing marks
+/// and punctuation. A mark with more of the word after it (`_bar`, `)x`)
+/// means a longer word, so the link is not drawn whole there.
+fn closes(rest: &[&str]) -> bool {
+    for &s in rest {
+        if s.trim().is_empty() || ["│", "|"].contains(&s) {
+            return true;
+        }
+        if !["›", ">", ")", "]", "\"", "'", "`", "*", "_", ".", ",", ";", ":", "!", "?"].contains(&s) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Where each of `targets` is drawn whole in `buf`, and the underlined label
@@ -81,7 +86,7 @@ pub fn find(buf: &Buffer, targets: &[String]) -> Vec<Link> {
             for s in 0..(row.len() + 1).saturating_sub(n) {
                 if !(0..n).all(|i| one(s + i) == Some(want[i]))
                     || !opens(s.checked_sub(1).map(|i| row[i]))
-                    || !closes(row.get(s + n).copied(), row.get(s + n + 1).copied())
+                    || !closes(&row[s + n..])
                 {
                     continue;
                 }
@@ -111,6 +116,11 @@ pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
         let mut x = l.area.x;
         while x < l.area.right() {
             let cell = &mut buf[(x, l.area.y)];
+            // Wrapped already, by the same address listed twice.
+            if let CellDiffOption::ForcedWidth(w) = cell.diff_option {
+                x += w.get();
+                continue;
+            }
             let sym = cell.symbol().to_string();
             let w = Span::raw(sym.as_str()).width().max(1) as u16;
             cell.set_symbol(&format!("\x1b]8;id={id:x};{}\x1b\\{sym}\x1b]8;;\x1b\\", l.target));
@@ -300,6 +310,37 @@ mod tests {
         assert_eq!(c.diff_option, CellDiffOption::ForcedWidth(NonZeroU16::new(1).unwrap()));
         assert_eq!(b[(2, 0)].symbol(), " ");
         assert_eq!(b[(16, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn an_address_that_continues_another_links_only_where_it_is_drawn_whole() {
+        let row = "see https://x.dev/foo_bar and https://x.dev/foo ok, https://x.dev/Foo_(bar) and https://x.dev/Foo.";
+        let mut b = buf(&[row]);
+        let all = strs(&["https://x.dev/foo", "https://x.dev/foo_bar", "https://x.dev/Foo", "https://x.dev/Foo_(bar)"]);
+        let mut at: Vec<(String, u16)> = find(&b, &all).into_iter().map(|l| (l.target, l.area.x)).collect();
+        at.sort_by_key(|a| a.1);
+        let x = |t: &str| row.find(t).unwrap() as u16;
+        assert_eq!(
+            at,
+            [
+                ("https://x.dev/foo_bar".into(), x("https://x.dev/foo_bar")),
+                ("https://x.dev/foo".into(), x("https://x.dev/foo ")),
+                ("https://x.dev/Foo_(bar)".into(), x("https://x.dev/Foo_(bar)")),
+                ("https://x.dev/Foo".into(), x("https://x.dev/Foo.")),
+            ]
+        );
+        // Only the short address noted: it never links the start of the long one.
+        let short = find(&b, &strs(&["https://x.dev/foo"]));
+        assert_eq!(short.iter().map(|l| l.area.x).collect::<Vec<_>>(), [x("https://x.dev/foo ")]);
+        // Each cell is wrapped once and keeps its own width, even if a link is
+        // listed twice.
+        let mut twice = find(&b, &all);
+        twice.extend(twice.clone());
+        hyperlink(&mut b, &twice);
+        for c in b.content() {
+            assert!(c.symbol().matches("\x1b]8;id=").count() <= 1, "{:?}", c.symbol());
+            assert!(matches!(c.diff_option, CellDiffOption::None) || c.diff_option == CellDiffOption::ForcedWidth(NonZeroU16::new(1).unwrap()));
+        }
     }
 
     use crate::theme::{Palette, Preset};

@@ -33,7 +33,22 @@ pub fn note(t: &str) {
 fn note_word(chars: &[char]) {
     let end = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
     let word: String = chars[..end].iter().collect();
-    note(word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '`', '*', '_']));
+    let mut w = word.as_str();
+    loop {
+        let t = w.trim_end_matches(['.', ',', ';', ':', '!', '?', '`', '*', '_']);
+        // A closing bracket stays when it closes one the word opened.
+        let t = match t.chars().last() {
+            Some(c @ (')' | ']')) if t.matches(c).count() > t.matches(if c == ')' { '(' } else { '[' }).count() => {
+                &t[..t.len() - 1]
+            }
+            _ => t,
+        };
+        if t == w {
+            break;
+        }
+        w = t;
+    }
+    note(w);
 }
 
 /// Draws `text` as lines; a rule is `width` wide.
@@ -265,6 +280,14 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_address_keeps_a_bracket_it_opened() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        take();
+        render("see https://x.dev/Foo_(bar) (and https://x.dev/a), or https://x.dev/b).", &pal, 80);
+        assert_eq!(take(), ["https://x.dev/Foo_(bar)", "https://x.dev/a", "https://x.dev/b"]);
+    }
 
     fn text(lines: &[Line]) -> Vec<String> {
         lines

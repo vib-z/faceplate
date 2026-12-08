@@ -421,8 +421,13 @@ fn truncate(s: &str) -> String {
 
 /// Untrusted text for the screen: no control characters except newline and tab.
 pub fn clean(s: &str) -> String {
-    truncate(s)
-        .chars()
+    strip(&truncate(s))
+}
+
+/// `clean` without the length cap: tabs become spaces, and no control
+/// character but newline is left.
+pub fn strip(s: &str) -> String {
+    s.chars()
         .map(|c| if c == '\t' { ' ' } else { c })
         .filter(|c| *c == '\n' || !c.is_control())
         .collect()

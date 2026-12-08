@@ -198,6 +198,8 @@ impl Dash {
         match crate::dash::read_markdown(&dir, path) {
             Ok((path, text)) => {
                 let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                // Cleaned once here, whole: the reader shows every line.
+                let text = crate::translate::strip(&text);
                 self.popup = Some(Popup::Reader { title, path, text, scroll: 0 });
                 self.status = None;
             }
@@ -243,7 +245,7 @@ impl Dash {
         let inner = block.inner(r);
         f.render_widget(block, r);
         self.hit(r, Hit::Popup);
-        let text = Paragraph::new(markdown::render(&crate::translate::clean(text), pal, inner.width))
+        let text = Paragraph::new(markdown::render(text, pal, inner.width))
             .wrap(Wrap { trim: false });
         let all = text.line_count(inner.width);
         let top = scroll.min(all.saturating_sub(inner.height as usize));
@@ -481,6 +483,21 @@ columns = ["[].name", "[].path"]
         assert!(top(&d) > 0);
         press(&mut d, KeyCode::Esc);
         assert!(d.popup.is_none());
+    }
+
+    #[test]
+    fn the_reader_shows_a_long_file_to_its_last_line() {
+        let dir = scratch("long");
+        let long: String = (1..=2000).map(|n| format!("line {n} of the file\n")).collect();
+        assert!(long.len() > 40_000);
+        std::fs::write(dir.join("guide.md"), long).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("guide.md");
+        draw(&d);
+        press(&mut d, KeyCode::End);
+        let (rows, _) = draw(&d);
+        let screen = rows.join("\n");
+        assert!(screen.contains("line 2000 of the file") && !screen.contains('…'), "{screen}");
     }
 
     #[test]

@@ -131,18 +131,23 @@ pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
 }
 
 impl Dash {
-    /// The `.md` paths a table or tasks panel holds as cell values.
+    /// The `.md` paths held as cell values by the table and tasks rows this
+    /// frame drew.
     fn md_cells(&self) -> Vec<String> {
+        let drawn: std::collections::HashSet<(usize, usize)> = self
+            .hits
+            .borrow()
+            .iter()
+            .filter_map(|(_, h)| match *h {
+                Hit::Item(i, j) if matches!(self.dash.panels[i].kind, Kind::Table | Kind::Tasks) => Some((i, j)),
+                _ => None,
+            })
+            .collect();
         let mut out = vec![];
-        for (i, p) in self.dash.panels.iter().enumerate() {
-            if !matches!(p.kind, Kind::Table | Kind::Tasks) {
-                continue;
-            }
+        for (i, j) in drawn {
             let Ok(d) = &self.panels[i].data else { continue };
-            for j in 0..d.len() {
-                if let Some(Value::Object(m)) = d.row(j) {
-                    out.extend(m.values().filter_map(Value::as_str).filter(|s| is_md(s)).map(str::to_string));
-                }
+            if let Some(Value::Object(m)) = d.row(j) {
+                out.extend(m.values().filter_map(Value::as_str).filter(|s| is_md(s)).map(str::to_string));
             }
         }
         out
@@ -152,13 +157,11 @@ impl Dash {
     /// the paths for the palette.
     pub(super) fn frame_links(&self, buf: &mut Buffer) {
         let mut targets = markdown::take();
-        targets.extend(self.md_cells());
-        let mut readable: Vec<String> = vec![];
-        for t in targets.iter().filter(|t| is_md(t)) {
-            if !readable.contains(t) {
-                readable.push(t.clone());
-            }
-        }
+        let mut cells = self.md_cells();
+        cells.sort();
+        targets.extend(cells);
+        let mut seen = std::collections::HashSet::new();
+        let readable: Vec<String> = targets.iter().filter(|t| is_md(t) && seen.insert(*t)).cloned().collect();
         targets.sort();
         targets.dedup();
         let links = find(buf, &targets);
@@ -498,6 +501,25 @@ columns = ["[].name", "[].path"]
         let (rows, _) = draw(&d);
         let screen = rows.join("\n");
         assert!(screen.contains("line 2000 of the file") && !screen.contains('…'), "{screen}");
+    }
+
+    #[test]
+    fn cells_are_read_only_from_the_rows_drawn() {
+        let dir = scratch("rows");
+        let mut d = board(&dir);
+        let rows: Vec<Value> = (0..20_000).map(|n| serde_json::json!({"name": format!("n{n}"), "path": format!("doc{n}.md")})).collect();
+        let result = serde_json::json!({"content": [{"type": "text", "text": Value::Array(rows).to_string()}]});
+        d.set_fetched(0, super::super::Fetched { at: 1, result });
+        draw(&d);
+        let t = std::time::Instant::now();
+        for _ in 0..3 {
+            draw(&d);
+        }
+        let ms = t.elapsed().as_millis() / 3;
+        let readable = d.readable.borrow().clone();
+        assert!(readable.contains(&"doc0.md".to_string()) && !readable.contains(&"doc19999.md".to_string()), "{readable:?}");
+        assert!(readable.len() < 30, "only the rows in view: {}", readable.len());
+        assert!(ms < 250, "a frame of a 20,000-row table took {ms} ms");
     }
 
     #[test]

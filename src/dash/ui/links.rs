@@ -178,6 +178,10 @@ impl Dash {
         targets.sort();
         targets.dedup();
         let links = find(buf, &targets);
+        // The palette lists only what is on screen, not a text panel's
+        // scrolled-off lines.
+        let shown: std::collections::HashSet<&str> = links.iter().map(|l| l.target.as_str()).collect();
+        readable.retain(|(t, _)| shown.contains(t.as_str()));
         for l in links.iter().filter(|l| is_md(&l.target)) {
             for x in l.area.left()..l.area.right() {
                 buf[(x, l.area.y)].modifier.insert(Modifier::UNDERLINED);
@@ -635,6 +639,24 @@ columns = ["[].path"]
         click(&mut d, at(&rows, "../outside/free.md"));
         assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "inside.md"));
         refused(&d);
+    }
+
+    #[test]
+    fn the_palette_lists_only_paths_on_screen() {
+        let dir = scratch("onscreen");
+        let spec = r#"
+title = "Screen"
+[[panel]]
+title = "Notes"
+kind = "text"
+text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbottom.md"
+"#;
+        let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        draw(&d);
+        let readable: Vec<String> = d.readable.borrow().iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(readable, ["top.md"]);
     }
 
     #[test]

@@ -29,13 +29,14 @@ pub fn note(t: &str) {
     }
 }
 
-/// A bare word that is an address or a path, without the punctuation after it.
+/// A bare word that is an address or a path, without the marks before it
+/// or the punctuation after it.
 fn note_word(chars: &[char]) {
     let end = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
     let word: String = chars[..end].iter().collect();
-    let mut w = word.as_str();
+    let mut w = word.trim_start_matches(['(', '[', '"', '\'', '*', '_', '`']);
     loop {
-        let t = w.trim_end_matches(['.', ',', ';', ':', '!', '?', '`', '*', '_']);
+        let t = w.trim_end_matches(['.', ',', ';', ':', '!', '?', '`', '*', '_', '"', '\'']);
         // A closing bracket stays when it closes one the word opened.
         let t = match t.chars().last() {
             Some(c @ (')' | ']')) if t.matches(c).count() > t.matches(if c == ')' { '(' } else { '[' }).count() => {
@@ -267,7 +268,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     }
                 }
             }
-            _ if k == 0 || chars[k - 1].is_whitespace() || "(*_\"'".contains(chars[k - 1]) => note_word(&chars[k..]),
+            _ if k == 0 || chars[k - 1].is_whitespace() || "([*_\"'".contains(chars[k - 1]) => note_word(&chars[k..]),
             _ => {}
         }
         buf.push(c);
@@ -280,6 +281,17 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_path_is_noted_without_the_marks_before_it() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        take();
+        render("(LAUNCH-CALENDAR.md day by day, [a.md] \"b.md\" 'c.md' *d.md* _e.md_)", &pal, 80);
+        let mut noted = take();
+        noted.sort();
+        noted.dedup();
+        assert_eq!(noted, ["LAUNCH-CALENDAR.md", "a.md", "b.md", "c.md", "d.md", "e.md"]);
+    }
 
     #[test]
     fn a_bare_address_keeps_a_bracket_it_opened() {

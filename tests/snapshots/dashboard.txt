@@ -26,8 +26,5 @@
 │• Kai Moreau                        card expired││On call                                         │
 │• Noa Levi                    insufficient funds││• Ana until Friday                              │
 │                                                ││• Refunds over $500 need a second pair of eyes  │
-│                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────╯
   e Email receipt                                                       : commands  ? help  q quit

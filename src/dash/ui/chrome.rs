@@ -401,7 +401,7 @@ mod tests {
         at(&d, 10_000);
         assert!(!shows(&d), "focus shows nothing");
         screen(&d);
-        let (x, y) = (5, 30);
+        let (x, y) = (5, 25);
         let Some(Hit::Panel(p) | Hit::Item(p, _) | Hit::Title(p)) = d.hit_at(x, y) else { panic!() };
         d.mouse(ev(MouseEventKind::Down(MouseButton::Left), x, y));
         assert_eq!(d.focus, p, "a click acts at once");
@@ -522,7 +522,7 @@ mod tests {
     fn a_tap_reveals_without_acting_and_the_next_tap_acts() {
         let mut d = hover_board(100);
         screen(&d);
-        let (x, y) = (5, 30);
+        let (x, y) = (5, 25);
         let hit = d.hit_at(x, y);
         let Some(Hit::Panel(p) | Hit::Item(p, _) | Hit::Title(p)) = hit else { panic!("{hit:?}") };
         assert_ne!(d.focus, p, "pick a cell outside the focused panel");

@@ -195,13 +195,6 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>
     out
 }
 
-/// The lines `text` draws, before wrapping: a line a source line, and two
-/// more a table for its top and bottom borders.
-pub fn height(text: &str) -> usize {
-    let src: Vec<&str> = text.lines().collect();
-    src.len() + 2 * src.windows(2).filter(|w| w[0].contains('|') && delimiter_row(w[1])).count()
-}
-
 /// A delimiter row as far as its characters go, `|:--|--:|`; pulldown-cmark
 /// has the last word on whether it makes a table.
 fn delimiter_row(t: &str) -> bool {
@@ -973,7 +966,6 @@ pub(in crate::dash::ui) mod tests {
         assert_eq!(plain("|---|-:|"), "");
         // A row of one dash a cell is more likely a row than a delimiter.
         assert_eq!(plain("| - |"), "-");
-        assert_eq!(height(TABLE), TABLE.lines().count() + 2);
     }
 
     #[test]

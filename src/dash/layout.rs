@@ -56,19 +56,23 @@ impl Mode {
 
     /// A panel's width in twelfths of the row.
     fn span(self, need: &Need) -> u16 {
+        self.span_of(need.size, need.number)
+    }
+
+    fn span_of(self, size: Size, number: bool) -> u16 {
         match self {
             Mode::Tiny => 12,
-            Mode::Narrow if need.number => 6,
+            Mode::Narrow if number => 6,
             Mode::Narrow => 12,
             // Spec sizes are twelfths: small 3, medium 4, large 6, full 12.
             // Numbers keep four to a row (a tile reads at 20 columns); other
             // panels need about 30, so they take half.
-            Mode::Columns => match need.size {
-                Size::Small if need.number => 3,
+            Mode::Columns => match size {
+                Size::Small if number => 3,
                 Size::Full => 12,
                 _ => 6,
             },
-            Mode::Grid => need.size.span(),
+            Mode::Grid => size.span(),
         }
     }
 }
@@ -212,6 +216,32 @@ fn tall(needs: &[Need], levels: &[Level], mode: Mode) -> u16 {
         }
     }
     u16::from(strip) + total + row + u16::from(folded)
+}
+
+/// Each panel's width in columns of a body `w` wide when every one is a
+/// box: the rows `build` fills, each shared by its panels' spans as
+/// `draw_page` shares it, so a short last row stretches. `shapes` is each
+/// panel's size and whether it is a number.
+pub fn widths(shapes: &[(Size, bool)], w: u16, mode: Mode) -> Vec<u16> {
+    let spans: Vec<u16> = shapes.iter().map(|&(size, number)| mode.span_of(size, number)).collect();
+    let mut out = Vec::with_capacity(spans.len());
+    let mut start = 0;
+    while start < spans.len() {
+        let mut end = start + 1;
+        let mut used = spans[start];
+        while end < spans.len() && used + spans[end] <= 12 {
+            used += spans[end];
+            end += 1;
+        }
+        let x = |acc: u16| (u32::from(w) * u32::from(acc) / u32::from(used)) as u16;
+        let mut acc = 0;
+        for &s in &spans[start..end] {
+            out.push(x(acc + s) - x(acc));
+            acc += s;
+        }
+        start = end;
+    }
+    out
 }
 
 /// Rows the panels take at their natural heights: `--print` draws this tall.

@@ -105,6 +105,12 @@ pub struct PanelState {
     pub rev: u64,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a text was wrapped to measure it, for the cost test.
+    pub static TEXT_WRAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A data revision no panel has had.
 pub(super) fn next_rev() -> u64 {
     static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -302,6 +308,9 @@ pub struct Dash {
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
+    /// Rows each text panel's text draws, by (panel, inner width), and the
+    /// data revision measured.
+    text_rows: RefCell<std::collections::HashMap<(usize, u16), (u64, usize)>>,
     /// The last automatic split into pages and what it was made from.
     tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
     follow_focus: Cell<bool>,
@@ -385,6 +394,7 @@ impl Dash {
             wheel: Default::default(),
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
+            text_rows: RefCell::new(Default::default()),
             tabs_memo: RefCell::new(None),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
@@ -1765,7 +1775,8 @@ impl Dash {
 
     /// Header, every panel at its natural height, footer: `--print` draws this tall.
     pub fn screen_height(&self, width: u16) -> u16 {
-        2 + super::layout::natural_height(&self.needs(), super::layout::Mode::of_width(width))
+        let mode = super::layout::Mode::of_width(width);
+        2 + super::layout::natural_height(&self.needs(width, mode), mode)
     }
 
     fn panel_color(&self, i: usize) -> Color {
@@ -2617,6 +2628,32 @@ impl Dash {
             }
             self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, idx));
         }
+    }
+
+    /// Rows panel `i`'s text draws `inner` columns wide, wrapped as
+    /// `draw_text` wraps it; none when it holds no text. Kept per panel and
+    /// width until its data changes, so a frame measures without wrapping.
+    pub(super) fn text_rows(&self, i: usize, inner: u16) -> Option<usize> {
+        let ps = &self.panels[i];
+        let Ok(PanelData::Text(t)) = &ps.data else { return None };
+        let inner = inner.max(1);
+        let mut memo = self.text_rows.borrow_mut();
+        if let Some(&(rev, rows)) = memo.get(&(i, inner))
+            && rev == ps.rev
+        {
+            return Some(rows);
+        }
+        #[cfg(test)]
+        TEXT_WRAPS.with(|n| n.set(n.get() + 1));
+        let lines = markdown::render(&crate::translate::clean(t), &self.palette, inner);
+        let rows = reader::wrap(lines, inner, false).rows.len();
+        // ponytail: forgets every width at once past a few per panel; a
+        // resize after that measures each text once more.
+        if memo.len() >= 8 * self.panels.len() {
+            memo.clear();
+        }
+        memo.insert((i, inner), (ps.rev, rows));
+        Some(rows)
     }
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {

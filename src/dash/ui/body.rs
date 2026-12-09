@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::{Dash, Hit};
 use crate::dash::layout::{Mode, Need, Plan};
 use crate::dash::mapping::{NumFmt, display};
+use crate::dash::spec::Kind;
 
 #[cfg(test)]
 thread_local! {
@@ -21,19 +22,45 @@ thread_local! {
     pub static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The most rows of text a box is measured to: `--print` draws a text this
+/// long whole, and a board of them still adds up in a `u16`.
+const MOST_ROWS: usize = 1000;
+
 impl Dash {
-    pub(super) fn needs(&self) -> Vec<Need> {
-        (0..self.dash.panels.len()).map(|i| self.need(i)).collect()
+    /// Every panel's need, by panel number, each at the width its box gets
+    /// on a board `w` columns wide; a panel the board does not place (a
+    /// group's in `--print`) at `w`.
+    pub(super) fn needs(&self, w: u16, mode: Mode) -> Vec<Need> {
+        let ids = self.places(self.board_order());
+        let mut widths = vec![w; self.dash.panels.len()];
+        for (i, pw) in ids.iter().zip(self.widths(&ids, w, mode)) {
+            widths[*i] = pw;
+        }
+        widths.iter().enumerate().map(|(i, &pw)| self.need(i, pw)).collect()
     }
 
-    pub(super) fn need(&self, i: usize) -> Need {
+    /// The needs of `ids` laid out in that order on a board `w` wide.
+    pub(super) fn needs_of(&self, ids: &[usize], w: u16, mode: Mode) -> Vec<Need> {
+        ids.iter().zip(self.widths(ids, w, mode)).map(|(&i, pw)| self.need(i, pw)).collect()
+    }
+
+    /// Each box's width when `ids` are all boxes. ponytail: a number moved
+    /// to the strip or a panel folded widens its row's others, which are
+    /// then measured a little narrow; that only happens when room is short.
+    fn widths(&self, ids: &[usize], w: u16, mode: Mode) -> Vec<u16> {
+        let shapes: Vec<_> = ids.iter().map(|&i| (self.dash.panels[i].size, self.is_number(i))).collect();
+        crate::dash::layout::widths(&shapes, w, mode)
+    }
+
+    /// Panel `i`'s need in a box `w` columns wide.
+    pub(super) fn need(&self, i: usize, w: u16) -> Need {
         #[cfg(test)]
         MEASURED.with(|n| n.set(n.get() + 1));
-        if let Some(need) = self.tab_group_need(i) {
+        if let Some(need) = self.tab_group_need(i, w) {
             return need;
         }
         let natural = self.natural_height(i);
-        Need {
+        let mut need = Need {
             size: self.dash.panels[i].size,
             priority: self.dash.panels[i].priority,
             number: self.is_number(i),
@@ -41,7 +68,26 @@ impl Dash {
             min: self.min_height(i),
             max: self.max_height(i).max(natural),
             whole: self.whole_height(i),
+        };
+        let p = &self.dash.panels[i];
+        if matches!(p.kind, Kind::Text | Kind::Typewriter)
+            && let Some(rows) = self.text_rows(i, w.saturating_sub(2))
+        {
+            // The rows the text draws and its border; under three is a line.
+            let rows = (rows.min(MOST_ROWS) as u16 + 2).max(3);
+            need.whole = rows;
+            if p.height.is_none() {
+                // Live, the board first asks whether every panel fits at its
+                // natural height, and a long text would push the others to
+                // their least: it starts at no more than 8 rows and grows
+                // into what is left. `--print` has no bottom.
+                if p.kind == Kind::Text {
+                    need.natural = if self.print { rows } else { rows.min(8) };
+                }
+                need.max = rows.clamp(5, 60).max(need.natural);
+            }
         }
+        need
     }
 
     fn mode(&self, w: u16, h: u16) -> Mode {
@@ -102,7 +148,7 @@ impl Dash {
         } else {
             vec![self.places(self.board_order())]
         };
-        let plans: Vec<Plan> = pages.iter().map(|ids| self.plan_of(ids, body.height, mode)).collect();
+        let plans: Vec<Plan> = pages.iter().map(|ids| self.plan_of(ids, body.width, body.height, mode)).collect();
         let t = self.draw_pages(f, &plans, body);
         if paged {
             self.tab.set(t);
@@ -953,4 +999,131 @@ pub(super) mod tests {
         let s = screen(&d, 120, 40);
         assert!(s.contains(" refreshing ╮") && s.contains("● ready"), "{s}");
     }
+
+    fn text_board(panels: &str) -> Dash {
+        let dash = crate::dash::spec::Dashboard::parse(&format!("title = \"Text\"\n{panels}")).unwrap();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.hold_still();
+        d
+    }
+
+    /// `faceplate --print` of `d`, `w` wide.
+    fn print(d: &mut Dash, w: u16) -> String {
+        d.print = true;
+        let s = crate::dash::print(d, w);
+        d.print = false;
+        s
+    }
+
+    /// The rows of panel `title`'s box in `s`, borders included.
+    fn box_rows(s: &str, title: &str) -> usize {
+        let lines: Vec<&str> = s.lines().collect();
+        let top = lines.iter().position(|l| l.contains(&format!("╭ {title} "))).expect(title);
+        let x = lines[top].chars().position(|c| c == '╭').unwrap();
+        lines[top + 1..].iter().position(|l| l.chars().nth(x) == Some('╰')).expect("bottom") + 2
+    }
+
+    /// The owner's repro: a table whose cells wrap was cut after eight rows
+    /// in `--print`, whatever its length.
+    const TABLE_REPRO: &str = r#"
+[[panel]]
+title = "Notes"
+kind = "text"
+size = "full"
+text = """
+## Plan
+| Day | What | Owner |
+|:----|:----:|------:|
+| Tue 15 | X thread at 9:00 ET, then [Reddit](https://reddit.com/r/ClaudeCode) | me |
+| Wed 16 | Show HN, a much longer cell that has to wrap somewhere in a narrow pane | agent |
+"""
+"#;
+
+    #[test]
+    fn print_shows_a_wrapped_table_whole() {
+        let mut d = text_board(TABLE_REPRO);
+        for w in [70, 100, 160] {
+            let s = print(&mut d, w);
+            let lines: Vec<&str> = s.lines().collect();
+            let end = lines.iter().position(|l| l.contains('└')).unwrap_or_else(|| panic!("{w}:\n{s}"));
+            assert!(lines[end - 1].contains("narrow pane") || lines[end - 2].contains("narrow pane"), "{w}:\n{s}");
+            // The board's only panel draws no box: under its last row are
+            // the box's bottom row, blank, and the footer. No blank rows.
+            assert_eq!(lines.len() - end, 3, "{w}:\n{s}");
+        }
+    }
+
+    const LONG: &str = "Every word of this paragraph should show in a half-width panel when the \
+        window has the room for it, because a text panel is as tall as the rows it draws once \
+        wrapped, and not as tall as its one source line. The words go on for a while so that \
+        the paragraph wraps to many more rows than the eight a text panel used to start at, \
+        and the last word is the one the test looks for, past all of them: ZZEND";
+
+    #[test]
+    fn a_long_paragraph_shows_whole_live_when_there_is_room() {
+        let d = text_board(&format!(
+            "[[panel]]\ntitle = \"Para\"\nkind = \"text\"\nsize = \"large\"\ntext = \"{LONG}\"\n\
+             [[panel]]\ntitle = \"Side\"\nkind = \"text\"\nsize = \"large\"\ntext = \"short\"\n"
+        ));
+        let s = screen(&d, 120, 40);
+        assert!(s.contains("ZZEND"), "{s}");
+    }
+
+    #[test]
+    fn an_explicit_height_still_wins() {
+        let long = [LONG; 3].join(" ").replacen("ZZEND", "", 2);
+        let mut d = text_board(&format!(
+            "[[panel]]\ntitle = \"Fixed\"\nkind = \"text\"\nsize = \"large\"\nheight = 4\ntext = \"{LONG}\"\n\
+             [[panel]]\ntitle = \"Free\"\nkind = \"text\"\nsize = \"full\"\ntext = \"{long}\"\n"
+        ));
+        let s = print(&mut d, 120);
+        assert_eq!(box_rows(&s, "Fixed"), 4, "{s}");
+        // Its neighbour, with no height, draws whole.
+        assert!(s.lines().skip_while(|l| !l.contains("╭ Free")).any(|l| l.contains("ZZEND")), "{s}");
+        let live = screen(&d, 120, 40);
+        assert_eq!(box_rows(&live, "Fixed"), 4, "{live}");
+    }
+
+    #[test]
+    fn a_text_taller_than_the_window_fills_it_and_scrolls() {
+        let long = [LONG; 6].join(" ").replacen("ZZEND", "", 5);
+        let mut d = text_board(&format!("[[panel]]\ntitle = \"Para\"\nkind = \"text\"\ntext = \"{long}\"\n"));
+        let s = screen(&d, 80, 20);
+        // The box takes the body: the header, its title row, 16 rows of
+        // text, its bottom row and the footer.
+        assert!(s.lines().nth(17).is_some_and(|l| l.len() > 40), "{s}");
+        assert!(!s.contains("ZZEND"), "{s}");
+        d.scroll(0, 1000);
+        let s = screen(&d, 80, 20);
+        assert!(s.contains("ZZEND"), "{s}");
+    }
+
+    /// Measuring at layout time wraps each text once per width and data,
+    /// never again per frame: six texts of 400 lines each draw ten frames
+    /// with no wrap but the first frame's.
+    #[test]
+    fn a_frame_measures_texts_without_wrapping_them_again() {
+        use crate::dash::ui::TEXT_WRAPS;
+        use crate::dash::ui::links::tests::cpu_now;
+        let para = LONG.replace("ZZEND", "");
+        let text: String = (0..400)
+            .map(|k| if k % 5 == 0 { format!("| a {k} | {para} |\n|--|--|\n| x | y |\n") } else { format!("{para}\n") })
+            .collect();
+        let panels: String = (0..6)
+            .map(|k| format!("[[panel]]\ntitle = \"T{k}\"\nkind = \"text\"\nsize = \"large\"\ntext = '''\n{text}'''\n"))
+            .collect();
+        let d = text_board(&panels);
+        let wraps = || TEXT_WRAPS.with(|n| n.get());
+        let (w0, t0) = (wraps(), cpu_now());
+        screen(&d, 160, 50);
+        let (first, t1) = (wraps() - w0, cpu_now());
+        for _ in 0..10 {
+            screen(&d, 160, 50);
+        }
+        let (rest, t2) = (wraps() - w0 - first, cpu_now());
+        println!("first frame {:?}, {first} wraps; ten more {:?}, {rest} wraps", t1 - t0, t2 - t1);
+        assert!(first > 0 && first <= 12, "{first}");
+        assert_eq!(rest, 0);
+    }
+
 }

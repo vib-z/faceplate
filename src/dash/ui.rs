@@ -1113,9 +1113,14 @@ impl Dash {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 // A `.md` path opens the reader: from the board, after the
-                // click has selected its row, or from the reader.
-                if matches!(self.popup, None | Some(Popup::Reader { .. }))
-                    && let Some(path) = self.md_at(m.column, m.row)
+                // click has selected its row, from the reader, or from inside
+                // the inspector.
+                let here = match self.popup {
+                    None | Some(Popup::Reader { .. }) => true,
+                    Some(Popup::Detail { .. }) => hit == Some(Hit::Popup),
+                    _ => false,
+                };
+                if here && let Some(path) = self.md_at(m.column, m.row)
                 {
                     let out = if self.popup.is_none() { self.click(hit) } else { None };
                     self.open_reader(&path);

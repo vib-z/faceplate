@@ -940,6 +940,48 @@ G [the notes in notes.md](docs/notes.md)
         assert_eq!(d.md_at(x, y).as_deref(), Some("docs/notes.md"), "a label naming its own file still links");
     }
 
+    /// Review 4: the inspector underlined a `.md` path, and a click on it did
+    /// nothing.
+    #[test]
+    fn a_md_path_in_the_inspector_opens_the_reader() {
+        let dir = scratch("inspector");
+        std::fs::write(dir.join("guide.md"), "# Guide").unwrap();
+        let open = |dir: &std::path::Path| {
+            let mut d = board(dir);
+            let (rows, _) = draw(&d);
+            click(&mut d, at(&rows, "Guide"));
+            press(&mut d, KeyCode::Enter);
+            assert!(matches!(d.popup, Some(Popup::Detail { .. })));
+            let (rows, _) = draw(&d);
+            (d, rows)
+        };
+        // Its other clicks and keys are as before: a click on its plain text
+        // keeps it, Esc or a click outside closes it.
+        let (mut d, rows) = open(&dir);
+        click(&mut d, at(&rows, "name"));
+        assert!(matches!(d.popup, Some(Popup::Detail { .. })), "{}", rows.join("\n"));
+        press(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none());
+        let (mut d, _) = open(&dir);
+        click(&mut d, (0, 23));
+        assert!(d.popup.is_none());
+        // A path on the board beside it is outside it: a click there closes
+        // it, as on any other spot outside.
+        std::fs::write(dir.join("plan.md"), "# Plan").unwrap();
+        let (mut d, rows) = open(&dir);
+        click(&mut d, at(&rows, "plan.md"));
+        assert!(d.popup.is_none(), "{}", rows.join("\n"));
+        // The path in its body, and the name in its title, open the reader.
+        let (_, rows) = open(&dir);
+        let spots: Vec<(u16, u16)> = rows.iter().enumerate().flat_map(|(y, r)| r.match_indices("guide.md").map(move |(b, _)| (r[..b].chars().count() as u16, y as u16))).collect();
+        assert!(spots.len() >= 2, "{}", rows.join("\n"));
+        for spot in spots {
+            let (mut d, _) = open(&dir);
+            click(&mut d, spot);
+            assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "guide.md"), "{spot:?}:\n{}", rows.join("\n"));
+        }
+    }
+
     /// Review 4's table: an address glued to another character, or in
     /// capitals, got a label past the rule above.
     #[test]

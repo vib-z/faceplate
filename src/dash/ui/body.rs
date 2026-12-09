@@ -1126,4 +1126,25 @@ text = """
         assert_eq!(rest, 0);
     }
 
+    /// A sourced text whose length swings between refreshes keeps the
+    /// tallest box it has had at that width, so the panels under it stay put.
+    #[test]
+    fn a_sourced_text_box_only_grows() {
+        let mut d = text_board(
+            "[[source]]\nid = \"s\"\nexec = [\"true\"]\n\
+             [[panel]]\ntitle = \"Feed\"\nkind = \"text\"\nsize = \"full\"\nsource = \"s\"\n\
+             [[panel]]\ntitle = \"Below\"\nkind = \"text\"\nsize = \"full\"\ntext = \"under it\"\n",
+        );
+        let feed = |d: &mut Dash, lines: usize| {
+            let text = (0..lines).map(|k| format!("line {k}")).collect::<Vec<_>>().join("\n");
+            d.set_fetched(0, Fetched { at: crate::views::now(), result: json!({"content": [{"type": "text", "text": text}]}) });
+        };
+        let top = |s: &str| s.lines().position(|l| l.contains("Below")).unwrap();
+        feed(&mut d, 30);
+        let long = top(&screen(&d, 100, 30));
+        feed(&mut d, 2);
+        assert_eq!(top(&screen(&d, 100, 30)), long);
+        feed(&mut d, 3);
+        assert_eq!(top(&screen(&d, 100, 30)), long);
+    }
 }

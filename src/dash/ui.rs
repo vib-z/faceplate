@@ -308,8 +308,8 @@ pub struct Dash {
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
-    /// Rows each text panel's text draws, by (panel, inner width), and the
-    /// data revision measured.
+    /// Rows each text panel's text draws, by (panel, inner width): the
+    /// data revision measured and the most rows it has drawn there.
     text_rows: RefCell<std::collections::HashMap<(usize, u16), (u64, usize)>>,
     /// The last automatic split into pages and what it was made from.
     tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
@@ -2635,12 +2635,16 @@ impl Dash {
     /// Rows panel `i`'s text draws `inner` columns wide, wrapped as
     /// `draw_text` wraps it; none when it holds no text. Kept per panel and
     /// width until its data changes, so a frame measures without wrapping.
+    /// A width's count only grows while the board runs: a source whose text
+    /// grows and shrinks between refreshes keeps its box, so the panels
+    /// under it do not jump every refresh.
     pub(super) fn text_rows(&self, i: usize, inner: u16) -> Option<usize> {
         let ps = &self.panels[i];
         let Ok(PanelData::Text(t)) = &ps.data else { return None };
         let inner = inner.max(1);
         let mut memo = self.text_rows.borrow_mut();
-        if let Some(&(rev, rows)) = memo.get(&(i, inner))
+        let seen = memo.get(&(i, inner)).copied();
+        if let Some((rev, rows)) = seen
             && rev == ps.rev
         {
             return Some(rows);
@@ -2648,7 +2652,7 @@ impl Dash {
         #[cfg(test)]
         TEXT_WRAPS.with(|n| n.set(n.get() + 1));
         let lines = markdown::render(&crate::translate::clean(t), &self.palette, inner);
-        let rows = reader::wrap(lines, inner, false).rows.len();
+        let rows = reader::wrap(lines, inner, false).rows.len().max(seen.map_or(0, |s| s.1));
         // ponytail: forgets every width at once past a few per panel; a
         // resize after that measures each text once more.
         if memo.len() >= 8 * self.panels.len() {

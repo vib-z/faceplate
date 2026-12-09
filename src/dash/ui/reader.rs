@@ -489,4 +489,38 @@ mod tests {
             }
         }
     }
+
+    /// Review 12: a header of one long word is never in a grid, and its
+    /// `Header: value` lines drew the header again for every row: a 49 KB
+    /// file drew 224,000 rows in 14.7 s (dev).
+    #[test]
+    fn a_table_with_a_long_header_and_many_rows_draws_quickly() {
+        let dir = scratch("hostile");
+        let file = |rows: usize| format!("| {} |\n|---|\n{}", "h".repeat(1000), "|a\n".repeat(rows));
+        let small = file(16_000);
+        assert!((48_000..50_000).contains(&small.len()));
+        let big = file(((1 << 20) - 1100) / 3);
+        assert!(big.len() < 1 << 20);
+        for (name, text) in [("small.md", small), ("big.md", big)] {
+            let lines = text.lines().count();
+            std::fs::write(dir.join(name), text).unwrap();
+            let mut d = board(&dir);
+            d.open_reader(name);
+            assert!(d.status.is_none(), "{:?}", d.status);
+            for w in [150, 40] {
+                let mut rows = vec![];
+                let t = ms(|| rows = draw_at(&d, w, 30).0);
+                assert!(t < 3_000, "{name} at {w}: the first frame took {t} ms");
+                let screen = rows.join("\n");
+                assert!(screen.contains("h…: a") && !screen.contains(&"h".repeat(40)), "{name} at {w}:\n{screen}");
+                let Some(Popup::Reader { drawn, .. }) = &d.popup else { panic!() };
+                let all = drawn.borrow().as_ref().unwrap().rows.len();
+                // At most 10,000 drawn as a table, the rest a row a line.
+                assert!(all < lines + 12_000, "{name} at {w}: {all} rows for {lines} lines");
+            }
+            press(&mut d, KeyCode::End);
+            let (rows, _) = draw_at(&d, 40, 30);
+            assert!(rows.iter().any(|r| r.contains("│|a")), "{name}: the last rows drawn as they are:\n{}", rows.join("\n"));
+        }
+    }
 }

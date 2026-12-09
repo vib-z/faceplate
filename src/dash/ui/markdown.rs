@@ -264,7 +264,16 @@ fn table(
     // A grid needs about 3 cells a column, a space each side and borders,
     // and room for each header's longest word.
     let mut grid = None;
-    if width >= 6 * n + 1 {
+    // A header word wider than all the columns' room never fits: no cell
+    // need be drawn to know it.
+    let room = width.saturating_sub(3 * n + 1);
+    let from = noted();
+    let fits = rows[0].iter().all(|h| {
+        let h: String = inline(h, head, pal).iter().map(|s| s.content.as_ref()).collect();
+        h.split_whitespace().all(|word| Span::raw(word).width() <= room)
+    });
+    NOTED.with(|n| n.borrow_mut().truncate(from));
+    if width >= 6 * n + 1 && fits {
         // Each cell drawn once, where its row's notes start, then the widths.
         let from = noted();
         let mut at = vec![];
@@ -278,7 +287,6 @@ fn table(
             .collect();
         let mut cols: Vec<usize> = (0..n).map(|c| cells.iter().map(|row| span_width(&row[c])).max().unwrap_or(0).max(1)).collect();
         // Too wide: the widest column gives a cell at a time.
-        let room = width.saturating_sub(3 * n + 1);
         while cols.iter().sum::<usize>() > room {
             let (k, _) = cols.iter().enumerate().rev().max_by_key(|&(_, w)| *w).unwrap();
             cols[k] -= 1;
@@ -306,13 +314,34 @@ fn table(
                 starts.push((i, at));
             }
         }
-        for (r, row) in rows.iter().enumerate().skip(1) {
-            let at = noted();
-            for (h, v) in rows[0].iter().zip(row).filter(|(_, v)| !v.is_empty()) {
-                let mut l = inline(h, head, pal);
+        // Each header is drawn once, cut to 40 cells, and its notes kept to
+        // note again for each row: a long header cannot cost a row more.
+        let heads: Vec<(Vec<Span<'static>>, Vec<String>)> = rows[0]
+            .iter()
+            .map(|h| {
+                let from = noted();
+                let mut cut = wrap_cell(&inline(h, head, pal), 39);
+                let mut l = cut.remove(0);
+                if !cut.is_empty() {
+                    l.push(Span::styled("…", head));
+                }
                 if !l.is_empty() {
                     l.push(Span::styled(": ", line));
                 }
+                (l, NOTED.with(|n| n.borrow_mut().split_off(from)))
+            })
+            .collect();
+        let drawn = out.len();
+        for (r, row) in rows.iter().enumerate().skip(1) {
+            // ponytail: past 10,000 lines the rest of the rows are left to
+            // draw as they are, so a hostile file costs about its size.
+            if out.len() - drawn > 10_000 {
+                return Some(line_of(r) - i);
+            }
+            let at = noted();
+            for ((h, notes), v) in heads.iter().zip(row).filter(|(_, v)| !v.is_empty()) {
+                note_again(notes);
+                let mut l = h.clone();
                 l.extend(inline(v, body, pal));
                 out.push(Line::from(l));
                 starts.push((line_of(r), at));

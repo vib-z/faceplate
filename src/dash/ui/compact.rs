@@ -120,7 +120,7 @@ impl Dash {
             Kind::List => (n + 2).clamp(5, 60),
             // Text grows like a log: a line a row, while it has more to show.
             Kind::Text | Kind::Typewriter => match &self.panels[i].data {
-                Ok(PanelData::Text(t)) => (t.lines().count() as u16 + 2)
+                Ok(PanelData::Text(t)) => (super::markdown::height(t).min(u16::MAX as usize - 2) as u16 + 2)
                     .clamp(5, 60)
                     .max(self.natural_height(i)),
                 _ => self.natural_height(i),
@@ -143,7 +143,7 @@ impl Dash {
             Kind::Orderbook => n + 4,
             Kind::Notifications => 2 * n + 2,
             Kind::Text | Kind::Typewriter => match &self.panels[i].data {
-                Ok(PanelData::Text(t)) => t.lines().count().min(u16::MAX as usize - 2) as u16 + 2,
+                Ok(PanelData::Text(t)) => super::markdown::height(t).min(u16::MAX as usize - 2) as u16 + 2,
                 _ => 0,
             },
             _ => 0,

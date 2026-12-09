@@ -27,18 +27,23 @@ pub struct Drawn {
 impl Drawn {
     /// Renders and wraps `text` at width `w`, a source line at a time.
     fn new(text: &str, pal: &crate::theme::Palette, w: u16) -> Drawn {
-        let (lines, noted) = markdown::render_by_line(text, pal, w);
         let mut d = Drawn { width: w, rows: vec![], notes: vec![], first_rows: vec![0] };
-        for (line, mut noted) in lines.into_iter().zip(noted) {
+        for (mut lines, mut noted) in markdown::render_by_line(text, pal, w) {
             // A line that fits is its own row, and draws its notes there.
-            if line.width() <= w as usize {
+            if lines.len() == 1 && lines[0].width() <= w as usize {
                 noted.dedup();
-                d.rows.push(line);
+                d.rows.extend(lines.pop());
                 d.notes.push(noted);
                 d.first_rows.push(d.rows.len());
                 continue;
             }
-            let p = Paragraph::new(line).wrap(Wrap { trim: false });
+            // A table's delimiter row may draw nothing.
+            if lines.is_empty() {
+                d.first_rows.push(d.rows.len());
+                continue;
+            }
+            // Wrapped, or a table row's lines: the notes are found in them.
+            let p = Paragraph::new(lines).wrap(Wrap { trim: false });
             // ponytail: a line past 65,535 rows (1 MB under 16 columns) is
             // cut there, as a Buffer's height is a u16.
             let h = p.line_count(w).clamp(1, u16::MAX as usize) as u16;
@@ -344,4 +349,5 @@ mod tests {
             draw_at(&d, 170, 30);
         }
     }
+
 }

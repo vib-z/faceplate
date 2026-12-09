@@ -1,7 +1,9 @@
-//! Markdown for `text` panels, line by line and without a dependency: one
-//! screen line per source line, so heights and scrolling match the text.
+//! Markdown for `text` panels, line by line: one screen line per source
+//! line, so heights and scrolling match the text, except a table.
 //! Headings, bullets (nested by indent), numbered items, task items,
 //! fenced code, quotes, rules, and inline bold, italic, code and links.
+//! A table (GFM) is parsed by pulldown-cmark and drawn as a grid that fits
+//! the width, or as `Header: value` lines when it is too narrow for one.
 //! A link keeps its address in sight, so a capture of the pane still has it.
 //! Every web address and `.md` path drawn is noted for the frame (`take`):
 //! the frame finds them on screen, to make them clickable.
@@ -57,17 +59,28 @@ pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
     lines(text, pal, width, &mut vec![])
 }
 
-/// `render` for a caller that keeps the lines and draws only some: one
-/// line a source line, each with the notes it made, which are taken out of
-/// the frame's list; `note_again` puts back those of the lines drawn.
-pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> (Vec<Line<'static>>, Vec<Vec<String>>) {
-    let from = NOTED.with(|n| n.borrow().len());
+/// `render` for a caller that keeps the lines and draws only some: for
+/// each source line, the lines drawn for it (one, but a table's rows draw
+/// several and its delimiter row may draw none) and the notes they made,
+/// which are taken out of the frame's list; `note_again` puts back those of
+/// the lines drawn.
+pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> Vec<(Vec<Line<'static>>, Vec<String>)> {
+    let from = noted();
     let mut starts = vec![];
     let out = lines(text, pal, width, &mut starts);
     let made = NOTED.with(|n| n.borrow_mut().split_off(from));
-    starts.push(from + made.len());
-    let each = starts.windows(2).map(|w| made[w[0] - from..w[1] - from].to_vec()).collect();
-    (out, each)
+    let mut each: Vec<(Vec<Line<'static>>, Vec<String>)> = text.lines().map(|_| (vec![], vec![])).collect();
+    let ends = starts.iter().skip(1).map(|s| s.1).chain([from + made.len()]);
+    for ((line, (src, start)), end) in out.into_iter().zip(starts.iter().copied()).zip(ends) {
+        each[src].0.push(line);
+        each[src].1.extend_from_slice(&made[start - from..end - from]);
+    }
+    each
+}
+
+/// How many notes are in the frame's list.
+fn noted() -> usize {
+    NOTED.with(|n| n.borrow().len())
 }
 
 /// Notes again what `render_by_line` noted for lines drawn this frame.
@@ -75,13 +88,25 @@ pub fn note_again(notes: &[String]) {
     NOTED.with(|n| n.borrow_mut().extend_from_slice(notes));
 }
 
-/// One line a source line; `starts` gets where each line's notes begin.
-fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<usize>) -> Vec<Line<'static>> {
+/// One line a source line, but for a table; `starts` gets each line's
+/// source line and where its notes begin.
+fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>) -> Vec<Line<'static>> {
     let st = |c| Style::default().fg(c);
     let mut fence: Option<String> = None;
     let mut out = vec![];
-    for raw in text.lines() {
-        starts.push(NOTED.with(|n| n.borrow().len()));
+    let src: Vec<&str> = text.lines().collect();
+    let mut skip = 0;
+    for (i, &raw) in src.iter().enumerate() {
+        if i < skip {
+            continue;
+        }
+        if fence.is_none()
+            && let Some(n) = table(&src, i, pal, width, &mut out, starts)
+        {
+            skip = i + n;
+            continue;
+        }
+        starts.push((i, noted()));
         let t = raw.trim_start();
         let indent = raw.len() - t.len();
         if let Some(marker) = &fence {
@@ -170,6 +195,13 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<usize>) -> Vec<
     out
 }
 
+/// The lines `text` draws, before wrapping: a line a source line, and two
+/// more a table for its top and bottom borders.
+pub fn height(text: &str) -> usize {
+    let src: Vec<&str> = text.lines().collect();
+    src.len() + 2 * src.windows(2).filter(|w| w[0].contains('|') && delimiter_row(w[1])).count()
+}
+
 /// A delimiter row as far as its characters go, `|:--|--:|`; pulldown-cmark
 /// has the last word on whether it makes a table.
 fn delimiter_row(t: &str) -> bool {
@@ -198,6 +230,163 @@ fn parse_table(block: &str) -> Option<(Vec<pulldown_cmark::Alignment>, Vec<Vec<S
         r.resize(aligns.len(), String::new());
     }
     Some((aligns, rows))
+}
+
+/// The table that starts at `src[i]`, if one does: a header row, a
+/// delimiter row, and body rows up to a blank line or a line with no pipe.
+/// It is drawn into `out`, and the source lines it took are returned.
+fn table(
+    src: &[&str],
+    i: usize,
+    pal: &Palette,
+    width: u16,
+    out: &mut Vec<Line<'static>>,
+    starts: &mut Vec<(usize, usize)>,
+) -> Option<usize> {
+    if !src[i].contains('|') || !delimiter_row(src.get(i + 1)?) {
+        return None;
+    }
+    let end = (i + 2..src.len())
+        .find(|&k| src[k].trim().is_empty() || !src[k].contains('|'))
+        .unwrap_or(src.len());
+    let (aligns, rows) = parse_table(&src[i..end].join("\n"))?;
+    if rows.len() != end - i - 1 {
+        return None;
+    }
+    // The source line of each row: the delimiter row is no row.
+    let line_of = |r: usize| if r == 0 { i } else { i + 1 + r };
+    let n = aligns.len();
+    let width = width as usize;
+    let line = Style::default().fg(pal.line);
+    let head = Style::default().fg(pal.text).add_modifier(Modifier::BOLD);
+    let body = Style::default().fg(pal.text);
+    // A grid needs about 3 cells a column, a space each side and borders.
+    if width < 6 * n + 1 {
+        // Too narrow: each body row as `Header: value` lines, a blank line
+        // between rows; the header is drawn, and noted, again for each.
+        for (r, row) in rows.iter().enumerate().skip(1) {
+            let at = noted();
+            for (h, v) in rows[0].iter().zip(row) {
+                let mut l = inline(h, head, pal);
+                if !l.is_empty() {
+                    l.push(Span::styled(": ", line));
+                }
+                l.extend(inline(v, body, pal));
+                out.push(Line::from(l));
+                starts.push((line_of(r), at));
+            }
+            if r + 1 < rows.len() {
+                out.push(Line::default());
+                starts.push((line_of(r), at));
+            }
+        }
+        return Some(end - i);
+    }
+    // Each cell drawn once, where its row's notes start, then the widths.
+    let mut at = vec![];
+    let cells: Vec<Vec<Vec<Span<'static>>>> = rows
+        .iter()
+        .enumerate()
+        .map(|(r, row)| {
+            at.push(noted());
+            row.iter().map(|c| inline(c, if r == 0 { head } else { body }, pal)).collect()
+        })
+        .collect();
+    let span_width = |s: &[Span]| s.iter().map(Span::width).sum::<usize>();
+    let mut cols: Vec<usize> = (0..n).map(|c| cells.iter().map(|row| span_width(&row[c])).max().unwrap_or(0).max(1)).collect();
+    // Too wide: the widest column gives a cell at a time.
+    let room = width - (3 * n + 1);
+    while cols.iter().sum::<usize>() > room {
+        let (k, _) = cols.iter().enumerate().rev().max_by_key(|&(_, w)| *w).unwrap();
+        cols[k] -= 1;
+    }
+    let wrapped: Vec<Vec<Vec<Vec<Span<'static>>>>> =
+        cells.iter().map(|row| row.iter().zip(&cols).map(|(c, &w)| wrap_cell(c, w)).collect()).collect();
+    let tall = wrapped.iter().skip(1).any(|row| row.iter().any(|c| c.len() > 1));
+    let rule = |l: &str, m: &str, r: &str| {
+        let mid: Vec<String> = cols.iter().map(|&w| "─".repeat(w + 2)).collect();
+        Line::from(Span::styled(format!("{l}{}{r}", mid.join(m)), line))
+    };
+    // A line's notes are its row's: every line of a row, and the rule
+    // under it, starts where the row's notes start.
+    let mut push = |l: Line<'static>, src: usize, at: usize| {
+        out.push(l);
+        starts.push((src, at));
+    };
+    push(rule("┌", "┬", "┐"), i, at[0]);
+    for (r, row) in wrapped.iter().enumerate() {
+        if r == 1 {
+            // The rule under the header is the delimiter row's.
+            push(rule("├", "┼", "┤"), i + 1, at[1]);
+        } else if r > 1 && tall {
+            push(rule("├", "┼", "┤"), line_of(r - 1), at[r - 1]);
+        }
+        for y in 0..row.iter().map(Vec::len).max().unwrap_or(1) {
+            let mut l = vec![Span::styled("│", line)];
+            for ((cell, &w), a) in row.iter().zip(&cols).zip(&aligns) {
+                let text = cell.get(y).cloned().unwrap_or_default();
+                let gap = w - span_width(&text);
+                let left = match a {
+                    pulldown_cmark::Alignment::Right => gap,
+                    pulldown_cmark::Alignment::Center => gap / 2,
+                    _ => 0,
+                };
+                l.push(Span::raw(" ".repeat(left + 1)));
+                l.extend(text);
+                l.push(Span::raw(" ".repeat(gap - left + 1)));
+                l.push(Span::styled("│", line));
+            }
+            push(Line::from(l), line_of(r), at[r]);
+        }
+    }
+    push(rule("└", "┴", "┘"), line_of(rows.len() - 1), at[rows.len() - 1]);
+    Some(end - i)
+}
+
+/// `spans` wrapped at words into lines `w` cells wide; a word longer than
+/// a line is broken where it reaches the end.
+fn wrap_cell(spans: &[Span<'static>], w: usize) -> Vec<Vec<Span<'static>>> {
+    use unicode_width::UnicodeWidthChar;
+    let chars: Vec<(char, Style)> = spans.iter().flat_map(|s| s.content.chars().map(move |c| (c, s.style))).collect();
+    let cw = |c: char| c.width().unwrap_or(0);
+    let mut lines: Vec<Vec<(char, Style)>> = vec![vec![]];
+    let mut used = 0;
+    let mut k = 0;
+    while k < chars.len() {
+        let space = chars[k].0 == ' ';
+        let e = (k..chars.len()).find(|&e| (chars[e].0 == ' ') != space).unwrap_or(chars.len());
+        let word = &chars[k..e];
+        let ww: usize = word.iter().map(|c| cw(c.0)).sum();
+        k = e;
+        if used > 0 && used + ww > w {
+            lines.push(vec![]);
+            used = 0;
+            if space {
+                continue;
+            }
+        }
+        for &(c, st) in word {
+            if used > 0 && used + cw(c) > w {
+                lines.push(vec![]);
+                used = 0;
+            }
+            lines.last_mut().unwrap().push((c, st));
+            used += cw(c);
+        }
+    }
+    lines
+        .into_iter()
+        .map(|l| {
+            let mut out: Vec<Span<'static>> = vec![];
+            for (c, st) in l {
+                match out.last_mut() {
+                    Some(s) if s.style == st => s.content.to_mut().push(c),
+                    _ => out.push(Span::styled(c.to_string(), st)),
+                }
+            }
+            out
+        })
+        .collect()
 }
 
 /// `[ ] rest` or `[x] rest`: a task and whether it is done.
@@ -484,12 +673,137 @@ mod tests {
         assert!(link.add_modifier.contains(Modifier::UNDERLINED));
     }
 
+    const TABLE: &str = "## Plan\n\
+        | Day | What | Owner |\n\
+        |:----|:----:|------:|\n\
+        | Tue 15 | X thread at 9:00 ET, then [Reddit](https://reddit.com/r/ClaudeCode) | me |\n\
+        | Wed 16 | Show HN, a much longer cell that has to wrap somewhere in a narrow pane | agent |\n\
+        after";
+
+    fn widths(lines: &[Line]) -> Vec<usize> {
+        lines.iter().map(Line::width).collect()
+    }
+
+    #[test]
+    fn a_table_draws_as_a_grid_that_fits_each_width() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let wide = text(&render(TABLE, &pal, 160));
+        assert_eq!(
+            wide,
+            [
+                "Plan",
+                "┌────────┬─────────────────────────────────────────────────────────────────────────┬───────┐",
+                "│ Day    │                                  What                                   │ Owner │",
+                "├────────┼─────────────────────────────────────────────────────────────────────────┼───────┤",
+                "│ Tue 15 │   X thread at 9:00 ET, then Reddit ‹https://reddit.com/r/ClaudeCode›    │    me │",
+                "│ Wed 16 │ Show HN, a much longer cell that has to wrap somewhere in a narrow pane │ agent │",
+                "└────────┴─────────────────────────────────────────────────────────────────────────┴───────┘",
+                "after",
+            ]
+        );
+        for w in [60u16, 40, 25] {
+            let lines = render(TABLE, &pal, w);
+            let grid = &lines[1..lines.len() - 1];
+            assert!(widths(grid).iter().all(|&g| g == widths(grid)[0] && g <= w as usize), "{w}: {:?}", text(grid));
+            let all = text(&lines).join("\n");
+            for word in ["Tue", "Wed", "agent", "pane", "Owner"] {
+                assert!(all.contains(word), "{w}: {word} lost:\n{all}");
+            }
+            // A wrapped row is ruled off from the next.
+            assert_eq!(all.matches('├').count(), 2, "{w}:\n{all}");
+        }
+        // Header bold, borders dim, no colour of its own on any cell.
+        let lines = render(TABLE, &pal, 160);
+        assert!(styled(&lines[2], "Day").style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(lines[1].spans[0].style.fg, Some(pal.line));
+        assert!(lines.iter().flat_map(|l| &l.spans).all(|s| s.style.bg.is_none()));
+    }
+
+    #[test]
+    fn a_tables_columns_keep_their_alignment() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let t = "| left | centre | right | none |\n|:--|:-:|--:|---|\n| a | b | c | d |";
+        assert_eq!(text(&render(t, &pal, 80))[3], "│ a    │   b    │     c │ d    │");
+    }
+
+    #[test]
+    fn a_pipe_escaped_or_in_code_stays_in_its_cell() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        // By the spec a pipe in code splits the cell unless escaped.
+        let t = "| a | b | c |\n|---|---|---|\n| x \\| y | `p \\| q` | `r | s` |";
+        assert_eq!(text(&render(t, &pal, 80))[3], "│ x | y │ p | q │ `r │");
+        assert_eq!(plain("| x \\| y | `p \\| q` |"), "x | y · p | q");
+    }
+
+    #[test]
+    fn a_ragged_row_is_padded_or_cut_to_the_header() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let t = "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |";
+        assert_eq!(text(&render(t, &pal, 80))[3..5], ["│ 1 │   │   │", "│ 1 │ 2 │ 3 │"]);
+    }
+
+    #[test]
+    fn a_wide_letter_takes_two_cells_of_its_column() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let t = "| 名前 | x |\n|---|---|\n| 日本語 | 🚀 |\n| a | b |";
+        let lines = render(t, &pal, 80);
+        assert!(widths(&lines).iter().all(|&w| w == widths(&lines)[0]), "{:?}", text(&lines));
+        assert_eq!(text(&lines)[3], "│ 日本語 │ 🚀 │");
+        // Squeezed, a wide letter never splits or passes its column.
+        let lines = render("| 日本語日本語日本語 | x |\n|---|---|\n| 日本語日本語日本語 | y |", &pal, 14);
+        assert!(widths(&lines).iter().all(|&w| w == widths(&lines)[0] && w <= 14), "{:?}", text(&lines));
+    }
+
+    #[test]
+    fn a_table_too_narrow_for_a_grid_draws_header_value_lines() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let lines = text(&render(TABLE, &pal, 18));
+        assert_eq!(
+            lines,
+            [
+                "Plan",
+                "Day: Tue 15",
+                "What: X thread at 9:00 ET, then Reddit ‹https://reddit.com/r/ClaudeCode›",
+                "Owner: me",
+                "",
+                "Day: Wed 16",
+                "What: Show HN, a much longer cell that has to wrap somewhere in a narrow pane",
+                "Owner: agent",
+                "after",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_no_table_draws_as_before() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        // A header with a different count of cells, and a setext heading.
+        for t in ["| a | b |\n|---|\n| 1 | 2 |", "a | b\n---", "```\n| a |\n|---|\n```"] {
+            let lines = render(t, &pal, 40);
+            assert_eq!(lines.len(), t.lines().count(), "{t}");
+            assert!(!text(&lines).join("").contains('┐'), "{t}");
+        }
+    }
+
     #[test]
     fn a_table_row_sums_up_as_its_cells() {
         assert_eq!(plain("| Day | **What** | Owner |"), "Day · What · Owner");
         assert_eq!(plain("|:----|:----:|------:|"), "");
-        assert_eq!(plain("| x \\| y | `p \\| q` |"), "x | y · p | q");
-        assert_eq!(plain("| 1 |  | 3 |"), "1 ·  · 3");
+        assert_eq!(height(TABLE), TABLE.lines().count() + 2);
+    }
+
+    #[test]
+    fn each_table_row_keeps_its_lines_and_notes() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        take();
+        for w in [160, 40, 18] {
+            let each = render_by_line(TABLE, &pal, w);
+            assert_eq!(each.len(), TABLE.lines().count());
+            let notes: Vec<&Vec<String>> = each.iter().map(|e| &e.1).collect();
+            assert_eq!(notes[3], &["https://reddit.com/r/ClaudeCode"], "{w}");
+            assert!(notes.iter().enumerate().all(|(k, n)| k == 3 || n.is_empty()), "{w}: {notes:?}");
+        }
+        assert!(take().is_empty());
     }
 
     #[test]

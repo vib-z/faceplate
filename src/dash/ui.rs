@@ -1102,8 +1102,8 @@ impl Dash {
         let hit = self.hit_at(m.column, m.row);
         // A press on a `.md` link acts at once, even when it also reveals
         // hidden chrome.
-        let link = m.kind == MouseEventKind::Down(MouseButton::Left) && self.md_at(m.column, m.row).is_some();
-        if self.chrome_mouse(m.kind, hit) && !link {
+        let md = if m.kind == MouseEventKind::Down(MouseButton::Left) { self.md_at(m.column, m.row) } else { None };
+        if self.chrome_mouse(m.kind, hit) && md.is_none() {
             return None;
         }
         match m.kind {
@@ -1120,8 +1120,7 @@ impl Dash {
                     Some(Popup::Detail { .. }) => hit == Some(Hit::Popup),
                     _ => false,
                 };
-                if here && let Some(path) = self.md_at(m.column, m.row)
-                {
+                if here && let Some(path) = md {
                     let out = if self.popup.is_none() { self.click(hit) } else { None };
                     self.open_reader(&path);
                     return out;

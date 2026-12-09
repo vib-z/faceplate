@@ -349,6 +349,8 @@ impl Dash {
 
     /// The `.md` path drawn at a cell in the last frame.
     pub(super) fn md_at(&self, x: u16, y: u16) -> Option<String> {
+        #[cfg(test)]
+        tests::MD_AT.with(|n| n.set(n.get() + 1));
         let pos = ratatui::layout::Position { x, y };
         self.links
             .borrow()
@@ -1029,6 +1031,25 @@ G [the notes in notes.md](docs/notes.md)
         let (rows, _) = draw_at(&d, 120, 10);
         let (x, y) = at(&rows, "the http");
         assert!(d.links.borrow().iter().any(|l| l.area.contains(ratatui::layout::Position { x, y })), "{}", rows.join("\n"));
+    }
+
+    thread_local! {
+        /// How many times this thread asked `md_at`.
+        pub(super) static MD_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Review 4's nit: a press asked `md_at` twice.
+    #[test]
+    fn a_press_looks_for_a_link_once() {
+        let dir = scratch("once");
+        std::fs::write(dir.join("plan.md"), "# Plan").unwrap();
+        for word in ["the plan", "Also"] {
+            let mut d = board(&dir);
+            let (rows, _) = draw(&d);
+            MD_AT.with(|n| n.set(0));
+            click(&mut d, at(&rows, word));
+            assert_eq!(MD_AT.with(|n| n.get()), 1, "{word}");
+        }
     }
 
     /// A board of one text panel holding `text`, in `dir`.

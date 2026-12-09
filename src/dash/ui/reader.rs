@@ -350,4 +350,94 @@ mod tests {
         }
     }
 
+    const TABLE: &str = "| Day | What | Owner |\n\
+        |:----|:----:|------:|\n\
+        | Tue 15 | X thread, then [Reddit](https://x.dev/r) | me |\n\
+        | Wed 16 | Show HN, read plan.md first, a much longer cell to wrap | [the agent](https://x.dev/agent) |\n";
+
+    /// A board whose one text panel, with no source, is `text`.
+    fn text_board(dir: &std::path::Path, text: &str) -> Dash {
+        let spec = format!("title = \"T\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\nsize = \"full\"\ntext = '''\n{text}'''\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.hold_still();
+        d
+    }
+
+    /// Every link found, at any width, covers only text of its own cell:
+    /// its label and address, never the header or another cell's text.
+    fn links_stay_in_their_cells(d: &Dash, w: u16) {
+        let (rows, _) = draw_at(d, w, 30);
+        let screen = rows.join("\n");
+        for l in d.links.borrow().iter() {
+            let row: Vec<char> = rows[l.area.y as usize].chars().collect();
+            let drawn: String = row[l.area.x as usize..l.area.right() as usize].iter().collect();
+            let ok = match l.target.as_str() {
+                "https://x.dev/r" => ["https://x.dev/r", "Reddit"].contains(&drawn.as_str()),
+                "https://x.dev/agent" => ["https://x.dev/agent", "the agent", "the", "agent"].contains(&drawn.as_str()),
+                "plan.md" => drawn == "plan.md",
+                t => panic!("{w}: {t} found:\n{screen}"),
+            };
+            assert!(ok, "{w}: {} tied to {drawn:?}:\n{screen}", l.target);
+        }
+    }
+
+    #[test]
+    fn a_link_in_a_table_cell_opens_at_every_width() {
+        let dir = scratch("table-links");
+        std::fs::write(dir.join("plan.md"), "# The plan").unwrap();
+        let mut d = text_board(&dir, TABLE);
+        let (rows, _) = draw_at(&d, 150, 30);
+        assert!(rows.join("\n").contains("│ Tue 15 │"), "{}", rows.join("\n"));
+        for (word, target) in [("https://x.dev/r", "https://x.dev/r"), ("Reddit", "https://x.dev/r"), ("https://x.dev/agent", "https://x.dev/agent")] {
+            let (x, y) = at(&rows, word);
+            assert!(d.links.borrow().iter().any(|l| l.target == target && l.area.x == x && l.area.y == y), "{word}:\n{}", rows.join("\n"));
+        }
+        // A table in a sourceless text panel is the spec's own: it opens.
+        click(&mut d, at(&rows, "plan.md"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "plan.md"), "{:?} {:?}", d.popup, d.status);
+        let d = text_board(&dir, TABLE);
+        for w in (16..=150).step_by(3) {
+            links_stay_in_their_cells(&d, w);
+        }
+    }
+
+    #[test]
+    fn a_table_in_the_reader_links_and_keeps_its_line_across_a_resize() {
+        let dir = scratch("table-reader");
+        std::fs::write(dir.join("plan.md"), "# The plan").unwrap();
+        let prose: String = (1..=300).map(|n| format!("line {n} of the file, with words enough to wrap at forty columns\n")).collect();
+        let rows: String = (301..=900).map(|n| format!("| line {n} | words enough to wrap in a narrow column | x |\n")).collect();
+        std::fs::write(dir.join("guide.md"), format!("{TABLE}\n{prose}| A | B | C |\n|---|---|---|\n{rows}")).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("guide.md");
+        let (rows, _) = draw(&d);
+        // The shown file's own: its links open, the .md one in the reader.
+        let (x, y) = at(&rows, "https://x.dev/r");
+        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/r" && l.area.x == x && l.area.y == y), "{}", rows.join("\n"));
+        assert_eq!(d.md_at(at(&rows, "plan.md").0, at(&rows, "plan.md").1).as_deref(), Some("plan.md"));
+        for w in (20..=150).step_by(7) {
+            let (rows, _) = draw_at(&d, w, 30);
+            let screen = rows.join("\n");
+            for l in d.links.borrow().iter() {
+                let drawn: String = rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect();
+                assert!(l.target.ends_with(drawn.as_str()) || ["Reddit", "the agent", "the", "agent"].contains(&drawn.as_str()), "{w}: {} tied to {drawn:?}:\n{screen}", l.target);
+            }
+        }
+        for _ in 0..80 {
+            press(&mut d, KeyCode::PageDown);
+        }
+        let (rows, _) = draw(&d);
+        let wide = top_line(&rows);
+        assert!(wide > 400 && rows.join("\n").contains("│ line "), "{wide}:\n{}", rows.join("\n"));
+        draw_at(&d, 40, 24);
+        let (rows, _) = draw_at(&d, 40, 24);
+        let narrow = top_line(&rows);
+        assert!(narrow.abs_diff(wide) <= 1, "line {wide} at 150 columns, line {narrow} at 40");
+        assert!(rows.iter().all(|r| !r.contains("| line")), "drawn as a grid at 40:\n{}", rows.join("\n"));
+        draw(&d);
+        let back = top_line(&draw(&d).0);
+        assert!(back.abs_diff(wide) <= 1, "line {wide} at 150 columns, line {back} back at 150");
+    }
 }

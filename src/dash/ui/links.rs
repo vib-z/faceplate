@@ -1008,6 +1008,11 @@ G [the notes in notes.md](docs/notes.md)
             ("[x,https://good.example/x](https://evil.example/y)", true),
             ("[HTTPS://good.example/x](https://evil.example/y)", true),
             ("[go\u{200b}https://good.example/x](https://evil.example/y)", true),
+            // Review 5: a zero-width character inside the scheme.
+            ("[ht\u{200b}tps://good.example/x](https://evil.example/y)", true),
+            ("[https:\u{200b}//good.example/x](https://evil.example/y)", true),
+            ("[https:/\u{2060}/good.example/x](https://evil.example/y)", true),
+            ("[h\u{ad}ttps://good.example/x](https://evil.example/y)", true),
             ("[see:a.md](b.md)", false),
             ("[A.MD](b.md)", false),
             ("[a.md/](b.md)", false),

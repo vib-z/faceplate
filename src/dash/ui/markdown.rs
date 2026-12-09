@@ -285,8 +285,9 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     // with an address anywhere in it, or with a path in any
                     // word, never links somewhere else: it is drawn as plain
                     // text. A `.md` word may name its own file from another
-                    // folder.
-                    let lower = label.to_lowercase();
+                    // folder. The label is searched as drawn, without its
+                    // zero-width characters.
+                    let lower = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect::<String>().to_lowercase();
                     let other = !(super::links::is_web(&url) || super::links::is_md(&url))
                         || (url != label
                             && (lower.contains("http://")

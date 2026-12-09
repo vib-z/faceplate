@@ -18,7 +18,6 @@ use ratatui::{
 use serde_json::Value;
 
 use super::{Dash, Hit, Popup, markdown};
-use crate::dash::spec::Kind;
 
 /// What a link on screen points to, and where it is.
 #[derive(Debug, Clone, PartialEq)]
@@ -264,15 +263,15 @@ pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
 }
 
 impl Dash {
-    /// The `.md` paths held as cell values by the table and tasks rows this
-    /// frame drew. A value with a space in it is a sentence, not a path.
+    /// The `.md` paths held as values by the rows this frame drew, of any
+    /// panel. A value with a space in it is a sentence, not a path.
     fn md_cells(&self) -> Vec<String> {
         let drawn: std::collections::HashSet<(usize, usize)> = self
             .hits
             .borrow()
             .iter()
             .filter_map(|(_, h)| match *h {
-                Hit::Item(i, j) if matches!(self.dash.panels[i].kind, Kind::Table | Kind::Tasks) => Some((i, j)),
+                Hit::Item(i, j) => Some((i, j)),
                 _ => None,
             })
             .collect();
@@ -729,7 +728,7 @@ columns = ["[].path"]
         d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": rows}]}) });
         d.hold_still();
         let refused = |d: &Dash| {
-            let (msg, err) = d.status.clone().expect("a refusal");
+            let (msg, err) = d.status.clone().unwrap_or_else(|| panic!("a refusal: {:?}\n{}", d.popup, draw(d).0.join("\n")));
             assert!(err && msg.contains("outside the board's folder") && !msg.contains('\n'), "{msg}");
         };
         // The spec's own text may name any path.
@@ -759,6 +758,80 @@ columns = ["[].path"]
         let (rows, _) = draw(&d);
         click(&mut d, at(&rows, "../outside/free.md"));
         assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "inside.md"));
+        refused(&d);
+    }
+
+    /// Review 5: a path from a list's data, which the spec's text also
+    /// names, opened outside the board's folder, on the board and from the
+    /// inspector.
+    #[test]
+    fn a_path_in_a_list_row_stays_in_the_boards_folder() {
+        let top = scratch("list-root");
+        let (dir, out) = (top.join("board"), top.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("free.md"), "# Free").unwrap();
+        let spec = r#"
+title = "Root"
+[[source]]
+id = "docs"
+file = "docs.json"
+[[panel]]
+title = "Notes"
+kind = "text"
+text = "Read ../outside/free.md now."
+[[panel]]
+title = "Docs"
+kind = "list"
+source = "docs"
+label = "[].name"
+value = "[].path"
+"#;
+        let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+        dash.dir = dir.clone();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let rows = r#"[{"name": "Free", "path": "../outside/free.md"}]"#;
+        d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": rows}]}) });
+        d.hold_still();
+        let refused = |d: &Dash| {
+            let (msg, err) = d.status.clone().unwrap_or_else(|| panic!("a refusal: {:?}\n{}", d.popup, draw(d).0.join("\n")));
+            assert!(err && msg.contains("outside the board's folder"), "{msg}");
+        };
+        // On the board: the list's row, the second time the path is drawn.
+        let (rows, _) = draw(&d);
+        let (y, r) = rows.iter().enumerate().filter(|(_, r)| r.contains("../outside/free.md")).last().unwrap();
+        let x = r[..r.rfind("../outside/free.md").unwrap()].chars().count() as u16;
+        assert!(rows.iter().any(|r| r.contains("Free")), "{}", rows.join("\n"));
+        click(&mut d, (x, y as u16));
+        assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{}", rows.join("\n"));
+        refused(&d);
+        // From the inspector, which only ever shows data.
+        d.status = None;
+        d.open_detail(1);
+        assert!(matches!(d.popup, Some(Popup::Detail { .. })), "{:?}", d.popup);
+        let (rows, _) = draw(&d);
+        let (y, r) = rows.iter().enumerate().filter(|(_, r)| r.contains("../outside/free.md")).last().unwrap();
+        let x = r[..r.rfind("../outside/free.md").unwrap()].chars().count() as u16;
+        click(&mut d, (x, y as u16));
+        assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{}", rows.join("\n"));
+        refused(&d);
+        // A panel with no rows shows its whole source in the inspector, a
+        // field no row holds among it: still data.
+        let spec = spec.replace("[].name", "items[].name").replace("value = \"[].path\"\n", "");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.clone();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let data = r#"{"items": [], "readme": "../outside/free.md"}"#;
+        d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": data}]}) });
+        d.hold_still();
+        let (rows, _) = draw(&d);
+        assert_eq!(rows.iter().filter(|r| r.contains("../outside/free.md")).count(), 1, "{}", rows.join("\n"));
+        d.open_detail(1);
+        let (rows, _) = draw(&d);
+        let (y, r) = rows.iter().enumerate().filter(|(_, r)| r.contains("../outside/free.md")).last().unwrap();
+        let x = r[..r.rfind("../outside/free.md").unwrap()].chars().count() as u16;
+        click(&mut d, (x, y as u16));
+        assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{}", rows.join("\n"));
         refused(&d);
     }
 

@@ -106,7 +106,8 @@ impl Dash {
             Some(Popup::Reader { path, .. }) => Some(path.parent().map_or_else(|| self.dash.dir.clone(), |p| p.to_path_buf())),
             _ => None,
         };
-        let own = shown.is_none() && self.readable.borrow().iter().any(|(p, own)| p == path && *own);
+        // The inspector only ever shows data.
+        let own = shown.is_none() && !matches!(self.popup, Some(Popup::Detail { .. })) && self.readable.borrow().iter().any(|(p, own)| p == path && *own);
         let dir = shown.unwrap_or_else(|| self.dash.dir.clone());
         let root = (!own).then_some(self.dash.dir.as_path());
         match crate::dash::read_markdown(&dir, path, root) {

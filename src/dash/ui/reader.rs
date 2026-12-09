@@ -609,4 +609,34 @@ mod tests {
             }
         }
     }
+
+    /// Review 13: past the 10,000-line cap the rest of a table went back to
+    /// be read again, and rows of `|-|-` start a new table there each time:
+    /// 1 MB of them took 22 s (dev) for the first frame.
+    #[test]
+    fn rows_past_the_cap_are_not_read_again_as_a_table() {
+        let dir = scratch("recap");
+        let mb = (1usize << 20) - 1100;
+        let row30 = format!("{}\n", "|-".repeat(30));
+        let files = [
+            ("thirty.md", row30.repeat(mb / row30.len()), &[150, 40][..]),
+            // Wider, one column is a grid, drawn whole.
+            ("one.md", format!("|h\n|-\n{}", "|-\n".repeat(mb / 3)), &[8][..]),
+        ];
+        for (name, text, ws) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+            for &w in ws {
+                let mut d = board(&dir);
+                d.open_reader(name);
+                assert!(d.status.is_none(), "{:?}", d.status);
+                let t = ms(|| {
+                    draw_at(&d, w, 30);
+                });
+                assert!(t < 3_000, "{name} at {w}: the first frame took {t} ms");
+                press(&mut d, KeyCode::End);
+                let (rows, _) = draw_at(&d, w, 30);
+                assert!(rows.iter().any(|r| r.contains("│|-")), "{name} at {w}: the last rows drawn as they are:\n{}", rows.join("\n"));
+            }
+        }
+    }
 }

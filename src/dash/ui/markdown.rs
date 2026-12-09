@@ -333,10 +333,15 @@ fn table(
             .collect();
         let drawn = out.len();
         for (r, row) in rows.iter().enumerate().skip(1) {
-            // ponytail: past 10,000 lines the rest of the rows are left to
-            // draw as they are, so a hostile file costs about its size.
+            // ponytail: past 10,000 lines the rest of the rows draw as they
+            // are, a line each, so a hostile file costs about its size.
+            // Here, not in `lines`: rows of `|-|-` would start a table again.
             if out.len() - drawn > 10_000 {
-                return Some(line_of(r) - i);
+                for (k, raw) in src.iter().enumerate().take(end).skip(line_of(r)) {
+                    starts.push((k, noted()));
+                    out.push(Line::from(inline(raw.trim(), body, pal)));
+                }
+                return Some(end - i);
             }
             let at = noted();
             for ((h, notes), v) in heads.iter().zip(row).filter(|(_, v)| !v.is_empty()) {

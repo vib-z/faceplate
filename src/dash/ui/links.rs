@@ -336,16 +336,56 @@ impl Dash {
         // else it is data, however it got there.
         {
             let hits = self.hits.borrow();
+            let text = |i: usize| self.dash.panels[i].kind == crate::dash::spec::Kind::Text && self.dash.panels[i].source.is_none();
+            let under = |x: u16, y: u16| -> Vec<Hit> {
+                let pos = ratatui::layout::Position { x, y };
+                hits.iter().filter(|(r, _)| r.contains(pos)).map(|&(_, h)| h).collect()
+            };
             let own = |l: &Link| {
-                let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
-                let under: Vec<Hit> = hits.iter().filter(|(r, _)| r.contains(pos)).map(|&(_, h)| h).collect();
-                let text = |i: usize| self.dash.panels[i].kind == crate::dash::spec::Kind::Text && self.dash.panels[i].source.is_none();
+                let under = under(l.area.x, l.area.y);
                 !under.iter().any(|h| matches!(h, Hit::Popup | Hit::Toast))
                     && under.iter().any(|h| matches!(h, Hit::Panel(_)))
                     && under.iter().all(|h| !matches!(*h, Hit::Panel(i) if !text(i)))
             };
+            // A copy with a scroll thumb or a box edge right beside it is no
+            // link, but the path is drawn there all the same: a copy with any
+            // cell outside the spec's own text makes it data. Only a copy
+            // spelled out whole on one row is seen, not one cut or wrapped.
+            // The rows are read once, and only for a path that passed `own`;
+            // a cell that is not one character reads as `\0`, which no `.md`
+            // path holds.
+            let a = buf.area;
+            let rows = std::cell::OnceCell::<Vec<(String, Vec<usize>)>>::new();
+            let data = |x: u16, y: u16| {
+                under(x, y).iter().any(|h| matches!(*h, Hit::Popup | Hit::Toast | Hit::Strip(_)) || matches!(*h, Hit::Panel(i) if !text(i)))
+            };
+            let spelled_as_data = |t: &str| {
+                let rows = rows.get_or_init(|| {
+                    (a.top()..a.bottom())
+                        .map(|y| {
+                            let mut row = String::new();
+                            let starts = (a.left()..a.right())
+                                .map(|x| {
+                                    let at = row.len();
+                                    let mut c = buf[(x, y)].symbol().chars();
+                                    row.push(c.next().filter(|_| c.next().is_none()).unwrap_or('\0'));
+                                    at
+                                })
+                                .collect();
+                            (row, starts)
+                        })
+                        .collect()
+                });
+                let n = t.chars().count();
+                rows.iter().zip(a.top()..).any(|((row, starts), y)| {
+                    row.match_indices(t).any(|(b, _)| {
+                        let x = starts.binary_search(&b).unwrap();
+                        (x..x + n).any(|x| data(a.left() + x as u16, y))
+                    })
+                })
+            };
             for (t, o) in &mut readable {
-                *o = links.iter().filter(|l| l.target == *t).all(own);
+                *o = links.iter().filter(|l| l.target == *t).all(own) && !spelled_as_data(t);
             }
         }
         for l in links.iter().filter(|l| is_md(&l.target)) {
@@ -1089,6 +1129,41 @@ value = "[].path"
             assert!(err && msg.contains("outside the board's folder"), "{:?}: {msg}\n{screen}", (x, y));
         }
         assert!(strip == 1 && spots.len() == 2, "a strip and the text draw it: {spots:?}\n{screen}");
+    }
+
+    /// Review 9: a data panel can draw a path whole but as no link, as a
+    /// tasks row against its scroll thumb or a treemap name in its box's
+    /// edge. That copy is data too, so the text's copy leads only inside.
+    #[test]
+    fn a_path_drawn_as_no_link_in_data_is_data() {
+        const P: &str = "../o/f.md";
+        let top = scratch("unlinked");
+        let (dir, out) = (top.join("board"), top.join("o"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("f.md"), "# Free").unwrap();
+        let notes = format!("[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = \"Read {P} now.\"\n");
+        let tasks: Vec<String> = (0..12).map(|i| format!(r#"{{"title":"Task {i}","status":"todo","owner":"{}"}}"#, if i == 0 { P } else { "me" })).collect();
+        let deals = r#"[{"stage":"Won","amount":5},{"stage":"Lead","amount":3},{"stage":"Demo","amount":2}]"#.replace("Lead", P);
+        let cases = [
+            ("tasks", "kind = \"tasks\"\nsize = \"medium\"\n", format!(r#"{{"tasks":[{}]}}"#, tasks.join(",")), (60, 8)),
+            ("treemap", "kind = \"treemap\"\ngroup_by = \"deals[].stage\"\nvalue = \"deals[].amount\"\nagg = \"sum\"\nsize = \"large\"\n", format!(r#"{{"deals":{deals}}}"#), (160, 50)),
+        ];
+        for (kind, panel, data, (w, h)) in cases {
+            let spec = format!("title = \"Root\"\n[[source]]\nid = \"s\"\nfile = \"s.json\"\n[[panel]]\ntitle = \"Data\"\nsource = \"s\"\n{panel}{notes}");
+            let mut d = spec_board(&dir, &spec, &data);
+            let (rows, _) = draw_at(&d, w, h);
+            let screen = rows.join("\n");
+            let text = at(&rows, &format!("Read {P}"));
+            let text = (text.0 + 5, text.1);
+            let drawn = rows.iter().map(|r| r.matches(P).count()).sum::<usize>();
+            let linked = d.links.borrow().iter().filter(|l| l.target == P).count();
+            assert!(drawn == 2 && linked == 1, "{kind}: the data's copy is drawn and no link\n{screen}");
+            click(&mut d, text);
+            assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{kind}: opened outside\n{screen}");
+            let (msg, err) = d.status.clone().unwrap_or_default();
+            assert!(err && msg.contains("outside the board's folder"), "{kind}: {msg}\n{screen}");
+        }
     }
 
     #[test]

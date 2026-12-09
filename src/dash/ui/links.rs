@@ -1065,17 +1065,33 @@ G [the notes in notes.md](docs/notes.md)
     #[test]
     fn a_label_with_an_empty_address_is_plain_text() {
         let dir = scratch("empty-url");
-        for next in ["[](https://evil.example/y)", "[](evil.md)"] {
-            let text = format!("Open the [official release notes at good.example]()\n{next}");
-            for w in 30..=90 {
-                let d = text_board(&dir, &text);
-                let (rows, b) = draw_at(&d, w, 10);
-                let screen = rows.join("\n");
-                let (x, y) = at(&rows, "official");
-                assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{w} wide:\n{screen}");
-                for l in d.links.borrow().iter() {
-                    let drawn: String = rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect();
-                    assert_eq!(drawn, l.target, "{w} wide, a label tied to an address:\n{screen}");
+        // Review 5: a label equal to an address that is neither web nor
+        // `.md`, a `<…>` that is no valid address, and labels whose click
+        // does nothing are plain too.
+        for (first, word) in [
+            ("[official release notes at good.example]()", "official"),
+            ("[good.example](good.example)", "good.example"),
+            ("<https://good.example/release notes>", "https://good"),
+            ("<https://good.example/\u{e9}>", "https://good"),
+            ("[good.example](#)", "good.example"),
+            ("[good.example]( )", "good.example"),
+            ("[good.example](mailto:a@good.example)", "good.example"),
+        ] {
+            for next in ["[](https://evil.example/y)", "[](evil.md)", "[x](https://evil.example/y)"] {
+                let text = format!("Open the {first}\n{next}");
+                for w in 30..=90 {
+                    let d = text_board(&dir, &text);
+                    let (rows, b) = draw_at(&d, w, 10);
+                    let screen = rows.join("\n");
+                    let (x, y) = at(&rows, word);
+                    assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{first} {w} wide:\n{screen}");
+                    for l in d.links.borrow().iter() {
+                        let row: Vec<char> = rows[l.area.y as usize].chars().collect();
+                        let drawn: String = row.iter().skip(l.area.x as usize).take(l.area.width as usize).collect();
+                        // `x` is the next line's own label, its address beside it.
+                        let own_x = drawn == "x" && row.get(l.area.right() as usize + 1) == Some(&'‹');
+                        assert!(drawn == l.target || own_x, "{first} {w} wide, a label tied to an address:\n{screen}");
+                    }
                 }
             }
         }

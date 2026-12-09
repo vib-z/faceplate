@@ -281,12 +281,13 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
                     note(&url);
-                    // A label with no address, with an address anywhere in
-                    // it, or with a path in any word, never links somewhere
-                    // else: it is drawn as plain text. A `.md` word may name
-                    // its own file from another folder.
+                    // A label whose address is no web address or `.md` path,
+                    // with an address anywhere in it, or with a path in any
+                    // word, never links somewhere else: it is drawn as plain
+                    // text. A `.md` word may name its own file from another
+                    // folder.
                     let lower = label.to_lowercase();
-                    let other = url.is_empty()
+                    let other = !(super::links::is_web(&url) || super::links::is_md(&url))
                         || (url != label
                             && (lower.contains("http://")
                                 || lower.contains("https://")
@@ -310,7 +311,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
             '<' => {
                 if let Some(e) = closes(k + 1, &['>']) {
                     let url: String = chars[k + 1..e].iter().collect();
-                    if url.starts_with("http://") || url.starts_with("https://") {
+                    if super::links::is_web(&url) {
                         note(&url);
                         flush(&mut buf, &mut out, style(bold, em));
                         out.push(Span::styled(

@@ -260,8 +260,40 @@ fn table(
     let line = Style::default().fg(pal.line);
     let head = Style::default().fg(pal.text).add_modifier(Modifier::BOLD);
     let body = Style::default().fg(pal.text);
-    // A grid needs about 3 cells a column, a space each side and borders.
-    if width < 6 * n + 1 {
+    let span_width = |s: &[Span]| s.iter().map(Span::width).sum::<usize>();
+    // A grid needs about 3 cells a column, a space each side and borders,
+    // and room for each header's longest word.
+    let mut grid = None;
+    if width >= 6 * n + 1 {
+        // Each cell drawn once, where its row's notes start, then the widths.
+        let from = noted();
+        let mut at = vec![];
+        let cells: Vec<Vec<Vec<Span<'static>>>> = rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                at.push(noted());
+                row.iter().map(|c| inline(c, if r == 0 { head } else { body }, pal)).collect()
+            })
+            .collect();
+        let mut cols: Vec<usize> = (0..n).map(|c| cells.iter().map(|row| span_width(&row[c])).max().unwrap_or(0).max(1)).collect();
+        // Too wide: the widest column gives a cell at a time.
+        let room = width - (3 * n + 1);
+        while cols.iter().sum::<usize>() > room {
+            let (k, _) = cols.iter().enumerate().rev().max_by_key(|&(_, w)| *w).unwrap();
+            cols[k] -= 1;
+        }
+        let words_fit = cells[0].iter().zip(&cols).all(|(h, &w)| {
+            let h: String = h.iter().map(|s| s.content.as_ref()).collect();
+            h.split_whitespace().all(|word| Span::raw(word).width() <= w)
+        });
+        if words_fit {
+            grid = Some((cells, at, cols));
+        } else {
+            NOTED.with(|n| n.borrow_mut().truncate(from));
+        }
+    }
+    let Some((cells, at, cols)) = grid else {
         // Too narrow: each body row as `Header: value` lines, a blank line
         // between rows; the header is drawn, and noted, again for each.
         for (r, row) in rows.iter().enumerate().skip(1) {
@@ -281,25 +313,7 @@ fn table(
             }
         }
         return Some(end - i);
-    }
-    // Each cell drawn once, where its row's notes start, then the widths.
-    let mut at = vec![];
-    let cells: Vec<Vec<Vec<Span<'static>>>> = rows
-        .iter()
-        .enumerate()
-        .map(|(r, row)| {
-            at.push(noted());
-            row.iter().map(|c| inline(c, if r == 0 { head } else { body }, pal)).collect()
-        })
-        .collect();
-    let span_width = |s: &[Span]| s.iter().map(Span::width).sum::<usize>();
-    let mut cols: Vec<usize> = (0..n).map(|c| cells.iter().map(|row| span_width(&row[c])).max().unwrap_or(0).max(1)).collect();
-    // Too wide: the widest column gives a cell at a time.
-    let room = width - (3 * n + 1);
-    while cols.iter().sum::<usize>() > room {
-        let (k, _) = cols.iter().enumerate().rev().max_by_key(|&(_, w)| *w).unwrap();
-        cols[k] -= 1;
-    }
+    };
     let wrapped: Vec<Vec<Vec<Vec<Span<'static>>>>> =
         cells.iter().map(|row| row.iter().zip(&cols).map(|(c, &w)| wrap_cell(c, w)).collect()).collect();
     let tall = wrapped.iter().skip(1).any(|row| row.iter().any(|c| c.len() > 1));
@@ -376,7 +390,10 @@ fn wrap_cell(spans: &[Span<'static>], w: usize) -> Vec<Vec<Span<'static>>> {
     }
     lines
         .into_iter()
-        .map(|l| {
+        .map(|mut l| {
+            while l.last().is_some_and(|c| c.0 == ' ') {
+                l.pop();
+            }
             let mut out: Vec<Span<'static>> = vec![];
             for (c, st) in l {
                 match out.last_mut() {
@@ -701,7 +718,7 @@ mod tests {
                 "after",
             ]
         );
-        for w in [60u16, 40, 25] {
+        for w in [60u16, 40, 33] {
             let lines = render(TABLE, &pal, w);
             let grid = &lines[1..lines.len() - 1];
             assert!(widths(grid).iter().all(|&g| g == widths(grid)[0] && g <= w as usize), "{w}: {:?}", text(grid));
@@ -750,13 +767,16 @@ mod tests {
         assert!(widths(&lines).iter().all(|&w| w == widths(&lines)[0]), "{:?}", text(&lines));
         assert_eq!(text(&lines)[3], "│ 日本語 │ 🚀 │");
         // Squeezed, a wide letter never splits or passes its column.
-        let lines = render("| 日本語日本語日本語 | x |\n|---|---|\n| 日本語日本語日本語 | y |", &pal, 14);
+        let lines = render("| 名 | x |\n|---|---|\n| 日本語日本語日本語 | y |", &pal, 14);
+        assert_eq!(text(&lines)[3..6], ["│ 日本語 │ y │", "│ 日本語 │   │", "│ 日本語 │   │"]);
         assert!(widths(&lines).iter().all(|&w| w == widths(&lines)[0] && w <= 14), "{:?}", text(&lines));
     }
 
     #[test]
     fn a_table_too_narrow_for_a_grid_draws_header_value_lines() {
         let pal = Palette::preset(crate::theme::Preset::Terminal);
+        // 18 has no room for a grid; 22 has, but not for `Owner` whole.
+        assert_eq!(render(TABLE, &pal, 22), render(TABLE, &pal, 18));
         let lines = text(&render(TABLE, &pal, 18));
         assert_eq!(
             lines,

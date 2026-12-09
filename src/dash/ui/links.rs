@@ -293,20 +293,12 @@ impl Dash {
         let mut noted = markdown::take();
         let mut cells = self.md_cells();
         cells.sort();
-        noted.extend(cells.into_iter().map(|c| (c, false)));
-        // A path is the spec's own only if nothing but the spec's text names it.
-        let mut own = std::collections::HashMap::new();
-        let mut readable: Vec<(String, bool)> = vec![];
-        for (t, o) in noted.iter().filter(|(t, _)| is_md(t)) {
-            own.entry(t.as_str()).and_modify(|was: &mut bool| *was &= *o).or_insert_with(|| {
-                readable.push((t.clone(), false));
-                *o
-            });
-        }
-        for (t, o) in &mut readable {
-            *o = own[t.as_str()];
-        }
-        let mut targets: Vec<String> = noted.into_iter().map(|(t, _)| t).collect();
+        noted.extend(cells);
+        // The palette's paths, in the order drawn.
+        let mut seen = std::collections::HashSet::new();
+        let mut readable: Vec<(String, bool)> =
+            noted.iter().filter(|t| is_md(t) && seen.insert(t.as_str())).map(|t| (t.clone(), false)).collect();
+        let mut targets = noted;
         targets.sort();
         targets.dedup();
         // Each panel's text sits inside its box, drawn or not; a popup
@@ -328,6 +320,23 @@ impl Dash {
         // scrolled-off lines.
         let shown: std::collections::HashSet<&str> = links.iter().map(|l| l.target.as_str()).collect();
         readable.retain(|(t, _)| shown.contains(t.as_str()));
+        // A path is the spec's own only if every place it is drawn is a
+        // text panel with no source, outside any popup: anywhere else it is
+        // data, however it got there.
+        {
+            let hits = self.hits.borrow();
+            let own = |l: &Link| {
+                let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
+                let under: Vec<Hit> = hits.iter().filter(|(r, _)| r.contains(pos)).map(|&(_, h)| h).collect();
+                let text = |i: usize| self.dash.panels[i].kind == crate::dash::spec::Kind::Text && self.dash.panels[i].source.is_none();
+                !under.contains(&Hit::Popup)
+                    && under.iter().any(|h| matches!(h, Hit::Panel(_)))
+                    && under.iter().all(|h| !matches!(*h, Hit::Panel(i) if !text(i)))
+            };
+            for (t, o) in &mut readable {
+                *o = links.iter().filter(|l| l.target == *t).all(own);
+            }
+        }
         for l in links.iter().filter(|l| is_md(&l.target)) {
             for x in l.area.left()..l.area.right() {
                 buf[(x, l.area.y)].modifier.insert(Modifier::UNDERLINED);
@@ -833,6 +842,86 @@ value = "[].path"
         click(&mut d, (x, y as u16));
         assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{}", rows.join("\n"));
         refused(&d);
+    }
+
+    /// A sourceless text panel naming `../outside/free.md`, beside a panel
+    /// of `kind` whose data is `data`.
+    fn beside(dir: &std::path::Path, panel: &str, data: &str) -> Dash {
+        let spec = format!(
+            "title = \"Root\"\n[[source]]\nid = \"docs\"\nfile = \"docs.json\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = \"Read ../outside/free.md now.\"\n[[panel]]\ntitle = \"Docs\"\nsource = \"docs\"\n{panel}\n"
+        );
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": data}]}) });
+        d.hold_still();
+        d
+    }
+
+    /// Where `what` is drawn on screen, outside panel `i`.
+    fn drawn_outside(d: &Dash, rows: &[String], what: &str, i: usize) -> Vec<(u16, u16)> {
+        let mut out = vec![];
+        for (y, r) in rows.iter().enumerate() {
+            for (b, _) in r.match_indices(what) {
+                let at = (r[..b].chars().count() as u16, y as u16);
+                let pos = ratatui::layout::Position { x: at.0, y: at.1 };
+                if !d.hits.borrow().iter().any(|(r, h)| *h == Hit::Panel(i) && r.contains(pos)) {
+                    out.push(at);
+                }
+            }
+        }
+        out
+    }
+
+    /// Review 6: a data path drawn as a nested field, a `kpi` value, a
+    /// `log` text or by a chart opened outside the board's folder when the
+    /// spec's text named it too. A path is judged by where it is drawn.
+    #[test]
+    fn a_path_is_the_specs_own_only_where_a_sourceless_text_panel_draws_it() {
+        const P: &str = "../outside/free.md";
+        let top = scratch("drawn");
+        let (dir, out) = (top.join("board"), top.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("free.md"), "# Free").unwrap();
+        let cases = [
+            ("list nested", "kind = \"list\"\nlabel = \"[].name\"\nvalue = \"[].meta.path\"".to_string(), format!(r#"[{{"name":"Free","meta":{{"path":"{P}"}}}}]"#)),
+            ("table nested", "kind = \"table\"\ncolumns = [\"[].name\", \"[].meta.path\"]".to_string(), format!(r#"[{{"name":"Free","meta":{{"path":"{P}"}}}}]"#)),
+            ("kpi", "kind = \"kpi\"\nvalue = \"path\"".to_string(), format!(r#"{{"path":"{P}"}}"#)),
+            ("log text", "kind = \"log\"".to_string(), format!(r#"{{"text":"19:43:43 INFO db {P}"}}"#)),
+            (
+                "stacked",
+                "kind = \"stacked\"\ngroup_by = \"days[].date | day\"\nsplit_by = \"days[].plan\"\nvalue = \"days[].n\"\nagg = \"sum\"\nsize = \"large\"".to_string(),
+                format!(r#"{{"days":[{{"date":"2026-12-01","plan":"{P}","n":3}},{{"date":"2026-12-02","plan":"pro","n":2}}]}}"#),
+            ),
+        ];
+        for (name, panel, data) in cases {
+            let d = beside(&dir, &panel, &data);
+            let (rows, _) = draw(&d);
+            let spots = drawn_outside(&d, &rows, P, 0);
+            assert!(!spots.is_empty(), "{name}: the data panel draws the path\n{}", rows.join("\n"));
+            for at in spots {
+                let mut d = beside(&dir, &panel, &data);
+                draw(&d);
+                assert_eq!(d.md_at(at.0, at.1).as_deref(), Some(P), "{name} at {at:?}\n{}", rows.join("\n"));
+                click(&mut d, at);
+                assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{name} opened outside from {at:?}\n{}", rows.join("\n"));
+                let (msg, err) = d.status.clone().unwrap_or_default();
+                assert!(err && msg.contains("outside the board's folder"), "{name}: {msg}");
+            }
+        }
+        // The spec's own path still opens: alone, and beside a data panel
+        // that holds other paths.
+        let alone = format!("title = \"Root\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = \"Read {P} now.\"\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&alone).unwrap();
+        dash.dir = dir.clone();
+        let with = beside(&dir, "kind = \"list\"\nlabel = \"[].name\"\nvalue = \"[].meta.path\"", r#"[{"name":"In","meta":{"path":"in.md"}},{"name":"Up","meta":{"path":"../up.md"}}]"#);
+        for mut d in [Dash::new(dash, Palette::preset(Preset::Terminal), vec![]), with] {
+            let (rows, _) = draw(&d);
+            assert!(d.readable.borrow().contains(&(P.to_string(), true)), "{:?}", d.readable.borrow());
+            click(&mut d, at(&rows, P));
+            assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "free.md"), "{:?} {:?}", d.popup, d.status);
+        }
     }
 
     #[test]

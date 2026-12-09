@@ -20,7 +20,7 @@ use super::{Dash, Hit, Popup, markdown};
 pub struct Drawn {
     width: u16,
     rows: Vec<Line<'static>>,
-    notes: Vec<Vec<(String, bool)>>,
+    notes: Vec<Vec<String>>,
     first_rows: Vec<usize>,
 }
 
@@ -51,16 +51,12 @@ impl Drawn {
                 d.first_rows.push(d.rows.len());
                 continue;
             }
-            let mut own: std::collections::HashMap<&str, bool> = Default::default();
-            for (t, o) in &noted {
-                *own.entry(t.as_str()).or_default() |= *o;
-            }
-            let targets: Vec<String> = own.keys().map(|t| t.to_string()).collect();
-            for l in find(&b, &targets, &[(b.area, b.area)]) {
+            noted.sort();
+            noted.dedup();
+            for l in find(&b, &noted, &[(b.area, b.area)]) {
                 let row = &mut d.notes[base + l.area.y as usize];
-                if !row.iter().any(|(t, _)| *t == l.target) {
-                    let o = own[l.target.as_str()];
-                    row.push((l.target, o));
+                if !row.contains(&l.target) {
+                    row.push(l.target);
                 }
             }
             d.first_rows.push(d.rows.len());
@@ -97,9 +93,9 @@ fn row_line(b: &Buffer, y: u16) -> Line<'static> {
 
 impl Dash {
     /// Opens the reader on `path`: from the spec's folder, or from the
-    /// folder of the file the reader shows. Only a path the spec's own text
-    /// names may lead anywhere; one from a source's data or from a shown
-    /// file stays inside the board's folder. A path missing or refused says
+    /// folder of the file the reader shows. Only a path drawn nowhere but in
+    /// the spec's own text may lead anywhere; one drawn anywhere else, or
+    /// from a shown file, stays inside the board's folder. A path missing or refused says
     /// why on the footer instead.
     pub(super) fn open_reader(&mut self, path: &str) {
         let shown = match &self.popup {

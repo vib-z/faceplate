@@ -2617,9 +2617,7 @@ impl Dash {
     }
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
-        // A text panel without a source draws the spec's own text.
-        let own = self.dash.panels[i].source.is_none();
-        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width, own);
+        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
         let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         let all = text.line_count(r.width);
         // Rewrapped wider, an old offset can pass the end: keep the last lines.

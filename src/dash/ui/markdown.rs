@@ -14,21 +14,18 @@ use ratatui::{
 use crate::theme::Palette;
 
 thread_local! {
-    static NOTED: std::cell::RefCell<Vec<(String, bool)>> = const { std::cell::RefCell::new(vec![]) };
-    static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static NOTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
 }
 
-/// The addresses and `.md` paths drawn since the last call, each with
-/// whether the spec's own text drew it.
-pub fn take() -> Vec<(String, bool)> {
-    OWN.set(false);
+/// The addresses and `.md` paths drawn since the last call.
+pub fn take() -> Vec<String> {
     NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
 
 /// Notes `t` when it is a web address or a `.md` path.
 pub fn note(t: &str) {
     if super::links::is_web(t) || super::links::is_md(t) {
-        NOTED.with(|n| n.borrow_mut().push((t.to_string(), OWN.get())));
+        NOTED.with(|n| n.borrow_mut().push(t.to_string()));
     }
 }
 
@@ -55,19 +52,15 @@ fn note_word(chars: &[char]) {
     note(w);
 }
 
-/// Draws `text` as lines; a rule is `width` wide. `own` says the text is
-/// the spec's own, not a source's, for the paths it names.
-pub fn render(text: &str, pal: &Palette, width: u16, own: bool) -> Vec<Line<'static>> {
-    OWN.set(own);
-    let out = lines(text, pal, width, &mut vec![]);
-    OWN.set(false);
-    out
+/// Draws `text` as lines; a rule is `width` wide.
+pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
+    lines(text, pal, width, &mut vec![])
 }
 
 /// `render` for a caller that keeps the lines and draws only some: one
 /// line a source line, each with the notes it made, which are taken out of
 /// the frame's list; `note_again` puts back those of the lines drawn.
-pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> (Vec<Line<'static>>, Vec<Vec<(String, bool)>>) {
+pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> (Vec<Line<'static>>, Vec<Vec<String>>) {
     let from = NOTED.with(|n| n.borrow().len());
     let mut starts = vec![];
     let out = lines(text, pal, width, &mut starts);
@@ -78,7 +71,7 @@ pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> (Vec<Line<'stati
 }
 
 /// Notes again what `render_by_line` noted for lines drawn this frame.
-pub fn note_again(notes: &[(String, bool)]) {
+pub fn note_again(notes: &[String]) {
     NOTED.with(|n| n.borrow_mut().extend_from_slice(notes));
 }
 
@@ -342,11 +335,8 @@ mod tests {
     fn a_bare_path_is_noted_without_the_marks_before_it() {
         let pal = Palette::preset(crate::theme::Preset::Terminal);
         take();
-        render("(LAUNCH-CALENDAR.md day by day, [a.md] \"b.md\" 'c.md' *d.md* _e.md_)", &pal, 80, true);
-        let mut noted: Vec<String> = take().into_iter().map(|(t, own)| {
-            assert!(own);
-            t
-        }).collect();
+        render("(LAUNCH-CALENDAR.md day by day, [a.md] \"b.md\" 'c.md' *d.md* _e.md_)", &pal, 80);
+        let mut noted = take();
         noted.sort();
         noted.dedup();
         assert_eq!(noted, ["LAUNCH-CALENDAR.md", "a.md", "b.md", "c.md", "d.md", "e.md"]);
@@ -356,8 +346,8 @@ mod tests {
     fn a_bare_address_keeps_a_bracket_it_opened() {
         let pal = Palette::preset(crate::theme::Preset::Terminal);
         take();
-        render("see https://x.dev/Foo_(bar) (and https://x.dev/a), or https://x.dev/b).", &pal, 80, false);
-        assert_eq!(take().into_iter().map(|(t, _)| t).collect::<Vec<_>>(), ["https://x.dev/Foo_(bar)", "https://x.dev/a", "https://x.dev/b"]);
+        render("see https://x.dev/Foo_(bar) (and https://x.dev/a), or https://x.dev/b).", &pal, 80);
+        assert_eq!(take(), ["https://x.dev/Foo_(bar)", "https://x.dev/a", "https://x.dev/b"]);
     }
 
     fn text(lines: &[Line]) -> Vec<String> {
@@ -391,7 +381,7 @@ mod tests {
     #[test]
     fn markup_becomes_glyphs_and_styles_one_line_each() {
         let pal = Palette::preset(crate::theme::Preset::Terminal);
-        let lines = render(DOC, &pal, 10, true);
+        let lines = render(DOC, &pal, 10);
         assert_eq!(lines.len(), DOC.lines().count(), "one line per source line");
         assert_eq!(
             text(&lines),

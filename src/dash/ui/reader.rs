@@ -5,7 +5,7 @@ use ratatui::{
     Frame,
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Paragraph, Widget, Wrap},
 };
@@ -89,6 +89,11 @@ pub(super) struct Wrapped {
 pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
     use ratatui::buffer::CellWidth;
     // The wrap leaves out a letter wider than `w`.
+    // A cell never drawn holds `unset`, so it takes no colour and the
+    // background shows through. Unused by the text, so a colour the text
+    // sets, the terminal's default among them, is kept.
+    let used: Vec<_> = lines.iter().flat_map(|l| l.spans.iter().map(|s| s.style).chain([l.style])).flat_map(|s| [s.fg, s.bg, s.underline_color]).flatten().collect();
+    let unset = (0..=u8::MAX).map(|n| Color::Rgb(1, 2, n)).find(|c| !used.contains(c)).unwrap_or(Color::Reset);
     let over = lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).map(|g| g.symbol.cell_width()).filter(|&c| c <= w).max().unwrap_or(0);
     let p = Paragraph::new(lines).wrap(Wrap { trim });
     // ponytail: a text past 65,535 rows (1 MB under 16 columns) is cut
@@ -97,11 +102,12 @@ pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
     let h = all.min(u16::MAX as usize) as u16;
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(Rect::new(0, 0, w.saturating_add(over), h));
+    buf.set_style(buf.area, Style::new().fg(unset).bg(unset).underline_color(unset));
     p.render(area, &mut buf);
     let (mut rows, mut first) = (vec![], vec![]);
     for y in 0..h {
         first.push(rows.len());
-        rows_of(&buf, w, y, &mut rows);
+        rows_of(&buf, w, y, unset, &mut rows);
     }
     Wrapped { buf, area, rows, first, cut: all > h as usize }
 }
@@ -109,11 +115,10 @@ pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
 /// Row `y` of `b` as lines of spans, cut into pieces no wider than `w`:
 /// a wide letter's second cell left out, the blank cells at each piece's
 /// end dropped, a piece past the first only if it draws something, and no
-/// colour where the cell had none, so the background shows through.
-fn rows_of(b: &Buffer, w: u16, y: u16, out: &mut Vec<Line<'static>>) {
+/// colour where the cell holds `unset`, so the background shows through.
+fn rows_of(b: &Buffer, w: u16, y: u16, unset: Color, out: &mut Vec<Line<'static>>) {
     use ratatui::buffer::CellWidth;
-    use ratatui::style::Color;
-    let some = |c: Color| (c != Color::Reset).then_some(c);
+    let some = |c: Color| (c != unset).then_some(c);
     let mut pieces: Vec<Vec<(&str, Style)>> = vec![vec![]];
     let (mut x, mut used) = (b.area.left(), 0);
     while x < b.area.right() {
@@ -253,6 +258,28 @@ mod tests {
     use super::super::links::tests::*;
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers, MouseEvent, MouseEventKind};
+
+    /// Over cells that already hold a colour, the helper's rows paint what a
+    /// wrapped `Paragraph` painted, the terminal's default colour included.
+    #[test]
+    fn wrapped_rows_paint_the_default_colour_over_a_coloured_cell() {
+        use crate::theme::{Palette, Preset};
+        use ratatui::style::Color;
+        let pal = Palette::preset(Preset::Terminal);
+        let text = "# Title\n\nSome **bold** words and `code` and [a link](x.md), wrapped.\n\n- one\n- two";
+        for w in [12, 20, 40] {
+            let lines = super::super::markdown::render(text, &pal, w);
+            let area = Rect::new(0, 0, w, 20);
+            let under = |b: &mut Buffer| b.set_style(area, Style::new().fg(Color::Red).bg(Color::Blue).underline_color(Color::Green));
+            let mut base = Buffer::empty(area);
+            under(&mut base);
+            Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).render(area, &mut base);
+            let mut head = Buffer::empty(area);
+            under(&mut head);
+            Paragraph::new(wrap(lines, w, false).rows).render(area, &mut head);
+            assert_eq!(head, base, "width {w}");
+        }
+    }
 
     #[test]
     fn the_palette_opens_the_reader_which_scrolls_and_goes_back() {

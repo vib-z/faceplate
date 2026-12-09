@@ -317,13 +317,13 @@ impl Dash {
             let top = self.hits.borrow().iter().rev().find(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y);
             links.retain(|l| Some(l.area.y) != top);
         }
-        // A link lies in a panel or a popup: the footer names a path the
-        // owner clicked, and that is no second place it is drawn.
+        // A link lies in a panel, a strip or a popup: the footer names a
+        // path the owner clicked, and that is no second place it is drawn.
         {
             let hits = self.hits.borrow();
             links.retain(|l| {
                 let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
-                hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup) && r.contains(pos))
+                hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Strip(_)) && r.contains(pos))
             });
         }
         // The palette lists only what is on screen, not a text panel's
@@ -1051,6 +1051,43 @@ value = "[].path"
             click(&mut d, p);
             assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "free.md"), "{w} wide: {:?}", d.status);
         }
+    }
+
+    /// Review 8: a number panel folded to a strip draws its data under a
+    /// strip, not a panel. That copy is data too, and a link.
+    #[test]
+    fn a_path_in_a_strip_is_data() {
+        const P: &str = "../outside/free.md";
+        let top = scratch("strip");
+        let (dir, out) = (top.join("board"), top.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("free.md"), "# Free").unwrap();
+        let spec = format!(
+            "title = \"Root\"\n[[source]]\nid = \"docs\"\nfile = \"docs.json\"\n[[panel]]\ntitle = \"K0\"\nsource = \"docs\"\nkind = \"kpi\"\nvalue = \"[0].path\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = \"Read {P} now.\"\n[[panel]]\ntitle = \"Docs\"\nsource = \"docs\"\nkind = \"list\"\nlabel = \"[].name\"\n"
+        );
+        let data = format!(r#"[{{"name":"Free","path":"{P}","n":3}}]"#);
+        let (rows, _) = draw_at(&spec_board(&dir, &spec, &data), 30, 6);
+        let screen = rows.join("\n");
+        let spots: Vec<(u16, u16)> = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(y, r)| r.match_indices(P).map(move |(b, _)| (r[..b].chars().count() as u16, y as u16)))
+            .collect();
+        let mut strip = 0;
+        for &(x, y) in &spots {
+            let mut d = spec_board(&dir, &spec, &data);
+            draw_at(&d, 30, 6);
+            if matches!(d.hit_at(x, y), Some(Hit::Strip(_))) {
+                strip += 1;
+                assert_eq!(d.md_at(x, y).as_deref(), Some(P), "the strip's path is a link\n{screen}");
+            }
+            click(&mut d, (x, y));
+            assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "opened outside from {:?}\n{screen}", (x, y));
+            let (msg, err) = d.status.clone().unwrap_or_default();
+            assert!(err && msg.contains("outside the board's folder"), "{:?}: {msg}\n{screen}", (x, y));
+        }
+        assert!(strip == 1 && spots.len() == 2, "a strip and the text draw it: {spots:?}\n{screen}");
     }
 
     #[test]

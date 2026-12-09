@@ -1264,6 +1264,29 @@ G [the notes in notes.md](docs/notes.md)
         }
     }
 
+    /// Review 6: a `#` heading is underlined, and was taken for the wrapped
+    /// label of an empty-labelled address on the next line.
+    #[test]
+    fn a_heading_is_never_the_label_of_an_address_with_none() {
+        let dir = scratch("heading");
+        for (text, widths) in [
+            ("# good.example\n[](https://evil.example/y)", 20..=60),
+            ("# Release notes at good.example\n[](https://evil.example/y)", 20..=60),
+            ("# good.example\n[](evil.md)", 16..=40),
+        ] {
+            for w in widths {
+                let d = text_board(&dir, text);
+                let (rows, _) = draw_at(&d, w, 10);
+                let screen = rows.join("\n");
+                let (_, head) = at(&rows, "good.example");
+                assert!(d.links.borrow().iter().all(|l| l.area.y != head), "{w} wide, the heading links:\n{screen}");
+                let Some(whole) = ["https://evil.example/y", "evil.md"].into_iter().find(|t| screen.contains(t)) else { continue };
+                let (x, y) = at(&rows, whole);
+                assert!(d.links.borrow().iter().any(|l| l.area.contains(ratatui::layout::Position { x, y })), "the address still links, {w} wide:\n{screen}");
+            }
+        }
+    }
+
     #[test]
     fn underscore_and_star_open_a_link_only_at_the_start_of_a_word() {
         let row = "weekly_report.md x*report.md *report.md* _report.md_ __report.md (_report.md_)";

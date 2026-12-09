@@ -274,6 +274,13 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
                     note(&url);
+                    // An address with no label is drawn as itself, as `<…>`
+                    // is, so no row above can pass for its label.
+                    if label.is_empty() && (super::links::is_web(&url) || super::links::is_md(&url)) {
+                        out.push(Span::styled(url, base.fg(pal.accent).add_modifier(Modifier::UNDERLINED)));
+                        k = e + 1;
+                        continue;
+                    }
                     // A label whose address is no web address or `.md` path,
                     // with an address anywhere in it, or with a path in any
                     // word, never links somewhere else: it is drawn as plain

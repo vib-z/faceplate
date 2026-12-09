@@ -313,8 +313,9 @@ impl Dash {
         let mut links = find(buf, &targets, &areas);
         // The reader's own title, in its top border, is no link.
         if matches!(self.popup, Some(Popup::Reader { .. })) {
-            let tops: Vec<u16> = self.hits.borrow().iter().filter(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y).collect();
-            links.retain(|l| !tops.contains(&l.area.y));
+            // The reader is the last popup drawn: a toast under it is one too.
+            let top = self.hits.borrow().iter().rev().find(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y);
+            links.retain(|l| Some(l.area.y) != top);
         }
         // The palette lists only what is on screen, not a text panel's
         // scrolled-off lines.
@@ -922,6 +923,100 @@ value = "[].path"
             click(&mut d, at(&rows, P));
             assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "free.md"), "{:?} {:?}", d.popup, d.status);
         }
+    }
+
+    fn fed(d: &mut Dash, data: &str) {
+        d.set_fetched(0, super::super::Fetched { at: 1, result: serde_json::json!({"content": [{"type": "text", "text": data}]}) });
+    }
+
+    fn spec_board(dir: &std::path::Path, spec: &str, data: &str) -> Dash {
+        let mut dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        if !data.is_empty() {
+            fed(&mut d, data);
+        }
+        d.hold_still();
+        d
+    }
+
+    /// Review 7: a toast draws data over the panel under it. Over a text
+    /// panel with no source, a path in it counted as the spec's own and
+    /// opened outside the board's folder.
+    #[test]
+    fn a_path_in_a_toast_is_data() {
+        const SRC: &str = "title = \"Root\"\n[[source]]\nid = \"docs\"\nfile = \"docs.json\"\n";
+        const NOTES: &str = "[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = \"Nothing to read here.\"\nsize = \"large\"\n";
+        const L: &str = "../outside/deep-folder-name-that-is-long/free.md";
+        const P: &str = "../outside/free.md";
+        let top = scratch("toast");
+        let (dir, out) = (top.join("board"), top.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(out.join("deep-folder-name-that-is-long")).unwrap();
+        std::fs::write(out.join("free.md"), "# Free").unwrap();
+        std::fs::write(out.join("deep-folder-name-that-is-long/free.md"), "# Deep").unwrap();
+        // A row's label turns `done`, cut short in its own small panel.
+        let row = |s: &str| format!(r#"[{{"name":"{L}","state":"{s}"}},{{"name":"b","state":"working"}}]"#);
+        let mut cases: Vec<(String, String, Box<dyn Fn() -> String>, Vec<u16>, &str)> = vec![];
+        for kind in ["status", "steps"] {
+            let spec = format!("{SRC}[[panel]]\ntitle = \"S\"\nsource = \"docs\"\nkind = \"{kind}\"\nlabel = \"[].name\"\nvalue = \"[].state\"\nsize = \"small\"\n{NOTES}");
+            cases.push((kind.into(), spec, Box::new(move || row("working")), vec![120, 140, 160], L));
+        }
+        // Page A: a list that draws names only, and the text. Page B: the
+        // status panel that toasts, not on screen.
+        let pages = format!(
+            "{SRC}[[panel]]\ntitle = \"Docs\"\nsource = \"docs\"\nkind = \"list\"\nlabel = \"rows[].name\"\nsize = \"small\"\n{NOTES}[[panel]]\ntitle = \"S\"\nsource = \"docs\"\nkind = \"status\"\nlabel = \"rows[].path\"\nvalue = \"rows[].state\"\n[[page]]\ntitle = \"A\"\npanels = [\"Docs\", \"Notes\"]\n[[page]]\ntitle = \"B\"\npanels = [\"S\"]\n"
+        );
+        let paged = |s: &str| format!(r#"{{"rows":[{{"name":"Free","path":"{P}","state":"{s}"}}]}}"#);
+        cases.push(("pages".into(), pages, Box::new(move || paged("working")), vec![120], P));
+        for (name, spec, before, widths, path) in &cases {
+            let after = before().replacen("working", "done", 1);
+            let make = |w: u16| {
+                let mut d = spec_board(&dir, spec, &before());
+                draw_at(&d, w, 24);
+                fed(&mut d, &after);
+                d
+            };
+            for &w in widths {
+                let d = make(w);
+                let (rows, _) = draw_at(&d, w, 24);
+                let screen = rows.join("\n");
+                let mut in_toast = 0;
+                for (y, r) in rows.iter().enumerate() {
+                    for (b, _) in r.match_indices(path) {
+                        let at = (r[..b].chars().count() as u16, y as u16);
+                        let mut d = make(w);
+                        draw_at(&d, w, 24);
+                        in_toast += usize::from(d.hit_at(at.0, at.1) == Some(Hit::Popup));
+                        click(&mut d, at);
+                        assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{name} {w} wide opened outside from {at:?}\n{screen}");
+                        let (msg, err) = d.status.clone().unwrap_or_default();
+                        assert!(err && msg.contains("outside the board's folder"), "{name} {w} wide: {msg}\n{screen}");
+                    }
+                }
+                assert!(in_toast > 0, "{name} {w} wide: the toast draws the path\n{screen}");
+            }
+        }
+        // A click on a toast is the toast's: it no longer reaches the panel
+        // under it.
+        let (_, spec, before, _, _) = &cases[0];
+        let mut d = spec_board(&dir, spec, &before());
+        draw_at(&d, 120, 24);
+        fed(&mut d, &before().replacen("working", "done", 1));
+        let (rows, _) = draw_at(&d, 120, 24);
+        let (x, y) = at(&rows, "free.md done");
+        let x = x + 8;
+        assert_eq!(d.hit_at(x, y), Some(Hit::Popup), "{}", rows.join("\n"));
+        let focus = d.focus;
+        click(&mut d, (x, y));
+        assert_eq!((d.focus, d.popup.is_none()), (focus, true));
+        // The reader opened over a live toast keeps every row's links.
+        std::fs::write(dir.join("in.md"), "in.md\n".repeat(30)).unwrap();
+        d.open_reader("in.md");
+        let (rows, _) = draw_at(&d, 120, 24);
+        let rows: Vec<u16> = rows.iter().enumerate().filter(|(_, r)| r.contains("│in.md")).map(|(y, _)| y as u16).collect();
+        let linked: Vec<u16> = d.links.borrow().iter().map(|l| l.area.y).collect();
+        assert!(rows.len() > 10 && rows == linked, "{rows:?} {linked:?}");
     }
 
     #[test]

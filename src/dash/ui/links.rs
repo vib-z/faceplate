@@ -12,7 +12,7 @@ use std::num::NonZeroU16;
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
     layout::Rect,
-    style::{Modifier, Style},
+    style::Modifier,
     text::Span,
 };
 use serde_json::Value;
@@ -423,6 +423,7 @@ impl Dash {
 #[cfg(test)]
 pub(in crate::dash::ui) mod tests {
     use super::*;
+    use ratatui::style::Style;
 
     fn buf(rows: &[&str]) -> Buffer {
         let w = rows.iter().map(|r| r.chars().count()).max().unwrap() as u16;

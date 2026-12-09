@@ -444,9 +444,10 @@ fn task(item: &str) -> Option<(bool, &str)> {
 pub fn plain(line: &str) -> String {
     let t = line.trim_start();
     // A table row is its cells, `Day · What · Owner`; its delimiter row
-    // is nothing. The row is read under a header as wide as it could be.
+    // is nothing, if a cell has two dashes or a colon: `| - |` is a row.
+    // The row is read under a header as wide as it could be.
     if t.starts_with('|') {
-        if delimiter_row(t) {
+        if delimiter_row(t) && (t.contains("--") || t.contains(':')) {
             return String::new();
         }
         let n = t.matches('|').count();
@@ -875,6 +876,9 @@ pub(in crate::dash::ui) mod tests {
     fn a_table_row_sums_up_as_its_cells() {
         assert_eq!(plain("| Day | **What** | Owner |"), "Day · What · Owner");
         assert_eq!(plain("|:----|:----:|------:|"), "");
+        assert_eq!(plain("|---|-:|"), "");
+        // A row of one dash a cell is more likely a row than a delimiter.
+        assert_eq!(plain("| - |"), "-");
         assert_eq!(height(TABLE), TABLE.lines().count() + 2);
     }
 

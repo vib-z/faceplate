@@ -404,13 +404,14 @@ fn table(
 fn wrap_cell(spans: &[Span<'static>], w: usize) -> Vec<Vec<Span<'static>>> {
     use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
     // What a terminal draws as one: a character with the zero-width ones
-    // after it, and the character after a joiner.
+    // after it, and the character after a joiner while the whole is at
+    // most 2 cells, as an emoji sequence is.
     let mut units: Vec<(String, Style)> = vec![];
     let mut join = false;
     for s in spans {
         for c in s.content.chars() {
             match units.last_mut() {
-                Some(u) if join || c.width() == Some(0) => u.0.push(c),
+                Some(u) if c.width() == Some(0) || (join && format!("{}{c}", u.0).width() <= 2) => u.0.push(c),
                 _ => units.push((c.to_string(), s.style)),
             }
             join = c == '\u{200D}';
@@ -854,6 +855,20 @@ pub(in crate::dash::ui) mod tests {
                 if text(&lines)[0].starts_with('┌') {
                     assert!(widths(&lines).iter().all(|&g| g == widths(&lines)[0] && g <= w as usize), "{w}: {:?}", text(&lines));
                 }
+            }
+        }
+    }
+
+    /// Review 12: letters joined by U+200D were kept as one unit 8 cells
+    /// wide, and a squeezed column drew a row past the others.
+    #[test]
+    fn letters_joined_by_a_zero_width_joiner_keep_to_their_column() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let t = "| a | b |\n|---|---|\n| a\u{200d}b\u{200d}c\u{200d}d\u{200d}e\u{200d}f\u{200d}g\u{200d}h | 👨‍👩‍👧 x |";
+        for w in 13..=40u16 {
+            let lines = render(t, &pal, w);
+            if text(&lines)[0].starts_with('┌') {
+                assert!(widths(&lines).iter().all(|&g| g == widths(&lines)[0] && g <= w as usize), "{w}: {:?}", text(&lines));
             }
         }
     }

@@ -764,7 +764,8 @@ impl Dash {
                     .title(Line::from(Span::styled(" @ log ", self.st(pal.muted))).right_aligned()),
             ),
             r,
-        );        // A toast draws data over whatever panel is under it: what it says
+        );
+        // A toast draws data over whatever panel is under it: what it says
         // is its own, never that panel's.
         self.hit(r, Hit::Toast);
     }

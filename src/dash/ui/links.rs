@@ -307,23 +307,24 @@ impl Dash {
             .hits
             .borrow()
             .iter()
-            .filter(|(_, h)| matches!(h, Hit::Panel(_) | Hit::Popup))
+            .filter(|(_, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast))
             .map(|&(r, _)| (r, Rect { x: r.x + 1, width: r.width.saturating_sub(2), ..r }))
             .collect();
         let mut links = find(buf, &targets, &areas);
         // The reader's own title, in its top border, is no link.
         if matches!(self.popup, Some(Popup::Reader { .. })) {
-            // The reader is the last popup drawn: a toast under it is one too.
+            // The reader is the last popup drawn.
             let top = self.hits.borrow().iter().rev().find(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y);
             links.retain(|l| Some(l.area.y) != top);
         }
-        // A link lies in a panel, a strip or a popup: the footer names a
-        // path the owner clicked, and that is no second place it is drawn.
+        // A link lies in a panel, a strip, a popup or a toast: the footer
+        // names a path the owner clicked, and that is no second place it is
+        // drawn.
         {
             let hits = self.hits.borrow();
             links.retain(|l| {
                 let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
-                hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Strip(_)) && r.contains(pos))
+                hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast | Hit::Strip(_)) && r.contains(pos))
             });
         }
         // The palette lists only what is on screen, not a text panel's
@@ -331,15 +332,15 @@ impl Dash {
         let shown: std::collections::HashSet<&str> = links.iter().map(|l| l.target.as_str()).collect();
         readable.retain(|(t, _)| shown.contains(t.as_str()));
         // A path is the spec's own only if every place it is drawn is a
-        // text panel with no source, outside any popup: anywhere else it is
-        // data, however it got there.
+        // text panel with no source, outside any popup or toast: anywhere
+        // else it is data, however it got there.
         {
             let hits = self.hits.borrow();
             let own = |l: &Link| {
                 let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
                 let under: Vec<Hit> = hits.iter().filter(|(r, _)| r.contains(pos)).map(|&(_, h)| h).collect();
                 let text = |i: usize| self.dash.panels[i].kind == crate::dash::spec::Kind::Text && self.dash.panels[i].source.is_none();
-                !under.contains(&Hit::Popup)
+                !under.iter().any(|h| matches!(h, Hit::Popup | Hit::Toast))
                     && under.iter().any(|h| matches!(h, Hit::Panel(_)))
                     && under.iter().all(|h| !matches!(*h, Hit::Panel(i) if !text(i)))
             };
@@ -996,7 +997,7 @@ value = "[].path"
                         let at = (r[..b].chars().count() as u16, y as u16);
                         let mut d = make(w);
                         draw_at(&d, w, 24);
-                        in_toast += usize::from(d.hit_at(at.0, at.1) == Some(Hit::Popup));
+                        in_toast += usize::from(d.hit_at(at.0, at.1) == Some(Hit::Toast));
                         click(&mut d, at);
                         assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{name} {w} wide opened outside from {at:?}\n{screen}");
                         let (msg, err) = d.status.clone().unwrap_or_default();
@@ -1015,7 +1016,7 @@ value = "[].path"
         let (rows, _) = draw_at(&d, 120, 24);
         let (x, y) = at(&rows, "free.md done");
         let x = x + 8;
-        assert_eq!(d.hit_at(x, y), Some(Hit::Popup), "{}", rows.join("\n"));
+        assert_eq!(d.hit_at(x, y), Some(Hit::Toast), "{}", rows.join("\n"));
         let focus = d.focus;
         click(&mut d, (x, y));
         assert_eq!((d.focus, d.popup.is_none()), (focus, true));

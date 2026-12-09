@@ -231,6 +231,9 @@ pub enum Hit {
     Close,
     /// Inside a popup but on no button.
     Popup,
+    /// A live toast: drawn over the board like a popup, but no part of
+    /// one, so a click on it closes an open filter menu.
+    Toast,
     /// Behind an open popup.
     Outside,
 }

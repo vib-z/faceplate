@@ -674,6 +674,24 @@ panels = ["B"]
         assert_eq!((d.blocks.menu, d.dash.filters.list[0].active), (None, active));
     }
 
+    /// Review 8: a toast is no part of the menu, so a click on it closes the
+    /// menu as a click anywhere else does.
+    #[test]
+    fn a_click_on_a_toast_closes_the_menu() {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut d = board(BOARD);
+        d.dash.chrome = crate::dash::spec::Chrome::Always;
+        d.toast(crate::dash::ui::motion::State::Done, "toast over the board".into());
+        key(&mut d, KeyCode::Char('f'));
+        let s = screen(&d, 160, 40);
+        assert!(d.blocks.menu.is_some(), "{s}");
+        let (y, row) = s.lines().enumerate().find(|(_, r)| r.contains("toast over the board")).expect(&s);
+        let x = row[..row.find("toast over").unwrap()].chars().count() as u16;
+        let focus = d.focus;
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y as u16, modifiers: KeyModifiers::NONE });
+        assert_eq!((d.blocks.menu, d.focus, d.popup.is_none()), (None, focus, true), "{s}");
+    }
+
     #[test]
     fn clicks_open_choose_and_close_and_a_command_is_resolved_again() {
         let mut d = board(BOARD);

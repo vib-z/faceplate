@@ -742,7 +742,7 @@ impl Dash {
             let r = Rect::new(area.right() - w, area.bottom() - 1, w, 1);
             f.render_widget(ratatui::widgets::Clear, r);
             f.render_widget(Paragraph::new(line), r);
-            self.hit(r, Hit::Popup);
+            self.hit(r, Hit::Toast);
             return;
         };
         let r = Rect::new(area.right() - w, y, w, h.min(area.bottom().saturating_sub(y)));
@@ -766,7 +766,7 @@ impl Dash {
             r,
         );        // A toast draws data over whatever panel is under it: what it says
         // is its own, never that panel's.
-        self.hit(r, Hit::Popup);
+        self.hit(r, Hit::Toast);
     }
 
     /// The log of every toast, newest first.

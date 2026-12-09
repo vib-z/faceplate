@@ -81,9 +81,7 @@ impl Dash {
                 // natural height, and a long text would push the others to
                 // their least: it starts at no more than 8 rows and grows
                 // into what is left. `--print` has no bottom.
-                if p.kind == Kind::Text {
-                    need.natural = if self.print { rows } else { rows.min(8) };
-                }
+                need.natural = if self.print { rows } else { rows.min(8) };
                 need.max = rows.clamp(5, 60).max(need.natural);
             }
         }
@@ -1058,6 +1056,15 @@ text = """
         wrapped, and not as tall as its one source line. The words go on for a while so that \
         the paragraph wraps to many more rows than the eight a text panel used to start at, \
         and the last word is the one the test looks for, past all of them: ZZEND";
+
+    /// A typewriter at rest draws its text as a text panel does.
+    #[test]
+    fn print_shows_a_typewriter_whole() {
+        let long = [LONG; 3].join(" ").replacen("ZZEND", "", 2);
+        let mut d = text_board(&format!("[[panel]]\ntitle = \"Tw\"\nkind = \"typewriter\"\ntext = \"{long}\"\n"));
+        let s = print(&mut d, 100);
+        assert!(s.contains("ZZEND"), "{s}");
+    }
 
     #[test]
     fn a_long_paragraph_shows_whole_live_when_there_is_room() {

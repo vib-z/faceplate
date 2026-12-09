@@ -1748,7 +1748,7 @@ See [the runbook](https://example.com/run).
 """
 ```
 
-A text panel is as tall as the rows its text draws at the panel's width: wrapped lines, and a table's borders and ruled rows, count. `height = N` sets the box instead. On a live board the box starts at up to 8 rows and grows into rows the board has spare until it shows every line, up to 60, then scrolls. `--print` draws the whole text. While the board runs, a text panel with a source keeps the tallest box it has had at that width, so a report that comes back shorter does not move the panels under it.
+A text or typewriter panel is as tall as the rows its text draws at the panel's width: wrapped lines, and a table's borders and ruled rows, count. `height = N` sets the box instead. On a live board the box starts at up to 8 rows and grows into rows the board has spare until it shows every line, up to 60, then scrolls. `--print` draws the whole text. While the board runs, a text panel with a source keeps the tallest box it has had at that width, so a report that comes back shorter does not move the panels under it.
 
 A table (GitHub's pipe tables, read by pulldown-cmark) fits the panel: when it is too wide, the widest columns narrow first and their cells wrap inside them, and wrapped rows are ruled off from each other. Too narrow for about three cells a column, or for any header's longest word, each row is drawn as `Header: value` lines instead. A `\|` in a cell, in a code span too, is a pipe; an unescaped `|` in a code span still splits the cell, as the spec says. A short row gets empty cells and a long one is cut to the header. Links in cells link as anywhere else; a label and its address link only within their own cell.
 

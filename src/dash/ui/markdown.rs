@@ -298,6 +298,14 @@ fn table(
         // between rows; the header is drawn, and noted, again for each.
         // An empty cell draws no line, so a ragged table cannot draw many
         // more lines than it has characters.
+        // With no body rows, the header's cells are a line each.
+        if rows.len() == 1 {
+            let at = noted();
+            for h in rows[0].iter().filter(|h| !h.is_empty()) {
+                out.push(Line::from(inline(h, head, pal)));
+                starts.push((i, at));
+            }
+        }
         for (r, row) in rows.iter().enumerate().skip(1) {
             let at = noted();
             for (h, v) in rows[0].iter().zip(row).filter(|(_, v)| !v.is_empty()) {
@@ -841,6 +849,15 @@ pub(in crate::dash::ui) mod tests {
         assert!(lines.len() < 1000, "{} lines", lines.len());
         let t = "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | | 3 |";
         assert_eq!(text(&render(t, &pal, 12)), ["a: 1", "", "a: 1", "c: 3"]);
+    }
+
+    #[test]
+    fn a_header_only_table_too_narrow_for_a_grid_draws_its_header() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let t = "| alpha | beta |\n|---|---|\nafter";
+        assert_eq!(text(&render(t, &pal, 8)), ["alpha", "beta", "after"]);
+        let each = render_by_line(t, &pal, 8);
+        assert_eq!(each.iter().map(|e| e.0.len()).collect::<Vec<_>>(), [2, 0, 1]);
     }
 
     #[test]

@@ -1773,10 +1773,12 @@ impl Dash {
         }
     }
 
-    /// Header, every panel at its natural height, footer: `--print` draws this tall.
+    /// Header, every panel `--print` draws at its natural height, footer:
+    /// `--print` draws this tall.
     pub fn screen_height(&self, width: u16) -> u16 {
         let mode = super::layout::Mode::of_width(width);
-        2 + super::layout::natural_height(&self.needs(width, mode), mode)
+        let ids = self.places(self.board_order());
+        2 + super::layout::natural_height(&self.needs_of(&ids, width, mode), mode)
     }
 
     fn panel_color(&self, i: usize) -> Color {

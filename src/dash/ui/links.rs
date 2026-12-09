@@ -1179,6 +1179,12 @@ G [the notes in notes.md](docs/notes.md)
             ("[A.MD](b.md)", false),
             ("[a.md/](b.md)", false),
             ("[dir/a.md](b.md)", false),
+            // Review 6: a zero-width character inside a `.md` word.
+            ("[a.m\u{200b}d](b.md)", false),
+            ("[a.\u{200b}md](b.md)", false),
+            ("[see a.m\u{200b}d](b.md)", false),
+            ("[a.m\u{2060}d](b.md)", false),
+            ("[a\u{feff}.md](b.md)", false),
         ] {
             let d = text_board(&dir, &format!("Q {src} end"));
             let (rows, b) = draw_at(&d, 120, 10);

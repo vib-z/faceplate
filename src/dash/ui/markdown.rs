@@ -287,12 +287,13 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     // text. A `.md` word may name its own file from another
                     // folder. The label is searched as drawn, without its
                     // zero-width characters.
-                    let lower = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect::<String>().to_lowercase();
+                    let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
+                    let lower = drawn.to_lowercase();
                     let other = !(super::links::is_web(&url) || super::links::is_md(&url))
                         || (url != label
                             && (lower.contains("http://")
                                 || lower.contains("https://")
-                                || label.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).any(|w| {
+                                || drawn.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).any(|w| {
                                     let named = url == w || url.ends_with(&format!("/{w}"));
                                     !named && super::links::is_md(w)
                                 })));

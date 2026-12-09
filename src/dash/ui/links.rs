@@ -940,6 +940,41 @@ G [the notes in notes.md](docs/notes.md)
         assert_eq!(d.md_at(x, y).as_deref(), Some("docs/notes.md"), "a label naming its own file still links");
     }
 
+    /// Review 4's table: an address glued to another character, or in
+    /// capitals, got a label past the rule above.
+    #[test]
+    fn a_label_with_an_address_anywhere_in_it_links_nowhere_else() {
+        let dir = scratch("glued");
+        for (src, label) in [
+            ("[Docs:https://good.example/x](https://evil.example/y)", true),
+            ("[x,https://good.example/x](https://evil.example/y)", true),
+            ("[HTTPS://good.example/x](https://evil.example/y)", true),
+            ("[go\u{200b}https://good.example/x](https://evil.example/y)", true),
+            ("[see:a.md](b.md)", false),
+            ("[A.MD](b.md)", false),
+            ("[a.md/](b.md)", false),
+            ("[dir/a.md](b.md)", false),
+        ] {
+            let d = text_board(&dir, &format!("Q {src} end"));
+            let (rows, b) = draw_at(&d, 120, 10);
+            let screen = rows.join("\n");
+            let (x, y) = at(&rows, "Q ");
+            let (x, y) = (x + 2, y);
+            let on: Vec<String> = d.links.borrow().iter().filter(|l| l.area.contains(ratatui::layout::Position { x, y })).map(|l| l.target.clone()).collect();
+            assert_eq!(on, Vec::<String>::new(), "{src}:\n{screen}");
+            assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{src}:\n{screen}");
+            if label {
+                let (x, y) = at(&rows, "https://evil.example/y");
+                assert!(d.links.borrow().iter().any(|l| l.area.contains(ratatui::layout::Position { x, y })), "the address itself still links:\n{screen}");
+            }
+        }
+        // Words with no address still link.
+        let d = text_board(&dir, "Q [the http notes](https://good.example/x) end");
+        let (rows, _) = draw_at(&d, 120, 10);
+        let (x, y) = at(&rows, "the http");
+        assert!(d.links.borrow().iter().any(|l| l.area.contains(ratatui::layout::Position { x, y })), "{}", rows.join("\n"));
+    }
+
     /// A board of one text panel holding `text`, in `dir`.
     fn text_board(dir: &std::path::Path, text: &str) -> Dash {
         let spec = format!("title = \"P\"\n[[panel]]\ntitle = \"Text\"\nkind = \"text\"\ntext = '''\n{text}\n'''\n");

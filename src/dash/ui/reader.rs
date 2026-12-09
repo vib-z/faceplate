@@ -337,17 +337,25 @@ mod tests {
 
     #[test]
     fn the_reader_on_a_1_mb_file_of_links_draws_quickly() {
+        // About 1x its first 100 lines.
+        const K: u128 = 5;
         let dir = scratch("big");
         let big: String = (0..20_000).map(|n| format!("line {n} with https://x.dev/{n} and doc{n}.md\n")).collect();
         std::fs::write(dir.join("big.md"), &big[..big.len().min((1 << 20) - 1)]).unwrap();
+        let lines: String = big.lines().take(100).map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join("screen.md"), lines).unwrap();
+        let mut s = board(&dir);
+        s.open_reader("screen.md");
+        draw(&s);
+        let screen = ms(|| drop(draw(&s)));
         let mut d = board(&dir);
         d.open_reader("big.md");
         assert!(d.status.is_none(), "{:?}", d.status);
         draw(&d);
-        let t = std::time::Instant::now();
-        let (rows, _) = draw(&d);
-        let ms = t.elapsed().as_millis();
-        assert!(ms < 250, "a frame of the reader on 1 MB took {ms} ms");
+        let mut rows = vec![];
+        let t = ms(|| rows = draw(&d).0);
+        // As a frame of its first 100 lines: the rest is not drawn again.
+        assert!(t <= K * screen + 50, "a frame of the reader on 1 MB took {t} ms, on its first 100 lines {screen} ms");
         let (x, y) = at(&rows, "https://x.dev/1 ");
         assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
         let (x, y) = at(&rows, "doc1.md");
@@ -358,16 +366,24 @@ mod tests {
     /// 280 ms a frame (debug).
     #[test]
     fn the_reader_on_a_1_mb_file_of_one_line_draws_quickly() {
+        // About 1x its first 10 KB; review 2: 280 ms, 70x.
+        const K: u128 = 5;
         let dir = scratch("oneline");
         let big: String = (0..40_000).map(|n| format!("word https://x.dev/{n} and doc{n}.md ")).collect();
         std::fs::write(dir.join("big.md"), &big[..big.len().min((1 << 20) - 1)]).unwrap();
+        std::fs::write(dir.join("screen.md"), &big[..big[..10_000].rfind(' ').unwrap()]).unwrap();
+        let mut s = board(&dir);
+        s.open_reader("screen.md");
+        draw(&s);
+        let screen = ms(|| drop(draw(&s)));
         let mut d = board(&dir);
         d.open_reader("big.md");
         assert!(d.status.is_none(), "{:?}", d.status);
         draw(&d);
         let mut rows = vec![];
         let t = ms(|| rows = draw(&d).0);
-        assert!(t < 100, "a frame of the reader on one 1 MB line took {t} ms");
+        // As a frame of its first 10 KB: the line is not wrapped whole again.
+        assert!(t <= K * screen + 50, "a frame of the reader on one 1 MB line took {t} ms, on its first 10 KB {screen} ms");
         let (x, y) = at(&rows, "https://x.dev/1 ");
         assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
         let (x, y) = at(&rows, "doc1.md");
@@ -555,11 +571,31 @@ mod tests {
         }
     }
 
+    /// The reader opened on `text` as `name`, and the CPU time of its
+    /// first frame at each width in turn, the base a hostile file of the
+    /// same size is timed against: a slow machine slows both alike.
+    fn reader_frames_ms(dir: &std::path::Path, name: &str, text: &str, ws: &[u16]) -> (Dash, Vec<u128>) {
+        std::fs::write(dir.join(name), text).unwrap();
+        let mut d = board(dir);
+        d.open_reader(name);
+        assert!(d.status.is_none(), "{:?}", d.status);
+        let t = ws.iter().map(|&w| ms(|| drop(draw_at(&d, w, 30)))).collect();
+        (d, t)
+    }
+
+    /// Plain lines of the same size as `text`, with no table in them.
+    fn plain_like(text: &str) -> String {
+        "ab\n".repeat(text.len() / 3)
+    }
+
     /// Review 12: a header of one long word is never in a grid, and its
     /// `Header: value` lines drew the header again for every row: a 49 KB
-    /// file drew 224,000 rows in 14.7 s (dev).
+    /// file drew 224,000 rows in 14.7 s (dev). Each first frame is timed
+    /// against plain lines of the file's size.
     #[test]
     fn a_table_with_a_long_header_and_many_rows_draws_quickly() {
+        // 14x plain on the 49 KB file, 2x on 1 MB; before the fix, 449x.
+        const K: u128 = 40;
         let dir = scratch("hostile");
         let file = |rows: usize| format!("| {} |\n|---|\n{}", "h".repeat(1000), "|a\n".repeat(rows));
         let small = file(16_000);
@@ -568,14 +604,15 @@ mod tests {
         assert!(big.len() < 1 << 20);
         for (name, text) in [("small.md", small), ("big.md", big)] {
             let lines = text.lines().count();
+            let (_, plain) = reader_frames_ms(&dir, &format!("plain-{name}"), &plain_like(&text), &[150, 40]);
             std::fs::write(dir.join(name), text).unwrap();
             let mut d = board(&dir);
             d.open_reader(name);
             assert!(d.status.is_none(), "{:?}", d.status);
-            for w in [150, 40] {
+            for (w, plain) in [150, 40].into_iter().zip(plain) {
                 let mut rows = vec![];
                 let t = ms(|| rows = draw_at(&d, w, 30).0);
-                assert!(t < 3_000, "{name} at {w}: the first frame took {t} ms");
+                assert!(t <= K * plain + 50, "{name} at {w}: the first frame took {t} ms, plain lines of its size {plain} ms");
                 let screen = rows.join("\n");
                 assert!(screen.contains("h…: a") && !screen.contains(&"h".repeat(40)), "{name} at {w}:\n{screen}");
                 let Some(Popup::Reader { drawn, .. }) = &d.popup else { panic!() };
@@ -645,6 +682,8 @@ mod tests {
     /// 1 MB of them took 22 s (dev) for the first frame.
     #[test]
     fn rows_past_the_cap_are_not_read_again_as_a_table() {
+        // 2.7x plain at most; before the fix, 39x.
+        const K: u128 = 8;
         let dir = scratch("recap");
         let mb = (1usize << 20) - 1100;
         let row30 = format!("{}\n", "|-".repeat(30));
@@ -654,15 +693,12 @@ mod tests {
             ("one.md", format!("|h\n|-\n{}", "|-\n".repeat(mb / 3)), &[8][..]),
         ];
         for (name, text, ws) in files {
-            std::fs::write(dir.join(name), text).unwrap();
+            let plain = plain_like(&text);
             for &w in ws {
-                let mut d = board(&dir);
-                d.open_reader(name);
-                assert!(d.status.is_none(), "{:?}", d.status);
-                let t = ms(|| {
-                    draw_at(&d, w, 30);
-                });
-                assert!(t < 3_000, "{name} at {w}: the first frame took {t} ms");
+                let (_, base) = reader_frames_ms(&dir, &format!("plain-{name}"), &plain, &[w]);
+                let (mut d, t) = reader_frames_ms(&dir, name, &text, &[w]);
+                let (t, base) = (t[0], base[0]);
+                assert!(t <= K * base + 50, "{name} at {w}: the first frame took {t} ms, plain lines of its size {base} ms");
                 press(&mut d, KeyCode::End);
                 let (rows, _) = draw_at(&d, w, 30);
                 assert!(rows.iter().any(|r| r.contains("│|-")), "{name} at {w}: the last rows drawn as they are:\n{}", rows.join("\n"));

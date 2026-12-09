@@ -704,21 +704,29 @@ columns = ["[].name", "[].path"]
 
     #[test]
     fn cells_are_read_only_from_the_rows_drawn() {
+        // 20,000 rows cost about 2.5x 30 rows.
+        const K: u128 = 5;
         let dir = scratch("rows");
         let mut d = board(&dir);
-        let rows: Vec<Value> = (0..20_000).map(|n| serde_json::json!({"name": format!("n{n}"), "path": format!("doc{n}.md")})).collect();
-        let result = serde_json::json!({"content": [{"type": "text", "text": Value::Array(rows).to_string()}]});
-        d.set_fetched(0, super::super::Fetched { at: 1, result });
-        draw(&d);
-        let t = std::time::Instant::now();
-        for _ in 0..3 {
-            draw(&d);
-        }
-        let ms = t.elapsed().as_millis() / 3;
+        // Three frames after the first, of a table of `n` rows.
+        let frames = |d: &mut Dash, n: usize| {
+            let rows: Vec<Value> = (0..n).map(|n| serde_json::json!({"name": format!("n{n}"), "path": format!("doc{n}.md")})).collect();
+            let result = serde_json::json!({"content": [{"type": "text", "text": Value::Array(rows).to_string()}]});
+            d.set_fetched(0, super::super::Fetched { at: 1, result });
+            draw(d);
+            ms(|| {
+                for _ in 0..3 {
+                    draw(d);
+                }
+            })
+        };
+        let screen = frames(&mut board(&dir), 30);
+        let ms = frames(&mut d, 20_000);
         let readable: Vec<String> = d.readable.borrow().iter().map(|(p, _)| p.clone()).collect();
         assert!(readable.contains(&"doc0.md".to_string()) && !readable.contains(&"doc19999.md".to_string()), "{readable:?}");
         assert!(readable.len() < 30, "only the rows in view: {}", readable.len());
-        assert!(ms < 250, "a frame of a 20,000-row table took {ms} ms");
+        // As a screen of rows, as it reads only those.
+        assert!(ms <= K * screen + 50, "three frames of a 20,000-row table took {ms} ms, of 30 rows {screen} ms");
     }
 
     #[test]
@@ -1226,23 +1234,29 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
     }
 
     /// Review 2's timings (debug build): a screen of opening marks took up
-    /// to 3.5 s, and 20,000 targets with a space 3 s. Now under 0.1 s each
-    /// when run alone; the bounds leave room for a loaded machine.
+    /// to 3.5 s, and 20,000 targets with a space 3 s. Each is timed against
+    /// the same find on plain letters or targets with no space.
     #[test]
     fn find_is_quick_on_runs_of_opening_marks_and_many_spaced_targets() {
+        // About 1.6x a screen of `a` at most; review 2: up to 3.5 s, 400x.
+        const K: u128 = 5;
         let one = strs(&["docs/plan.md"]);
         for mark in ["(", "|", "\"", "*", "_", "["] {
             let row = mark.repeat(400);
             let b = buf(&vec![row.as_str(); 100]);
             let t = ms(|| assert!(find(&b, &one, &whole(&b)).is_empty()));
-            assert!(t < 1000, "find on 400x100 of {mark} took {t} ms");
+            let b = buf(&vec!["a".repeat(400).as_str(); 100]);
+            let plain = ms(|| assert!(find(&b, &one, &whole(&b)).is_empty()));
+            assert!(t <= K * plain + 50, "find on 400x100 of {mark} took {t} ms, of a {plain} ms");
         }
         let spaced: Vec<String> = (0..20_000).map(|n| format!("my notes {n}.md")).collect();
         let row = "see my notes 7.md and my notes 19999.md, then more words to fill the row out to its end here and there ok";
         let b = buf(&vec![row; 60]);
         let mut found = vec![];
         let t = ms(|| found = find(&b, &spaced, &whole(&b)));
-        assert!(t < 500, "find with 20,000 spaced targets took {t} ms");
+        let bare: Vec<String> = (0..20_000).map(|n| format!("my-notes-{n}.md")).collect();
+        let plain = ms(|| drop(find(&b, &bare, &whole(&b))));
+        assert!(t <= K * plain + 50, "find with 20,000 spaced targets took {t} ms, bare ones {plain} ms");
         assert_eq!(found.iter().filter(|l| l.area.y == 0).map(|l| l.target.as_str()).collect::<Vec<_>>(), ["my notes 7.md", "my notes 19999.md"]);
     }
 
@@ -1271,7 +1285,9 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         let b = buf(&vec![row.as_str(); 100]);
         let areas = vec![(b.area, b.area); 2000];
         let took = ms(|| assert!(find(&b, &[], &areas).is_empty()));
-        assert!(took < 50, "400x100 under 2000 panels, no targets: {took} ms");
+        let walk = ms(|| assert!(find(&b, &strs(&["docs/plan.md"]), &areas).is_empty()));
+        // Before, no targets walked the rows as one does.
+        assert!(took * 10 <= walk, "400x100 under 2000 panels, no targets: {took} ms, one target {walk} ms");
     }
 
     /// The time of a frame after the first, on a board of one panel.

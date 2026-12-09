@@ -38,6 +38,10 @@ image = { version = "0.25", default-features = false }
 ratatui-image = { version = "11", default-features = false, features = ["crossterm", "image-defaults"] }
 # rustls with the platform verifier: the OS certificate store, no system OpenSSL.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# Markdown tables (GFM) in text panels and the reader; the rest is drawn by hand.
+pulldown-cmark = { version = "0.13.6", default-features = false }
+# Already built for ratatui: column widths of table cells.
+unicode-width = "0.2"
 
 [dev-dependencies]
 rmcp = { version = "=3.12.1", default-features = false, features = ["client", "server", "transport-io", "transport-async-rw"] }

@@ -317,6 +317,15 @@ impl Dash {
             let top = self.hits.borrow().iter().rev().find(|(_, h)| *h == Hit::Popup).map(|(r, _)| r.y);
             links.retain(|l| Some(l.area.y) != top);
         }
+        // A link lies in a panel or a popup: the footer names a path the
+        // owner clicked, and that is no second place it is drawn.
+        {
+            let hits = self.hits.borrow();
+            links.retain(|l| {
+                let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
+                hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup) && r.contains(pos))
+            });
+        }
         // The palette lists only what is on screen, not a text panel's
         // scrolled-off lines.
         let shown: std::collections::HashSet<&str> = links.iter().map(|l| l.target.as_str()).collect();
@@ -1017,6 +1026,31 @@ value = "[].path"
         let rows: Vec<u16> = rows.iter().enumerate().filter(|(_, r)| r.contains("│in.md")).map(|(y, _)| y as u16).collect();
         let linked: Vec<u16> = d.links.borrow().iter().map(|l| l.area.y).collect();
         assert!(rows.len() > 10 && rows == linked, "{rows:?} {linked:?}");
+    }
+
+    /// Review 7: a missing or refused path is named in the footer, and that
+    /// copy made the spec's own path count as data.
+    #[test]
+    fn the_footer_naming_a_path_leaves_it_the_specs_own() {
+        const P: &str = "../outside/free.md";
+        let top = scratch("footer");
+        let (dir, out) = (top.join("board"), top.join("outside"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let spec = format!("title = \"Root\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = \"Read {P} now.\"\n");
+        for w in [150, 100, 60] {
+            let _ = std::fs::remove_file(out.join("free.md"));
+            let mut d = spec_board(&dir, &spec, "");
+            let (rows, _) = draw_at(&d, w, 24);
+            let p = at(&rows, P);
+            click(&mut d, p);
+            let (rows, _) = draw_at(&d, w, 24);
+            assert!(rows.last().unwrap().contains(P), "the footer names it:\n{}", rows.join("\n"));
+            assert!(d.readable.borrow().contains(&(P.to_string(), true)), "{:?}", d.readable.borrow());
+            std::fs::write(out.join("free.md"), "# Free").unwrap();
+            click(&mut d, p);
+            assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "free.md"), "{w} wide: {:?}", d.status);
+        }
     }
 
     #[test]

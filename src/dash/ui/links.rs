@@ -1208,10 +1208,20 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "p5.md"), "{:?} {:?}", d.popup, d.status);
     }
 
+    /// This thread's CPU time: what the work costs, not how long the
+    /// scheduler kept it waiting while other tests ran beside it.
+    pub(in crate::dash::ui) fn cpu_now() -> std::time::Duration {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `t` is a valid timespec for the call to write into.
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+        std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    }
+
+    /// The CPU time `f` takes, in ms: a loaded machine does not stretch it.
     pub(in crate::dash::ui) fn ms(f: impl FnOnce()) -> u128 {
-        let t = std::time::Instant::now();
+        let t = cpu_now();
         f();
-        t.elapsed().as_millis()
+        (cpu_now() - t).as_millis()
     }
 
     /// Review 2's timings (debug build): a screen of opening marks took up

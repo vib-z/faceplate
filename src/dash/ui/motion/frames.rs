@@ -105,6 +105,7 @@ mod tests {
     use super::super::Clock;
     use super::super::tests::{NOW, sample};
     use super::*;
+    use crate::dash::ui::links::tests::cpu_now;
     use ratatui::{TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
 
     /// Everything written to the terminal, readable from the test.
@@ -217,15 +218,6 @@ mod tests {
         d.hold_still();
         tick(&mut f, &mut t, &d, 19);
         assert_eq!(tick(&mut f, &mut t, &d, 20), 0);
-    }
-
-    /// This thread's CPU time: what a frame costs, not how long the
-    /// scheduler kept it waiting while other tests ran beside it.
-    fn cpu_now() -> Duration {
-        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        // SAFETY: `t` is a valid timespec for the call to write into.
-        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
-        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
     }
 
     /// The median CPU time of 30 frames drawn from scratch (draw, compare,

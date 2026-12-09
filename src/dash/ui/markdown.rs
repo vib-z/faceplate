@@ -32,13 +32,13 @@ pub fn note(t: &str) {
 }
 
 /// A bare word that is an address or a path, without the marks before it
-/// or the punctuation after it.
+/// or the punctuation after it, and without a table row's pipes.
 fn note_word(chars: &[char]) {
     let end = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
     let word: String = chars[..end].iter().collect();
-    let mut w = word.trim_start_matches(['(', '[', '"', '\'', '*', '_', '`']);
+    let mut w = word.trim_start_matches(['(', '[', '"', '\'', '*', '_', '`', '|']);
     loop {
-        let t = w.trim_end_matches(['.', ',', ';', ':', '!', '?', '`', '*', '_', '"', '\'']);
+        let t = w.trim_end_matches(['.', ',', ';', ':', '!', '?', '`', '*', '_', '"', '\'', '|']);
         // A closing bracket stays when it closes one the word opened.
         let t = match t.chars().last() {
             Some(c @ (')' | ']')) if t.matches(c).count() > t.matches(if c == ')' { '(' } else { '[' }).count() => {
@@ -675,6 +675,16 @@ pub(in crate::dash::ui) mod tests {
         noted.sort();
         noted.dedup();
         assert_eq!(noted, ["LAUNCH-CALENDAR.md", "a.md", "b.md", "c.md", "d.md", "e.md"]);
+    }
+
+    /// Review 13: a table row drawn as it is, past the cap, has no space
+    /// after its pipe, and its path was noted with the pipes.
+    #[test]
+    fn a_path_between_pipes_is_noted_without_them() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        take();
+        render("|docs/r771.md| v |\n|https://x.dev/a|", &pal, 80);
+        assert_eq!(take(), ["docs/r771.md", "https://x.dev/a"]);
     }
 
     #[test]

@@ -62,7 +62,7 @@ Panel fields:
 | `columns` | table | paths, or `{ path, title, format, priority, meter, spark, delta, range }`: see [Tables](#tables) |
 | `max` | gauge | a number or a path |
 | `warn`, `bad` | kpi, meter, level | a reading at or past the line takes the warn or bad tone and says so; a crossing pulses twice and posts a toast. `warn` above `bad` means low readings are the bad ones |
-| `text` | text | Markdown: headings, lists, tasks, code, quotes, links (below) |
+| `text` | text | Markdown: headings, lists, tasks, code, quotes, tables, links (below) |
 | `format` | numbers | `number` (1,234.5), `int`, `compact` (1.2k), `money` ($1,234.50), `percent`; plus `prefix` and `suffix`. From 1e15 up, every format prints 1.0e30. A number too small for its places prints 4.0e-3, not 0, except in `int`. |
 | `sort`, `limit` | series | `desc`, `asc` or `label`; keep the first N. A pie sorts `desc` and keeps 6 slices by default, folding the rest into Other |
 | `id`, `size`, `height`, `color` | all | name for actions, width, rows, a colour for this panel |
@@ -1720,7 +1720,7 @@ A path walks the tool's result: `structuredContent` when the server sends it, el
 - A string that holds JSON (Meta Ads sends `"ad_entities": "[{...}]"`) is read as that JSON, so `ad_entities[].name` walks it.
 - A text panel with a source and no `value` shows the source's whole text: a Markdown report, or prose a tool sends instead of rows.
 
-A `text` panel draws Markdown one line per source line, so it scrolls like the text it is:
+A `text` panel draws Markdown one line per source line, so it scrolls like the text it is, except a table:
 
 | Markdown | Drawn |
 |---|---|
@@ -1734,6 +1734,7 @@ A `text` panel draws Markdown one line per source line, so it scrolls like the t
 | `**bold**`, `*italic*`, `` `code` `` | bold, italic, code in the accent role |
 | `[the runbook](https://example.com/run)` | `the runbook ‹https://example.com/run›`, so a capture keeps the address |
 | `[the plan](docs/plan.md)`, a bare `docs/plan.md` | `the plan ‹docs/plan.md›` and `docs/plan.md`, underlined: a click opens the reader |
+| a table: a header row, a `\|:--\|:-:\|--:\|` row, then rows up to a blank line | a grid with box borders, the header bold, each column aligned as its delimiter says (see below) |
 
 ```toml
 [[panel]]
@@ -1747,7 +1748,23 @@ See [the runbook](https://example.com/run).
 """
 ```
 
-A one-line summary shows the first line without its markup.
+A table (GitHub's pipe tables, read by pulldown-cmark) fits the panel: when it is too wide, the widest columns narrow first and their cells wrap inside them, and wrapped rows are ruled off from each other. Too narrow for about three cells a column, each row is drawn as `Header: value` lines instead. A `\|` in a cell, in a code span too, is a pipe; an unescaped `|` in a code span still splits the cell, as the spec says. A short row gets empty cells and a long one is cut to the header. Links in cells link as anywhere else; a label and its address link only within their own cell.
+
+```markdown
+| Day | What | Owner |
+|:----|:----:|------:|
+| Tue 15 | X thread, then [Reddit](https://reddit.com/r/ClaudeCode) | me |
+```
+
+```
+┌────────┬─────────────────────────────────────────────────────────┬───────┐
+│ Day    │                          What                           │ Owner │
+├────────┼─────────────────────────────────────────────────────────┼───────┤
+│ Tue 15 │ X thread, then Reddit ‹https://reddit.com/r/ClaudeCode› │    me │
+└────────┴─────────────────────────────────────────────────────────┴───────┘
+```
+
+A one-line summary shows the first line without its markup; a table row as its cells, `Day · What · Owner`.
 
 Links in a `text` panel, in `changelog` notes and in the reader are clickable:
 

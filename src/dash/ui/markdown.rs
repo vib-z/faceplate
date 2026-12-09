@@ -410,13 +410,14 @@ fn wrap_cell(spans: &[Span<'static>], w: usize) -> Vec<Vec<Span<'static>>> {
     use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
     // What a terminal draws as one: a character with the zero-width ones
     // after it, and the character after a joiner while the whole is at
-    // most 2 cells, as an emoji sequence is.
+    // most 2 cells, as an emoji sequence is: measured with the U+FE0F that
+    // may follow it, so `👨‍⚕️` is one.
     let mut units: Vec<(String, Style)> = vec![];
     let mut join = false;
     for s in spans {
         for c in s.content.chars() {
             match units.last_mut() {
-                Some(u) if c.width() == Some(0) || (join && format!("{}{c}", u.0).width() <= 2) => u.0.push(c),
+                Some(u) if c.width() == Some(0) || (join && format!("{}{c}\u{FE0F}", u.0).width() <= 2) => u.0.push(c),
                 _ => units.push((c.to_string(), s.style)),
             }
             join = c == '\u{200D}';
@@ -876,6 +877,18 @@ pub(in crate::dash::ui) mod tests {
                 assert!(widths(&lines).iter().all(|&g| g == widths(&lines)[0] && g <= w as usize), "{w}: {:?}", text(&lines));
             }
         }
+    }
+
+    /// Review 13: a sequence that joins a text-style symbol, `👨‍⚕️`, was
+    /// measured before its U+FE0F, as 3 cells, and split in two.
+    #[test]
+    fn an_emoji_joined_to_a_symbol_with_its_selector_is_one_unit() {
+        for e in ["👨\u{200d}⚕\u{fe0f}", "👩\u{200d}⚖\u{fe0f}", "🤷\u{200d}♂\u{fe0f}", "🏴\u{200d}☠\u{fe0f}", "👨\u{200d}👩\u{200d}👧"] {
+            let rows = wrap_cell(&[Span::raw(e)], 1);
+            assert_eq!(rows.len(), 1, "{e:?}: {rows:?}");
+        }
+        // Letters joined still keep to 2 cells a unit.
+        assert_eq!(wrap_cell(&[Span::raw("a\u{200d}b\u{200d}c\u{200d}d")], 2).len(), 2);
     }
 
     #[test]

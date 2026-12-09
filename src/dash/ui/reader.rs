@@ -404,6 +404,19 @@ mod tests {
     }
 
     #[test]
+    fn an_emoji_table_draws_at_every_width_in_a_panel_and_the_reader() {
+        let dir = scratch("emoji-table");
+        std::fs::write(dir.join("t.md"), super::super::markdown::tests::EMOJI).unwrap();
+        let panel = text_board(&dir, super::super::markdown::tests::EMOJI);
+        let mut reader = board(&dir);
+        reader.open_reader("t.md");
+        for w in 16..=200 {
+            draw_at(&panel, w, 30);
+            draw_at(&reader, w, 30);
+        }
+    }
+
+    #[test]
     fn a_table_in_the_reader_links_and_keeps_its_line_across_a_resize() {
         let dir = scratch("table-reader");
         std::fs::write(dir.join("plan.md"), "# The plan").unwrap();

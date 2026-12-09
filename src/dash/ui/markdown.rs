@@ -278,7 +278,7 @@ fn table(
             .collect();
         let mut cols: Vec<usize> = (0..n).map(|c| cells.iter().map(|row| span_width(&row[c])).max().unwrap_or(0).max(1)).collect();
         // Too wide: the widest column gives a cell at a time.
-        let room = width - (3 * n + 1);
+        let room = width.saturating_sub(3 * n + 1);
         while cols.iter().sum::<usize>() > room {
             let (k, _) = cols.iter().enumerate().rev().max_by_key(|&(_, w)| *w).unwrap();
             cols[k] -= 1;
@@ -339,7 +339,9 @@ fn table(
             let mut l = vec![Span::styled("│", line)];
             for ((cell, &w), a) in row.iter().zip(&cols).zip(&aligns) {
                 let text = cell.get(y).cloned().unwrap_or_default();
-                let gap = w - span_width(&text);
+                // ponytail: a letter wider than its column passes it, by a
+                // cell; it cannot panic.
+                let gap = w.saturating_sub(span_width(&text));
                 let left = match a {
                     pulldown_cmark::Alignment::Right => gap,
                     pulldown_cmark::Alignment::Center => gap / 2,
@@ -358,47 +360,59 @@ fn table(
 }
 
 /// `spans` wrapped at words into lines `w` cells wide; a word longer than
-/// a line is broken where it reaches the end.
+/// a line is broken where it reaches the end. A line is measured whole, as
+/// ratatui measures it: `⚠️` is two cells, though its characters sum to one.
 fn wrap_cell(spans: &[Span<'static>], w: usize) -> Vec<Vec<Span<'static>>> {
-    use unicode_width::UnicodeWidthChar;
-    let chars: Vec<(char, Style)> = spans.iter().flat_map(|s| s.content.chars().map(move |c| (c, s.style))).collect();
-    let cw = |c: char| c.width().unwrap_or(0);
-    let mut lines: Vec<Vec<(char, Style)>> = vec![vec![]];
-    let mut used = 0;
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    // What a terminal draws as one: a character with the zero-width ones
+    // after it, and the character after a joiner.
+    let mut units: Vec<(String, Style)> = vec![];
+    let mut join = false;
+    for s in spans {
+        for c in s.content.chars() {
+            match units.last_mut() {
+                Some(u) if join || c.width() == Some(0) => u.0.push(c),
+                _ => units.push((c.to_string(), s.style)),
+            }
+            join = c == '\u{200D}';
+        }
+    }
+    let width = |l: &[(String, Style)], more: &[(String, Style)]| {
+        l.iter().chain(more).map(|u| u.0.as_str()).collect::<String>().width()
+    };
+    let mut lines: Vec<Vec<(String, Style)>> = vec![vec![]];
     let mut k = 0;
-    while k < chars.len() {
-        let space = chars[k].0 == ' ';
-        let e = (k..chars.len()).find(|&e| (chars[e].0 == ' ') != space).unwrap_or(chars.len());
-        let word = &chars[k..e];
-        let ww: usize = word.iter().map(|c| cw(c.0)).sum();
+    while k < units.len() {
+        let space = units[k].0 == " ";
+        let e = (k..units.len()).find(|&e| (units[e].0 == " ") != space).unwrap_or(units.len());
+        let word = &units[k..e];
         k = e;
-        if used > 0 && used + ww > w {
+        let cur = lines.last().unwrap();
+        if !cur.is_empty() && width(cur, word) > w {
             lines.push(vec![]);
-            used = 0;
             if space {
                 continue;
             }
         }
-        for &(c, st) in word {
-            if used > 0 && used + cw(c) > w {
+        for u in word {
+            let cur = lines.last().unwrap();
+            if !cur.is_empty() && width(cur, std::slice::from_ref(u)) > w {
                 lines.push(vec![]);
-                used = 0;
             }
-            lines.last_mut().unwrap().push((c, st));
-            used += cw(c);
+            lines.last_mut().unwrap().push(u.clone());
         }
     }
     lines
         .into_iter()
         .map(|mut l| {
-            while l.last().is_some_and(|c| c.0 == ' ') {
+            while l.last().is_some_and(|u| u.0 == " ") {
                 l.pop();
             }
             let mut out: Vec<Span<'static>> = vec![];
-            for (c, st) in l {
+            for (u, st) in l {
                 match out.last_mut() {
-                    Some(s) if s.style == st => s.content.to_mut().push(c),
-                    _ => out.push(Span::styled(c.to_string(), st)),
+                    Some(s) if s.style == st => s.content.to_mut().push_str(&u),
+                    _ => out.push(Span::styled(u, st)),
                 }
             }
             out
@@ -591,7 +605,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::dash::ui) mod tests {
     use super::*;
 
     #[test]
@@ -770,6 +784,27 @@ mod tests {
         let lines = render("| 名 | x |\n|---|---|\n| 日本語日本語日本語 | y |", &pal, 14);
         assert_eq!(text(&lines)[3..6], ["│ 日本語 │ y │", "│ 日本語 │   │", "│ 日本語 │   │"]);
         assert!(widths(&lines).iter().all(|&w| w == widths(&lines)[0] && w <= 14), "{:?}", text(&lines));
+    }
+
+    /// Review 11's table: an emoji with U+FE0F is two cells, as ratatui
+    /// draws it, where its characters sum to one.
+    pub(in crate::dash::ui) const EMOJI: &str = "| Check | Status | Notes |\n|---|---|---|\n\
+        | Build passes on main | ⚠️ flaky | rerun the job twice |\n| Docs | ✔️ | fine |\n";
+
+    #[test]
+    fn an_emoji_in_a_squeezed_cell_never_passes_its_column() {
+        let pal = Palette::preset(crate::theme::Preset::Terminal);
+        let more = "| a | b | c |\n|:-:|--:|:-:|\n\
+            | ⚠️ ✔️ 1️⃣ ❤️ go | 👨‍👩‍👧 🇯🇵 日本 ✅ | ⚠️⚠️⚠️ ✔️✔️ ℹ️ |\n\
+            | ok ⚠️ | 1️⃣ two ❤️ | ❤️❤️❤️❤️ 👨‍👩‍👧👨‍👩‍👧 |";
+        for t in [EMOJI, more] {
+            for w in 16..=200u16 {
+                let lines = render(t, &pal, w);
+                if text(&lines)[0].starts_with('┌') {
+                    assert!(widths(&lines).iter().all(|&g| g == widths(&lines)[0] && g <= w as usize), "{w}: {:?}", text(&lines));
+                }
+            }
+        }
     }
 
     #[test]

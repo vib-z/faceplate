@@ -170,6 +170,36 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<usize>) -> Vec<
     out
 }
 
+/// A delimiter row as far as its characters go, `|:--|--:|`; pulldown-cmark
+/// has the last word on whether it makes a table.
+fn delimiter_row(t: &str) -> bool {
+    let t = t.trim();
+    t.contains('-') && t.chars().all(|c| "|:- \t".contains(c))
+}
+
+/// A table's alignments and the source text of each cell, header row
+/// first, as pulldown-cmark reads `block`; none if it reads no table there,
+/// or one that is not the whole block. A ragged row is padded with empty
+/// cells, and `\|` in a cell is a pipe, in a code span too.
+fn parse_table(block: &str) -> Option<(Vec<pulldown_cmark::Alignment>, Vec<Vec<String>>)> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let mut aligns = None;
+    let mut rows: Vec<Vec<String>> = vec![];
+    for (ev, range) in Parser::new_ext(block, Options::ENABLE_TABLES).into_offset_iter() {
+        match ev {
+            Event::Start(Tag::Table(a)) if aligns.is_none() && block[..range.start].trim().is_empty() => aligns = Some(a),
+            Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(vec![]),
+            Event::Start(Tag::TableCell) => rows.last_mut()?.push(block[range].trim().replace("\\|", "|")),
+            _ => {}
+        }
+    }
+    let aligns = aligns?;
+    for r in &mut rows {
+        r.resize(aligns.len(), String::new());
+    }
+    Some((aligns, rows))
+}
+
 /// `[ ] rest` or `[x] rest`: a task and whether it is done.
 fn task(item: &str) -> Option<(bool, &str)> {
     let rest = item
@@ -183,11 +213,30 @@ fn task(item: &str) -> Option<(bool, &str)> {
 /// One line of text without its markup, for a one-line summary.
 pub fn plain(line: &str) -> String {
     let t = line.trim_start();
+    // A table row is its cells, `Day · What · Owner`; its delimiter row
+    // is nothing. The row is read under a header as wide as it could be.
+    if t.starts_with('|') {
+        if delimiter_row(t) {
+            return String::new();
+        }
+        let n = t.matches('|').count();
+        if let Some((_, rows)) = parse_table(&format!("|{}\n|{}\n{t}", "x|".repeat(n), "-|".repeat(n)))
+            && let Some(row) = rows.get(1)
+        {
+            let k = row.iter().rposition(|c| !c.is_empty()).map_or(0, |k| k + 1);
+            return row[..k].iter().map(|c| bare(c)).collect::<Vec<_>>().join(" · ");
+        }
+    }
     let t = t.trim_start_matches('#').trim_start();
     let t = ["- ", "* ", "+ ", "> "]
         .iter()
         .find_map(|m| t.strip_prefix(m))
         .unwrap_or(t);
+    bare(t)
+}
+
+/// `t`'s inline markup dropped.
+fn bare(t: &str) -> String {
     let pal = Palette::preset(crate::theme::Preset::Terminal);
     inline(t, Style::default(), &pal)
         .iter()
@@ -433,6 +482,14 @@ mod tests {
         assert_eq!(styled(&lines[8], "main").style.fg, Some(pal.accent));
         let link = styled(&lines[9], "the runbook").style;
         assert!(link.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn a_table_row_sums_up_as_its_cells() {
+        assert_eq!(plain("| Day | **What** | Owner |"), "Day · What · Owner");
+        assert_eq!(plain("|:----|:----:|------:|"), "");
+        assert_eq!(plain("| x \\| y | `p \\| q` |"), "x | y · p | q");
+        assert_eq!(plain("| 1 |  | 3 |"), "1 ·  · 3");
     }
 
     #[test]

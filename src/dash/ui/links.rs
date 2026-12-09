@@ -96,6 +96,9 @@ const FNV: u64 = 0xcbf29ce484222325;
 /// its rect and the rect of its text inside: a later one covers an earlier
 /// one. A link lies in one text area, and its label only in the address's.
 pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Link> {
+    if targets.is_empty() {
+        return vec![];
+    }
     let mut whole: std::collections::HashMap<u64, Vec<Vec<char>>> = Default::default();
     let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
     let mut longest = 0;
@@ -841,6 +844,17 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
             let (plain, marks) = (time("a"), time("("));
             assert!(marks < 5 * plain + 50, "with {n} letters noted, 400x100 of ( took {marks} ms, of a {plain} ms");
         }
+    }
+
+    /// Review 4: with nothing to find, `find` still built its table of
+    /// owners and walked every row, each frame of a board with no links.
+    #[test]
+    fn find_does_nothing_when_there_is_nothing_to_find() {
+        let row = "x".repeat(400);
+        let b = buf(&vec![row.as_str(); 100]);
+        let areas = vec![(b.area, b.area); 2000];
+        let took = ms(|| assert!(find(&b, &[], &areas).is_empty()));
+        assert!(took < 50, "400x100 under 2000 panels, no targets: {took} ms");
     }
 
     /// The time of a frame after the first, on a board of one panel.

@@ -2983,8 +2983,10 @@ impl Dash {
                     .flat_map(|l| l.styled_graphemes(Style::default()))
                     .all(|g| g.symbol.cell_width() <= most)
         };
-        let body = reader::wrap(marked, w.saturating_sub(4), false).rows;
-        let rows = body.len();
+        let wrapped = reader::wrap(marked, w.saturating_sub(4), false);
+        // Cut short, it counts as past the most rows, so y never takes it.
+        let rows = if wrapped.cut { super::command::MOST_ROWS + 1 } else { wrapped.rows.len() };
+        let body = wrapped.rows;
         let extra = if buttons.is_empty() { 2 } else { 4 };
         let h = (rows + extra).min(area.height.saturating_sub(2) as usize) as u16;
         let body_h = h.saturating_sub(extra as u16);

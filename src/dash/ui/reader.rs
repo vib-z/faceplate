@@ -73,6 +73,8 @@ pub(super) struct Wrapped {
     pub rows: Vec<Line<'static>>,
     /// The first of `rows` each row of `area` became.
     pub first: Vec<usize>,
+    /// The text had more rows than a Buffer holds, and the rest are left out.
+    pub cut: bool,
 }
 
 /// Wraps `lines` at width `w`, as a wrapped `Paragraph` would, into rows
@@ -91,7 +93,8 @@ pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
     let p = Paragraph::new(lines).wrap(Wrap { trim });
     // ponytail: a text past 65,535 rows (1 MB under 16 columns) is cut
     // there, as a Buffer's height is a u16.
-    let h = p.line_count(w).min(u16::MAX as usize) as u16;
+    let all = p.line_count(w);
+    let h = all.min(u16::MAX as usize) as u16;
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(Rect::new(0, 0, w.saturating_add(over), h));
     p.render(area, &mut buf);
@@ -100,7 +103,7 @@ pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
         first.push(rows.len());
         rows_of(&buf, w, y, &mut rows);
     }
-    Wrapped { buf, area, rows, first }
+    Wrapped { buf, area, rows, first, cut: all > h as usize }
 }
 
 /// Row `y` of `b` as lines of spans, cut into pieces no wider than `w`:

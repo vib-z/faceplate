@@ -3015,6 +3015,99 @@ kind = "text"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Pages the open question to its end in tall frames, then answers y:
+    /// its rows, and whether y took it.
+    fn page_to_end(d: &mut Dash) -> (usize, bool) {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut t = Terminal::new(TestBackend::new(60, 30_000)).unwrap();
+        loop {
+            t.draw(|f| d.draw(f)).unwrap();
+            let r = d.review().expect("a question is open");
+            let Some(Popup::Confirm { scroll, .. } | Popup::ReadOnly { scroll, .. }) = &d.popup else { unreachable!() };
+            if (*scroll).min(r.rows.saturating_sub(r.page)) + r.page >= r.rows {
+                break;
+            }
+            d.key(KeyEvent::from(KeyCode::PageDown));
+        }
+        d.a_moment_later();
+        let rows = d.review().unwrap().rows;
+        let e = d.key(KeyEvent::from(KeyCode::Char('y')));
+        (rows, matches!(e, Some(Effect::Run { .. } | Effect::ReadOnly(true))))
+    }
+
+    /// Past 65,535 rows a question cannot be scrolled whole, so y is
+    /// refused even with every row the popup can reach paged through.
+    fn too_long(n: usize, open: &dyn Fn(usize) -> Dash) -> (usize, bool) {
+        let mut d = open(n);
+        let (rows, yes) = page_to_end(&mut d);
+        if !yes {
+            assert!(d.status.as_ref().is_some_and(|(s, _)| s.contains("too long to show whole, so it cannot run")), "{rows} rows: {:?}", d.status);
+        }
+        (rows, yes)
+    }
+
+    #[test]
+    fn a_read_only_question_too_long_to_scroll_refuses_y() {
+        let open = |n: usize| {
+            let mut d = Dash::new(Dashboard::parse("title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"d.json\"\n[[panel]]\nsource = \"f\"\ntitle = \"N\"\nkind = \"text\"\n").unwrap(), Palette::preset(Preset::Terminal), vec![]);
+            d.interactive = true;
+            d.popup = Some(Popup::ReadOnly {
+                tools: vec![],
+                commands: vec![std::iter::once("/bin/echo".to_string()).chain((0..n).map(|_| "A=1".to_string())).collect()],
+                servers: vec![],
+                sessions: false,
+                scroll: 0,
+                review: Default::default(),
+            });
+            d
+        };
+        let (rows, yes) = too_long(65_400, &open);
+        assert!(yes && rows <= command::MOST_ROWS, "{rows}");
+        let (rows, yes) = too_long(65_600, &open);
+        assert!(!yes && rows > command::MOST_ROWS, "{rows}");
+    }
+
+    /// An exec action's confirm, from a board, with `n` arguments.
+    fn exec_confirm(n: usize) -> Dash {
+        let args = vec!["\"A=1\""; n].join(", ");
+        let spec = format!("title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"d.json\"\n[[panel]]\ntitle = \"N\"\nsource = \"f\"\nkind = \"text\"\n[[action]]\nkey = \"e\"\nlabel = \"Run\"\nexec = [\"/usr/bin/env\", {args}, \"true\"]\nconfirm = \"Run it?\"\n");
+        let mut d = Dash::new(Dashboard::parse(&spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = true;
+        d.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('e')));
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })), "no confirm: {:?}", d.status);
+        d
+    }
+
+    #[test]
+    fn a_confirm_too_long_to_scroll_refuses_y() {
+        let (rows, yes) = too_long(65_399, &exec_confirm);
+        assert!(yes && rows <= command::MOST_ROWS, "{rows}");
+        let (rows, yes) = too_long(65_599, &exec_confirm);
+        assert!(!yes && rows > command::MOST_ROWS, "{rows}");
+    }
+
+    #[test]
+    fn an_input_too_long_to_scroll_refuses_y() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        // Typed into the Input popup, the text is one argument, cut by
+        // character into rows of the confirm that follows.
+        let open = |n: usize| {
+            let spec = "title = \"t\"\n[[source]]\nid = \"f\"\nfile = \"d.json\"\n[[panel]]\ntitle = \"N\"\nsource = \"f\"\nkind = \"text\"\n[[action]]\nkey = \"m\"\nlabel = \"Say\"\ninput = \"Say\"\nexec = [\"/bin/echo\", \"{input}\"]\nconfirm = \"Say it?\"\n";
+            let mut d = Dash::new(Dashboard::parse(spec).unwrap(), Palette::preset(Preset::Terminal), vec![]);
+            d.interactive = true;
+            d.key(KeyEvent::from(KeyCode::Char('m')));
+            let Some(Popup::Input { text, .. }) = &mut d.popup else { panic!("no input: {:?}", d.status) };
+            *text = "x".repeat(n);
+            d.key(KeyEvent::from(KeyCode::Enter));
+            assert!(matches!(d.popup, Some(Popup::Confirm { .. })), "no confirm: {:?}", d.status);
+            d
+        };
+        let (rows, yes) = too_long(65_400 * 54, &open);
+        assert!(yes && rows <= command::MOST_ROWS, "{rows}");
+        let (rows, yes) = too_long(65_600 * 54, &open);
+        assert!(!yes && rows > command::MOST_ROWS, "{rows}");
+    }
+
     /// A popup as a person sees it at `w`×`h`: every row of its body, paged
     /// through with PgDn, and whether `y` then takes it. No rows when the
     /// popup has no room for any.

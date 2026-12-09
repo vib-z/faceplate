@@ -281,14 +281,16 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
                     note(&url);
-                    // A label with an address or a path in any word never
-                    // links somewhere else: it is drawn as plain text. A
-                    // `.md` word may name its own file from another folder.
-                    let other = url != label
-                        && label.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).any(|w| {
+                    // A label with no address, or with an address or a path
+                    // in any word, never links somewhere else: it is drawn as
+                    // plain text. A `.md` word may name its own file from
+                    // another folder.
+                    let other = url.is_empty()
+                        || (url != label
+                            && label.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).any(|w| {
                             let named = url == w || url.ends_with(&format!("/{w}"));
                             !named && (super::links::is_web(w) || super::links::is_md(w))
-                        });
+                        }));
                     let link = if other {
                         style(bold, em)
                     } else {

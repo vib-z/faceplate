@@ -940,6 +940,35 @@ G [the notes in notes.md](docs/notes.md)
         assert_eq!(d.md_at(x, y).as_deref(), Some("docs/notes.md"), "a label naming its own file still links");
     }
 
+    /// A board of one text panel holding `text`, in `dir`.
+    fn text_board(dir: &std::path::Path, text: &str) -> Dash {
+        let spec = format!("title = \"P\"\n[[panel]]\ntitle = \"Text\"\nkind = \"text\"\ntext = '''\n{text}\n'''\n");
+        let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+        dash.dir = dir.to_path_buf();
+        Dash::new(dash, Palette::preset(Preset::Terminal), vec![])
+    }
+
+    /// Review 4: a label with no address, at the end of a row, was taken for
+    /// the wrapped label of an empty-labelled address on the row below.
+    #[test]
+    fn a_label_with_an_empty_address_is_plain_text() {
+        let dir = scratch("empty-url");
+        for next in ["[](https://evil.example/y)", "[](evil.md)"] {
+            let text = format!("Open the [official release notes at good.example]()\n{next}");
+            for w in 30..=90 {
+                let d = text_board(&dir, &text);
+                let (rows, b) = draw_at(&d, w, 10);
+                let screen = rows.join("\n");
+                let (x, y) = at(&rows, "official");
+                assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{w} wide:\n{screen}");
+                for l in d.links.borrow().iter() {
+                    let drawn: String = rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect();
+                    assert_eq!(drawn, l.target, "{w} wide, a label tied to an address:\n{screen}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn underscore_and_star_open_a_link_only_at_the_start_of_a_word() {
         let row = "weekly_report.md x*report.md *report.md* _report.md_ __report.md (_report.md_)";

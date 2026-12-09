@@ -275,8 +275,10 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     let url: String = chars[m + 2..e].iter().collect();
                     note(&url);
                     // An address with no label is drawn as itself, as `<…>`
-                    // is, so no row above can pass for its label.
-                    if label.is_empty() && (super::links::is_web(&url) || super::links::is_md(&url)) {
+                    // is, so no row above can pass for its label. The label
+                    // is read as drawn, without its zero-width characters.
+                    let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
+                    if drawn.is_empty() && (super::links::is_web(&url) || super::links::is_md(&url)) {
                         out.push(Span::styled(url, base.fg(pal.accent).add_modifier(Modifier::UNDERLINED)));
                         k = e + 1;
                         continue;
@@ -285,9 +287,7 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     // with an address anywhere in it, or with a path in any
                     // word, never links somewhere else: it is drawn as plain
                     // text. A `.md` word may name its own file from another
-                    // folder. The label is searched as drawn, without its
-                    // zero-width characters.
-                    let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
+                    // folder. The label is searched as drawn.
                     let lower = drawn.to_lowercase();
                     let other = !(super::links::is_web(&url) || super::links::is_md(&url))
                         || (url != label

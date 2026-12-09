@@ -1404,17 +1404,21 @@ G [the notes in notes.md](docs/notes.md)
     #[test]
     fn a_heading_is_never_the_label_of_an_address_with_none() {
         let dir = scratch("heading");
-        for (text, widths) in [
-            ("# good.example\n[](https://evil.example/y)", 20..=60),
-            ("# Release notes at good.example\n[](https://evil.example/y)", 20..=60),
-            ("# good.example\n[](evil.md)", 16..=40),
-        ] {
+        let rows = [
+            ("# good.example", "https://evil.example/y", 20..=60),
+            ("# Release notes at good.example", "https://evil.example/y", 20..=60),
+            ("# good.example", "evil.md", 16..=40),
+        ];
+        // Review 7: a label of zero-width characters is drawn as none.
+        let labels = ["", "\u{200b}", "\u{feff}", "\u{2060}", "\u{200d}\u{200b}"];
+        for (label, (head, addr, widths)) in labels.iter().flat_map(|l| rows.clone().map(|r| (l, r))) {
+            let text = format!("{head}\n[{label}]({addr})");
             for w in widths {
-                let d = text_board(&dir, text);
+                let d = text_board(&dir, &text);
                 let (rows, _) = draw_at(&d, w, 10);
                 let screen = rows.join("\n");
                 let (_, head) = at(&rows, "good.example");
-                assert!(d.links.borrow().iter().all(|l| l.area.y != head), "{w} wide, the heading links:\n{screen}");
+                assert!(d.links.borrow().iter().all(|l| l.area.y != head), "{label:?}, {w} wide, the heading links:\n{screen}");
                 let Some(whole) = ["https://evil.example/y", "evil.md"].into_iter().find(|t| screen.contains(t)) else { continue };
                 let (x, y) = at(&rows, whole);
                 assert!(d.links.borrow().iter().any(|l| l.area.contains(ratatui::layout::Position { x, y })), "the address still links, {w} wide:\n{screen}");

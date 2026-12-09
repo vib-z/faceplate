@@ -15,7 +15,7 @@ use ratatui::{
     symbols,
     text::{Line, Span},
     widgets::{
-        Axis, Block, BorderType, Chart, Dataset, GraphType, Paragraph, Wrap,
+        Axis, Block, BorderType, Chart, Dataset, GraphType, Paragraph,
         canvas::{Canvas, Points},
     },
 };
@@ -412,7 +412,8 @@ impl Dash {
 
     /// Lines of text in the panel, wrapped: the compact form of most charts.
     fn text_lines(&self, f: &mut Frame, r: Rect, lines: Vec<Line<'static>>) {
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), r);
+        let rows = super::reader::wrap(lines, r.width, true).rows;
+        f.render_widget(Paragraph::new(rows.into_iter().take(r.height as usize).collect::<Vec<_>>()), r);
     }
 
     // -----------------------------------------------------------------------

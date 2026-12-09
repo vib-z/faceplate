@@ -12,7 +12,7 @@ use ratatui::{
     widgets::{
         canvas::{Canvas, Points},
         Axis, Block, BorderType, Chart, Clear, Dataset, GraphType,
-        LineGauge, Paragraph, Sparkline, SparklineBar, Wrap,
+        LineGauge, Paragraph, Sparkline, SparklineBar,
     },
 };
 use serde_json::Value;
@@ -2621,15 +2621,15 @@ impl Dash {
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
-        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let all = text.line_count(r.width);
+        let rows = reader::wrap(lines, r.width, false).rows;
+        let all = rows.len();
         // Rewrapped wider, an old offset can pass the end: keep the last lines.
-        let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize)).min(u16::MAX as usize) as u16;
-        let text = text.scroll((scroll, 0));
+        let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize));
         self.wheel.lines.borrow_mut().insert(i, all);
         self.visible.borrow_mut()[i] = r.height as usize;
-        let used = (all as u16).saturating_sub(scroll).min(r.height);
-        f.render_widget(text, r);
+        let shown: Vec<Line> = rows.into_iter().skip(scroll).take(r.height as usize).collect();
+        let used = shown.len() as u16;
+        f.render_widget(Paragraph::new(shown), r);
         // On first data the lines arrive top down.
         self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
     }
@@ -2983,8 +2983,8 @@ impl Dash {
                     .flat_map(|l| l.styled_graphemes(Style::default()))
                     .all(|g| g.symbol.cell_width() <= most)
         };
-        let body = Paragraph::new(marked).wrap(Wrap { trim: false });
-        let rows = body.line_count(w.saturating_sub(4));
+        let body = reader::wrap(marked, w.saturating_sub(4), false).rows;
+        let rows = body.len();
         let extra = if buttons.is_empty() { 2 } else { 4 };
         let h = (rows + extra).min(area.height.saturating_sub(2) as usize) as u16;
         let body_h = h.saturating_sub(extra as u16);
@@ -3050,9 +3050,8 @@ impl Dash {
             Rect::new(r.right().saturating_sub(4), r.y, 3, 1),
             Hit::Close,
         );
-        // Past u16 rows the review has already failed closed.
         f.render_widget(
-            body.scroll((top.min(u16::MAX as usize) as u16, 0)),
+            Paragraph::new(body.into_iter().skip(top).take(body_h as usize).collect::<Vec<_>>()),
             Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
         );
         if let (Some(why), false) = (waiting, inner.is_empty()) {

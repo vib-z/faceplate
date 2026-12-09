@@ -43,31 +43,18 @@ impl Drawn {
                 continue;
             }
             // Wrapped, or a table row's lines: the notes are found in them.
-            // ratatui's wrapper can end a row with a grapheme that passes
-            // the width (`a日b` at 2), and writes it past the area: the
-            // buffer is wider by the widest one, and the rows are cut at `w`.
-            let over = {
-                use ratatui::buffer::CellWidth;
-                lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).map(|g| g.symbol.cell_width()).max().unwrap_or(0)
-            };
-            let p = Paragraph::new(lines).wrap(Wrap { trim: false });
-            // ponytail: a line past 65,535 rows (1 MB under 16 columns) is
-            // cut there, as a Buffer's height is a u16.
-            let h = p.line_count(w).clamp(1, u16::MAX as usize) as u16;
-            let area = Rect::new(0, 0, w, h);
-            let mut b = Buffer::empty(Rect::new(0, 0, w.saturating_add(over.min(w)), h));
-            p.render(area, &mut b);
+            let wr = wrap(lines, w, false);
             let base = d.rows.len();
-            d.rows.extend((0..h).map(|y| row_line(&b, area, y)));
-            d.notes.extend((0..h).map(|_| vec![]));
+            d.notes.extend(wr.rows.iter().map(|_| vec![]));
+            d.rows.extend(wr.rows);
             if noted.is_empty() {
                 d.first_rows.push(d.rows.len());
                 continue;
             }
             noted.sort();
             noted.dedup();
-            for l in find(&b, &noted, &[(area, area)]) {
-                let row = &mut d.notes[base + l.area.y as usize];
+            for l in find(&wr.buf, &noted, &[(wr.area, wr.area)]) {
+                let row = &mut d.notes[base + wr.first[l.area.y as usize]];
                 if !row.contains(&l.target) {
                     row.push(l.target);
                 }
@@ -78,33 +65,81 @@ impl Drawn {
     }
 }
 
-/// Row `y` of `b`, within `area`, as a line of spans: a wide letter's
-/// second cell left out, one that passes the area's edge too, the blank
-/// cells at its end dropped, and no colour where the cell had none, so the
-/// reader's background shows through.
-fn row_line(b: &Buffer, area: Rect, y: u16) -> Line<'static> {
+/// `lines` wrapped at width `w`: the scratch buffer they were drawn into,
+/// their area in it, and the rows, none wider than `w`.
+pub(super) struct Wrapped {
+    pub buf: Buffer,
+    pub area: Rect,
+    pub rows: Vec<Line<'static>>,
+    /// The first of `rows` each row of `area` became.
+    pub first: Vec<usize>,
+}
+
+/// Wraps `lines` at width `w`, as a wrapped `Paragraph` would, into rows
+/// that each fit in `w`. Every wrapped Paragraph is drawn through this.
+///
+/// ponytail: works around ratatui-widgets 0.3.2's `WordWrapper`
+/// (`reflow.rs:129`), which can end a row wider than its area and so write
+/// past it: a lost letter, or a panic at the frame's edge. The text is drawn
+/// into a buffer wider by the widest letter, and cells past `w` become a
+/// row of their own after their row. Fixed upstream in ratatui#2680: delete
+/// this, and wrap with `Paragraph` again, once a release has that fix.
+pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
+    use ratatui::buffer::CellWidth;
+    // The wrap leaves out a letter wider than `w`.
+    let over = lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).map(|g| g.symbol.cell_width()).filter(|&c| c <= w).max().unwrap_or(0);
+    let p = Paragraph::new(lines).wrap(Wrap { trim });
+    // ponytail: a text past 65,535 rows (1 MB under 16 columns) is cut
+    // there, as a Buffer's height is a u16.
+    let h = p.line_count(w).min(u16::MAX as usize) as u16;
+    let area = Rect::new(0, 0, w, h);
+    let mut buf = Buffer::empty(Rect::new(0, 0, w.saturating_add(over), h));
+    p.render(area, &mut buf);
+    let (mut rows, mut first) = (vec![], vec![]);
+    for y in 0..h {
+        first.push(rows.len());
+        rows_of(&buf, w, y, &mut rows);
+    }
+    Wrapped { buf, area, rows, first }
+}
+
+/// Row `y` of `b` as lines of spans, cut into pieces no wider than `w`:
+/// a wide letter's second cell left out, the blank cells at each piece's
+/// end dropped, a piece past the first only if it draws something, and no
+/// colour where the cell had none, so the background shows through.
+fn rows_of(b: &Buffer, w: u16, y: u16, out: &mut Vec<Line<'static>>) {
+    use ratatui::buffer::CellWidth;
     use ratatui::style::Color;
     let some = |c: Color| (c != Color::Reset).then_some(c);
-    let mut cells: Vec<(&str, Style)> = vec![];
-    let mut x = area.left();
-    while x < area.right() {
+    let mut pieces: Vec<Vec<(&str, Style)>> = vec![vec![]];
+    let (mut x, mut used) = (b.area.left(), 0);
+    while x < b.area.right() {
         let c = &b[(x, y)];
-        let next = x + Span::raw(c.symbol()).width().max(1) as u16;
-        let sym = if next > area.right() { " " } else { c.symbol() };
-        cells.push((sym, Style { fg: some(c.fg), bg: some(c.bg), underline_color: some(c.underline_color), add_modifier: c.modifier, sub_modifier: Modifier::empty() }));
-        x = next;
-    }
-    while cells.last().is_some_and(|&(s, st)| s == " " && st == Style::default()) {
-        cells.pop();
-    }
-    let mut spans: Vec<Span<'static>> = vec![];
-    for (sym, st) in cells {
-        match spans.last_mut() {
-            Some(sp) if sp.style == st => sp.content.to_mut().push_str(sym),
-            _ => spans.push(Span::styled(sym.to_string(), st)),
+        let cw = c.cell_width().max(1);
+        if used > 0 && used + cw > w {
+            pieces.push(vec![]);
+            used = 0;
         }
+        pieces.last_mut().unwrap().push((c.symbol(), Style { fg: some(c.fg), bg: some(c.bg), underline_color: some(c.underline_color), add_modifier: c.modifier, sub_modifier: Modifier::empty() }));
+        used += cw;
+        x = x.saturating_add(cw);
     }
-    Line::from(spans)
+    for (n, mut cells) in pieces.into_iter().enumerate() {
+        if n > 0 && cells.iter().all(|&(s, _)| s == " ") {
+            continue;
+        }
+        while cells.last().is_some_and(|&(s, st)| s == " " && st == Style::default()) {
+            cells.pop();
+        }
+        let mut spans: Vec<Span<'static>> = vec![];
+        for (sym, st) in cells {
+            match spans.last_mut() {
+                Some(sp) if sp.style == st => sp.content.to_mut().push_str(sym),
+                _ => spans.push(Span::styled(sym.to_string(), st)),
+            }
+        }
+        out.push(Line::from(spans));
+    }
 }
 
 impl Dash {
@@ -521,6 +556,57 @@ mod tests {
             press(&mut d, KeyCode::End);
             let (rows, _) = draw_at(&d, 40, 30);
             assert!(rows.iter().any(|r| r.contains("│|a")), "{name}: the last rows drawn as they are:\n{}", rows.join("\n"));
+        }
+    }
+
+    /// Review 13: a word longer than a text panel, holding a letter ratatui
+    /// counts as 4 cells or more, made the wrap write two cells past the
+    /// panel: at the window's right edge the board crashed.
+    #[test]
+    fn a_text_panel_at_the_window_edge_never_writes_past_it() {
+        let dir = scratch("edge");
+        let chain = |n: usize| format!("क{}", "\u{94d}क".repeat(n - 1));
+        for c in [chain(4), chain(5), chain(8), "त्स्न्य".to_string()] {
+            for p in ["a ", "- ", "> ", ""] {
+                let text = format!("{p}{c}bcdefghijklmnopqrstuvwxyz{c}{c}end");
+                let panel = text_board(&dir, &text);
+                for w in 3..=40 {
+                    draw_at(&panel, w, 16);
+                }
+            }
+        }
+    }
+
+    /// Review 13: a Chinese bullet longer than the window lost a letter at
+    /// every odd width, the one ratatui's wrap put past the edge.
+    #[test]
+    fn a_wrapped_chinese_line_keeps_every_letter() {
+        const CJK: &str = "天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋收冬藏闰余成岁律吕调阳云腾致雨露结为霜金生丽水玉出昆冈";
+        let dir = scratch("cjk");
+        for p in ["", "- ", "> ", "- [ ] ", "a ", "1. "] {
+            let text = format!("{p}{CJK}\n");
+            std::fs::write(dir.join("t.md"), &text).unwrap();
+            let mut reader = board(&dir);
+            reader.open_reader("t.md");
+            // Tall enough for the line at any width: a letter below the
+            // panel's last row is scrolled to, not lost.
+            let spec = format!("title = \"T\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\nsize = \"full\"\nheight = 110\ntext = '''\n{text}'''\n");
+            let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
+            dash.dir = dir.to_path_buf();
+            let panel = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+            panel.hold_still();
+            for w in 4..=120 {
+                let screen = draw_at(&reader, w, 120).0.join("\n");
+                let lost: String = CJK.chars().filter(|&c| !screen.contains(c)).collect();
+                assert!(lost.is_empty(), "the reader on {p:?} at {w} lost {lost}:\n{screen}");
+                // Under 12 columns the board folds the panel to one line.
+                if w < 12 {
+                    continue;
+                }
+                let screen = draw_at(&panel, w, 120).0.join("\n");
+                let lost: String = CJK.chars().filter(|&c| !screen.contains(c)).collect();
+                assert!(lost.is_empty(), "a text panel on {p:?} at {w} lost {lost}:\n{screen}");
+            }
         }
     }
 }

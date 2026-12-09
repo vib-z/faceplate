@@ -43,14 +43,22 @@ impl Drawn {
                 continue;
             }
             // Wrapped, or a table row's lines: the notes are found in them.
+            // ratatui's wrapper can end a row with a grapheme that passes
+            // the width (`a日b` at 2), and writes it past the area: the
+            // buffer is wider by the widest one, and the rows are cut at `w`.
+            let over = {
+                use ratatui::buffer::CellWidth;
+                lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).map(|g| g.symbol.cell_width()).max().unwrap_or(0)
+            };
             let p = Paragraph::new(lines).wrap(Wrap { trim: false });
             // ponytail: a line past 65,535 rows (1 MB under 16 columns) is
             // cut there, as a Buffer's height is a u16.
             let h = p.line_count(w).clamp(1, u16::MAX as usize) as u16;
-            let mut b = Buffer::empty(Rect::new(0, 0, w, h));
-            p.render(b.area, &mut b);
+            let area = Rect::new(0, 0, w, h);
+            let mut b = Buffer::empty(Rect::new(0, 0, w.saturating_add(over.min(w)), h));
+            p.render(area, &mut b);
             let base = d.rows.len();
-            d.rows.extend((0..h).map(|y| row_line(&b, y)));
+            d.rows.extend((0..h).map(|y| row_line(&b, area, y)));
             d.notes.extend((0..h).map(|_| vec![]));
             if noted.is_empty() {
                 d.first_rows.push(d.rows.len());
@@ -58,7 +66,7 @@ impl Drawn {
             }
             noted.sort();
             noted.dedup();
-            for l in find(&b, &noted, &[(b.area, b.area)]) {
+            for l in find(&b, &noted, &[(area, area)]) {
                 let row = &mut d.notes[base + l.area.y as usize];
                 if !row.contains(&l.target) {
                     row.push(l.target);
@@ -70,18 +78,21 @@ impl Drawn {
     }
 }
 
-/// Row `y` of `b` as a line of spans: a wide letter's second cell left out,
-/// the blank cells at its end dropped, and no colour where the cell had
-/// none, so the reader's background shows through.
-fn row_line(b: &Buffer, y: u16) -> Line<'static> {
+/// Row `y` of `b`, within `area`, as a line of spans: a wide letter's
+/// second cell left out, one that passes the area's edge too, the blank
+/// cells at its end dropped, and no colour where the cell had none, so the
+/// reader's background shows through.
+fn row_line(b: &Buffer, area: Rect, y: u16) -> Line<'static> {
     use ratatui::style::Color;
     let some = |c: Color| (c != Color::Reset).then_some(c);
     let mut cells: Vec<(&str, Style)> = vec![];
-    let mut x = b.area.left();
-    while x < b.area.right() {
+    let mut x = area.left();
+    while x < area.right() {
         let c = &b[(x, y)];
-        cells.push((c.symbol(), Style { fg: some(c.fg), bg: some(c.bg), underline_color: some(c.underline_color), add_modifier: c.modifier, sub_modifier: Modifier::empty() }));
-        x += Span::raw(c.symbol()).width().max(1) as u16;
+        let next = x + Span::raw(c.symbol()).width().max(1) as u16;
+        let sym = if next > area.right() { " " } else { c.symbol() };
+        cells.push((sym, Style { fg: some(c.fg), bg: some(c.bg), underline_color: some(c.underline_color), add_modifier: c.modifier, sub_modifier: Modifier::empty() }));
+        x = next;
     }
     while cells.last().is_some_and(|&(s, st)| s == " " && st == Style::default()) {
         cells.pop();
@@ -452,5 +463,30 @@ mod tests {
         draw(&d);
         let back = top_line(&draw(&d).0);
         assert!(back.abs_diff(wide) <= 1, "line {wide} at 150 columns, line {back} back at 150");
+    }
+
+    /// Review 12: a wide letter after a narrow one (`a日b`), or Devanagari,
+    /// made ratatui's wrap write a cell past the reader's buffer at a window
+    /// 4 or 5 columns wide, and the board crashed.
+    #[test]
+    fn the_reader_draws_wide_letters_in_a_tiny_window() {
+        let dir = scratch("tiny");
+        let pal = Palette::preset(Preset::Terminal);
+        for (n, t) in ["a日b本c", "a⚠️b", "क्षत्रिय नमस्ते"].into_iter().enumerate() {
+            for w in 1..=12 {
+                let d = Drawn::new(t, &pal, w);
+                assert!(d.rows.iter().all(|r| r.width() <= w as usize), "{t:?} at {w}: {:?}", d.rows);
+            }
+            let name = format!("t{n}.md");
+            std::fs::write(dir.join(&name), t).unwrap();
+            let mut reader = board(&dir);
+            reader.open_reader(&name);
+            assert!(reader.status.is_none(), "{:?}", reader.status);
+            let panel = text_board(&dir, t);
+            for w in 1..=12 {
+                draw_at(&reader, w, 30);
+                draw_at(&panel, w, 30);
+            }
+        }
     }
 }

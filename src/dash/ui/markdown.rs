@@ -404,10 +404,21 @@ fn wrap_cell(spans: &[Span<'static>], w: usize) -> Vec<Vec<Span<'static>>> {
                 continue;
             }
         }
+        let mut start = lines.last().unwrap().len();
         for u in word {
-            let cur = lines.last().unwrap();
-            if !cur.is_empty() && width(cur, std::slice::from_ref(u)) > w {
-                lines.push(vec![]);
+            let cur = lines.last_mut().unwrap();
+            let u1 = std::slice::from_ref(u);
+            if !cur.is_empty() && width(cur, u1) > w {
+                // A long address breaks after its last `/`, `?`, `&`, `=`
+                // or `#` on the line, if the rest fits on the next.
+                let cut = (start + 1..=cur.len())
+                    .rev()
+                    .find(|&j| ["/", "?", "&", "=", "#"].contains(&cur[j - 1].0.as_str()))
+                    .filter(|&j| width(&cur[j..], u1) <= w)
+                    .unwrap_or(cur.len());
+                let rest = cur.split_off(cut);
+                lines.push(rest);
+                start = 0;
             }
             lines.last_mut().unwrap().push(u.clone());
         }
@@ -859,6 +870,17 @@ pub(in crate::dash::ui) mod tests {
         assert_eq!(text(&render(t, &pal, 8)), ["alpha", "beta", "after"]);
         let each = render_by_line(t, &pal, 8);
         assert_eq!(each.iter().map(|e| e.0.len()).collect::<Vec<_>>(), [2, 0, 1]);
+    }
+
+    #[test]
+    fn a_long_address_in_a_cell_breaks_after_a_slash() {
+        let lines = |t: &str, w| -> Vec<String> {
+            wrap_cell(&[Span::raw(t.to_string())], w).iter().map(|l| l.iter().map(|s| s.content.as_ref()).collect()).collect()
+        };
+        assert_eq!(lines("https://example.com/ClaudeCode", 14), ["https://", "example.com/", "ClaudeCode"]);
+        assert_eq!(lines("see https://x.dev/a?q=1&r=2", 12), ["see", "https://", "x.dev/a?q=1&", "r=2"]);
+        // With no separator to break after, a word breaks where it ends.
+        assert_eq!(lines("abcdefghij", 4), ["abcd", "efgh", "ij"]);
     }
 
     #[test]

@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX } from "@tabler/icons-preact";
+import {
+  IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX, IconCheck, IconCopy,
+  IconFileOff, IconHandClick, IconLock, IconPlug, IconStar, IconTerminal2,
+} from "@tabler/icons-preact";
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
 import { decode, wordmark } from "./motion";
-import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
+import { cellFit, Cmd, ic, Screen, Term, Toml, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = "brew install vib-z/tap/faceplate";
 const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
-const NAV = ["why", "kinds", "recipes", "watch", "agents", "safety", "install"] as const;
+const NAV = ["why", "watch", "agents", "kinds", "recipes", "safety", "install"] as const;
 const DOCS = [
   ["Repository and README", REPO],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
@@ -26,6 +29,19 @@ const MORE = [
   ["stampede", "https://github.com/vib-z/stampede", "Send a task from your phone, and a Claude Code lead does it in Herdr on your Mac with other agents. Nothing is merged, sent or spent until you say yes."],
   ["tremor", "https://github.com/vib-z/tremor", "A calmer layout for the Herdr desktop app, with a live map of every agent, readable Claude Code and Codex chat, and usage per machine."],
   ["herdr-layouts", "https://github.com/vib-z/herdr-layouts", "Seven layouts for the Herdr app, each with its own mod, a recipe and a recorded demo."],
+] as const;
+const RULES = [
+  [IconTerminal2, "Commands ask once.", <>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</>],
+  [IconPlug, "Connectors ask once per tool.", <>You confirm each connector and tool the first time.</>],
+  [IconLock, "MCP tools must be read-only.", <>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</>],
+  [IconFileOff, "Secret files are refused by name.", <>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</>],
+  [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
+] as const;
+const NEXT = [
+  ["faceplate dash NAME", <>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</>],
+  ["faceplate dash check NAME", <>Check a board's TOML and list every problem at once.</>],
+  ["faceplate --print dash NAME", <>Draw a board once, as plain text.</>],
+  ["faceplate --json dash NAME", <>Read a board as JSON, for an agent or a script.</>],
 ] as const;
 
 const same = (h: string) => h;
@@ -45,48 +61,71 @@ function useCaptures() {
   return got;
 }
 
-/** The section on screen: the bar selects it and its pane takes the accent border, as a focused panel does. */
+/** The section on screen, so the nav can mark it, as a focused panel takes the accent border. */
 function useOn() {
   const [on, setOn] = useState("");
   useEffect(() => {
     const io = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) setOn(e.target.id);
     }, { rootMargin: "-45% 0px -50% 0px" });
-    for (const id of ["top", ...NAV, "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
+    for (const id of ["top", "demo", ...NAV, "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
     return () => io.disconnect();
   }, []);
   return on;
 }
 
-/** The bar across the top, in the words of faceplate's own header line. */
-function Bar({ on }: { on: string }) {
+/** The repository's star count, when GitHub answers. Nothing is shown until it does. */
+function useStars() {
+  const [n, set] = useState<number | null>(null);
+  useEffect(() => {
+    fetch("https://api.github.com/repos/vib-z/faceplate").then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j?.stargazers_count > 0) set(j.stargazers_count); }).catch(() => {});
+  }, []);
+  return n;
+}
+
+/** The floating pill: the name, the sections in faceplate's own lowercase, the state line, and GitHub. */
+function Nav({ on }: { on: string }) {
+  const stars = useStars();
   return (
-    <nav class="bar mono" aria-label="Sections">
-      <a class="bar__name" href="#top"><b aria-hidden="true">◆</b> faceplate</a>
-      <div class="bar__wins">
+    <header class="nav">
+      <a class="nav__name mono" href="#top"><b aria-hidden="true">◆</b> faceplate</a>
+      <nav class="nav__links mono" aria-label="Sections">
         {NAV.map((id) => <a href={`#${id}`} aria-current={on === id ? "true" : undefined}>{id}</a>)}
-      </div>
-      <span class="bar__state"><em aria-hidden="true">●</em> live · 91 kinds · 33 recipes</span>
-      <a class="bar__out" href={REPO} aria-label="faceplate on GitHub"><IconBrandGithub {...ic} size={16} /><span>GitHub</span></a>
-    </nav>
+      </nav>
+      <span class="nav__state mono"><em aria-hidden="true">●</em> live · 91 kinds · 33 recipes</span>
+      <a class="nav__gh" href={REPO} aria-label={`faceplate on GitHub${stars !== null ? `, ${stars} stars` : ""}`}>
+        <IconBrandGithub {...ic} size={16} /><span class="nav__ghw">GitHub</span>
+        {stars !== null && <span class="nav__stars mono"><IconStar {...ic} size={12} />{stars}</span>}
+      </a>
+    </header>
   );
 }
 
-/** A pane of the board: a thin rounded border with its title set into the top edge, as faceplate draws a panel. */
-function Pane({ id, title, meta, lit, cls = "", children }: { id?: string; title: string; meta?: string; lit?: boolean; cls?: string; children: preact.ComponentChildren }) {
+/** The install command as a pill: the whole pill copies. A refused clipboard says to select it instead. */
+function InstallPill() {
+  const [said, say] = useState("");
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(INSTALL); say("Copied"); } catch { say("Select and copy"); }
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => say(""), 1600);
+  };
+  const Icon = said === "Copied" ? IconCheck : IconCopy;
   return (
-    <section class={`pane ${cls}`} id={id} data-on={lit || undefined}>
-      <span class="pane__t mono" aria-hidden="true">{title}</span>
-      {meta && <span class="pane__m mono" aria-hidden="true">{meta}</span>}
-      {children}
-    </section>
+    <button type="button" class="pill" onClick={copy} aria-label={`Copy the install command: ${INSTALL}`}>
+      <span class="pill__p mono" aria-hidden="true">$</span><code>{INSTALL}</code>
+      <span class="pill__i"><Icon {...ic} />{said && <span class="pill__said">{said}</span>}</span>
+      <span class="sr" aria-live="polite">{said}</span>
+    </button>
   );
 }
 
 function Name() {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => decode(ref.current!, "faceplate"), []);
-  return <h1 class="mono" aria-label="faceplate"><span ref={ref} aria-hidden="true">faceplate</span><span class="cursor" aria-hidden="true" /></h1>;
+  return <p class="name mono" aria-label="faceplate"><span ref={ref} aria-hidden="true">faceplate</span><span class="cursor" aria-hidden="true" /></p>;
 }
 
 function Wordmark() {
@@ -95,128 +134,153 @@ function Wordmark() {
   return <canvas ref={ref} class="word" aria-hidden="true" />;
 }
 
+/** A section heading in two lines: the claim, then its second half in the muted ink. */
+const H2 = ({ a, b, id }: { a: string; b?: string; id?: string }) => <h2 id={id}>{a}{b && <> <span>{b}</span></>}</h2>;
+
 export function App() {
   const { kinds, recipes, failed: kindsFailed, fit } = useCaptures();
   const on = useOn();
   const drawn = recipes?.filter((r) => r.html).length ?? 15;
+  const gauge = kinds?.find((k) => k.kind === "gauge");
   return (
     <div class="page">
-      <Bar on={on} />
-      <main>
-        <header class="hero" id="top">
-          <div class="hero__say">
-            <div class="hero__name">
-              <Name />
-              <p class="lede">The live board <span>you and your agents both work from.</span></p>
-              <p class="sub">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
-            </div>
-            <div class="hero__do">
-              <Cmd lines={[INSTALL]} />
-              <a class="more" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
-            </div>
-            <dl class="facts">
-              <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
-              <div><dt class="mono">33</dt><dd>ready recipes</dd></div>
-              <div><dt class="mono">1</dt><dd>TOML file per board</dd></div>
-              <div><dt class="mono">--json</dt><dd>for agents, once or as a stream</dd></div>
-            </dl>
+      <a class="skip" href="#main">Skip to content</a>
+      <Nav on={on} />
+      <main id="main">
+        <section class="hero" id="top" aria-labelledby="promise">
+          <Name />
+          <h1 id="promise"><span>The live board</span> <span class="lit">you and your agents both work from.</span></h1>
+          <p class="lede">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
+          <div class="hero__do">
+            <a class="btn-ink" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
+            <InstallPill />
           </div>
-          <div class="pane pane--board" data-on>
-            <Board fit={fit} />
+        </section>
+
+        <section class="demo" id="demo" aria-label="A live board">
+          <div class="frame night">
+            <div class="frame__bar mono" aria-hidden="true"><span class="frame__dots"><i /><i /><i /></span><span>faceplate · showcase board</span><span /></div>
+            <div class="frame__body"><Board fit={fit} /></div>
           </div>
-        </header>
+          <dl class="facts">
+            <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
+            <div><dt class="mono">33</dt><dd>ready recipes</dd></div>
+            <div><dt class="mono">1</dt><dd>TOML file per board</dd></div>
+            <div><dt class="mono">--json</dt><dd>for agents, once or as a stream</dd></div>
+          </dl>
+        </section>
 
-        <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
-          <h2>One board, for you and your agents. <span>The same data, two readers.</span></h2>
-          <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
-          <p class="lead2">faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
-        </Pane>
+        <section class="why" id="why" aria-labelledby="why-h">
+          <H2 id="why-h" a="One board, for you and your agents." b="The same data, two readers." />
+          <div class="why__cols">
+            <p>The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
+            <p>faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+          </div>
+        </section>
 
-        <Pane id="kinds" title="kinds" meta="91 · simulated data" lit={on === "kinds"}>
-          <h2>91 panel kinds. <span>Every capture below is real output.</span></h2>
-          <p class="lead2">One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
+        <section class="bento" aria-label="How it works">
+          <article class="tile tile--dark span-7 reveal" id="watch" aria-labelledby="watch-h">
+            <div class="tile__say">
+              <H2 id="watch-h" a="Watch it run." b="The gallery board, recorded in a terminal." />
+              <p>Type one command. The panels draw in cell by cell, then the numbers and charts update as their sources refresh.</p>
+              <Cmd lines={["faceplate dash gallery"]} />
+            </div>
+            <Term title="faceplate dash gallery">
+              <img src="media/hero.gif" width="1200" height="760" loading="lazy" alt="The gallery board opening in a terminal: panels draw in, then numbers and charts update live" />
+            </Term>
+          </article>
+
+          <article class="tile span-5 reveal" aria-labelledby="toml-h">
+            <div class="tile__say">
+              <H2 id="toml-h" a="One TOML file per board." b="This one draws the gauge below." />
+              <p><code>faceplate dash check NAME</code> checks a board and lists every problem at once.</p>
+            </div>
+            <div class="spec">
+              <div class="spec__bar mono"><span>gauge.toml</span>{gauge?.check && <span class="ok"><IconCheck {...ic} /> passes dash check</span>}</div>
+              {gauge ? <Toml text={gauge.toml} /> : <div class="spec__wait" aria-hidden="true" />}
+              {gauge && <div class="spec__out"><Screen html={gauge.html} cols={60} /></div>}
+            </div>
+          </article>
+
+          <article class="tile tile--dark span-12 tile--wide reveal" id="agents" aria-labelledby="agents-h">
+            <Term title="a market recipe · --json --follow | jq">
+              <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left. On the right, its --json --follow stream through jq: each change event carries a panels array of the panels that changed, printed one title and summary per line" />
+            </Term>
+            <div class="tile__say">
+              <H2 id="agents-h" a="Agents read the same board." b="As JSON, once or as a stream of changes." />
+              <p>Each panel comes with a one-line summary, the same line it draws when it folds. An agent sees what you see without scraping the screen.</p>
+              <Cmd lines={["faceplate --json dash gallery", "faceplate --json --follow dash board.toml | jq -c \\", "  'select(.event == \"change\") | .panels[] | {title, summary}'"]} />
+              <p class="small">The first line works straight after install: the gallery ships in the binary and is read once. <code>--follow</code> streams a board file you write, one event per change, each with a <code>panels</code> array. In the picture: a market recipe on the left, and its stream on the right.</p>
+            </div>
+          </article>
+        </section>
+
+        <section class="sec" id="kinds" aria-labelledby="kinds-h">
+          <div class="sec__head">
+            <H2 id="kinds-h" a="91 panel kinds." b="Every capture below is real output." />
+            <p>One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
+          </div>
           {kindsFailed
             ? <p class="empty">The captures did not load. Run <code>docs/site/build.sh</code>, then serve this folder.</p>
             : <Kinds kinds={kinds} />}
-        </Pane>
+        </section>
 
-        <Pane id="recipes" title="recipes" meta={`33 · ${drawn} drawn here`} lit={on === "recipes"}>
-          <h2>33 recipes. <span>Whole boards to copy, one TOML file each.</span></h2>
-          <p class="lead2">{drawn} of them run on the gallery's simulated feeds, so they are drawn here at 120 columns. Pick one, then click it to see it larger.</p>
+        <section class="sec" id="recipes" aria-labelledby="recipes-h">
+          <div class="sec__head">
+            <H2 id="recipes-h" a="33 recipes." b="Whole boards to copy, one TOML file each." />
+            <p>{drawn} of them run on the gallery's simulated feeds, so they are drawn here at 120 columns. Pick one, then click it to see it larger.</p>
+          </div>
           <Recipes recipes={recipes} />
-        </Pane>
+        </section>
 
-        <Pane id="watch" title="watch" meta="recorded" lit={on === "watch"} cls="duo">
-          <div class="duo__say">
-            <h2>Watch it run. <span>The gallery board, recorded in a terminal.</span></h2>
-            <p>Type one command. The panels draw in cell by cell, then the numbers and charts update as their sources refresh.</p>
-            <Cmd lines={["faceplate dash gallery"]} />
+        <section class="safety" id="safety" aria-labelledby="safety-h">
+          <div class="rule rule--head">
+            <H2 id="safety-h" a="Each kind of source has its own gate." />
           </div>
-          <Term title="faceplate dash gallery">
-            <img src="media/hero.gif" width="1200" height="760" loading="lazy" alt="The gallery board opening in a terminal: panels draw in, then numbers and charts update live" />
-          </Term>
-        </Pane>
+          {RULES.map(([Icon, t, d]) => (
+            <div class="rule reveal">
+              <span class="rule__ic"><Icon {...ic} size={20} /></span>
+              <h3>{t}</h3>
+              <p>{d}</p>
+            </div>
+          ))}
+        </section>
 
-        <Pane id="agents" title="agents" meta="--json" lit={on === "agents"} cls="duo duo--flip">
-          <Term title="a market recipe · --json --follow | jq">
-            <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left. On the right, its --json --follow stream through jq: each change event carries a panels array of the panels that changed, printed one title and summary per line" />
-          </Term>
-          <div class="duo__say">
-            <h2>Agents read the same board. <span>As JSON, once or as a stream of changes.</span></h2>
-            <p>Each panel comes with a one-line summary, the same line it draws when it folds. An agent sees what you see without scraping the screen.</p>
-            <Cmd lines={["faceplate --json dash gallery", "faceplate --json --follow dash board.toml | jq -c \\", "  'select(.event == \"change\") | .panels[] | {title, summary}'"]} />
-            <p class="small">The first line works straight after install: the gallery ships in the binary and is read once. <code>--follow</code> streams a board file you write, one event per change, each with a <code>panels</code> array. In the picture: a market recipe on the left, and its stream on the right.</p>
-          </div>
-        </Pane>
-
-        <Pane id="safety" title="safety" meta="y/N" lit={on === "safety"}>
-          <h2>Each kind of source has its own gate.</h2>
-          <dl class="rules">
-            <div><dt>Commands ask once.</dt><dd>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</dd></div>
-            <div><dt>Connectors ask once per tool.</dt><dd>You confirm each connector and tool the first time.</dd></div>
-            <div><dt>MCP tools must be read-only.</dt><dd>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</dd></div>
-            <div><dt>Secret files are refused by name.</dt><dd>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</dd></div>
-            <div><dt>Actions need you.</dt><dd>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
-          </dl>
-        </Pane>
-
-        <div class="pair" id="install">
-          <Pane title="install" meta="macOS · Linux" lit={on === "install"}>
-            <h2>Install it. <span>One command, then open the gallery.</span></h2>
+        <section class="last" id="install" aria-labelledby="install-h">
+          <div class="last__do">
+            <H2 id="install-h" a="Install it." b="One command, then open the gallery." />
+            <p class="tag mono">macOS · Linux</p>
             <Cmd lines={[INSTALL]} />
-            <p class="lead2">On Linux without Homebrew, the shell installer:</p>
+            <p class="last__or">On Linux without Homebrew, the shell installer:</p>
             <Cmd lines={[CURL]} />
             <Cmd lines={["faceplate dash gallery"]} />
             <dl class="next">
-              <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>
-              <div><dt class="mono">faceplate dash check NAME</dt><dd>Check a board's TOML and list every problem at once.</dd></div>
-              <div><dt class="mono">faceplate --print dash NAME</dt><dd>Draw a board once, as plain text.</dd></div>
-              <div><dt class="mono">faceplate --json dash NAME</dt><dd>Read a board as JSON, for an agent or a script.</dd></div>
+              {NEXT.map(([c, d]) => <div><dt class="mono">{c}</dt><dd>{d}</dd></div>)}
             </dl>
-          </Pane>
-          <Pane title="docs" meta="github.com/vib-z/faceplate">
-            <h2>Read more.</h2>
+          </div>
+          <nav class="last__docs" aria-labelledby="docs-h">
+            <h3 id="docs-h">Read more.</h3>
             <ul class="docs">
               {DOCS.map(([label, href]) => <li><a href={href}><span>{label}</span><IconArrowUpRight {...ic} /></a></li>)}
             </ul>
-          </Pane>
-        </div>
+          </nav>
+        </section>
 
-        <Pane id="creator" title="creator" meta="github.com/vib-z" lit={on === "creator"} cls="duo duo--top">
-          <div class="duo__say">
-            <h2>Made by Vaibhav Rana.</h2>
+        <section class="maker" id="creator" aria-labelledby="maker-h">
+          <div class="maker__say">
+            <h2 id="maker-h">Made by Vaibhav Rana.</h2>
             <p>I'm working toward agents that run an always-on company by themselves, on any machine, acting on live feedback from the real world. Each project below is one piece of that.</p>
             <ul class="links mono">
               {MAKER.map(([label, href, Icon]) => <li><a href={href}><Icon {...ic} />{label}</a></li>)}
             </ul>
           </div>
           <div>
-            <h3 class="mono more-h">More from the creator</h3>
+            <h3 class="maker__h">More from the creator</h3>
             <ul class="docs docs--more">
               {MORE.map(([name, href, say]) => <li><a href={href}><span><b class="mono">{name}</b> {say}</span><IconArrowUpRight {...ic} /></a></li>)}
             </ul>
           </div>
-        </Pane>
+        </section>
       </main>
 
       <footer class="foot">

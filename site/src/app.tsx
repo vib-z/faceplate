@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX } from "@tabler/icons-preact";
+import {
+  IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX, IconFileOff, IconHandClick, IconLock, IconPlug,
+  IconStarFilled, IconTerminal2,
+} from "@tabler/icons-preact";
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
 import { decode, wordmark } from "./motion";
@@ -8,7 +11,11 @@ import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = "brew install vib-z/tap/faceplate";
 const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
-const NAV = ["why", "kinds", "recipes", "watch", "agents", "safety", "install"] as const;
+const NAV = ["kinds", "recipes", "docs"] as const;
+/** Every pane the page lights as it crosses the middle of the screen. Only NAV has a tab in the bar. */
+const PANES = ["top", "why", "kinds", "recipes", "watch", "agents", "safety", "install", "docs", "creator"];
+/** GitHub's own mark, used to link to the repository under GitHub's logo guidelines. */
+const GH = "M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.75 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.82 1.18 3.08 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.15v3.19c0 .31.21.68.79.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z";
 const DOCS = [
   ["Repository and README", REPO],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
@@ -26,6 +33,14 @@ const MORE = [
   ["stampede", "https://github.com/vib-z/stampede", "Send a task from your phone, and a Claude Code lead does it in Herdr on your Mac with other agents. Nothing is merged, sent or spent until you say yes."],
   ["tremor", "https://github.com/vib-z/tremor", "A calmer layout for the Herdr desktop app, with a live map of every agent, readable Claude Code and Codex chat, and usage per machine."],
   ["herdr-layouts", "https://github.com/vib-z/herdr-layouts", "Seven layouts for the Herdr app, each with its own mod, a recipe and a recorded demo."],
+] as const;
+
+const RULES = [
+  [IconTerminal2, "Commands ask once.", <>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</>],
+  [IconPlug, "Connectors ask once per tool.", <>You confirm each connector and tool the first time.</>],
+  [IconLock, "MCP tools must be read-only.", <>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</>],
+  [IconFileOff, "Secret files are refused by name.", <>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</>],
+  [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
 ] as const;
 
 const same = (h: string) => h;
@@ -52,23 +67,48 @@ function useOn() {
     const io = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) setOn(e.target.id);
     }, { rootMargin: "-45% 0px -50% 0px" });
-    for (const id of ["top", ...NAV, "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
+    for (const id of PANES) { const el = document.getElementById(id); if (el) io.observe(el); }
     return () => io.disconnect();
   }, []);
   return on;
 }
 
-/** The bar across the top, in the words of faceplate's own header line. */
-function Bar({ on }: { on: string }) {
+/** The repository's star count once it is above 0. At 0, or when the fetch fails, the button shows no number. */
+function useStars() {
+  const [n, set] = useState<number | null>(null);
+  useEffect(() => {
+    fetch("https://api.github.com/repos/vib-z/faceplate").then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (Number.isFinite(j?.stargazers_count) && j.stargazers_count > 0) set(j.stargazers_count); }).catch(() => {});
+  }, []);
+  return n;
+}
+
+/** Panel Face, faceplate's mark, drawn inline with no tile: the panels take the ink, the right eye the cyan, and the
+ *  prompts and mouth are cut out (evenodd) so the ground shows through. favicon.svg and the PNG icons beside it, and
+ *  docs/media/logo/, carry the same mark. */
+function Mark({ size }: { size: number }) {
   return (
-    <nav class="bar mono" aria-label="Sections">
-      <a class="bar__name" href="#top"><b aria-hidden="true">◆</b> faceplate</a>
-      <div class="bar__wins">
+    <svg class="nav__mark" viewBox="0 0 32 32" width={size} height={size} aria-hidden="true">
+      <path fill="currentColor" fill-rule="evenodd" d="M4,6H15V18H4Z M6,9H8L11,12 8,15H6L9,12Z M11,13H13V15H11Z M4,20H28V26H4Z M8,22H24V24H8Z" />
+      <path fill="#42d6e8" fill-rule="evenodd" d="M17,6H28V18H17Z M19,9H21L24,12 21,15H19L22,12Z M24,13H26V15H24Z" />
+    </svg>
+  );
+}
+
+/** The bar across the top, in the shape of faceplate's own header line: the mark and name, the tabs, then GitHub. */
+function Bar({ on }: { on: string }) {
+  const stars = useStars();
+  return (
+    <header class="bar mono">
+      <a class="bar__name" href="#top"><Mark size={22} />faceplate</a>
+      <nav class="bar__wins" aria-label="Sections">
         {NAV.map((id) => <a href={`#${id}`} aria-current={on === id ? "true" : undefined}>{id}</a>)}
-      </div>
-      <span class="bar__state"><em aria-hidden="true">●</em> live · 91 kinds · 33 recipes</span>
-      <a class="bar__out" href={REPO} aria-label="faceplate on GitHub"><IconBrandGithub {...ic} size={16} /><span>GitHub</span></a>
-    </nav>
+      </nav>
+      <a class="gh" href={REPO} aria-label={`faceplate on GitHub${stars !== null ? `, ${stars} stars` : ""}`}>
+        <svg class="gh__i" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={GH} /></svg><span class="gh__w">GitHub</span>
+        {stars !== null && <span class="gh__stars"><IconStarFilled size={12} aria-hidden="true" />{stars}</span>}
+      </a>
+    </header>
   );
 }
 
@@ -112,7 +152,7 @@ export function App() {
             </div>
             <div class="hero__do">
               <Cmd lines={[INSTALL]} />
-              <a class="more" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
+              <a class="go mono" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
             </div>
             <dl class="facts">
               <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
@@ -128,8 +168,10 @@ export function App() {
 
         <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
           <h2>One board, for you and your agents. <span>The same data, two readers.</span></h2>
+          <div class="cols">
           <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
           <p class="lead2">faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+          </div>
         </Pane>
 
         <Pane id="kinds" title="kinds" meta="91 · simulated data" lit={on === "kinds"}>
@@ -172,16 +214,12 @@ export function App() {
         <Pane id="safety" title="safety" meta="y/N" lit={on === "safety"}>
           <h2>Each kind of source has its own gate.</h2>
           <dl class="rules">
-            <div><dt>Commands ask once.</dt><dd>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</dd></div>
-            <div><dt>Connectors ask once per tool.</dt><dd>You confirm each connector and tool the first time.</dd></div>
-            <div><dt>MCP tools must be read-only.</dt><dd>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</dd></div>
-            <div><dt>Secret files are refused by name.</dt><dd>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</dd></div>
-            <div><dt>Actions need you.</dt><dd>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
+            {RULES.map(([Icon, rule, say]) => <div><dt><Icon {...ic} size={20} />{rule}</dt><dd>{say}</dd></div>)}
           </dl>
         </Pane>
 
-        <div class="pair" id="install">
-          <Pane title="install" meta="macOS · Linux" lit={on === "install"}>
+        <div class="pair">
+          <Pane id="install" title="install" meta="macOS · Linux" lit={on === "install"}>
             <h2>Install it. <span>One command, then open the gallery.</span></h2>
             <Cmd lines={[INSTALL]} />
             <p class="lead2">On Linux without Homebrew, the shell installer:</p>
@@ -194,7 +232,7 @@ export function App() {
               <div><dt class="mono">faceplate --json dash NAME</dt><dd>Read a board as JSON, for an agent or a script.</dd></div>
             </dl>
           </Pane>
-          <Pane title="docs" meta="github.com/vib-z/faceplate">
+          <Pane id="docs" title="docs" meta="github.com/vib-z/faceplate" lit={on === "docs"}>
             <h2>Read more.</h2>
             <ul class="docs">
               {DOCS.map(([label, href]) => <li><a href={href}><span>{label}</span><IconArrowUpRight {...ic} /></a></li>)}
@@ -222,7 +260,7 @@ export function App() {
       <footer class="foot">
         <div class="foot__row">
           <div>
-            <p class="foot__name mono"><b aria-hidden="true">◆</b> faceplate</p>
+            <p class="foot__name mono"><Mark size={20} />faceplate</p>
             <p>The live board you and your agents both work from.</p>
           </div>
           <div class="foot__small">

@@ -96,13 +96,15 @@ function useStars() {
 }
 
 /** Panel Face, faceplate's mark, drawn inline with no tile: the panels take the ink, the right eye the cyan, and the
- *  prompts and mouth are cut out (evenodd) so the ground shows through. favicon.svg and the PNG icons beside it, and
- *  docs/media/logo/, carry the same mark. */
-function Mark({ size }: { size: number }) {
+ *  prompts and mouth are cut out (evenodd) so the ground shows through. Each eye is its own path, so it can blink.
+ *  The hero's copy is cropped to the ink, to stand beside the name like a letter. favicon.svg and the PNG icons
+ *  beside it, and docs/media/logo/, carry the same mark. */
+function Mark({ size, hero }: { size?: number; hero?: boolean }) {
   return (
-    <svg class="nav__mark" viewBox="0 0 32 32" width={size} height={size} aria-hidden="true">
-      <path fill="currentColor" fill-rule="evenodd" d="M4,6H15V18H4Z M6,9H8L11,12 8,15H6L9,12Z M11,13H13V15H11Z M4,20H28V26H4Z M8,22H24V24H8Z" />
-      <path fill="#42d6e8" fill-rule="evenodd" d="M17,6H28V18H17Z M19,9H21L24,12 21,15H19L22,12Z M24,13H26V15H24Z" />
+    <svg class={hero ? "face face--hero" : "face nav__mark"} viewBox={hero ? "4 6 24 20" : "0 0 32 32"} width={size} height={size} aria-hidden="true">
+      <path class="face__eye" fill="currentColor" fill-rule="evenodd" d="M4,6H15V18H4Z M6,9H8L11,12 8,15H6L9,12Z M11,13H13V15H11Z" />
+      <path class="face__eye" fill="#42d6e8" fill-rule="evenodd" d="M17,6H28V18H17Z M19,9H21L24,12 21,15H19L22,12Z M24,13H26V15H24Z" />
+      <path fill="currentColor" fill-rule="evenodd" d="M4,20H28V26H4Z M8,22H24V24H8Z" />
     </svg>
   );
 }
@@ -138,7 +140,7 @@ function Pane({ id, title, meta, lit, cls = "", children }: { id?: string; title
 function Name() {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => decode(ref.current!, "faceplate"), []);
-  return <h1 class="mono" aria-label="faceplate"><span ref={ref} aria-hidden="true">faceplate</span><span class="cursor" aria-hidden="true" /></h1>;
+  return <h1 class="mono" aria-label="faceplate"><Mark hero /><span ref={ref} aria-hidden="true">faceplate</span><span class="cursor" aria-hidden="true" /></h1>;
 }
 
 function Wordmark() {

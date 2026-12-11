@@ -1,4 +1,4 @@
-# faceplate
+# <img src="docs/media/logo/faceplate-mark.svg" width="36" height="36" alt=""> faceplate
 
 Lost track of which of your coding agents is working, stuck or waiting on you? faceplate shows you, with no setup.
 

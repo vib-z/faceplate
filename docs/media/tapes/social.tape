@@ -10,7 +10,7 @@ Set Padding 28
 Hide
 Type "source docs/media/tapes/setup.sh && clear"
 Enter
-Type `clear && printf '\033[?25l\033[1;36m◆ faceplate\033[0m\n\033[2mlive terminal dashboards that you and your agents both read\033[0m' && sleep 5`
+Type `clear && printf '\033[?25l\033[1;36m  faceplate\033[0m\n\033[2mlive terminal dashboards that you and your agents both read\033[0m' && sleep 5`
 Enter
 Sleep 1s
 Show

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Copy, Lightbox, Screen, type Kind, type Recipe, type Shot } from "./ui";
 import { still } from "./motion";
 
@@ -30,6 +30,8 @@ function Card({ k, on, wake, open }: { k: Kind; on: boolean; wake: () => void; o
  * The kinds as one terminal, a panel inside the pane as faceplate nests them: the groups as a tab strip, a `/`
  * prompt line, one group's cards, and a status line. ← → (and Home, End) move between groups, `/` finds across
  * every group, Enter opens a card, Escape clears the search. All 91 are one tab or one search away.
+ * The body takes the group's own height, so the page scrolls straight through it; the tabs and the prompt stick
+ * under the bar and the status line to the foot of the screen while it passes.
  */
 export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const [group, setGroup] = useState("");
@@ -38,7 +40,8 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const [woke, wake] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
+  const term = useRef<HTMLDivElement>(null);
+  const pin = useRef<number | null>(null);
 
   useEffect(() => { // "/" finds, as it does in faceplate
     const key = (e: KeyboardEvent) => {
@@ -59,10 +62,22 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const shown = useMemo(() => (kinds ?? []).filter((k) => (s ? hit(k) : k.group === g)), [kinds, g, s]);
   const shots: Shot[] = useMemo(() => shown.map((k) => ({ name: k.kind, group: k.group, line: k.line, html: k.html, cols: 60, toml: k.toml, check: k.check })), [shown]);
   const gi = groups.indexOf(g);
-  const top = () => { if (body.current) body.current.scrollTop = 0; };
+  /** Before the cards change, note where the terminal's top edge is, so the page does not jump when the group's
+   *  height does. If the edge was already under the bar (you were reading inside the group), the new group starts
+   *  from its first row instead, just under the bar. */
+  const hold = () => { pin.current = term.current?.getBoundingClientRect().top ?? null; };
+  useLayoutEffect(() => {
+    const was = pin.current, el = term.current;
+    pin.current = null;
+    if (was === null || !el) return;
+    const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar")) || 56;
+    const want = was < bar ? bar + 12 : was;
+    const d = el.getBoundingClientRect().top - want;
+    if (Math.abs(d) >= 1) window.scrollBy({ top: d, behavior: "instant" });
+  }, [g, s]);
 
   const pick = (to: string, focus = false) => {
-    setGroup(to); setQ(""); top();
+    hold(); setGroup(to); setQ("");
     if (focus) (tabs.current?.children[groups.indexOf(to)] as HTMLElement | undefined)?.focus();
   };
   const move = (e: KeyboardEvent) => {
@@ -74,9 +89,10 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
 
   return (
     <>
-      <div class="kt inset">
+      <div class="kt inset" ref={term}>
         <span class="inset__t mono" aria-hidden="true">faceplate dash gallery</span>
         <span class="inset__m mono" aria-hidden="true">{kinds?.length ?? 91} kinds</span>
+        <div class="kt__head">
         <div class="kt__tabs mono" role="tablist" aria-label="Groups of panel kinds" ref={tabs} onKeyDown={move}>
           {groups.map((x, i) => (
             <button type="button" role="tab" id={`kt-${i}`} aria-selected={!s && x === g} aria-controls="kt-panel" tabIndex={x === g ? 0 : -1} onClick={() => pick(x)}>
@@ -89,11 +105,12 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
           <span class="kt__slash" aria-hidden="true">/</span>
           <span class="sr">Search all kinds</span>
           <input ref={input} id="find-kind" type="search" placeholder="find a kind, e.g. latency" value={q} autocomplete="off" spellcheck={false}
-            onInput={(e) => { setQ(e.currentTarget.value); top(); }}
-            onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} />
+            onInput={(e) => { hold(); setQ(e.currentTarget.value); }}
+            onKeyDown={(e) => { if (e.key === "Escape") { hold(); setQ(""); e.currentTarget.blur(); } }} />
           <kbd aria-hidden="true">{q ? "esc" : "/"}</kbd>
         </label>
-        <div class="kt__body" ref={body} role="tabpanel" id="kt-panel" tabIndex={0}
+        </div>
+        <div class="kt__body" role="tabpanel" id="kt-panel"
           {...(s ? { "aria-label": `Kinds matching ${q}` } : { "aria-labelledby": `kt-${gi}` })}>
           {!kinds && <div class="grid" aria-hidden="true">{Array.from({ length: 6 }, () => <div class="card card--wait" />)}</div>}
           {kinds && !shown.length && (

@@ -154,16 +154,16 @@ export function App() {
               <Cmd lines={[INSTALL]} />
               <a class="go mono" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
             </div>
-            <dl class="facts">
-              <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
-              <div><dt class="mono">33</dt><dd>ready recipes</dd></div>
-              <div><dt class="mono">1</dt><dd>TOML file per board</dd></div>
-              <div><dt class="mono">--json</dt><dd>for agents, once or as a stream</dd></div>
-            </dl>
           </div>
           <div class="pane pane--board" data-on>
             <Board fit={fit} />
           </div>
+          <dl class="facts">
+            <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
+            <div><dt class="mono">33</dt><dd>ready recipes</dd></div>
+            <div><dt class="mono">1</dt><dd>TOML file per board</dd></div>
+            <div><dt class="mono">--json</dt><dd>for agents, once or as a stream</dd></div>
+          </dl>
         </header>
 
         <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>

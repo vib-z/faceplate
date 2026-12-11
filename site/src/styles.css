@@ -332,8 +332,8 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
   .rules { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .rules div, .rules div:nth-child(n + 4) { grid-column: auto; }
   .hero__say { display: contents; }
-  .pane--board { order: 1; }
-  .hero__do { order: 2; }
+  .hero__do { order: 1; }
+  .pane--board { order: 2; }
   .facts { order: 3; }
   .facts div { flex-direction: column; gap: 2px; padding-bottom: 0; }
   h1 { font-size: min(calc(100cqi / 5.72), 96px); }

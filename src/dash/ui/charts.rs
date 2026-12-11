@@ -15,7 +15,7 @@ use ratatui::{
     symbols,
     text::{Line, Span},
     widgets::{
-        Axis, Block, BorderType, Chart, Dataset, GraphType, Paragraph, Wrap,
+        Axis, Block, BorderType, Chart, Dataset, GraphType, Paragraph,
         canvas::{Canvas, Points},
     },
 };
@@ -412,7 +412,8 @@ impl Dash {
 
     /// Lines of text in the panel, wrapped: the compact form of most charts.
     fn text_lines(&self, f: &mut Frame, r: Rect, lines: Vec<Line<'static>>) {
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), r);
+        let rows = super::reader::wrap(lines, r.width, true).rows;
+        f.render_widget(Paragraph::new(rows.into_iter().take(r.height as usize).collect::<Vec<_>>()), r);
     }
 
     // -----------------------------------------------------------------------
@@ -3504,17 +3505,22 @@ mod tests {
             "[[panel]]\ntitle = \"m\"\nsource = \"s\"\nkind = \"map\"\n",
             serde_json::json!({"r": [{"name": "Small", "lat": 10, "lon": 10, "value": 5}, {"name": "Big", "lat": 10, "lon": 10, "value": 50}]}),
         );
+        d.touched = None;
         let t = panel(&d, 0, 60, 20);
         assert!(text(&t).contains("Big 50") && !text(&t).contains("Small 5"), "{}", text(&t));
         let marker = find(&t, "●");
         mouse(&mut d, MouseEventKind::Down(MouseButton::Left), marker);
         assert!(d.caption_text(0).unwrap().starts_with("Big"), "{:?}", d.caption_text(0));
+        d.last_click.as_mut().unwrap().0 = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), marker);
+        assert!(d.caption_text(0).is_none(), "the second click clears the selected place");
         // Swimlanes: a span's name is part of it, and a bar at the edge
         // keeps its name before it.
         let mut d = one("[[panel]]\ntitle = \"t\"\nsource = \"s\"\nkind = \"timeline\"\n", serde_json::json!({"spans": [
             {"name": "Build", "lane": "CI", "start": "2026-12-05T10:00:00Z", "end": "2026-12-05T10:10:00Z"},
             {"name": "Deploy", "lane": "CI", "start": "2026-12-05T10:40:00Z", "end": "2026-12-05T11:00:00Z"},
         ]}));
+        d.touched = None;
         let t = panel(&d, 0, 60, 8);
         let s = text(&t);
         assert!(s.contains("Build") && s.contains("Deploy ▐") || s.contains("Deploy █"), "{s}");

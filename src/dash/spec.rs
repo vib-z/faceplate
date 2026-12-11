@@ -442,6 +442,8 @@ pub struct PanelSpec {
     pub alert: Option<f64>,
     /// Bar: rank the rows as a leaderboard, with moves and initials.
     pub rank: Option<bool>,
+    /// Tree: draw a value bar and number on each node (default true).
+    pub bars: Option<bool>,
     /// Heatmap: read rows as cohorts and columns as periods, each cell a
     /// share of the cohort's first period.
     pub cohort: Option<bool>,
@@ -511,6 +513,21 @@ impl Via {
             }
             Via::Mcp(Target::Stdio { command }) => format!("{tool} on {}", command.join(" ")),
             Via::Mcp(Target::Http { url }) => format!("{tool} on {url}"),
+            Via::Exec => "a command".into(),
+        }
+    }
+
+    /// `describe` as a confirm shows it: every name and value `quoted`.
+    pub fn shown(&self, tool: &str) -> String {
+        use super::command::quoted;
+        match self {
+            Via::Connector(server) => {
+                format!("{} {} (claude.ai connector, via claude -p)", quoted(server), quoted(tool))
+            }
+            Via::Mcp(Target::Stdio { command }) => {
+                format!("{} on {}", quoted(tool), command.iter().map(|a| quoted(a)).collect::<Vec<_>>().join(" "))
+            }
+            Via::Mcp(Target::Http { url }) => format!("{} on {}", quoted(tool), quoted(url)),
             Via::Exec => "a command".into(),
         }
     }
@@ -1254,13 +1271,23 @@ pub fn writer_word(argv: &[String]) -> Option<String> {
         .find(|w| views::write_verb(w) || WRITER_WORDS.contains(&w.as_str()))
 }
 
-fn expand_home(p: &str) -> PathBuf {
+pub(crate) fn expand_home(p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => {
             PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(rest)
         }
         None => PathBuf::from(p),
     }
+}
+
+/// An exec program written `~/…`, with HOME in front. The program's path
+/// is part of the yes, so a HOME that is unset or not UTF-8 is refused here,
+/// never read lossily or as ".".
+fn home_program(p: &str, home: Option<std::ffi::OsString>) -> Result<String> {
+    let Some(rest) = p.strip_prefix("~/") else { return Ok(p.to_string()) };
+    let home = PathBuf::from(home.ok_or_else(|| anyhow::anyhow!("{p:?} needs HOME set"))?);
+    let home = super::command::utf8(&home, "HOME")?;
+    Ok(std::path::Path::new(home).join(rest).to_str().expect("two UTF-8 parts").to_string())
 }
 
 fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
@@ -1299,7 +1326,7 @@ fn compile_fetch(what: &str, s: &SourceSpec) -> Result<Fetch> {
             }
             check_fetch(what, &Fetch::Exec(argv.clone()))?;
             let mut argv = argv.clone();
-            argv[0] = expand_home(&argv[0]).display().to_string();
+            argv[0] = home_program(&argv[0], std::env::var_os("HOME"))?;
             Ok(Fetch::Exec(argv))
         }
         (None, None) => {
@@ -1757,6 +1784,31 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars_is_a_tree_only_boolean() {
+        let spec = |kind, bars| format!(
+            "title = \"Board\"\n[[source]]\nid = \"s\"\nfile = \"rows.json\"\n[[panel]]\nsource = \"s\"\ntitle = \"Rows\"\nkind = \"{kind}\"\nlabel = \"rows[].name\"\nvalue = \"rows[].value\"\nbars = {bars}\n",
+        );
+        assert!(Dashboard::parse(&spec("tree", "false")).is_ok());
+        assert!(Dashboard::parse(&spec("tree", "\"false\"")).is_err());
+        let Err(err) = Dashboard::parse(&spec("bar", "false")) else {
+            panic!("a bar panel accepted the tree's bars option");
+        };
+        assert!(format!("{err:#}").contains("bars works on tree panels"), "{err:#}");
+    }
+
+    #[test]
+    fn a_program_under_home_names_home_exactly_or_never_runs() {
+        use std::os::unix::ffi::OsStringExt;
+        let home = |b: &[u8]| Some(std::ffi::OsString::from_vec(b.to_vec()));
+        assert_eq!(home_program("~/bin/x", home(b"/h/me")).unwrap(), "/h/me/bin/x");
+        assert_eq!(home_program("/bin/x", None).unwrap(), "/bin/x");
+        // Not UTF-8, or unset: refused, never made lossy or relative.
+        let e = home_program("~/bin/x", home(b"/h/\xff")).unwrap_err().to_string();
+        assert!(e.contains("not a UTF-8 path"), "{e}");
+        assert!(home_program("~/bin/x", None).is_err());
+    }
 
     pub const SAMPLE: &str = r##"
 title = "Sales"

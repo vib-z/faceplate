@@ -361,6 +361,28 @@ mod tests {
     }
 
     #[test]
+    fn double_click_opens_badge_details_even_with_an_action() {
+        let spec = format!("{SPEC}[[action]]\nkey = \"o\"\nlabel = \"List them\"\npanel = \"prs\"\nexec = [\"echo\", \"{{label}}\"]\n");
+        let mut d = fed(&spec, prs(12, false), 100);
+        d.interactive = true;
+        d.hold_still();
+        let screen = panel(&d, 60, 6);
+        let (row, line) = screen.lines().enumerate().find(|(_, l)| l.contains("merged")).unwrap();
+        let column = line[..line.find("merged").unwrap()].chars().count();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: column as u16,
+            row: row as u16,
+            modifiers: KeyModifiers::NONE,
+        };
+        d.mouse(click);
+        d.mouse(click);
+        assert!(matches!(d.popup, Some(Popup::Detail { panel: Some(0), .. })), "{:?}", d.popup);
+        assert_eq!(d.panels[0].selected, 2);
+        assert!(d.picked(0));
+    }
+
+    #[test]
     fn odd_badges_draw_without_a_panic() {
         let long = "y".repeat(200);
         for data in [

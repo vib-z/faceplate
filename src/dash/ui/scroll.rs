@@ -409,6 +409,7 @@ impl Dash {
                 let max = if rows > 0 { rows.saturating_sub(view) } else { lines.len().saturating_sub(1) };
                 (scroll, max, view)
             }
+            Some(Popup::Reader { scroll, .. }) => (scroll.get_mut(), rows.saturating_sub(view), view),
             Some(Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. }) => {
                 let r = review.get();
                 (scroll, r.rows.saturating_sub(r.page), r.page)
@@ -923,6 +924,7 @@ columns = [{path = "runs[].id", title = "Id"}]
         d.popup = Some(Popup::ReadOnly {
             tools: vec!["long-tool-name-with-a-long-description".into(); 8],
             commands: vec![],
+            servers: vec![],
             sessions: false,
             scroll: 0,
             review: Default::default(),

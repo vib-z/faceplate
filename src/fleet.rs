@@ -186,7 +186,7 @@ pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<(Value, Ha
             .map(|h| h.join().unwrap_or([Value::Null, Value::Null, Value::Null]))
             .collect()
     });
-    let me = std::env::var("REX_BLOCK").ok();
+    let me = crate::rex::block();
     let at = jiff::Timestamp::now().to_string();
     let cwds = ids
         .iter()

@@ -12,7 +12,7 @@ use ratatui::{
     widgets::{
         canvas::{Canvas, Points},
         Axis, Block, BorderType, Chart, Clear, Dataset, GraphType,
-        LineGauge, Paragraph, Sparkline, SparklineBar, Wrap,
+        LineGauge, Paragraph, Sparkline, SparklineBar,
     },
 };
 use serde_json::Value;
@@ -36,6 +36,8 @@ mod compact;
 mod fresh;
 mod inspect;
 mod keys;
+pub mod links;
+mod reader;
 mod markdown;
 mod motion;
 mod motion2;
@@ -103,6 +105,12 @@ pub struct PanelState {
     pub rev: u64,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a text was wrapped to measure it, for the cost test.
+    pub static TEXT_WRAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A data revision no panel has had.
 pub(super) fn next_rev() -> u64 {
     static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -119,21 +127,28 @@ pub enum Popup {
         /// list such as the toast log.
         panel: Option<usize>,
     },
-    /// An action's y/N. `command` is what an exec action runs, resolved
-    /// once; `review` is how much of the popup the owner has seen.
+    /// An action's y/N. `command` is what an exec action runs, or what starts
+    /// an MCP action's server, resolved once; `review` is how much of the
+    /// popup the owner has seen.
     Confirm {
         action: usize,
         args: Value,
         command: Option<super::command::Command>,
+        /// Why an MCP action's server could not be prepared: its run fails
+        /// with this reason.
+        unprepared: Option<String>,
         scroll: usize,
         review: std::cell::Cell<super::command::Review>,
     },
-    /// Every connector tool and command of the board the owner has not
-    /// confirmed yet, one question for all; each command is its own lines.
-    /// `y` answers only once every row has been on screen.
+    /// Every connector tool, command and command-started MCP server of the
+    /// board the owner has not confirmed yet, one question for all; each
+    /// command is its own lines. `y` answers only once every row has been on
+    /// screen.
     ReadOnly {
         tools: Vec<String>,
         commands: Vec<Vec<String>>,
+        /// The commands that start the board's MCP servers.
+        servers: Vec<Vec<String>>,
         /// The board reads the owner's Claude Code and Codex sessions.
         sessions: bool,
         scroll: usize,
@@ -155,6 +170,16 @@ pub enum Popup {
         scroll: usize,
     },
     Help,
+    /// A `.md` file read when it opened, drawn like a zoomed panel.
+    Reader {
+        title: String,
+        path: std::path::PathBuf,
+        text: String,
+        /// The top row; a new width moves it to keep the same line.
+        scroll: std::cell::Cell<usize>,
+        /// The text drawn at the last width, kept between frames.
+        drawn: std::cell::RefCell<Option<std::rc::Rc<reader::Drawn>>>,
+    },
     /// The command palette: what was typed and the chosen match.
     Commands {
         query: String,
@@ -212,6 +237,9 @@ pub enum Hit {
     Close,
     /// Inside a popup but on no button.
     Popup,
+    /// A live toast: drawn over the board like a popup, but no part of
+    /// one, so a click on it closes an open filter menu.
+    Toast,
     /// Behind an open popup.
     Outside,
 }
@@ -224,6 +252,7 @@ pub enum Effect {
         action: usize,
         args: Value,
         command: Option<super::command::Command>,
+        unprepared: Option<String>,
     },
     ReadOnly(bool),
     /// Put this text on the clipboard (OSC 52).
@@ -279,11 +308,19 @@ pub struct Dash {
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
+    /// Rows each text panel's text draws, by (panel, inner width): the
+    /// data revision measured and the most rows it has drawn there.
+    text_rows: RefCell<std::collections::HashMap<(usize, u16), (u64, usize)>>,
     /// The last automatic split into pages and what it was made from.
     tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
+    /// Web addresses and `.md` paths on screen in the last frame.
+    links: RefCell<Vec<links::Link>>,
+    /// The `.md` paths the last frame drew, for the palette, each with
+    /// whether only the spec's own text names it.
+    readable: RefCell<Vec<(String, bool)>>,
     /// The palette's matches as last drawn: what `Hit::Command(k)` runs.
     drawn_commands: RefCell<Vec<commands::Item>>,
     /// Each table or list row hit as last drawn, (panel, index) to its
@@ -311,8 +348,8 @@ pub struct Dash {
     chrome: chrome::State,
     /// What reveals minimal chrome (settings.toml, `--reveal`).
     pub reveal: crate::dash::spec::Reveal,
-    /// The frame of the last key or click: the selection shows only after
-    /// one, and fades 30 s later.
+    /// The frame that showed the selection. A key or a row click can show
+    /// it for 30 s; a click can hide it while keeping the row's index.
     touched: Option<u64>,
     /// Tests of one kind in its box: keep the box on a one-panel board.
     #[cfg(test)]
@@ -357,10 +394,13 @@ impl Dash {
             wheel: Default::default(),
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
+            text_rows: RefCell::new(Default::default()),
             tabs_memo: RefCell::new(None),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
+            links: RefCell::new(vec![]),
+            readable: RefCell::new(vec![]),
             drawn_commands: RefCell::new(vec![]),
             drawn_rows: RefCell::new(Default::default()),
             records: RefCell::new(Default::default()),
@@ -469,7 +509,8 @@ impl Dash {
     }
 
     pub fn set_failed(&mut self, s: usize, error: String) {
-        if self.choice_failed(s, &error) {
+        let message = super::command::visible(&error);
+        if self.choice_failed(s, &message) {
             return;
         }
         let st = &mut self.sources[s];
@@ -477,7 +518,7 @@ impl Dash {
         st.live = false;
         st.done_at = Some(Instant::now());
         st.error = Some(error.clone());
-        self.toast(motion::State::Error, format!("{} refresh failed: {error}", self.dash.sources[s].id));
+        self.toast(motion::State::Error, format!("{} refresh failed: {message}", self.dash.sources[s].id));
     }
 
     /// An error line in the toasts and the `@` log.
@@ -572,9 +613,8 @@ impl Dash {
             .max(1)
     }
 
-    /// Panel `i` shows its selected row (inverse, and in the caption): it
-    /// has focus and the owner pressed a key or clicked in the last 30 s. At
-    /// rest nothing is drawn selected; the index is kept for the next key.
+    /// Panel `i` has focus and its selection is still shown (inverse and
+    /// in the caption). The index is kept when the highlight goes away.
     pub(super) fn picked(&self, i: usize) -> bool {
         i == self.focus && self.touched.is_some_and(|t| self.tick().frame.saturating_sub(t) < SELECTION_HOLDS)
     }
@@ -681,17 +721,24 @@ impl Dash {
     }
 
     pub fn open_detail(&mut self, panel: usize) {
-        if self.collab_enter(panel) || self.card_enter(panel) {
+        if self.changelog_enter(panel) {
             return;
         }
         let p = &self.dash.panels[panel];
         let ps = &self.panels[panel];
+        let detail = |row: &Value| {
+            if self.is_a2ui(panel) {
+                super::model::detail_lines_with(row, super::command::visible)
+            } else {
+                detail_lines(row)
+            }
+        };
         let (title, lines) = match &ps.data {
             Ok(d) if d.len() > 0 => (
                 d.caption(ps.selected, &p.fmt)
                     .unwrap_or_else(|| p.title.clone()),
                 d.row(ps.selected)
-                    .map(|r| detail_lines(&r))
+                    .map(|r| detail(&r))
                     .unwrap_or_default(),
             ),
             _ => {
@@ -709,7 +756,7 @@ impl Dash {
                 lines.extend(
                     data.map(|d| match d {
                         Value::String(s) => s.lines().map(str::to_string).collect(),
-                        other => detail_lines(&other),
+                        other => detail(&other),
                     })
                     .unwrap_or_default(),
                 );
@@ -718,6 +765,15 @@ impl Dash {
         };
         let mut lines = lines;
         lines.extend(self.related_lines(panel));
+        let title = if self.is_a2ui(panel) {
+            use super::command::visible;
+            for line in &mut lines {
+                *line = format!("│ {}", visible(line));
+            }
+            format!("Panel data · {}", visible(&title))
+        } else {
+            title
+        };
         self.popup = Some(Popup::Detail {
             title,
             lines,
@@ -750,13 +806,20 @@ impl Dash {
             let target = match (action.panel, &row) {
                 (Some(p), Some(r)) => {
                     let ps = &self.panels[p];
-                    let caption = ps.data.as_ref().ok().and_then(|d| d.caption(ps.selected, &self.dash.panels[p].fmt));
-                    let ids = super::command::target(&action.args, r)
-                        .iter()
-                        .map(|(k, v)| format!("{k} {}", super::command::visible(&v.to_string())))
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    caption.into_iter().chain((!ids.is_empty()).then_some(ids)).collect::<Vec<_>>().join(" · ")
+                    use super::command::{ascii, quoted};
+                    let caption = ps.data.as_ref()
+                        .ok()
+                        .and_then(|d| d.caption(ps.selected, &self.dash.panels[p].fmt))
+                        .map(|caption| quoted(&caption));
+                    let targets = super::command::target(&action.args, r);
+                    let ids = targets.iter().map(|(k, v)| {
+                        let value = match action.via {
+                            Via::Exec => quoted(&super::exec_arg(v)),
+                            _ => ascii(&v.to_string()),
+                        };
+                        format!("{}: {value}", quoted(k))
+                    });
+                    caption.into_iter().chain(ids).collect::<Vec<_>>().join(" | ")
                 }
                 _ => String::new(),
             };
@@ -790,23 +853,32 @@ impl Dash {
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
             super::spec::check_filled(&action.label, &action.via, &action.args, &args)?;
-            let command = match action.via {
-                Via::Exec => Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?),
-                _ => None,
+            let (command, unprepared) = match &action.via {
+                Via::Exec => (Some(super::command::Command::new(&action.args, row.as_ref(), &self.dash.dir)?), None),
+                // A server that cannot be prepared starts nothing: its run
+                // fails with that reason.
+                Via::Mcp(crate::mcp::Target::Stdio { command }) => {
+                    match super::command::Command::resolve(command, &self.dash.dir) {
+                        Ok(c) => (Some(c), None),
+                        Err(e) => (None, Some(format!("{e:#}"))),
+                    }
+                }
+                _ => (None, None),
             };
-            Ok((args, command))
+            Ok((args, command, unprepared))
         });
         match filled {
-            Ok((args, command)) => {
+            Ok((args, command, unprepared)) => {
                 self.popup = Some(Popup::Confirm {
                     action: a,
                     args,
                     command,
+                    unprepared,
                     scroll: 0,
                     review: Default::default(),
                 })
             }
-            Err(e) => self.status = Some((format!("{}: {e:#}", action.label), true)),
+            Err(e) => self.status = Some((format!("{}: {}", action.label, super::command::visible(&format!("{e:#}"))), true)),
         }
     }
 
@@ -826,11 +898,16 @@ impl Dash {
         }
         let popup = self.popup.as_mut()?;
         match popup {
+            Popup::Reader { .. } => {
+                self.reader_key(code);
+                None
+            }
             Popup::Commands { .. } => self.commands_key(code),
             Popup::Confirm {
                 action,
                 args,
                 command,
+                unprepared,
                 scroll,
                 review,
             } => match code {
@@ -843,6 +920,7 @@ impl Dash {
                         action: *action,
                         args: args.clone(),
                         command: command.clone(),
+                        unprepared: unprepared.clone(),
                     };
                     self.popup = None;
                     // The gate again: a refresh may have started since the confirm opened.
@@ -950,8 +1028,13 @@ impl Dash {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
         }
-        self.chrome_key();
         self.touched = Some(self.tick().frame);
+        self.press_key(k)
+    }
+
+    /// Dispatch a key, including a click on a hint that names a key.
+    fn press_key(&mut self, k: KeyEvent) -> Option<Effect> {
+        self.chrome_key();
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && k.code == KeyCode::Char('p')
             && matches!(self.popup, None | Some(Popup::Help))
@@ -968,6 +1051,13 @@ impl Dash {
         if let Some(i) = self.charts.typing
             && self.filter_key(i, k)
         {
+            return None;
+        }
+        if let KeyCode::Char(c @ ('g' | 'G')) = k.code
+            && !self.panels.get(self.focus).is_some_and(|p| p.collab.editing)
+            && let Some(action) = self.dash.actions.iter().position(|a| a.key == c)
+        {
+            self.request_action(action);
             return None;
         }
         if let Some(effect) = self.blocks_key(k) {
@@ -1024,13 +1114,13 @@ impl Dash {
             }
             KeyCode::PageDown => self.move_by(self.view(self.focus) as i64),
             KeyCode::PageUp => self.move_by(-(self.view(self.focus) as i64)),
-            // `g` and `G` are not reserved: a spec action on either wins.
-            KeyCode::Char(c @ ('g' | 'G')) if !self.dash.actions.iter().any(|a| a.key == c) => {
-                self.select(self.focus, if c == 'g' { 0 } else { usize::MAX })
+            KeyCode::Home | KeyCode::Char('g') => self.select(self.focus, 0),
+            KeyCode::End | KeyCode::Char('G') => self.select(self.focus, usize::MAX),
+            KeyCode::Enter => {
+                if !self.collab_enter(self.focus) && !self.badges_enter(self.focus) {
+                    self.open_detail(self.focus);
+                }
             }
-            KeyCode::Home => self.select(self.focus, 0),
-            KeyCode::End => self.select(self.focus, usize::MAX),
-            KeyCode::Enter => self.open_detail(self.focus),
             KeyCode::Char('?') => self.popup = Some(Popup::Help),
             KeyCode::Char('@') => self.open_toasts(),
             KeyCode::Char('r') => return self.refresh_all(),
@@ -1059,18 +1149,34 @@ impl Dash {
 
     pub fn mouse(&mut self, m: MouseEvent) -> Option<Effect> {
         let hit = self.hit_at(m.column, m.row);
-        if self.chrome_mouse(m.kind, hit) {
+        // A press on a `.md` link acts at once, even when it also reveals
+        // hidden chrome.
+        let md = if m.kind == MouseEventKind::Down(MouseButton::Left) { self.md_at(m.column, m.row) } else { None };
+        if self.chrome_mouse(m.kind, hit) && md.is_none() {
             return None;
-        }
-        if matches!(m.kind, MouseEventKind::Down(_)) {
-            self.touched = Some(self.tick().frame);
         }
         match m.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 self.hover = hit;
                 None
             }
-            MouseEventKind::Down(MouseButton::Left) => self.click(hit),
+            MouseEventKind::Down(MouseButton::Left) => {
+                // A `.md` path opens the reader: from the board, after the
+                // click has selected its row, from the reader, or from inside
+                // the inspector.
+                let here = match self.popup {
+                    None | Some(Popup::Reader { .. }) => true,
+                    Some(Popup::Detail { .. }) => hit == Some(Hit::Popup),
+                    _ => false,
+                };
+                if here && let Some(path) = md {
+                    let button = matches!(hit, Some(Hit::Item(i, _)) if self.is_a2ui(i));
+                    let out = if self.popup.is_none() && !button { self.click(hit) } else { None };
+                    self.open_reader(&path);
+                    return out;
+                }
+                self.click(hit)
+            }
             MouseEventKind::ScrollDown
             | MouseEventKind::ScrollUp
             | MouseEventKind::ScrollLeft
@@ -1090,11 +1196,6 @@ impl Dash {
         };
         let double = matches!((&self.last_click, hit), (Some((t, h, r)), Some(now)) if *h == now && *r == record && t.elapsed() < Duration::from_millis(400));
         self.last_click = hit.map(|h| (Instant::now(), h, record));
-        if self.popup.is_none()
-            && let Some(effect) = self.chips_click(hit)
-        {
-            return effect;
-        }
         if self.popup.is_some() {
             return match hit {
                 Some(Hit::Command(k)) if matches!(self.popup, Some(Popup::Commands { .. })) => {
@@ -1116,8 +1217,19 @@ impl Dash {
                 _ => None,
             };
         }
+        let picked = (self.picked(self.focus) && !self.panels[self.focus].unpicked)
+            .then(|| (self.focus, self.panels[self.focus].selected));
+        self.touched = None;
+        if let Some(effect) = self.chips_click(hit) {
+            return effect;
+        }
         match hit? {
-            Hit::Panel(i) => self.set_focus(i),
+            Hit::Panel(i) => {
+                self.set_focus(i);
+                if self.is_a2ui(i) {
+                    self.panels[i].unpicked = true;
+                }
+            }
             Hit::Title(i) | Hit::Strip(i) => {
                 self.set_focus(i);
                 if double {
@@ -1132,17 +1244,37 @@ impl Dash {
             Hit::Choice(i, k) => self.choose(i, k),
             Hit::Item(i, j) if self.is_a2ui(i) => {
                 self.set_focus(i);
-                match self.drawn_row(i, j) {
-                    Some(j) => self.a2ui_press(i, j),
-                    None => self.status = Some(("that button changed since it was drawn; nothing was sent".into(), true)),
+                let Some(j) = self.drawn_row(i, j) else {
+                    self.status = Some(("that button changed since it was drawn; nothing was sent".into(), true));
+                    return None;
+                };
+                if self.a2ui_bound(i, j) {
+                    self.touched = Some(self.tick().frame);
+                    self.a2ui_press(i, j);
+                } else if double || picked != Some((i, j)) {
+                    self.a2ui_pick(i, j);
+                    self.touched = Some(self.tick().frame);
+                    if double {
+                        self.open_detail(i);
+                    } else {
+                        self.a2ui_press(i, j);
+                    }
+                } else {
+                    self.panels[i].unpicked = true;
+                    self.hover = None;
                 }
             }
             Hit::Item(i, j) => {
                 let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
-                self.select(i, j);
-                if double {
-                    self.open_detail(i);
+                if double || picked != Some((i, j)) {
+                    self.select(i, j);
+                    self.touched = Some(self.tick().frame);
+                    if double && !self.collab_enter(i) {
+                        self.open_detail(i);
+                    }
+                } else {
+                    self.hover = None;
                 }
             }
             Hit::Refresh => return self.refresh_all(),
@@ -1156,7 +1288,7 @@ impl Dash {
                 self.set_focus(i);
                 self.sort_column(i, j);
             }
-            Hit::Press(k) => return self.key(KeyEvent::from(k)),
+            Hit::Press(k) => return self.press_key(KeyEvent::from(k)),
             Hit::Chip(i, k) => self.chip_click(i, k),
             _ => {}
         }
@@ -1308,6 +1440,25 @@ impl Dash {
         Style::default().fg(fg)
     }
 
+    /// A value line cut by character so no space hides at a row's end.
+    /// The cut is never wider than the popup can be.
+    fn exact(&self, line: Line<'static>, area: Rect) -> Vec<Line<'static>> {
+        super::command::hard_wrap(line, area.width.saturating_sub(2).min(90).saturating_sub(4) as usize)
+    }
+
+    /// Commands in the read-only question, each its own block of lines.
+    fn command_rows(&self, commands: &[Vec<String>], area: Rect) -> Vec<Line<'static>> {
+        let mut l = vec![];
+        for c in commands {
+            l.push(Line::from(""));
+            for s in c {
+                l.extend(self.exact(Line::from(Span::styled(s.clone(), self.st(self.palette.text))), area));
+            }
+        }
+        l.push(Line::from(""));
+        l
+    }
+
     fn button(&self, label: &str, hovered: bool, color: Color) -> Span<'static> {
         let fg = if hovered { self.palette.accent } else { color };
         Span::styled(
@@ -1320,6 +1471,7 @@ impl Dash {
 
     pub fn draw(&self, f: &mut Frame) {
         let tab = self.tab.get();
+        markdown::take();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
@@ -1329,6 +1481,7 @@ impl Dash {
             f.buffer_mut().reset();
             self.draw_frame(f);
         }
+        self.frame_links(f.buffer_mut());
     }
 
     fn draw_frame(&self, f: &mut Frame) {
@@ -1364,7 +1517,10 @@ impl Dash {
         self.draw_scrollbar(f, false);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
-            self.draw_popup(f, area, p);
+            match p {
+                Popup::Reader { title, text, scroll, drawn, .. } => self.draw_reader(f, body, title, text, scroll, drawn),
+                _ => self.draw_popup(f, area, p),
+            }
             self.draw_scrollbar(f, true);
         }
     }
@@ -1690,9 +1846,12 @@ impl Dash {
         }
     }
 
-    /// Header, every panel at its natural height, footer: `--print` draws this tall.
+    /// Header, every panel `--print` draws at its natural height, footer:
+    /// `--print` draws this tall.
     pub fn screen_height(&self, width: u16) -> u16 {
-        2 + super::layout::natural_height(&self.needs(), super::layout::Mode::of_width(width))
+        let mode = super::layout::Mode::of_width(width);
+        let ids = self.places(self.board_order());
+        2 + super::layout::natural_height(&self.needs_of(&ids, width, mode), mode)
     }
 
     fn panel_color(&self, i: usize) -> Color {
@@ -1894,7 +2053,7 @@ impl Dash {
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
-            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
+            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {}", super::command::visible(e)), pal.bad)),
             // A block's own words: a range's window, a metric tab.
             (Ok(_), None) if self.block_caption_wins(i) => {
                 self.block_caption(i, width).map(|c| (c, pal.muted))
@@ -2546,17 +2705,47 @@ impl Dash {
         }
     }
 
+    /// Rows panel `i`'s text draws `inner` columns wide, wrapped as
+    /// `draw_text` wraps it; none when it holds no text. Kept per panel and
+    /// width until its data changes, so a frame measures without wrapping.
+    /// A width's count only grows while the board runs: a source whose text
+    /// grows and shrinks between refreshes keeps its box, so the panels
+    /// under it do not jump every refresh.
+    pub(super) fn text_rows(&self, i: usize, inner: u16) -> Option<usize> {
+        let ps = &self.panels[i];
+        let Ok(PanelData::Text(t)) = &ps.data else { return None };
+        let inner = inner.max(1);
+        let mut memo = self.text_rows.borrow_mut();
+        let seen = memo.get(&(i, inner)).copied();
+        if let Some((rev, rows)) = seen
+            && rev == ps.rev
+        {
+            return Some(rows);
+        }
+        #[cfg(test)]
+        TEXT_WRAPS.with(|n| n.set(n.get() + 1));
+        let lines = markdown::render(&crate::translate::clean(t), &self.palette, inner);
+        let rows = reader::wrap(lines, inner, false).rows.len().max(seen.map_or(0, |s| s.1));
+        // ponytail: forgets every width at once past a few per panel; a
+        // resize after that measures each text once more.
+        if memo.len() >= 8 * self.panels.len() {
+            memo.clear();
+        }
+        memo.insert((i, inner), (ps.rev, rows));
+        Some(rows)
+    }
+
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
-        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let all = text.line_count(r.width);
+        let rows = reader::wrap(lines, r.width, false).rows;
+        let all = rows.len();
         // Rewrapped wider, an old offset can pass the end: keep the last lines.
-        let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize)).min(u16::MAX as usize) as u16;
-        let text = text.scroll((scroll, 0));
+        let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize));
         self.wheel.lines.borrow_mut().insert(i, all);
         self.visible.borrow_mut()[i] = r.height as usize;
-        let used = (all as u16).saturating_sub(scroll).min(r.height);
-        f.render_widget(text, r);
+        let shown: Vec<Line> = rows.into_iter().skip(scroll).take(r.height as usize).collect();
+        let used = shown.len() as u16;
+        f.render_widget(Paragraph::new(shown), r);
         // On first data the lines arrive top down.
         self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
     }
@@ -2575,8 +2764,20 @@ impl Dash {
             return self.draw_inspector(f, area, *i, title, lines, *scroll);
         }
         let pal = &self.palette;
+        let words = match popup {
+            Popup::Confirm { action, .. } => Some(self.dash.actions[*action].confirm.as_str()),
+            Popup::Input { action, .. } => self.dash.actions[*action].input.as_deref(),
+            _ => None,
+        }
+        .map(|text| {
+            Span::styled(
+                super::command::visible(text),
+                self.st(pal.text).add_modifier(Modifier::BOLD),
+            )
+        });
         let (title, color, lines, buttons, scroll): PopupParts = match popup {
             Popup::Commands { .. } => unreachable!("drawn by draw_commands above"),
+            Popup::Reader { .. } => unreachable!("drawn by draw_reader over the body"),
             Popup::Detail {
                 title,
                 lines,
@@ -2658,16 +2859,15 @@ impl Dash {
                 ..
             } => {
                 let a = &self.dash.actions[*action];
-                let ask = a.input.clone().unwrap_or_default();
-                let mut l = vec![Line::from(Span::styled(
-                    ask,
-                    Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                ))];
+                let mut l = vec![];
                 if !target.is_empty() {
-                    l.push(Line::from(vec![
-                        Span::styled("for  ", self.st(pal.muted)),
-                        Span::styled(target.clone(), self.st(pal.accent)),
-                    ]));
+                    l.extend(self.exact(
+                        Line::from(vec![
+                            Span::styled("for  ", self.st(pal.muted)),
+                            Span::styled(target.clone(), self.st(pal.accent)),
+                        ]),
+                        area,
+                    ));
                 }
                 l.extend([
                     Line::from(""),
@@ -2682,20 +2882,16 @@ impl Dash {
                         self.st(pal.muted),
                     )),
                 ]);
-                (a.label.clone(), pal.accent, l, vec![], 0)
+                (super::command::visible(&a.label), pal.accent, l, vec![], 0)
             }
             Popup::Confirm {
                 action,
                 command: Some(c),
                 scroll,
                 ..
-            } => {
+            } if matches!(self.dash.actions[*action].via, Via::Exec) => {
                 let a = &self.dash.actions[*action];
                 let mut l = vec![
-                    Line::from(Span::styled(
-                        a.confirm.clone(),
-                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                    )),
                     Line::from(""),
                     Line::from(Span::styled(
                         "runs, without a shell, each argument as written:",
@@ -2704,7 +2900,7 @@ impl Dash {
                 ];
                 l.extend(c.lines().into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
                 (
-                    a.label.clone(),
+                    super::command::visible(&a.label),
                     pal.warn,
                     l,
                     vec![
@@ -2717,19 +2913,16 @@ impl Dash {
             Popup::Confirm {
                 action,
                 args,
+                command,
                 scroll,
                 ..
             } => {
                 let a = &self.dash.actions[*action];
                 let mut l = vec![
-                    Line::from(Span::styled(
-                        a.confirm.clone(),
-                        Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
-                    )),
                     Line::from(""),
                     Line::from(vec![
                         Span::styled("tool  ", self.st(pal.muted)),
-                        Span::styled(super::command::visible(&a.via.describe(&a.tool)), self.st(pal.text)),
+                        Span::styled(a.via.shown(&a.tool), self.st(pal.text)),
                     ]),
                     Line::from(Span::styled("args", self.st(pal.muted))),
                 ];
@@ -2738,7 +2931,7 @@ impl Dash {
                     .lines()
                 {
                     l.push(Line::from(Span::styled(
-                        format!("  {}", super::command::visible(s)),
+                        format!("  {}", super::command::ascii(s)),
                         self.st(pal.text),
                     )));
                 }
@@ -2749,8 +2942,16 @@ impl Dash {
                         self.st(pal.muted),
                     )));
                 }
+                if let Some(c) = command {
+                    l.push(Line::from(""));
+                    l.push(Line::from(Span::styled(
+                        "starts this MCP server, without a shell, each argument as written:",
+                        self.st(pal.muted),
+                    )));
+                    l.extend(c.lines().into_iter().map(|s| Line::from(Span::styled(s, self.st(pal.text)))));
+                }
                 (
-                    format!("{} {}", self.breathe(), a.label),
+                    format!("{} {}", self.breathe(), super::command::visible(&a.label)),
                     pal.warn,
                     l,
                     vec![
@@ -2763,6 +2964,7 @@ impl Dash {
             Popup::ReadOnly {
                 tools,
                 commands,
+                servers,
                 sessions,
                 scroll,
                 ..
@@ -2773,6 +2975,14 @@ impl Dash {
                         "This board reads your Claude Code and Codex sessions.",
                         self.st(pal.text),
                     )));
+                    // Lossless: `spec_is_utf8` refuses such a board whose path is not UTF-8.
+                    l.extend(self.exact(
+                        Line::from(vec![
+                            Span::styled("board  ", self.st(pal.muted)),
+                            Span::styled(super::command::quoted(&self.dash.spec.to_string_lossy()), self.st(pal.text)),
+                        ]),
+                        area,
+                    ));
                     l.push(Line::from(""));
                 }
                 if !tools.is_empty() {
@@ -2782,12 +2992,15 @@ impl Dash {
                         self.st(pal.text),
                     )));
                     l.push(Line::from(""));
-                    l.extend(tools.iter().map(|t| {
-                        Line::from(vec![
-                            Span::styled("• ", self.st(pal.accent)),
-                            Span::styled(t.clone(), self.st(pal.text)),
-                        ])
-                    }));
+                    for t in tools {
+                        l.extend(self.exact(
+                            Line::from(vec![
+                                Span::styled("• ", self.st(pal.accent)),
+                                Span::styled(t.clone(), self.st(pal.text)),
+                            ]),
+                            area,
+                        ));
+                    }
                     l.push(Line::from(""));
                 }
                 if !commands.is_empty() {
@@ -2799,19 +3012,20 @@ impl Dash {
                         format!("Refreshing runs {these} on this computer, as you, with no shell. Each value is in quotes."),
                         self.st(pal.text),
                     )));
-                    // Cut by character, as a confirm is, so no space hides at
-                    // a row's end; never wider than the popup can be.
-                    let cut = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
-                    for c in commands {
-                        l.push(Line::from(""));
-                        for s in c {
-                            let line = Line::from(Span::styled(s.clone(), self.st(pal.text)));
-                            l.extend(super::command::hard_wrap(line, cut));
-                        }
-                    }
-                    l.push(Line::from(""));
+                    l.extend(self.command_rows(commands, area));
                 }
-                let only_sessions = tools.is_empty() && commands.is_empty();
+                if !servers.is_empty() {
+                    let these = match servers.len() {
+                        1 => "this MCP server".to_string(),
+                        n => format!("these {n} MCP servers"),
+                    };
+                    l.push(Line::from(Span::styled(
+                        format!("Refreshing starts {these} on this computer, as you, with no shell. Each value is in quotes."),
+                        self.st(pal.text),
+                    )));
+                    l.extend(self.command_rows(servers, area));
+                }
+                let only_sessions = tools.is_empty() && commands.is_empty() && servers.is_empty();
                 l.push(Line::from(Span::styled(
                     if only_sessions {
                         "Let this board show them?"
@@ -2842,21 +3056,53 @@ impl Dash {
             .map(|l| l.width())
             .max()
             .unwrap_or(20)
+            .max(words.as_ref().map_or(0, |s| s.width() + 2))
             .max(title.chars().count() + 6);
         let w = (widest + 4)
             .clamp(30, 90)
             .min(area.width.saturating_sub(2) as usize) as u16;
         // Long lines wrap: the confirm shows the whole tool and every
         // argument, cut by character so no space hides at a row's end.
+        // The read-only question and Input popup cut their value lines above.
+        let body_width = w.saturating_sub(4) as usize;
         let lines: Vec<Line> = match popup {
             Popup::Confirm { .. } => lines
                 .into_iter()
-                .flat_map(|l| super::command::hard_wrap(l, w.saturating_sub(4) as usize))
+                .flat_map(|l| super::command::hard_wrap(l, body_width))
                 .collect(),
             _ => lines,
         };
-        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let rows = body.line_count(w.saturating_sub(4));
+        // Mark every row of the author's words, even after a wrap. A row
+        // that cannot fit with its mark is left out and keeps y from working.
+        let mut words_fit = true;
+        let mut marked = vec![];
+        if let Some(words) = words {
+            let room = body_width.saturating_sub(2);
+            let gutter = Span::styled(symbols::line::VERTICAL, self.st(pal.muted));
+            for mut row in super::command::hard_wrap(Line::from(words), room) {
+                if body_width < 2 || row.width() > room {
+                    words_fit = false;
+                    continue;
+                }
+                row.spans.splice(..0, [gutter.clone(), Span::raw(" ")]);
+                marked.push(row);
+            }
+        }
+        marked.extend(lines);
+        // Ratatui leaves out a character wider than the body, so `y` waits
+        // for a body every character fits.
+        let fits = {
+            use ratatui::buffer::CellWidth;
+            let most = w.saturating_sub(4);
+            words_fit
+                && marked.iter()
+                    .flat_map(|l| l.styled_graphemes(Style::default()))
+                    .all(|g| g.symbol.cell_width() <= most)
+        };
+        let wrapped = reader::wrap(marked, w.saturating_sub(4), false);
+        // Cut short, it counts as past the most rows, so y never takes it.
+        let rows = if wrapped.cut { super::command::MOST_ROWS + 1 } else { wrapped.rows.len() };
+        let body = wrapped.rows;
         let extra = if buttons.is_empty() { 2 } else { 4 };
         let h = (rows + extra).min(area.height.saturating_sub(2) as usize) as u16;
         let body_h = h.saturating_sub(extra as u16);
@@ -2868,7 +3114,7 @@ impl Dash {
             Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
                 let seen = review
                     .get()
-                    .saw(w.saturating_sub(4), body_h as usize, rows, top);
+                    .saw(w.saturating_sub(4), body_h as usize, rows, top, fits);
                 review.set(seen);
                 seen.why_not()
             }
@@ -2922,9 +3168,8 @@ impl Dash {
             Rect::new(r.right().saturating_sub(4), r.y, 3, 1),
             Hit::Close,
         );
-        // Past u16 rows the review has already failed closed.
         f.render_widget(
-            body.scroll((top.min(u16::MAX as usize) as u16, 0)),
+            Paragraph::new(body.into_iter().skip(top).take(body_h as usize).collect::<Vec<_>>()),
             Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), body_h),
         );
         if let (Some(why), false) = (waiting, inner.is_empty()) {
@@ -3180,6 +3425,7 @@ mod tests {
         let question = || Popup::ReadOnly {
             tools: vec![],
             commands: vec![vec!["program  \"/bin/echo\"".into()]],
+            servers: vec![],
             sessions: false,
             scroll: 0,
             review: Default::default(),
@@ -3409,6 +3655,297 @@ mod tests {
         assert_eq!(d.hit_at(zoe.0, zoe.1), Some(Hit::Item(6, 7)));
     }
 
+    pub(super) fn board_hit(d: &Dash, t: &Terminal<TestBackend>, hit: Hit) -> (u16, u16) {
+        let area = t.backend().buffer().area;
+        (0..area.height)
+            .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+            .find(|&(x, y)| d.hit_at(x, y) == Some(hit))
+            .unwrap_or_else(|| panic!("{hit:?} is not on the board"))
+    }
+
+    #[test]
+    fn clicking_the_lit_row_after_replacement_picks_it_for_the_action() {
+        let mut d = sample();
+        d.hold_still();
+        let t = render(&d, 100, 50);
+        click(&mut d, find(&t, "Raj Patel"));
+        assert_eq!((d.focus, d.panels[6].selected), (6, 1));
+
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: text_result(json!({"data": [
+                charge("Uma Shah", "Pro", 49.0),
+                charge("Gia Park", "Team", 199.0),
+            ]})),
+        });
+        let action = key(KeyCode::Char('e'));
+        assert_eq!(d.key(action), None);
+        assert!(d.popup.is_none());
+        assert_eq!(
+            d.status.as_ref().map(|(text, _)| text.as_str()),
+            Some("the rows were replaced: pick a row first")
+        );
+        let lit = render(&d, 100, 50);
+        let row = find(&lit, "Gia Park");
+        assert_eq!(d.hit_at(row.0, row.1), Some(Hit::Item(6, 1)));
+        assert!(lit.backend().buffer()[row].modifier.contains(Modifier::REVERSED));
+        click(&mut d, row);
+        assert_eq!(d.key(action), None);
+        assert!(
+            matches!(&d.popup, Some(Popup::Confirm { action: 0, args, .. })
+                if *args == json!({"to": "gia@example.com", "amount": 199.0})),
+            "one click should pick the replacement for confirmation; status: {:?}",
+            d.status
+        );
+    }
+
+    #[test]
+    fn unselecting_a_hovered_item_restores_the_rendered_board() {
+        let mut still_hovered = Vec::new();
+        for (kind, label) in [("bar", "group_by"), ("level", "label"), ("tape", "label")] {
+            let spec = Dashboard::parse(&format!(
+                r#"
+title = "Plan usage"
+chrome = "always"
+[[source]]
+id = "usage"
+file = "usage.json"
+[[panel]]
+title = "Weekly usage"
+source = "usage"
+kind = "{kind}"
+{label} = "rows[].plan"
+value = "rows[].usage"
+color = "yellow"
+"#
+            ))
+            .unwrap();
+            let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+            d.set_fetched(0, Fetched {
+                at: crate::views::now(),
+                result: text_result(json!({"rows": [
+                    {"plan": "Claude week", "usage": 60},
+                    {"plan": "Codex week", "usage": 30},
+                ]})),
+            });
+            d.hold_still();
+            let rest = render(&d, 100, 30);
+            let rest_buffer = rest.backend().buffer();
+            let row = board_hit(&d, &rest, Hit::Item(0, 1));
+            let caption = "Codex week · 30";
+            d.mouse(mouse(MouseEventKind::Moved, row));
+            let hovered = render(&d, 100, 30);
+            find(&hovered, caption);
+            assert_ne!(hovered.backend().buffer()[row], rest_buffer[row], "{kind}: hover style");
+
+            click(&mut d, row);
+            assert!(d.picked(0), "{kind}: the first click selects");
+            find(&render(&d, 100, 30), caption);
+            d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+            click(&mut d, row);
+            let cleared = render(&d, 100, 30);
+            let buffer = cleared.backend().buffer();
+            // The refresh button uses inverse styling even at rest.
+            let width = usize::from(buffer.area.width);
+            let body = &buffer.content()[width..buffer.content().len() - width];
+            assert!(
+                !body.iter().any(|c| c.modifier.contains(Modifier::REVERSED)),
+                "{kind}: inverse cells remain after unselecting"
+            );
+            let caption_remains = crate::dash::print_buffer(buffer).contains(caption);
+            if caption_remains || buffer != rest_buffer {
+                still_hovered.push((kind, caption_remains, buffer[row] != rest_buffer[row]));
+            }
+
+            d.mouse(mouse(MouseEventKind::Moved, row));
+            assert!(!d.picked(0), "{kind}: mouse movement only hovers");
+            find(&render(&d, 100, 30), caption);
+        }
+        assert!(
+            still_hovered.is_empty(),
+            "board differs from rest (kind, caption remains, item style differs): {still_hovered:?}"
+        );
+    }
+
+    #[test]
+    fn a_bar_click_picks_again_after_unselect_and_a_double_click_opens_details() {
+        let spec = Dashboard::parse(r#"
+title = "Plan usage"
+chrome = "none"
+[[source]]
+id = "usage"
+file = "usage.json"
+[[panel]]
+title = "Weekly usage"
+source = "usage"
+kind = "bar"
+group_by = "rows[].plan"
+value = "rows[].usage"
+"#).unwrap();
+        let mut d = Dash::new(spec, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: text_result(json!({"rows": [
+                {"plan": "Claude week", "usage": 60},
+                {"plan": "Codex week", "usage": 30},
+            ]})),
+        });
+        d.hold_still();
+        let draw = |d: &Dash| render(d, 120, 50);
+        let picked_cells = |t: &Terminal<TestBackend>| {
+            t.backend().buffer().content().iter()
+                .filter(|c| c.modifier.contains(Modifier::REVERSED))
+                .count()
+        };
+        let rest = draw(&d);
+        assert_eq!(picked_cells(&rest), 0);
+        let row = board_hit(&d, &rest, Hit::Item(0, 1));
+        click(&mut d, row);
+        assert!(picked_cells(&draw(&d)) > 0);
+        assert_eq!((d.focus, d.panels[0].selected), (0, 1));
+
+        // Let the double-click interval pass without waiting in real time.
+        d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        click(&mut d, row);
+        assert_eq!(picked_cells(&draw(&d)), 0, "the second single click clears the highlight");
+        assert_eq!((d.focus, d.panels[0].selected), (0, 1));
+        assert!(d.popup.is_none());
+        assert!(!d.panels[0].unpicked);
+
+        d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        click(&mut d, row);
+        assert!(picked_cells(&draw(&d)) > 0, "a single click picks the bar again");
+        d.last_click.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        click(&mut d, row);
+        assert_eq!(picked_cells(&draw(&d)), 0);
+
+        d.key(key(KeyCode::Up));
+        assert_eq!(d.panels[0].selected, 0, "arrows start at the last picked bar");
+        assert!(picked_cells(&draw(&d)) > 0);
+        // Double-click from rest, and then while the bar is already picked.
+        for already_picked in [false, true] {
+            if !already_picked {
+                d.touched = None;
+            }
+            d.last_click = None;
+            let row = board_hit(&d, &draw(&d), Hit::Item(0, 0));
+            click(&mut d, row);
+            click(&mut d, row);
+            assert!(matches!(d.popup, Some(Popup::Detail { panel: Some(0), .. })));
+            assert_eq!(d.panels[0].selected, 0);
+            assert!(d.picked(0), "the double-click leaves the bar picked");
+            d.popup = None;
+        }
+    }
+
+    #[test]
+    fn a_click_off_the_rows_clears_the_pick_without_losing_focus_or_title_zoom() {
+        for target in [Hit::Panel(4), Hit::Title(4)] {
+            let mut d = sample();
+            d.dash.chrome = crate::dash::spec::Chrome::Always;
+            let t = render(&d, 120, 50);
+            let row = board_hit(&d, &t, Hit::Item(4, 1));
+            click(&mut d, row);
+            let target_cell = board_hit(&d, &render(&d, 120, 50), target);
+            click(&mut d, target_cell);
+            assert_eq!(d.focus, 4);
+            assert_eq!(d.panels[4].selected, 1);
+            assert!(!d.picked(4), "{target:?} draws no row selection");
+            assert!(!d.zoom);
+            if target == Hit::Title(4) {
+                click(&mut d, target_cell);
+                assert!(d.zoom);
+                assert!(!d.picked(4));
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_strip_number_focuses_it_without_showing_a_pick() {
+        let mut d = body::tests::board();
+        d.dash.chrome = crate::dash::spec::Chrome::Always;
+        d.hold_still();
+        d.touch();
+        let t = render(&d, 80, 24);
+        let number = board_hit(&d, &t, Hit::Strip(3));
+        click(&mut d, number);
+        assert_eq!(d.focus, 3);
+        assert!(!d.picked(3), "a strip number has no row to pick");
+        assert!(!d.zoom);
+    }
+
+    #[test]
+    fn facet_mouse_clicks_toggle_the_filter_without_picking_a_row() {
+        let mut d = sample();
+        d.dash.chrome = crate::dash::spec::Chrome::Always;
+        d.dash.panels[6].facets = vec![1];
+        d.recompute(None);
+        d.set_focus(6);
+        d.set_zoom(true);
+        let draw = |d: &Dash| render(d, 120, 50);
+        let row = board_hit(&d, &draw(&d), Hit::Item(6, 1));
+        click(&mut d, row);
+        let total = d.len(6);
+        let chip = board_hit(&d, &draw(&d), Hit::Chip(6, 0));
+        click(&mut d, chip);
+        assert!(d.len(6) < total);
+        assert!(!d.picked(6), "clicking a facet leaves the row highlight off");
+        let chip = board_hit(&d, &draw(&d), Hit::Chip(6, 0));
+        click(&mut d, chip);
+        assert_eq!(d.len(6), total);
+        assert!(!d.picked(6));
+        d.key(key(KeyCode::Char('f')));
+        assert!(d.len(6) < total);
+        d.key(key(KeyCode::Esc));
+        assert_eq!(d.len(6), total);
+    }
+
+    #[test]
+    fn author_words_stay_marked_when_the_confirm_wraps() {
+        let mut d = sample();
+        let a = &mut d.dash.actions[0];
+        a.label = "\u{301}Receipt\u{202e}界".into();
+        a.confirm = format!("{}tool  \"example\"\n\u{200b}\t界 Cafe\u{301}", "x".repeat(22));
+        d.request_action(0);
+        let narrow = render(&d, 30, 80);
+        find(&narrow, "│ │ tool  \"example\"");
+        let wide = render(&d, 120, 40);
+        find(&wide, "\\u{301}Receipt\\u{202e}界");
+        find(&wide, "\\u{a}\\u{200b}\\u{9}界");
+        find(&wide, "Cafe\u{301}");
+        find(&wide, "tool  \"send_receipt\"");
+    }
+
+    #[test]
+    fn input_target_draws_the_same_escaped_value_as_the_confirm() {
+        let mut d = Dash::new(spec(), Palette::preset(Preset::Terminal), vec![]);
+        let a = &mut d.dash.actions[0];
+        a.args = json!({"chosen": "{customer.email}", "message": "{input}"});
+        a.input = Some("Message?".into());
+        let value = "Alpha Beta    Gamma Delta 界\u{200b}\n";
+        let mut row = charge("Ana Lima", "Pro", 49.0);
+        row["customer"]["email"] = json!(value);
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: text_result(json!({"data": [row]})),
+        });
+        d.request_action(0);
+        assert!(matches!(d.popup, Some(Popup::Input { .. })));
+        let escaped = r#""Alpha Beta    Gamma Delta \u{754c}\u{200b}\n""#;
+        let narrow = render(&d, 30, 80);
+        let (x, y) = find(&narrow, "for  ");
+        let buf = narrow.backend().buffer();
+        let target: String = (y..y + 6)
+            .flat_map(|y| (x..x + 24).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+        assert!(target.contains(escaped), "{target:?}");
+        d.key(key(KeyCode::Char('x')));
+        d.key(key(KeyCode::Enter));
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+        let wide = render(&d, 120, 40);
+        find(&wide, &format!("\"chosen\": {escaped}"));
+    }
+
     #[test]
     fn click_to_confirm_an_action() {
         let mut d = sample();
@@ -3424,7 +3961,7 @@ mod tests {
         let want = json!({"to": "mei@example.com", "amount": 899.0});
         assert!(matches!(&d.popup, Some(Popup::Confirm { action: 0, args, .. }) if *args == want));
         let t = render(&d, 100, 50);
-        find(&t, "send_receipt on mail-mcp");
+        find(&t, "\"send_receipt\" on \"mail-mcp\"");
         find(&t, "mei@example.com");
         let behind = find(&t, "Revenue by plan");
         assert_eq!(
@@ -3447,6 +3984,7 @@ mod tests {
                 action: 0,
                 args: want,
                 command: None,
+                unprepared: Some("\"mail-mcp\" is not on PATH".into()),
             })
         );
     }

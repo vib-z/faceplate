@@ -2620,6 +2620,10 @@ mod tests {
     /// A dashboard of the gallery's panels `keep`, fed from its files the way
     /// a file source wraps them.
     fn dash(keep: &[usize]) -> Dash {
+        // The gallery's events and sessions carry fixed times on 5 and 6 Dec
+        // 2026, so the clock is pinned just after the last of them: Today and
+        // Yesterday then mean the same on every run, on any date.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_590_800))); // Sun 6 Dec 2026 21:00 UTC
         let mut spec = gallery();
         let all = std::mem::take(&mut spec.panels);
         spec.panels = keep.iter().map(|&k| all[k].clone()).collect();
@@ -2900,7 +2904,7 @@ fields = { at = "start", what = "title" }
             Popup::Detail { title: "row".into(), lines: vec!["a: 1".into(); 30], scroll: 3, panel: Some(1) },
             Popup::Detail { title: "toasts".into(), lines: vec!["toast".into(); 30], scroll: 0, panel: None },
             Popup::Result { title: "ran".into(), lines: vec!["ok".into(); 30], error: false, scroll: 2 },
-            Popup::ReadOnly { tools: vec!["gmail.search".into()], commands: vec![], sessions: false, scroll: 0, review: Default::default() },
+            Popup::ReadOnly { tools: vec!["gmail.search".into()], commands: vec![], servers: vec![], sessions: false, scroll: 0, review: Default::default() },
             Popup::Help,
             Popup::Commands { query: "re".into(), selected: 0 },
         ]);
@@ -3095,7 +3099,10 @@ fields = { at = "start", what = "title" }
             let (mut d, dir) = stub_dash(send, "block:a3");
             d.request_action(0);
             let (_, s) = render(&d, 100, 30);
-            assert!(s.contains("for  lead") && s.contains("block_id \"block:a3\""), "the popup names its target:\n{s}");
+            assert!(
+                s.contains(r#"for  "lead \u{b7} blocked" | "block_id": "block:a3""#),
+                "the popup names its target:\n{s}"
+            );
             for c in "yes".chars() {
                 key(&mut d, KeyCode::Char(c));
             }
@@ -3363,10 +3370,14 @@ fields = { at = "start", what = "title" }
         assert!(s.contains("› use stepped, it's calmer▏"), "{s}");
         key(&mut d, KeyCode::Enter);
         let (_, s) = render(&d, 100, 14);
+        // The folder and the program as the action resolves them on this machine.
+        let here = std::env::current_dir().expect("current dir");
+        let want = crate::dash::command::Command::resolve(&["echo".into()], &here).expect("echo on PATH").lines();
         assert!(
-            s.contains("program  \"/bin/echo\"")
+            s.contains(&want[0])
+                && s.contains(&want[1])
                 && s.contains("1        \"would send to motion:\"")
-                && s.contains("2        \"use stepped, it's calmer\""),
+                && s.contains("2        \"use stepped, it\\'s calmer\""),
             "the confirm shows the exact command, each argument quoted:\n{s}"
         );
         d.a_moment_later();
@@ -3440,6 +3451,22 @@ fields = { at = "start", what = "title" }
         assert_eq!(vis.iter().position(|&j| j == d.panels[0].selected), Some(cols), "Down moves one grid row");
         assert_ne!(start, usize::MAX);
         assert_eq!(vis[0], home);
+    }
+
+    #[test]
+    fn a_single_click_clears_the_pick_on_an_agent_row() {
+        let mut d = dash(&[title_index("Agents")]);
+        let (t, _) = render(&d, 120, 14);
+        let at = find(&t, "motion");
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        let (t, _) = render(&d, 120, 14);
+        assert!(t.backend().buffer()[at].modifier.contains(Modifier::REVERSED));
+
+        d.last_click.as_mut().unwrap().0 = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        mouse(&mut d, MouseEventKind::Down(MouseButton::Left), at);
+        let (t, _) = render(&d, 120, 14);
+        assert!(!t.backend().buffer()[at].modifier.contains(Modifier::REVERSED));
+        assert_eq!(d.panels[0].selected, 2);
     }
 
     #[test]

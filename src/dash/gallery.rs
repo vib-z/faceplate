@@ -127,6 +127,28 @@ mod tests {
         crate::dash::print_buffer(term.backend().buffer())
     }
 
+    #[test]
+    fn a2ui_gallery_shows_the_whole_button_at_print_widths() {
+        let dash = Dashboard::parse(SPEC).expect("gallery spec");
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.hold_still();
+        for (i, s) in d.dash.sources.clone().iter().enumerate() {
+            let text = DATA.iter().find(|(n, _)| *n == s.id).expect("data").1;
+            d.set_fetched(i, Fetched {
+                at: crate::views::now(),
+                result: json!({"content": [{"type": "text", "text": text}]}),
+            });
+        }
+        for width in [45, 85, 140] {
+            let screen = super::super::print(&d, width);
+            let mut lines = screen.lines().peekable();
+            assert!(lines.any(|line| line.contains("a2ui · a server")), "missing A2UI at {width}");
+            let label = lines.find(|line| line.contains("│ Acknowledge")).unwrap_or_else(|| panic!("missing button label at {width}"));
+            assert!(label.ends_with("│ │"), "{width}: {label}");
+            assert!(lines.next().is_some_and(|line| line.contains('└') && line.contains('┘')), "button bottom clipped at {width}");
+        }
+    }
+
     /// Every gallery panel's summary says something, carries no meaning in
     /// colour alone, and is the line the panel draws when it folds to one.
     /// Review finding 6: a panel that takes ranges reads the rows its window
@@ -224,11 +246,18 @@ mod tests {
         let want = format!("{head}{START}\n\n{}{END}{tail}", captures());
         if std::env::var_os("UPDATE_GALLERY").is_some() {
             std::fs::write(&path, want).expect("write docs/GALLERY.md");
-        } else {
-            assert!(
-                doc == want,
-                "docs/GALLERY.md is out of date: run UPDATE_GALLERY=1 cargo test gallery"
-            );
+        } else if doc != want {
+            // The first differing lines, so a run elsewhere shows the cause.
+            let diff: Vec<String> = doc
+                .lines()
+                .zip(want.lines())
+                .enumerate()
+                .filter(|(_, (d, w))| d != w)
+                .take(13)
+                .map(|(i, (d, w))| format!("line {}:\n  want {d}\n  got  {w}", i + 1))
+                .collect();
+            let (n, m) = (doc.lines().count(), want.lines().count());
+            panic!("docs/GALLERY.md is out of date: run UPDATE_GALLERY=1 cargo test gallery\nthe doc has {n} lines, the captures {m}\n{}", diff.join("\n"));
         }
     }
 
@@ -257,6 +286,8 @@ mod tests {
     #[test]
     fn every_recipe_draws_and_sim_recipes_fill_every_panel() {
         use crate::dash::spec::Fetch;
+        // The frozen feeds' own moment, so their dates never age out.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut n = 0;
         for entry in std::fs::read_dir(root.join("recipes")).expect("recipes/") {

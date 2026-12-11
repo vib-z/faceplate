@@ -4,7 +4,10 @@ use anyhow::{Context, Result};
 use rmcp::{
     ClientHandler, RoleClient,
     model::{
-        CallToolRequestParams, ClientConfig, ProgressNotificationParam, ReadResourceRequestParams,
+        CallToolRequestParams, ClientConfig, ClientRequest, DEFAULT_LIST_ALL_MAX_PAGES,
+        ListPromptsRequest, ListPromptsResult, ListToolsRequest, ListToolsResult,
+        PaginatedRequestParams, ProgressNotificationParam,
+        ReadResourceRequestParams, ServerResult,
     },
     service::{ClientLifecycleMode, ClientServiceExt, NotificationContext, Peer, RunningService},
 };
@@ -54,7 +57,10 @@ impl ClientHandler for Handler {
 
 pub type Client = RunningService<RoleClient, Handler>;
 
-pub async fn connect(target: &Target, handler: Handler) -> Result<Client> {
+/// `cwd` is the folder a command server starts in; `None` keeps ours. A
+/// board passes the program it resolved and its spec's folder, so the
+/// server that starts is the one the owner confirmed.
+pub async fn connect(target: &Target, cwd: Option<&std::path::Path>, handler: Handler) -> Result<Client> {
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
         legacy_version: Some(rmcp::model::ProtocolVersion::V_2025_11_25),
@@ -66,6 +72,9 @@ pub async fn connect(target: &Target, handler: Handler) -> Result<Client> {
                 .context("connect: no command after --")?;
             let mut cmd = tokio::process::Command::new(prog);
             cmd.args(args);
+            if let Some(dir) = cwd {
+                cmd.current_dir(dir);
+            }
             let (transport, _stderr) = rmcp::transport::TokioChildProcess::builder(cmd)
                 .stderr(std::process::Stdio::null())
                 .spawn()
@@ -84,6 +93,46 @@ pub struct Inventory {
     pub tools: Vec<Value>,
     pub resources: Vec<Value>,
     pub prompts: Vec<Value>,
+    pub dropped: usize,
+}
+
+/// rmcp gives a page with an invalid name back as a custom JSON result.
+/// Drop those entries before decoding the page as its usual list type.
+async fn list_named<T: serde::Serialize>(
+    peer: &Peer<RoleClient>,
+    request: impl Fn(PaginatedRequestParams) -> ClientRequest,
+    key: &str,
+    decode: impl Fn(Value) -> serde_json::Result<(Vec<T>, Option<String>)>,
+) -> Result<(Vec<Value>, usize)> {
+    let mut items = Vec::new();
+    let mut cursor = None;
+    let mut dropped = 0;
+    for _ in 0..DEFAULT_LIST_ALL_MAX_PAGES {
+        let params = PaginatedRequestParams::default().with_cursor(cursor);
+        let mut page = match peer.send_request(request(params)).await? {
+            ServerResult::CustomResult(raw) => raw.0,
+            page => serde_json::to_value(page)?,
+        };
+        let entries = page
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .context("expected a list page")?;
+        let before = entries.len();
+        entries.retain(|item| item["name"].is_string());
+        dropped += before - entries.len();
+        let (entries, next) = decode(page)?;
+        for item in entries {
+            items.push(serde_json::to_value(item)?);
+        }
+        cursor = next;
+        if cursor.is_none() {
+            return Ok((items, dropped));
+        }
+    }
+    Err(rmcp::ServiceError::ListPaginationExceeded {
+        max_pages: DEFAULT_LIST_ALL_MAX_PAGES,
+    }
+    .into())
 }
 
 pub async fn inventory(peer: &Peer<RoleClient>) -> Result<Inventory> {
@@ -96,22 +145,43 @@ pub async fn inventory(peer: &Peer<RoleClient>) -> Result<Inventory> {
             .map(|x| serde_json::to_value(x).unwrap_or_default())
             .collect()
     }
-    let tools = to_json(peer.list_all_tools().await.context("tools/list")?);
+    let (tools, dropped_tools) = list_named(
+        peer,
+        |params| ListToolsRequest::with_param(params).into(),
+        "tools",
+        |page| {
+            let page: ListToolsResult = serde_json::from_value(page)?;
+            Ok((page.tools, page.next_cursor))
+        },
+    )
+    .await
+    .context("tools/list")?;
     // Lists a server does not offer are empty, not errors.
     let resources = if caps.get("resources").is_some() {
         to_json(peer.list_all_resources().await.unwrap_or_default())
     } else {
         vec![]
     };
-    let prompts = if caps.get("prompts").is_some() {
-        to_json(peer.list_all_prompts().await.unwrap_or_default())
+    let (prompts, dropped_prompts) = if caps.get("prompts").is_some() {
+        list_named(
+            peer,
+            |params| ListPromptsRequest::with_param(params).into(),
+            "prompts",
+            |page| {
+                let page: ListPromptsResult = serde_json::from_value(page)?;
+                Ok((page.prompts, page.next_cursor))
+            },
+        )
+        .await
+        .unwrap_or_default()
     } else {
-        vec![]
+        (vec![], 0)
     };
     Ok(Inventory {
         tools,
         resources,
         prompts,
+        dropped: dropped_tools + dropped_prompts,
     })
 }
 
@@ -130,8 +200,8 @@ pub async fn call(peer: &Peer<RoleClient>, name: &str, args: &Value) -> Result<V
 
 /// Connect, re-check that `tool` is still marked `readOnlyHint: true`, call
 /// it, and disconnect. Saved views and dashboard sources refresh this way.
-pub async fn call_read_only(target: &Target, tool: &str, args: &Value) -> Result<Value> {
-    let client = connect(target, Handler { progress: None }).await?;
+pub async fn call_read_only(target: &Target, cwd: Option<&std::path::Path>, tool: &str, args: &Value) -> Result<Value> {
+    let client = connect(target, cwd, Handler { progress: None }).await?;
     let peer = client.peer().clone();
     let out = async {
         let inv = inventory(&peer).await?;
@@ -152,8 +222,8 @@ pub async fn call_read_only(target: &Target, tool: &str, args: &Value) -> Result
 
 /// Connect, call `tool` (no read-only check: the caller has the owner's yes),
 /// and disconnect.
-pub async fn call_once(target: &Target, tool: &str, args: &Value) -> Result<Value> {
-    let client = connect(target, Handler { progress: None }).await?;
+pub async fn call_once(target: &Target, cwd: Option<&std::path::Path>, tool: &str, args: &Value) -> Result<Value> {
+    let client = connect(target, cwd, Handler { progress: None }).await?;
     let out = call(client.peer(), tool, args).await;
     client.cancel().await.ok();
     out
@@ -260,6 +330,7 @@ mod test_server;
 mod client_server {
     use super::*;
     use rmcp::ServiceExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     async fn start(lifecycle: Option<ClientLifecycleMode>, handler: Handler) -> Client {
         let (c, s) = tokio::io::duplex(1 << 16);
@@ -272,6 +343,116 @@ mod client_server {
             Some(mode) => handler.serve_with_lifecycle(c, mode).await.unwrap(),
             None => handler.serve(c).await.unwrap(),
         }
+    }
+
+    #[tokio::test]
+    async fn inventory_keeps_named_entries_on_pages_with_malformed_names() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut lines = BufReader::new(read).lines();
+            let pages = [
+                ("initialize", None, json!({
+                    "protocolVersion": "2025-11-25",
+                    "serverInfo": {"name": "fixture", "version": "1"},
+                    "capabilities": {"tools": {}, "prompts": {}}
+                })),
+                ("tools/list", None, json!({
+                    "resultType": "complete", "nextCursor": "",
+                    "tools": [{"name": "first", "inputSchema": {}}, {"inputSchema": {}}, {"name": 7, "inputSchema": {}}]
+                })),
+                ("tools/list", Some(""), json!({
+                    "tools": [{"name": "second", "inputSchema": {}}, {"name": null, "inputSchema": {}}]
+                })),
+                ("prompts/list", None, json!({"nextCursor": "more", "prompts": [{}, {"name": "prompt"}]})),
+                ("prompts/list", Some("more"), json!({"prompts": [{"name": false}, {"name": "next"}]})),
+            ];
+            for (method, cursor, result) in pages {
+                let mut request: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                if request["method"] == "notifications/initialized" {
+                    request = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                }
+                assert_eq!(request["method"], method);
+                assert_eq!(request["params"]["cursor"].as_str(), cursor);
+                let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            }
+        });
+        let client = Handler { progress: None }.serve(client).await.unwrap();
+        let inv = inventory(client.peer()).await.expect("malformed entries must not hide their pages");
+        let names = |items: &[Value]| items.iter().map(|item| item["name"].clone()).collect::<Vec<_>>();
+        assert_eq!(names(&inv.tools), [json!("first"), json!("second")]);
+        assert_eq!(names(&inv.prompts), [json!("prompt"), json!("next")]);
+        assert_eq!(inv.dropped, 5);
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn board_read_only_mcp_fetch_leaves_stderr_empty() {
+        const CHILD: &str = "FACEPLATE_TEST_BOARD_MCP_FETCH";
+        if std::env::var_os(CHILD).is_some() {
+            let server = r#"
+import json, sys
+
+replies = {
+    'initialize': {
+        'protocolVersion': '2025-11-25',
+        'serverInfo': {'name': 'fixture', 'version': '1'},
+        'capabilities': {'tools': {}},
+    },
+    'tools/list': {'tools': [
+        {'name': 'stats', 'inputSchema': {}, 'annotations': {'readOnlyHint': True}},
+        {'inputSchema': {}},
+    ]},
+    'tools/call': {'content': [], 'structuredContent': {'count': 7}},
+}
+for line in sys.stdin:
+    request = json.loads(line)
+    if 'id' not in request:
+        continue
+    method = request['method']
+    reply = {'jsonrpc': '2.0', 'id': request['id']}
+    if method == 'server/discover':
+        reply['error'] = {'code': -32601, 'message': 'Method not found'}
+    else:
+        if method == 'tools/call':
+            assert request['params']['name'] == 'stats'
+        reply['result'] = replies[method]
+    print(json.dumps(reply), flush=True)
+"#;
+            let target = Target::Stdio {
+                command: vec!["python3".into(), "-c".into(), server.into()],
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = runtime.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    call_read_only(&target, None, "stats", &json!({})),
+                )
+                .await
+                .expect("the fixture did not finish")
+                .unwrap()
+            });
+            assert_eq!(result["structuredContent"], json!({"count": 7}));
+            return;
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mcp::client_server::board_read_only_mcp_fetch_leaves_stderr_empty",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+        assert!(stderr.is_empty(), "board MCP fetch wrote to stderr: {stderr}");
     }
 
     #[tokio::test]

@@ -57,9 +57,11 @@ The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.
 
 ## What it is
 
-faceplate draws live terminal dashboards that you and your agents both read. A dashboard is one TOML file: the sources to read (MCP tools, commands and files), the panels to draw from them, and the actions you may run. It has 92 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
+faceplate draws live terminal dashboards that you and your agents both read. A dashboard is one TOML file: the sources to read (MCP tools, commands and files), the panels to draw from them, and the actions you may run. It has 92 panel kinds, including numbers, charts, tables, agent panels and server-drawn A2UI, 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
 
 It runs on macOS and Linux. In an interactive terminal it draws live; outside Rex, with its output piped, it prints the board once as text. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
+
+**Links, Markdown files and tables.** Text panels draw clickable links. Click a `.md` path to open it in the board’s reader. Tables draw as grids.
 
 ## Why it exists
 
@@ -141,6 +143,18 @@ An agent fleet: who is working, who is blocked, what waits on you, and what it c
 
 ![Agent fleet: states, approvals, plan, cost by agent and a shared log](docs/media/agents.png)
 
+faceplate runs in a herdr-core terminal (`hc`). `gallery/herdr.toml` shows your hc terminals with the status each program reports, lists the blocked and failed ones on top, and answers one with `hc send` after you confirm the exact command.
+
+It is one file, so you can fetch it without the clone:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/vib-z/faceplate/main/gallery/herdr.toml
+hc run --bg --name board faceplate --inline dash herdr.toml
+hc attach board
+```
+
+The first open asks whether `hc ls --json` only reads; press `y`.
+
 A market board with an order book, depth and a trade tape (`recipes/trading-desk.toml`):
 
 ![Trading desk: tape, watchlist, candles, order book, depth and trades](docs/media/market.png)
@@ -209,9 +223,9 @@ A saved spec reads relative `file` paths from the library folder, so give paths 
 faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~/.cache/rex-mcp-view` folder is moved to the new name and left as a link, and the old `MCP_VIEW_*` variables still work.
 
 - Colours come from your terminal: its foreground, background and named ANSI colours, by role. `--theme tokens` opts into a truecolor palette, and a dashboard's `[theme]` can set any role.
-- The mouse works throughout (hover for exact values, click, wheel), and so does the keyboard. `?` lists the keys.
+- Hover for exact values and click to select a row. A second single click clears the highlight. Double-click a row to open its details. `?` lists the keys.
 - Boards are minimal by default: only the content shows until the pane has focus or you click (`--reveal hover` or `both` for the mouse), and the header, footer, panel boxes and controls hide without moving anything. `chrome = "always"` in a dashboard, or `[chrome] mode` and `reveal` in `~/.config/faceplate/settings.toml`, change it (see [docs/DASHBOARDS.md](docs/DASHBOARDS.md#settings)).
-- Inside Rex (`$REX_BLOCK` set), `faceplate` opens in a new pane to the right of yours unless you pass `--print` or `--json`; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal.
+- Inside Rex (a non-empty `$REX_BLOCK`), `faceplate` opens in a new pane to the right of yours unless you pass `--print` or `--json`; `--float` opens a floating layer and `--inline` stays in the current pane. Elsewhere it runs in the current terminal. Empty `REX_BLOCK` and `REX_SERVER` values are treated as unset.
 
 ## Docs
 
@@ -227,7 +241,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 
 - [rmcp](https://github.com/modelcontextprotocol/rust-sdk), the official Rust MCP SDK (Apache-2.0).
 - [Ratatui](https://github.com/ratatui/ratatui) and [crossterm](https://github.com/crossterm-rs/crossterm) (MIT).
-- [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer for tool results. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with one Cargo.toml change; see `vendor/a2ui-tui/VENDORED.md`.
+- [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer for tool results. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with local renderer and build patches. See [VENDORED.md](vendor/a2ui-tui/VENDORED.md).
 - cell-motion (MIT): `src/motion/` is a Rust port of its generators. See [NOTICE](NOTICE).
 - The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps).
 - The recordings in `docs/media/` are made with [VHS](https://github.com/charmbracelet/vhs); the tapes are in `docs/media/tapes/`.

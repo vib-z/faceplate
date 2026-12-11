@@ -199,7 +199,7 @@ enum Mode {
 fn mode(cli: &Cli) -> Mode {
     if cli.print || cli.json {
         Mode::Print
-    } else if !cli.inline && std::env::var_os("REX_BLOCK").is_some() {
+    } else if !cli.inline && rex::env("REX_BLOCK").is_some() {
         Mode::Place
     } else if std::io::stdout().is_terminal() {
         Mode::Tui
@@ -437,20 +437,19 @@ fn render(
     file: Option<&str>,
     title: Option<String>,
 ) -> Result<()> {
-    let text = match file {
-        None | Some("-") => {
-            let mut s = String::new();
-            std::io::stdin().read_to_string(&mut s)?;
-            s
-        }
-        Some(path) => {
-            let s = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-            if cli.delete_input {
-                let _ = std::fs::remove_file(path);
-            }
-            s
-        }
+    let mut bytes = Vec::new();
+    let cap = dash::MAX_READ;
+    match file {
+        None | Some("-") => std::io::stdin().lock().take(cap + 1).read_to_end(&mut bytes)?,
+        Some(path) => std::fs::File::open(path)
+            .and_then(|file| file.take(cap + 1).read_to_end(&mut bytes))
+            .with_context(|| format!("reading {path}"))?,
     };
+    anyhow::ensure!(bytes.len() as u64 <= cap, "render input is over 8 MB");
+    let text = std::str::from_utf8(&bytes).context("render input is not UTF-8")?;
+    if cli.delete_input && let Some(path) = file.filter(|path| *path != "-") {
+        let _ = std::fs::remove_file(path);
+    }
     let value: Value = serde_json::from_str(&text).context("input is not JSON")?;
     let title = title.unwrap_or_else(|| {
         file.filter(|f| *f != "-" && !cli.delete_input)
@@ -470,6 +469,19 @@ fn render(
     ui::run(app, rx, |_, _| {})
 }
 
+#[cfg(test)]
+#[test]
+fn render_refuses_over_eight_mb_before_parsing() {
+    let input = std::env::temp_dir().join(format!("faceplate-render-cap-{}.json", std::process::id()));
+    std::fs::File::create(&input).unwrap().set_len(dash::MAX_READ + 1).unwrap();
+    let path = input.to_str().unwrap();
+    let cli = Cli::parse_from(["faceplate", "--print", "render", path]);
+    let palette = theme::Palette::preset(theme::Preset::Terminal);
+    let error = render(&cli, Mode::Print, palette, Some(path), None).unwrap_err();
+    std::fs::remove_file(&input).unwrap();
+    assert_eq!(error.to_string(), "render input is over 8 MB");
+}
+
 // ---------------------------------------------------------------------------
 // connect
 // ---------------------------------------------------------------------------
@@ -482,6 +494,13 @@ fn tool_summary(t: &Value) -> Value {
         "readOnly": mcp::read_only(t),
         "app": AppLink::from_tool(t).map(|a| a.resource_uri),
     })
+}
+
+fn report_dropped_entries(dropped: usize) {
+    if dropped > 0 {
+        let entries = if dropped == 1 { "entry" } else { "entries" };
+        eprintln!("Skipped {dropped} {entries} in the server's tool and prompt lists because each needs a text name.");
+    }
 }
 
 fn connect(
@@ -502,12 +521,14 @@ fn connect(
     }
     let client = rt.block_on(mcp::connect(
         &target,
+        None,
         mcp::Handler {
             progress: Some(ptx),
         },
     ))?;
     let peer = client.peer().clone();
     let inv = rt.block_on(mcp::inventory(&peer))?;
+    report_dropped_entries(inv.dropped);
     let server = peer
         .peer_info()
         .map(|i| serde_json::to_value(&*i).unwrap_or_default())
@@ -568,7 +589,7 @@ fn connect(
             app: AppLink::from_tool(t).is_some(),
         };
         push(
-            t["name"].as_str().unwrap_or("?").to_string(),
+            t["name"].as_str().expect("inventory tool name").to_string(),
             kind,
             t.clone(),
         );
@@ -596,7 +617,7 @@ fn connect(
     );
     for p in &inv.prompts {
         push(
-            p["name"].as_str().unwrap_or("?").to_string(),
+            p["name"].as_str().expect("inventory prompt name").to_string(),
             ItemKind::Prompt,
             p.clone(),
         );
@@ -628,7 +649,7 @@ fn connect(
 
     let call_tool = |i: usize, app: &mut App| {
         let tool = detail[i].clone();
-        let name = tool["name"].as_str().unwrap_or("").to_string();
+        let name = app.items[i].label.clone();
         app.status = Status::working(format!("calling {name}"));
         let (peer, tx, args, resources) = (
             peer.clone(),
@@ -666,14 +687,7 @@ fn connect(
         Action::Call(i) => match &app.items[i].kind {
             ItemKind::Tool { .. } => match mcp::gate(&detail[i], true, no_call) {
                 Gate::Run => call_tool(i, app),
-                Gate::Confirm => {
-                    let q = format!(
-                        "Run {}? It is not marked read-only, so it may change or send something.",
-                        app.items[i].label
-                    );
-                    app.confirm = Some((i, q));
-                    app.status = Status::idle("waiting for confirm");
-                }
+                Gate::Confirm => app.confirm_call(i),
                 Gate::Refuse(why) => app.status = Status::Error(why.to_string()),
             },
             ItemKind::Resource if no_call => {
@@ -737,6 +751,25 @@ fn connect(
 // saved views
 // ---------------------------------------------------------------------------
 
+fn save_confirmation(server: &str, tool: &str) -> String {
+    use dash::command::quoted;
+    format!(
+        "{} {}: Claude cannot see this tool's annotations.\nDoes it only read (never write, send or delete)? [y/N] ",
+        quoted(server),
+        quoted(tool),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn save_confirmation_displays_the_exact_quoted_names() {
+    let prompt = save_confirmation("Team \u{200b}界", "find  \u{200b}界");
+    assert_eq!(
+        prompt.lines().next().unwrap(),
+        r#""Team \u{200b}\u{754c}" "find  \u{200b}\u{754c}": Claude cannot see this tool's annotations."#,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save(
     name: &str,
@@ -770,14 +803,19 @@ fn save(
     match &view.source {
         Source::Mcp { target } => {
             let rt = tokio::runtime::Runtime::new()?;
-            let found = rt.block_on(async {
-                let client = mcp::connect(target, mcp::Handler { progress: None }).await?;
+            let inv = rt.block_on(async {
+                let client = mcp::connect(target, None, mcp::Handler { progress: None }).await?;
                 let inv = mcp::inventory(client.peer()).await;
                 client.cancel().await.ok();
-                anyhow::Ok(inv?.tools.into_iter().find(|t| t["name"] == tool))
+                inv
             })?;
-            let t = found.with_context(|| format!("the server has no tool {tool}"))?;
-            if !mcp::read_only(&t) {
+            report_dropped_entries(inv.dropped);
+            let t = inv
+                .tools
+                .iter()
+                .find(|t| t["name"] == tool)
+                .with_context(|| format!("the server has no tool {tool}"))?;
+            if !mcp::read_only(t) {
                 bail!(
                     "{tool} is not marked readOnlyHint: true, so it cannot refresh on its own; not saved"
                 );
@@ -789,9 +827,7 @@ fn save(
                     "saving a claude.ai connector view needs the owner to confirm in a terminal that {tool} only reads"
                 );
             }
-            eprint!(
-                "{server} {tool}: Claude cannot see this tool's annotations.\nDoes it only read (never write, send or delete)? [y/N] "
-            );
+            eprint!("{}", save_confirmation(server, tool));
             let mut answer = String::new();
             std::io::stdin().read_line(&mut answer)?;
             if !answer.trim().eq_ignore_ascii_case("y") {
@@ -825,7 +861,7 @@ fn save(
 async fn refresh(view: &View) -> Result<(Value, String)> {
     match &view.source {
         Source::Mcp { target } => Ok((
-            mcp::call_read_only(target, &view.tool, &view.args).await?,
+            mcp::call_read_only(target, None, &view.tool, &view.args).await?,
             "refreshed from the server".to_string(),
         )),
         Source::Connector { server } => {

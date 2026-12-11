@@ -72,7 +72,7 @@ impl Reader {
 }
 
 fn in_rex() -> bool {
-    std::env::var_os("REX_BLOCK").is_some() || std::env::var_os("REX_SERVER").is_some()
+    crate::rex::env("REX_BLOCK").is_some() || crate::rex::env("REX_SERVER").is_some()
 }
 
 /// The longest one lookup of Rex's pane states may take; past it, or on any

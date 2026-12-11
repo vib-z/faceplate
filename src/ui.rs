@@ -14,14 +14,139 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
 };
 use serde_json::Value;
 use std::cell::Cell;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use crate::dash::command::{Review, hard_wrap, quoted};
+use crate::dash::ui::scroll;
 use crate::{rex, theme::Palette, translate::SURFACE};
+
+// The catalog also gets calls parsed inside formatString and arguments
+// resolved from paths. Bound precision again after that resolution.
+fn bounded_catalog() -> Catalog {
+    use a2ui_base::catalog::function_api::{FunctionImplementation, ReturnType};
+    use a2ui_base::{error::A2uiError, model::data_context::DataContext};
+    use std::collections::HashMap;
+
+    struct BoundedFormat(Box<dyn FunctionImplementation>);
+
+    impl FunctionImplementation for BoundedFormat {
+        fn name(&self) -> &'static str {
+            self.0.name()
+        }
+
+        fn return_type(&self) -> ReturnType {
+            self.0.return_type()
+        }
+
+        fn execute(&self, args: &HashMap<String, Value>, context: &DataContext) -> Result<Value, A2uiError> {
+            if self.name() == "formatString" {
+                let Some(template) = args.get("value").and_then(Value::as_str) else {
+                    return self.0.execute(args, context);
+                };
+                return self.string(template, context);
+            }
+            if args.get("decimals").and_then(Value::as_f64).is_some_and(|n| !(0.0..=20.0).contains(&n)) {
+                let mut args = args.clone();
+                crate::translate::cap_decimals(args.get_mut("decimals").expect("numeric precision"));
+                return self.0.execute(&args, context);
+            }
+            self.0.execute(args, context)
+        }
+    }
+
+    impl BoundedFormat {
+        fn string(&self, mut input: &str, context: &DataContext) -> Result<Value, A2uiError> {
+            // A nested formatString can read its own template from the model.
+            // Share the expansion budget across all nested calls.
+            thread_local! {
+                static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+            }
+            thread_local! {
+                static DEPTH: Cell<usize> = const { Cell::new(0) };
+            }
+            struct Reset(bool);
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    DEPTH.set(DEPTH.get() - 1);
+                    if self.0 {
+                        LEFT.set(None);
+                    }
+                }
+            }
+
+            if DEPTH.get() == 16 {
+                return Ok(Value::String("…".into()));
+            }
+            DEPTH.set(DEPTH.get() + 1);
+            input = &input[..input.floor_char_boundary(16_000)];
+            let outer = LEFT.get().is_none();
+            if outer {
+                LEFT.set(Some(128));
+            }
+            let _reset = Reset(outer);
+            let mut out = String::new();
+            while !input.is_empty() && out.len() < 16_000 {
+                let Some(start) = input.find("${") else {
+                    out.push_str(input);
+                    break;
+                };
+                if let Some(prefix) = input[..start].strip_suffix('\\') {
+                    out.push_str(prefix);
+                    out.push_str("${");
+                    input = &input[start + 2..];
+                    continue;
+                }
+                out.push_str(&input[..start]);
+                input = &input[start..];
+                if out.len() >= 16_000 {
+                    break;
+                }
+
+                let mut depth = 0;
+                let end = input.char_indices().find_map(|(at, ch)| {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => return None,
+                    }
+                    (depth == 0).then_some(at + 1)
+                });
+                let Some(end) = end else {
+                    out.push_str("${");
+                    input = &input[2..];
+                    continue;
+                };
+                let Some(left) = LEFT.get().and_then(|left| left.checked_sub(1)) else {
+                    out.push('…');
+                    break;
+                };
+                LEFT.set(Some(left));
+                // Let the catalog parse and resolve the expression. Keep only
+                // a bounded output so repeated bindings cannot multiply it.
+                let args = HashMap::from([("value".into(), Value::String(input[..end].into()))]);
+                if let Value::String(part) = self.0.execute(&args, context)? {
+                    out.push_str(&part[..part.floor_char_boundary(part.len().min(16_000 - out.len()))]);
+                }
+                input = &input[end..];
+            }
+            out.truncate(out.floor_char_boundary(16_000));
+            Ok(Value::String(out))
+        }
+    }
+
+    let mut catalog = build_basic_catalog();
+    for name in ["formatNumber", "formatCurrency", "formatString"] {
+        if let Some(function) = catalog.functions.remove(name) {
+            catalog = catalog.with_function(Box::new(BoundedFormat(function)));
+        }
+    }
+    catalog
+}
 
 /// An A2UI surface ready to draw.
 pub struct Surface {
@@ -32,7 +157,7 @@ pub struct Surface {
 
 impl Surface {
     pub fn new(messages: &[Value]) -> Result<Surface> {
-        let mut processor = MessageProcessor::new(vec![build_basic_catalog()]);
+        let mut processor = MessageProcessor::new(vec![bounded_catalog()]);
         for m in messages {
             let msg =
                 MessageProcessor::parse_message(&m.to_string()).context("bad A2UI message")?;
@@ -43,7 +168,7 @@ impl Surface {
         Ok(Surface {
             processor,
             registry: build_basic_registry(),
-            catalog: build_basic_catalog(),
+            catalog: bounded_catalog(),
         })
     }
 
@@ -158,7 +283,11 @@ pub struct App {
     pub selected: usize,
     pub status: Status,
     /// Item awaiting a y/N confirm, with the question.
-    pub confirm: Option<(usize, String)>,
+    confirm: Option<(usize, String)>,
+    confirm_fits: Cell<bool>,
+    confirm_written_fits: bool,
+    confirm_review: Review,
+    confirm_hint: Option<&'static str>,
     pub keys: &'static str,
     pub quit: bool,
     started: Instant,
@@ -179,6 +308,10 @@ impl App {
             selected: 0,
             status: Status::idle("ready"),
             confirm: None,
+            confirm_fits: Cell::new(false),
+            confirm_written_fits: false,
+            confirm_review: Review::default(),
+            confirm_hint: None,
             keys: "↑↓ scroll · q quit",
             quit: false,
             started: Instant::now(),
@@ -238,16 +371,51 @@ impl App {
         self.scroll = (self.scroll as i64 + d).clamp(0, max.max(0)) as usize;
     }
 
+    pub fn confirm_call(&mut self, i: usize) {
+        let question = format!(
+            "Run {} {}?\nIt is not marked read-only, so it may change or send something.",
+            quoted(&self.title),
+            quoted(&self.items[i].label),
+        );
+        self.confirm = Some((i, question));
+        self.confirm_fits.set(false);
+        self.confirm_review = Review::default();
+        self.confirm_hint = None;
+        self.status = Status::idle("waiting for confirm");
+    }
+
+    fn confirm_written(&mut self) {
+        let fits = self.confirm_fits.get();
+        if self.confirm_written_fits != fits {
+            // A question that just grew enough to show in full must wait again.
+            self.confirm_review = Review::default();
+            self.confirm_written_fits = fits;
+        }
+        if self.confirm.is_some() {
+            self.confirm_review.shown.get_or_insert_with(Instant::now);
+        } else {
+            self.confirm_review = Review::default();
+        }
+    }
+
     pub fn key(&mut self, code: KeyCode) -> Option<Action> {
         if let Some((i, _)) = &self.confirm {
             let i = *i;
+            if matches!(code, KeyCode::Char('y' | 'Y' | 'n' | 'N'))
+                && let Some(why) = self.confirm_review.too_soon()
+            {
+                self.confirm_hint = Some(why);
+                return None;
+            }
             match code {
-                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                KeyCode::Char('y' | 'Y') if self.confirm_fits.get() => {
                     self.confirm = None;
+                    self.confirm_hint = None;
                     return Some(Action::Confirmed(i));
                 }
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
                     self.confirm = None;
+                    self.confirm_hint = None;
                     self.status = Status::idle("cancelled");
                 }
                 _ => {}
@@ -352,6 +520,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ),
         Status::Error(m) => (m.clone(), p.bad),
     };
+    let (msg, color) = app.confirm_hint.map_or((msg.as_str(), color), |hint| (hint, p.warn));
     let footer = Line::from(vec![
         Span::styled(format!(" {msg}"), Style::default().fg(color)),
         Span::styled("  ", Style::default()),
@@ -361,7 +530,25 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     if let Some((_, question)) = &app.confirm {
         let w = 60.min(area.width.saturating_sub(4));
-        let h = 7.min(area.height);
+        let inner_w = w.saturating_sub(2) as usize;
+        let text_style = Style::default().fg(p.text);
+        let mut text: Vec<_> = question
+            .lines()
+            .flat_map(|line| hard_wrap(Line::styled(line, text_style), inner_w))
+            .collect();
+        let answer = "y run it · n cancel";
+        let fits = inner_w >= Span::raw(answer).width() && text.len() + 4 <= area.height as usize;
+        app.confirm_fits.set(fits);
+        if fits {
+            text.push(Line::default());
+            text.push(Line::styled(answer, Style::default().fg(p.muted)));
+        } else {
+            text = hard_wrap(
+                Line::styled("Make the pane bigger · n or Esc cancels", Style::default().fg(p.warn)),
+                inner_w,
+            );
+        }
+        let h = (text.len() + 2).min(area.height as usize) as u16;
         let r = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,
@@ -373,18 +560,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(p.warn))
             .title(Span::styled(" confirm ", Style::default().fg(p.warn)));
-        let text = vec![
-            Line::from(Span::styled(question.clone(), Style::default().fg(p.text))),
-            Line::from(""),
-            Line::from(Span::styled(
-                "y run it · n cancel",
-                Style::default().fg(p.muted),
-            )),
-        ];
-        frame.render_widget(
-            Paragraph::new(text).block(block).wrap(Wrap { trim: true }),
-            r,
-        );
+        frame.render_widget(Paragraph::new(text).block(block), r);
     }
     p.apply(frame.buffer_mut());
 }
@@ -492,22 +668,32 @@ pub fn run(
                 last = Some(app.status.clone());
             }
             term.draw(|f| draw(f, &app))?;
+            app.confirm_written();
             if !event::poll(Duration::from_millis(100))? {
                 continue;
             }
-            match event::read()? {
-                Event::Key(k) if k.kind == KeyEventKind::Press => {
-                    if let Some(a) = app.key(k.code) {
-                        on_action(a, &mut app);
+            for input in scroll::drain(event::read()?)? {
+                match input {
+                    Event::Key(k) if k.kind == KeyEventKind::Press => {
+                        if let Some(a) = app.key(k.code) {
+                            on_action(a, &mut app);
+                        }
                     }
-                }
-                // The wheel scrolls the result; it never moves the selection.
-                Event::Mouse(m) => match m.kind {
-                    MouseEventKind::ScrollDown => app.scroll_by(3),
-                    MouseEventKind::ScrollUp => app.scroll_by(-3),
+                    // The wheel scrolls the result; it never moves the selection.
+                    Event::Mouse(m) => match m.kind {
+                        MouseEventKind::ScrollDown => app.scroll_by(3),
+                        MouseEventKind::ScrollUp => app.scroll_by(-3),
+                        _ => {}
+                    },
+                    Event::Resize(..) => {
+                        app.confirm_fits.set(false);
+                        app.confirm_review = Review::default();
+                    }
                     _ => {}
-                },
-                _ => {}
+                }
+                if app.quit {
+                    break;
+                }
             }
         }
         Ok(())
@@ -653,6 +839,101 @@ mod tests {
     }
 
     #[test]
+    fn connect_confirmation_draws_the_exact_quoted_names() {
+        let server = "Team \u{200b}界";
+        let tool = "write  \u{200b}界";
+        let msgs = translate(&json!("x"), "t", None);
+        let mut app = App::new(Palette::preset(Preset::Terminal), server, &msgs).unwrap();
+        app.items.push(Item {
+            label: tool.into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        app.confirm_call(0);
+        let expected = r#"Run "Team \u{200b}\u{754c}" "write  \u{200b}\u{754c}"?"#;
+        let mut term = Terminal::new(TestBackend::new(40, 20)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        let buffer = term.backend().buffer();
+        // This popup wraps the first line at 34 cells. Read both rows back
+        // with their spaces intact.
+        let first = buffer.content.iter().position(|cell| cell.symbol() == "R").unwrap();
+        let actual: String = buffer.content[first..first + 34]
+            .iter()
+            .chain(&buffer.content[first + 40..first + 40 + expected.len() - 34])
+            .map(|cell| cell.symbol())
+            .collect();
+        assert_eq!(actual, expected);
+
+        let mut short = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        short.draw(|f| draw(f, &app)).unwrap();
+        assert!(app.key(KeyCode::Char('y')).is_none());
+        assert!(app.confirm.is_some());
+    }
+
+    #[test]
+    fn connect_confirmation_ignores_typeahead_until_the_question_has_been_shown() {
+        let msgs = translate(&json!("x"), "t", None);
+        let mut app = App::new(Palette::preset(Preset::Terminal), "server", &msgs).unwrap();
+        app.items.push(Item {
+            label: "write".into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        assert!(matches!(app.key(KeyCode::Enter), Some(Action::Call(0))));
+        app.confirm_call(0);
+        assert!(app.key(KeyCode::Char('y')).is_none());
+        let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        app.confirm_written();
+        assert!(app.key(KeyCode::Char('y')).is_none(), "a queued y approved the call");
+        app.key(KeyCode::Char('n'));
+        assert!(app.confirm.is_some(), "a queued n cancelled the call");
+        app.confirm_review.shown = Some(Instant::now() - crate::dash::command::GUARD);
+        assert!(matches!(app.key(KeyCode::Char('Y')), Some(Action::Confirmed(0))));
+    }
+
+    #[test]
+    fn connect_confirmation_can_be_declined_when_it_does_not_fit() {
+        let mut app = App::new(Palette::preset(Preset::Terminal), "server", &[]).unwrap();
+        app.items.push(Item {
+            label: "write".into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        app.confirm_call(0);
+        let mut term = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        app.confirm_written();
+        assert!(!app.confirm_fits.get());
+        assert!(app.key(KeyCode::Char('n')).is_none());
+        assert!(app.confirm.is_some(), "a queued n cancelled the question");
+        if let Some(shown) = &mut app.confirm_review.shown {
+            *shown -= crate::dash::command::GUARD;
+        }
+        assert!(app.key(KeyCode::Char('y')).is_none(), "the question did not fit");
+        assert!(app.key(KeyCode::Char('n')).is_none());
+        assert!(app.confirm.is_none(), "n did not cancel the question after the wait");
+    }
+
+    #[test]
+    fn connect_confirmation_shows_the_shared_wait_hint_for_early_answers() {
+        let mut app = App::new(Palette::preset(Preset::Terminal), "server", &[]).unwrap();
+        app.items.push(Item {
+            label: "write".into(),
+            kind: ItemKind::Tool { read_only: false, app: false },
+        });
+        let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
+        for answer in ['y', 'n'] {
+            app.confirm_call(0);
+            term.draw(|f| draw(f, &app)).unwrap();
+            app.confirm_written();
+            let hint = app.confirm_review.too_soon().unwrap();
+            assert!(app.key(KeyCode::Char(answer)).is_none());
+            assert!(app.confirm.is_some());
+            term.draw(|f| draw(f, &app)).unwrap();
+            let screen: String = term.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+            assert!(screen.contains(hint), "early {answer} did not show the shared wait hint: {screen}");
+        }
+    }
+
+    #[test]
     fn confirm_keys() {
         let msgs = translate(&json!("x"), "t", None);
         let mut app = App::new(Palette::preset(Preset::Terminal), "t", &msgs).unwrap();
@@ -664,10 +945,14 @@ mod tests {
             },
         }];
         assert!(matches!(app.key(KeyCode::Enter), Some(Action::Call(0))));
-        app.confirm = Some((0, "Run delete_note?".into()));
+        app.confirm_call(0);
         assert!(app.key(KeyCode::Char('q')).is_none());
         assert!(!app.quit, "q in the confirm box cancels, it does not quit");
-        app.confirm = Some((0, "Run delete_note?".into()));
+        app.confirm_call(0);
+        let mut term = Terminal::new(TestBackend::new(64, 12)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        app.confirm_written();
+        app.confirm_review.shown = Some(Instant::now() - crate::dash::command::GUARD);
         assert!(matches!(
             app.key(KeyCode::Char('y')),
             Some(Action::Confirmed(0))

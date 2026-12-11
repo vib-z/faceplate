@@ -282,7 +282,11 @@ impl PanelData {
 
 /// Lines for the detail popup: the item, then its row as `key: value`.
 pub fn detail_lines(row: &Value) -> Vec<String> {
-    fn flat(prefix: &str, v: &Value, out: &mut Vec<String>, depth: usize) {
+    detail_lines_with(row, |s| crate::translate::clean(s).replace('\n', " ⏎ "))
+}
+
+pub(super) fn detail_lines_with(row: &Value, show: fn(&str) -> String) -> Vec<String> {
+    fn flat(prefix: &str, v: &Value, out: &mut Vec<String>, depth: usize, show: fn(&str) -> String) {
         match v {
             Value::Object(o) if depth < 3 => {
                 for (k, x) in o {
@@ -291,7 +295,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
                     } else {
                         format!("{prefix}.{k}")
                     };
-                    flat(&key, x, out, depth + 1);
+                    flat(&key, x, out, depth + 1, show);
                 }
             }
             other => {
@@ -299,7 +303,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
                     Value::String(s) => s.clone(),
                     x => x.to_string(),
                 };
-                let s = crate::translate::clean(&s).replace('\n', " ⏎ ");
+                let s = show(&s);
                 out.push(if prefix.is_empty() {
                     s
                 } else {
@@ -309,7 +313,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
         }
     }
     let mut out = vec![];
-    flat("", row, &mut out, 0);
+    flat("", row, &mut out, 0, show);
     out.truncate(400);
     out
 }

@@ -1,0 +1,56 @@
+# herdr-core terminals as an agent board: the ones waiting on you, then every
+# live terminal with the status its program reports. Run it in an hc terminal
+# or any shell that can reach the core:
+#   faceplate --inline dash gallery/herdr.toml
+# hc ls reads the core live; this file names no terminal.
+title = "Herdr"
+refresh_every = "5s"
+
+[[source]]
+id = "hc"
+exec = ["hc", "ls", "--json"]
+
+# hc's `state` is live or finished; the program's own word (idle, working,
+# done, blocked, error) is `status`. A terminal without a name shows its address.
+
+[[panel]]
+id = "needs"
+title = "Waiting on you"
+source = "hc"
+kind = "needs"
+items = "terminals"
+fields = { label = "name ?? address", state = "status", question = "agent", where = "cwd" }
+
+[[panel]]
+id = "agents"
+title = "Terminals"
+source = "hc"
+kind = "agents"
+items = "terminals"
+fields = { label = "name ?? address", state = "status", last = "agent" }
+
+# Every action asks y/N with the exact command first.
+
+[[action]]
+key = "m"
+label = "Answer"
+panel = "needs"
+input = "Your answer (Enter submits it in that terminal)"
+# A blocked program is waiting for a person; --force lets hc type into it.
+exec = ["hc", "send", "--force", "{address}", "--", "{input}"]
+confirm = "Send this answer to the terminal?"
+
+[[action]]
+key = "s"
+label = "Send"
+panel = "agents"
+input = "Message to the selected terminal (Enter submits it there)"
+exec = ["hc", "send", "{address}", "--", "{input}"]
+confirm = "Send this message to the terminal?"
+
+[[action]]
+key = "i"
+label = "Interrupt"
+panel = "agents"
+exec = ["hc", "interrupt", "{address}"]
+confirm = "Press the stop key in this terminal?"

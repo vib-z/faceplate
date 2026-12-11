@@ -227,6 +227,9 @@ mod tests {
     }
 
     fn cascade_in(titles: &[&str]) {
+        // The feeds' own moment, so the agenda keeps events still to come
+        // whatever the real date.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         for &title in titles {
             let at = |f: u64, enter: bool| {
                 let mut d = load("gallery/gallery.toml", f, &[title]);
@@ -527,6 +530,8 @@ mod tests {
     /// keep their marks on the left, and the axes stand from the start.
     #[test]
     fn series_trace_in_left_to_right() {
+        // The feeds' own moment: today's swimlanes and 90 days of uptime hold still.
+        crate::views::FROZEN_NOW.with(|c| c.set(Some(1_796_500_000)));
         for title in [
             "line · ACME 1-minute closes",
             "line · p50 and p95 latency with a 500 ms threshold",

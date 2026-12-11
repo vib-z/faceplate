@@ -15,8 +15,11 @@ Source changes, each marked `faceplate patch` in the code, because what a source
   or WebP and the encoded body at most 8 MB; the decoded bytes must sniff as one of those four,
   and are decoded as that format. The comments that described file and SVG support say so.
 - `src/surface.rs`: `render_scrolled` lays out at most `MAX_SCRATCH_ROWS` rows off screen, so a
-  server's `minHeight` cannot make it allocate a `u16::MAX`-row buffer.
+  server's `minHeight` cannot make it allocate a `u16::MAX`-row buffer. The fallback for an
+  unmeasurable surface paints the tree without modal overlays, just like the scrolled path.
 - `src/components/button.rs`: `record_buttons` returns where each button was drawn, enabled or
-  not, so a caller hit-tests every button from one render.
+  not, with its visible label row, so a caller hit-tests the button only once the label is drawn.
+- `src/wrap.rs` and `src/components/text.rs`: Text and the board reader use the same wrap
+  workaround for ratatui-widgets 0.3.2. Text measures the same wrapped rows it renders.
 
 Drop this copy and depend on the published crate again once upstream makes chafa optional.

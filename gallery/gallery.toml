@@ -1210,6 +1210,7 @@ title = "a2ui · a server's own panel"
 source = "a2ui"
 kind = "a2ui"
 path = "card"
+height = 12
 
 [[action]]
 # The card's button names the A2UI action "ack"; this is what it runs,

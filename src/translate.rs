@@ -458,8 +458,13 @@ fn truncate(s: &str) -> String {
 
 /// Untrusted text for the screen: no control characters except newline and tab.
 pub fn clean(s: &str) -> String {
-    truncate(s)
-        .chars()
+    strip(&truncate(s))
+}
+
+/// `clean` without the length cap: tabs become spaces, and no control
+/// character but newline is left.
+pub fn strip(s: &str) -> String {
+    s.chars()
         .map(|c| if c == '\t' { ' ' } else { c })
         .filter(|c| *c == '\n' || !c.is_control())
         .collect()
@@ -612,6 +617,7 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
     let mut live = false;
     let mut data = json!({});
     let mut comps: Vec<Value> = vec![];
+    let mut by_id = std::collections::HashMap::new();
     for mut m in messages.into_iter().take(MAX_ITEMS) {
         let op = operation(&m)?;
         let id = m[op].get("surfaceId").and_then(Value::as_str).unwrap_or(SURFACE).to_string();
@@ -628,6 +634,7 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
         }
         if op == "createSurface" || op == "deleteSurface" {
             (live, data, comps) = (op == "createSurface", json!({}), vec![]);
+            by_id.clear();
         }
         let p = m.get_mut(op).and_then(Value::as_object_mut).ok_or(format!("{op} is not an object"))?;
         match op {
@@ -643,22 +650,51 @@ pub fn sanitize_messages(messages: Vec<Value>) -> Result<Vec<Value>, String> {
             component_shape(&c, op)?;
             sanitize_component(&mut c);
             // A later component with the same id replaces the earlier one.
-            match comps.iter().position(|x| x["id"] == c["id"]) {
-                Some(k) => comps[k] = c,
-                None if comps.len() < MAX_COMPONENTS => comps.push(c),
-                None => {}
+            let id = c["id"].as_str().expect("validated component ID");
+            if let Some(&k) = by_id.get(id) {
+                comps[k] = c;
+            } else if comps.len() < MAX_COMPONENTS {
+                by_id.insert(id.to_owned(), comps.len());
+                comps.push(c);
             }
         }
     }
     if !live {
         return Ok(vec![]);
     }
+    cap_format_calls(&mut data);
+    comps.iter_mut().for_each(cap_format_calls);
     let out = vec![
         json!({"version": "v1.0", "createSurface": {"surfaceId": SURFACE, "catalogId": BASIC_CATALOG, "dataModel": data}}),
         json!({"version": "v1.0", "updateComponents": {"surfaceId": SURFACE, "components": comps}}),
     ];
     check_tree(&out)?;
     Ok(out)
+}
+
+pub(crate) fn cap_decimals(value: &mut Value) {
+    if let Some(n) = value.as_f64() {
+        *value = json!(n.clamp(0.0, 20.0) as u8);
+    }
+}
+
+pub(crate) fn number_formatter(name: &str) -> bool {
+    matches!(name, "formatNumber" | "formatCurrency")
+}
+
+fn cap_format_calls(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(cap_format_calls),
+        Value::Object(object) => {
+            if object.get("call").and_then(Value::as_str).is_some_and(number_formatter)
+                && let Some(decimals) = object.get_mut("args").and_then(|args| args.get_mut("decimals"))
+            {
+                cap_decimals(decimals);
+            }
+            object.values_mut().for_each(cap_format_calls);
+        }
+        _ => {}
+    }
 }
 
 /// One data update, as A2UI applies it (a null value removes, missing parents

@@ -4,7 +4,11 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
-use ratatui::text::{Line, Span};
+use ratatui::{
+    buffer::CellWidth,
+    style::Style,
+    text::{Line, Span},
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,24 +60,31 @@ impl Command {
         } else {
             on_path(first).ok_or_else(|| anyhow!("{first:?} is not on PATH"))?
         };
-        let program = program
-            .to_str()
-            .ok_or_else(|| anyhow!("{} is not a UTF-8 path", program.display()))?
-            .to_string();
+        utf8(&cwd, "the spec's folder")?;
+        let program = utf8(&program, "the program")?.to_string();
         Ok(Command { program, cwd, args: args.to_vec() })
     }
 
-    /// The confirm's lines. Every value is a quoted literal with tabs,
-    /// newlines and invisible characters escaped, so two different commands
-    /// never look the same and nothing is cut.
+    /// The confirm's lines: the folder, the program, then each argument,
+    /// every one `quoted`, so two different commands never look the same
+    /// and every character is drawn.
     pub fn lines(&self) -> Vec<String> {
+        // Lossless: `resolve` refuses a folder that is not UTF-8.
         let mut out = vec![
-            format!("in       {:?}", self.cwd.display().to_string()),
-            format!("program  {:?}", self.program),
+            format!("in       {}", quoted(&self.cwd.to_string_lossy())),
+            format!("program  {}", quoted(&self.program)),
         ];
-        out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {a:?}", i + 1)));
+        out.extend(self.args.iter().enumerate().map(|(i, a)| format!("{:<8} {}", i + 1, quoted(a))));
         out
     }
+}
+
+/// A path as text, or why it cannot run. An approval is keyed on the text,
+/// and two different paths that are not UTF-8 could read as the same text,
+/// so one yes would stand for both: such a path never runs and asks nothing.
+pub(crate) fn utf8<'a>(p: &'a Path, what: &str) -> Result<&'a str> {
+    p.to_str()
+        .ok_or_else(|| anyhow!("{what} {} is not a UTF-8 path, so it cannot be asked about exactly", p.display()))
 }
 
 /// The `{path}`s in one template string.
@@ -110,37 +121,80 @@ fn is_block_id(s: &str) -> bool {
         .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
-/// Text from data with invisible characters (bidi controls, zero widths,
-/// soft hyphens) written as escapes. JSON already escapes ASCII controls.
-pub fn visible(s: &str) -> String {
+/// A value a yes covers, as its question shows it: in quotes, with quotes,
+/// backslashes, tabs, newlines and every character that is not printable
+/// ASCII escaped (`\u{301}`). Each character is then one cell the terminal
+/// draws, none is zero-width, wide or reordered, and the text reads back to
+/// exactly one value.
+pub fn quoted(s: &str) -> String {
+    format!("\"{}\"", s.escape_default())
+}
+
+/// JSON text as a question shows it: every character that is not printable
+/// ASCII written `\u{...}`, as `quoted` writes it. JSON already escapes a
+/// backslash inside a string, so the text still reads back to one value.
+pub fn ascii(s: &str) -> String {
     s.chars()
-        .map(|c| match c.escape_debug().to_string() {
-            e if !c.is_ascii() && e.starts_with('\\') => e,
-            _ => c.to_string(),
+        .map(|c| match c {
+            ' '..='~' => c.to_string(),
+            _ => c.escape_unicode().to_string(),
         })
         .collect()
 }
 
-/// A confirm's line cut into rows exactly `w` cells wide, character by
-/// character: word wrap would hide a space at the end of a row.
-pub fn hard_wrap(line: Line<'_>, w: usize) -> Vec<Line<'static>> {
-    let style = line.spans.first().map(|s| s.style).unwrap_or_default();
-    if w == 0 || line.width() <= w || line.spans.len() != 1 {
-        let spans = line.spans.into_iter().map(|s| Span::styled(s.content.into_owned(), s.style));
-        return vec![Line::from(spans.collect::<Vec<_>>())];
-    }
-    let mut rows = vec![String::new()];
-    let mut used = 0;
-    for c in line.spans[0].content.chars() {
-        let cw = Span::raw(c.to_string()).width();
-        if used + cw > w {
-            rows.push(String::new());
-            used = 0;
+/// The board author's words, with controls and invisible format characters
+/// written as escapes. Keep letters, including their combining marks.
+pub fn visible(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        // Unicode's Default_Ignorable_Code_Point, plus line and paragraph
+        // separators. https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+        if c.is_control() || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' |
+            '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' |
+            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' |
+            '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' |
+            '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}' |
+            '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}'
+        ) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
         }
-        rows.last_mut().unwrap().push(c);
-        used += cw;
     }
-    rows.into_iter().map(|r| Line::from(Span::styled(r, style))).collect()
+    // A mark with a base is visible. A grapheme with no cells would vanish.
+    let text = Span::raw(out);
+    let mut visible = String::new();
+    for g in text.styled_graphemes(Style::default()) {
+        if g.symbol.cell_width() == 0 {
+            visible.extend(g.symbol.chars().flat_map(char::escape_unicode));
+        } else {
+            visible.push_str(g.symbol);
+        }
+    }
+    visible
+}
+
+/// Cut at cell boundaries, keeping span styles and graphemes. ASCII values
+/// cut character by character, with spaces at the ends of rows preserved.
+pub fn hard_wrap(line: Line<'_>, w: usize) -> Vec<Line<'static>> {
+    let mut rows: Vec<Vec<Span<'static>>> = vec![vec![]];
+    let mut used = 0;
+    for span in &line.spans {
+        let mut piece = String::new();
+        for g in span.styled_graphemes(Style::default()) {
+            let cw = g.symbol.cell_width() as usize;
+            if w > 0 && used > 0 && used + cw > w {
+                rows.last_mut().unwrap().push(Span::styled(std::mem::take(&mut piece), span.style));
+                rows.push(vec![]);
+                used = 0;
+            }
+            piece.push_str(g.symbol);
+            used += cw;
+        }
+        rows.last_mut().unwrap().push(Span::styled(piece, span.style));
+    }
+    rows.into_iter().map(Line::from).collect()
 }
 
 #[cfg(unix)]
@@ -173,14 +227,18 @@ pub struct Review {
     pub rows: usize,
     /// Rows seen from the top without a gap.
     seen: usize,
+    /// Every character is narrower than the body: Ratatui leaves out one
+    /// wider than the row it wraps into, so a narrower body never counts.
+    fits: bool,
 }
 
 impl Review {
-    /// After a draw at `width`, showing `page` of `rows` rows from `top`.
-    pub fn saw(self, width: u16, page: usize, rows: usize, top: usize) -> Review {
+    /// After a draw at `width`, showing `page` of `rows` rows from `top`;
+    /// `fits` when no character of it is wider than `width`.
+    pub fn saw(self, width: u16, page: usize, rows: usize, top: usize, fits: bool) -> Review {
         let mut r = if self.width == width { self } else { Review { width, shown: self.shown, ..Review::default() } };
-        (r.page, r.rows) = (page, rows);
-        if page > 0 && top <= r.seen {
+        (r.page, r.rows, r.fits) = (page, rows, fits);
+        if fits && page > 0 && top <= r.seen {
             r.seen = r.seen.max(top + page);
         }
         r
@@ -189,7 +247,7 @@ impl Review {
     /// Every row has been on screen, and every row could be: a widget
     /// scrolls by u16 rows, so a longer preview never counts as read.
     pub fn complete(&self) -> bool {
-        self.page > 0 && self.rows <= MOST_ROWS && self.seen >= self.rows
+        self.fits && self.page > 0 && self.rows <= MOST_ROWS && self.seen >= self.rows
     }
 
     /// Why an answer waits: on screen for less than `GUARD`.
@@ -205,6 +263,7 @@ impl Review {
         match () {
             _ if self.complete() => None,
             _ if self.rows > MOST_ROWS => Some("too long to show whole, so it cannot run"),
+            _ if self.page > 0 && !self.fits => Some("make the window wider to answer · Esc cancels"),
             _ if self.page == 0 => Some("make the pane bigger · Esc cancels"),
             _ => Some("↓ read to the end first, then y"),
         }
@@ -225,16 +284,31 @@ mod tests {
         assert_eq!(&l[2..], ["1        \"a\\tb\"", "2        \"a b\"", "3        \"x\\u{202e}y\\n\""]);
         assert!(Command::resolve(&["no-such-program-here".into()], &dir).is_err());
         assert_eq!(visible("\"a\u{200b}b\" 界"), "\"a\\u{200b}b\" 界");
+        assert_eq!(quoted("e\u{301}\u{200b}'\"\\界\u{7f}"), "\"e\\u{301}\\u{200b}\\'\\\"\\\\\\u{754c}\\u{7f}\"");
+        assert_eq!(ascii("  \"k\": \"a\\\\u{1}界\u{7f}\","), "  \"k\": \"a\\\\u{1}\\u{754c}\\u{7f}\",");
+    }
+
+    #[test]
+    fn a_path_that_is_not_utf8_never_runs() {
+        use std::os::unix::ffi::OsStrExt;
+        // Both read as "/a/\u{fffd}" when made lossy: one key, two folders.
+        let (a, b) = (std::ffi::OsStr::from_bytes(b"/a/\xff"), std::ffi::OsStr::from_bytes(b"/a/\xfe"));
+        assert_eq!(Path::new(a).to_string_lossy(), Path::new(b).to_string_lossy());
+        for p in [a, b] {
+            let e = utf8(Path::new(p), "the spec's folder").unwrap_err().to_string();
+            assert!(e.starts_with("the spec's folder /a/") && e.contains("not a UTF-8 path"), "{e}");
+        }
+        assert_eq!(utf8(Path::new("/a/界"), "the program").unwrap(), "/a/界");
     }
 
     #[test]
     fn a_review_is_complete_only_when_every_row_was_seen() {
-        let r = Review::default().saw(40, 3, 5, 0);
+        let r = Review::default().saw(40, 3, 5, 0, true);
         assert!(!r.complete() && r.why_not().is_some_and(|w| w.contains("read to the end")));
-        assert!(!r.saw(40, 3, 5, 4).complete(), "a jump past unseen rows does not count");
-        assert!(r.saw(40, 3, 5, 2).complete());
-        assert!(!r.saw(40, 3, 5, 2).saw(30, 3, 7, 4).complete(), "a new width starts again");
-        assert!(Review::default().saw(40, 0, 5, 0).why_not().is_some());
+        assert!(!r.saw(40, 3, 5, 4, true).complete(), "a jump past unseen rows does not count");
+        assert!(r.saw(40, 3, 5, 2, true).complete());
+        assert!(!r.saw(40, 3, 5, 2, true).saw(30, 3, 7, 4, true).complete(), "a new width starts again");
+        assert!(Review::default().saw(40, 0, 5, 0, true).why_not().is_some());
     }
 
     #[test]
@@ -243,7 +317,7 @@ mod tests {
         let rows = u16::MAX as usize + 10;
         let (mut r, mut top) = (Review::default(), 0);
         while top < rows {
-            r = r.saw(80, 20, rows, top);
+            r = r.saw(80, 20, rows, top, true);
             top += 20;
         }
         assert!(!r.complete() && r.why_not().is_some(), "{r:?}");

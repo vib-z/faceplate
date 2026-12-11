@@ -22,6 +22,8 @@ pub struct DrawnButton {
     pub id: String,
     /// Its block, clipped to the frame.
     pub area: Rect,
+    /// The first row of visible content inside the block.
+    pub label_row: u16,
     /// Its `checks` pass: it is not drawn dim.
     pub enabled: bool,
     /// Drawn as an item of a template.
@@ -112,15 +114,6 @@ impl TuiComponent for ButtonComponent {
 
         let block = block.style(final_style);
 
-        let drawn = inner.intersection(frame.area());
-        if !drawn.is_empty() {
-            DRAWN.with(|d| {
-                if let Some(v) = d.borrow_mut().as_mut() {
-                    v.push(DrawnButton { id: ctx.component_id.clone(), area: drawn, enabled: checks_pass, templated: ctx.template_index.is_some() });
-                }
-            });
-        }
-
         // Compute the inner area for the child (inside the block's borders).
         let child_area = block.inner(inner);
 
@@ -144,6 +137,26 @@ impl TuiComponent for ButtonComponent {
                 frame.render_widget(widget, child_area);
             }
         }
+
+        let drawn = inner.intersection(frame.area());
+        let child_area = child_area.intersection(drawn);
+        DRAWN.with(|d| {
+            if let Some(v) = d.borrow_mut().as_mut()
+                && let Some(label_row) = (child_area.top()..child_area.bottom()).find(|&y| {
+                    (child_area.left()..child_area.right()).any(|x| {
+                        !frame.buffer_mut()[(x, y)].symbol().trim().is_empty()
+                    })
+                })
+            {
+                v.push(DrawnButton {
+                    id: ctx.component_id.clone(),
+                    area: drawn,
+                    label_row,
+                    enabled: checks_pass,
+                    templated: ctx.template_index.is_some(),
+                });
+            }
+        });
     }
 
     fn natural_height(

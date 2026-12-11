@@ -1,4 +1,8 @@
+import { IconCheck, IconCopy } from "@tabler/icons-preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+
+/** Every icon on the page comes from Tabler Icons, drawn at one stroke weight to match the thin pane borders. */
+export const ic = { size: 15, stroke: 1.75, class: "ic", "aria-hidden": "true" } as const;
 
 export interface Kind { kind: string; group: string; line: string; title: string; toml: string; check: boolean; rows: number; html: string }
 export interface Recipe { file: string; name: string; title: string; what: string; panels: number; html?: string; rows?: number; needs?: string[] }
@@ -16,14 +20,15 @@ export function Copy({ text, label = "Copy", cls = "" }: { text: string; label?:
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => say(""), 1600);
   };
-  return <button type="button" class={`btn ${cls}`} data-copy onClick={copy} aria-live="polite">{said || label}</button>;
+  const Icon = said === "Copied" ? IconCheck : IconCopy;
+  return <button type="button" class={`btn ${cls}`} data-copy onClick={copy} aria-live="polite"><Icon {...ic} />{said || label}</button>;
 }
 
 /** A shell command with its prompt and a Copy button. */
 export function Cmd({ lines, copy }: { lines: string[]; copy?: string }) {
   return (
     <div class="cmd">
-      <pre>{lines.map((l, i) => <span class={lines[i - 1]?.endsWith("\\") ? "cmd__l" : "cmd__l cmd__l--p"}>{l.split(/(?<=\S) (?=\S)/).map((w, j) => <>{j ? " " : ""}<span class="nw">{w}</span></>)}{"\n"}</span>)}</pre>
+      <pre>{lines.map((l, i) => <span class={lines[i - 1]?.endsWith("\\") ? "cmd__l" : "cmd__l cmd__l--p"}>{l.split(/(?<=\S) (?=\S)/).map((w, j) => <>{j ? " " : ""}{w.length > 32 ? w : <span class="nw">{w}</span>}</>)}{"\n"}</span>)}</pre>
       <Copy text={copy ?? lines.join("\n")} />
     </div>
   );
@@ -94,7 +99,7 @@ export function Lightbox({ shots, at, go, close }: { shots: Shot[]; at: number; 
               <div class="lb__toml">
                 <div class="lb__tomlbar">
                   <span class="mono">{s.name}.toml</span>
-                  {s.check && <span class="ok mono">✓ passes dash check</span>}
+                  {s.check && <span class="ok mono"><IconCheck {...ic} /> passes dash check</span>}
                   <Copy key={s.name} text={s.toml} label="Copy TOML" />
                 </div>
                 <Toml text={s.toml} />

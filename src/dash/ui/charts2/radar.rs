@@ -7,6 +7,15 @@ use super::*;
 use crate::dash::spec::Max;
 use std::f64::consts::TAU;
 
+/// `th`'s sine and cosine snapped to a 2^-30 grid. Each system's libm may
+/// differ in the last bit, which flips a dot that lands on a half; snapped,
+/// every system draws the same web.
+fn sin_cos(th: f64) -> (f64, f64) {
+    let snap = |v: f64| (v * 1_073_741_824.0).round() / 1_073_741_824.0;
+    let (s, c) = th.sin_cos();
+    (snap(s), snap(c))
+}
+
 /// The outer ring's value: `max` when it is a number, else a round number
 /// over the largest value.
 fn outer(p: &crate::dash::spec::Panel, m: &Matrix) -> f64 {
@@ -96,7 +105,8 @@ impl Dash {
         let (cx, cy, rad) = (d / 2.0, d / 2.0, d / 2.0 - 1.0);
         let at = |a: usize, frac: f64| {
             let th = a as f64 / n as f64 * TAU;
-            ((cx + rad * frac * th.sin()).round() as i64, (cy - rad * frac * th.cos()).round() as i64)
+            let (sin, cos) = sin_cos(th);
+            ((cx + rad * frac * sin).round() as i64, (cy - rad * frac * cos).round() as i64)
         };
         // The grid, muted and dotted so the shapes read over it: spokes, and
         // rings at a third, two thirds and the outside.
@@ -122,7 +132,8 @@ impl Dash {
                     let steps = (rad * level * TAU / 2.0).ceil() as usize;
                     for k in 0..steps {
                         let th = k as f64 / steps as f64 * TAU;
-                        lines.set((cx + rad * level * th.sin()).round() as i64, (cy - rad * level * th.cos()).round() as i64);
+                        let (sin, cos) = sin_cos(th);
+                        lines.set((cx + rad * level * sin).round() as i64, (cy - rad * level * cos).round() as i64);
                     }
                 }
                 c2::Grid::None => {}
@@ -176,7 +187,8 @@ impl Dash {
         // Names at the spokes' ends, outside the web.
         for a in 0..n {
             let th = a as f64 / n as f64 * TAU;
-            let (sx, sy) = (th.sin(), -th.cos());
+            let (sin, cos) = sin_cos(th);
+            let (sx, sy) = (sin, -cos);
             let px = f64::from(web.x) + (cx + (rad + 2.0) * sx) / 2.0;
             let py = (f64::from(web.y) + (cy + (rad + 3.0) * sy) / 4.0).floor().clamp(f64::from(body.y), f64::from(body.bottom() - 1)) as u16;
             let t = trunc(&names[a], lw as usize);

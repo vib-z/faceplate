@@ -184,19 +184,28 @@ fn file(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(dir.join(format!("{name}.json")))
 }
 
-/// Written whole then renamed, readable only by the owner: caches hold real data.
+/// Written whole and synced before renaming, readable only by the owner.
 pub(crate) fn write_json(path: &Path, v: &impl Serialize) -> Result<()> {
+    write_json_with_sync(path, v, std::fs::File::sync_all)
+}
+
+fn write_json_with_sync(
+    path: &Path,
+    v: &impl Serialize,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(path.parent().context("no parent dir")?)?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(&tmp)?
-        .write_all(&serde_json::to_vec_pretty(v)?)?;
+        .open(&tmp)?;
+    file.write_all(&serde_json::to_vec_pretty(v)?)?;
+    sync(&file)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -677,6 +686,23 @@ mod tests {
         assert!(load_cache(&dir, "nope").is_none());
         assert!(load_view(&dir, "../etc/passwd").is_err());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_failed_temp_file_sync_leaves_the_previous_json_in_place() {
+        let dir = temp_home("json-sync");
+        let path = dir.join("data.json");
+        let old = json!({"previous": true});
+        let new = json!({"updated": true});
+        write_json(&path, &old).unwrap();
+        let result = write_json_with_sync(&path, &new, |_| {
+            let temporary = std::fs::read(path.with_extension("json.tmp")).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&temporary).unwrap(), new);
+            Err(std::io::Error::other("test sync failure"))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "test sync failure");
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(), old);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

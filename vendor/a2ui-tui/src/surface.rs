@@ -81,7 +81,7 @@ impl<'a> SurfaceRenderer<'a> {
     /// full-surface floating dialog, which is meaningless inside a clipped slice.
     /// Use [`Self::render`] when you want modals.
     ///
-    /// If the root's natural height cannot be measured, falls back to [`render`].
+    /// If the root's natural height cannot be measured, paints the tree without overlays.
     ///
     /// [`Modal`]: a2ui_base::model::component_model::ComponentModel
     pub fn render_scrolled(
@@ -98,7 +98,7 @@ impl<'a> SurfaceRenderer<'a> {
         let natural = match self.measure(viewport.width) {
             Some(n) => n.min(MAX_SCRATCH_ROWS),
             None => {
-                self.render(frame, viewport, focused_id);
+                self.render_tree(frame, viewport, focused_id);
                 return;
             }
         };

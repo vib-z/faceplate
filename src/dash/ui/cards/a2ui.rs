@@ -14,7 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame, Terminal,
     backend::TestBackend,
-    buffer::Buffer,
+    buffer::{Buffer, CellWidth},
     layout::Rect,
     style::{Color, Modifier, Style},
     text::Span,
@@ -36,7 +36,7 @@ const FLOW: u16 = 58;
 pub struct Drawn {
     pub buf: Buffer,
     /// Where each of the panel's buttons is, if it was drawn.
-    pub buttons: Vec<Option<Rect>>,
+    pub buttons: Vec<Option<(Rect, u16)>>,
     /// Each button's checks pass: it can be pressed.
     pub enabled: Vec<bool>,
 }
@@ -79,7 +79,7 @@ fn lay_out(u: &Ui, width: u16) -> Drawn {
     let (_, drawn) = record_buttons(|| t.draw(|f| s.draw(f, area, None)).map(|_| ()));
     let buf = t.backend().buffer().clone();
     let spot = |id: &str| drawn.iter().find(|d| d.id == id && !d.templated);
-    let buttons = u.buttons.iter().map(|b| spot(&b.id).map(|d| d.area.intersection(area)).filter(|r| !r.is_empty())).collect();
+    let buttons = u.buttons.iter().map(|b| spot(&b.id).filter(|d| d.label_row < area.bottom()).map(|d| (d.area.intersection(area), d.label_row))).collect();
     let enabled = u.buttons.iter().map(|b| spot(&b.id).is_some_and(|d| d.enabled)).collect();
     squeeze(buf, buttons, enabled)
 }
@@ -87,7 +87,7 @@ fn lay_out(u: &Ui, width: u16) -> Drawn {
 /// a2ui-tui gives every component a margin of a cell on each side, made for
 /// a full screen. In a box that is mostly air: drop each row that holds only
 /// spaces and vertical borders, and move the buttons with their rows.
-fn squeeze(buf: Buffer, buttons: Vec<Option<Rect>>, enabled: Vec<bool>) -> Drawn {
+fn squeeze(buf: Buffer, buttons: Vec<Option<(Rect, u16)>>, enabled: Vec<bool>) -> Drawn {
     let (w, h) = (buf.area.width, buf.area.height);
     let air = |y: u16| (0..w).all(|x| matches!(buf[(x, y)].symbol(), " " | "" | "│" | "┃" | "║"));
     let keep: Vec<u16> = (0..h).filter(|&y| !air(y)).collect();
@@ -104,10 +104,11 @@ fn squeeze(buf: Buffer, buttons: Vec<Option<Rect>>, enabled: Vec<bool>) -> Drawn
     let buttons = buttons
         .into_iter()
         .map(|b| {
-            let b = b?;
+            let (b, label) = b?;
+            let label = keep.binary_search(&label).ok()? as u16;
             let rows: Vec<usize> = keep.iter().enumerate().filter(|(_, y)| (b.y..b.bottom()).contains(y)).map(|(n, _)| n).collect();
             let (first, last) = (*rows.first()?, *rows.last()?);
-            Some(Rect::new(b.x, first as u16, b.width, (last - first + 1) as u16))
+            Some((Rect::new(b.x, first as u16, b.width, (last - first + 1) as u16), label))
         })
         .collect();
     Drawn { buf: out, buttons, enabled }
@@ -124,6 +125,11 @@ impl Dash {
     /// The board's action on button `name` of panel `i`.
     pub(in crate::dash::ui) fn a2ui_action(&self, i: usize, name: &str) -> Option<usize> {
         self.dash.actions.iter().position(|a| a.panel == Some(i) && a.on.as_deref() == Some(name))
+    }
+
+    pub(in crate::dash::ui) fn a2ui_bound(&self, i: usize, k: usize) -> bool {
+        self.a2ui(i).and_then(|u| u.buttons.get(k))
+            .is_some_and(|b| self.a2ui_action(i, &b.name).is_some())
     }
 
     /// A server's colour by its role in the theme; never a background.
@@ -149,6 +155,7 @@ impl Dash {
         if r.width == 0 || r.height == 0 {
             return;
         }
+        let r = r.intersection(f.area());
         let d = drawn(u, r.width);
         WIDTH.with(|w| w.borrow_mut().insert(i, r.width));
         let (all, h) = (d.buf.area.height as usize, r.height as usize);
@@ -161,6 +168,9 @@ impl Dash {
         for y in 0..used {
             for x in 0..r.width {
                 let src = &d.buf[(x, top as u16 + y)];
+                if src.cell_width() > r.width - x {
+                    continue;
+                }
                 let boxy = src.symbol().chars().next().is_some_and(|c| ('\u{2500}'..='\u{257F}').contains(&c));
                 let (fg, mods) = (self.a2ui_tone(src.fg, boxy), src.modifier - Modifier::REVERSED);
                 if let Some(cell) = buf.cell_mut((r.x + x, r.y + y)) {
@@ -172,9 +182,10 @@ impl Dash {
         // only where the final frame shows it.
         let rows = Rect::new(r.x, r.y, r.width, used);
         let shown = self.unveiled(i, rows);
+        super::super::markdown::note_buffer(f.buffer_mut(), shown);
         let ps = &self.panels[i];
         for (k, (b, at)) in u.buttons.iter().zip(&d.buttons).enumerate() {
-            let Some(at) = at else { continue };
+            let Some((at, label)) = at else { continue };
             let (y0, y1) = ((at.y as usize).max(top), (at.bottom() as usize).min(top + used as usize));
             if y0 >= y1 {
                 continue;
@@ -184,14 +195,17 @@ impl Dash {
             if self.a2ui_action(i, &b.name).is_none() {
                 st = st.fg(self.palette.muted).add_modifier(Modifier::DIM);
             }
-            if self.picked(i) && k == ps.selected {
+            if self.picked(i) && !ps.unpicked && k == ps.selected {
                 st = st.add_modifier(Modifier::REVERSED);
             } else if hovered == Some(k) {
                 st = st.add_modifier(Modifier::UNDERLINED);
             }
             f.buffer_mut().set_style(area, st);
             let area = area.intersection(shown);
-            if !area.is_empty() {
+            if usize::from(*label) >= top
+                && usize::from(*label) < top + usize::from(shown.height)
+                && !area.is_empty()
+            {
                 self.hit(area, Hit::Item(i, k));
             }
         }
@@ -200,7 +214,7 @@ impl Dash {
 
     /// One line: the first heading or text, else how many items.
     pub(in crate::dash::ui) fn a2ui_line(&self, u: &Ui, w: usize) -> Vec<Span<'static>> {
-        vec![Span::styled(super::super::charts::trunc(&u.summary(), w), self.st(self.palette.text))]
+        vec![Span::styled(super::super::charts::trunc(&crate::dash::command::visible(&u.summary()), w), self.st(self.palette.text))]
     }
 
     /// Keys on a focused a2ui panel: ↑↓ scroll it like text, ←→ pick a
@@ -223,8 +237,10 @@ impl Dash {
                 self.a2ui_pick(i, to);
             }
             KeyCode::Enter if n > 0 => {
-                let k = self.panels[i].selected.min(n - 1);
-                self.a2ui_press(i, k);
+                if !self.panels[i].unpicked {
+                    let k = self.panels[i].selected.min(n - 1);
+                    self.a2ui_press(i, k);
+                }
             }
             _ => return None,
         }
@@ -238,7 +254,7 @@ impl Dash {
     }
 
     /// Select button `k` and scroll it into view.
-    fn a2ui_pick(&mut self, i: usize, k: usize) {
+    pub(in crate::dash::ui) fn a2ui_pick(&mut self, i: usize, k: usize) {
         let Some(u) = self.a2ui(i) else { return };
         let width = WIDTH.with(|w| w.borrow().get(&i).copied()).unwrap_or(FLOW);
         let at = drawn(u, width).buttons.get(k).copied().flatten();
@@ -246,8 +262,8 @@ impl Dash {
         let ps = &mut self.panels[i];
         ps.selected = k;
         ps.unpicked = false;
-        if let Some(at) = at {
-            let (y0, y1) = (at.y as usize, at.bottom() as usize);
+        if let Some((_, label)) = at {
+            let (y0, y1) = (label as usize, label as usize + 1);
             if y0 < ps.offset {
                 ps.offset = y0;
             } else if y1 > ps.offset + view {
@@ -261,10 +277,13 @@ impl Dash {
     pub(in crate::dash::ui) fn a2ui_press(&mut self, i: usize, k: usize) {
         let Some(b) = self.a2ui(i).and_then(|u| u.buttons.get(k)) else { return };
         let name = b.name.clone();
+        if !self.a2ui_shown(i, k) {
+            return;
+        }
         self.a2ui_pick(i, k);
         match self.a2ui_action(i, &name) {
             Some(a) => self.request_action(a),
-            None => self.status = Some((format!("no action for {name}"), true)),
+            None => self.status = Some((format!("no action for button {}", crate::dash::command::visible(&name)), true)),
         }
     }
 
@@ -316,14 +335,6 @@ impl Dash {
         drawn.into_iter().any(|j| self.drawn_row(i, j) == Some(k))
     }
 
-    /// Enter on an a2ui panel with buttons presses the selected one.
-    pub(in crate::dash::ui) fn a2ui_enter(&mut self, i: usize) -> bool {
-        let Some(n) = self.a2ui(i).map(|u| u.buttons.len()).filter(|n| *n > 0) else { return false };
-        let k = self.panels[i].selected.min(n - 1);
-        self.a2ui_press(i, k);
-        true
-    }
-
     /// An a2ui panel scrolls by rows, like text.
     pub(in crate::dash::ui) fn is_a2ui(&self, i: usize) -> bool {
         self.dash.panels.get(i).is_some_and(|p| p.kind == Kind::A2ui)
@@ -332,6 +343,7 @@ impl Dash {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use super::super::tests::{fed, panel, style_at, styled};
     use crate::dash::cards::Card;
     use crate::dash::model::PanelData;
@@ -372,6 +384,245 @@ mod tests {
 
     fn key(d: &mut Dash, code: KeyCode) {
         d.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn a2ui_component_replay_scales_with_input_count() {
+        use crate::translate::{BASIC_CATALOG, sanitize_messages};
+        use crate::dash::ui::links::tests::cpu_now;
+        let input = |n: usize| {
+            let mut components: Vec<_> = (0..n).map(|i| {
+                json!({"id": format!("c{i}"), "component":"Text", "text":"initial text"})
+            }).collect();
+            components.push(json!({"id":"c0", "component":"Text", "text":"updated text"}));
+            vec![
+                json!({"version":"v1.0", "createSurface":{"surfaceId":"s","catalogId":BASIC_CATALOG}}),
+                json!({"version":"v1.0", "updateComponents":{"surfaceId":"s","components":components}}),
+            ]
+        };
+        let time = |n| {
+            let messages = input(n);
+            let start = cpu_now();
+            let out = sanitize_messages(messages).unwrap();
+            let elapsed = cpu_now() - start;
+            assert_eq!(out[1]["updateComponents"]["components"][0]["text"], "updated text");
+            elapsed
+        };
+        let small = (0..3).map(|_| time(2_000)).min().unwrap();
+        let large = (0..2).map(|_| time(20_000)).min().unwrap();
+        assert!(large < small * 20 + std::time::Duration::from_millis(100), "{small:?} vs {large:?}");
+        assert!(large < std::time::Duration::from_secs(2), "{large:?}");
+    }
+
+    #[test]
+    fn a2ui_format_precision_is_bounded_in_print_and_panel() {
+        let mut value = card(0);
+        value["card"][1]["updateComponents"]["components"][1]["text"] =
+            json!({"call": "formatNumber", "args": {"value": 1.5, "decimals": 65536}});
+        let raw = crate::translate::translate(&value["card"], "test", None);
+        let app = crate::ui::App::new(crate::theme::Palette::preset(crate::theme::Preset::Terminal), "test", &raw).unwrap();
+        assert!(crate::ui::print(&app, 80).contains("1.50000000000000000000"));
+        let d = fed(SPEC, value, 100);
+        d.hold_still();
+        assert!(panel(&d, 80, 16).contains("1.50000000000000000000"));
+    }
+
+    #[test]
+    fn a2ui_hostile_sizes_and_scrolling_stay_inside_the_panel() {
+        let mut value = card(0);
+        let mut nested = json!("deep");
+        for _ in 0..40 {
+            nested = json!({"child": nested});
+        }
+        value["card"][0]["createSurface"]["dataModel"] = json!({
+            "nested": nested, "precision": 65536, "template": "${formatString(value:/template)}",
+            "call": {"call": "formatCurrency", "args": {"value": 1e300, "currency": "GBP", "decimals": -1e300}}
+        });
+        let c = value["card"][1]["updateComponents"]["components"].as_array_mut().unwrap();
+        c[0]["children"] = json!(["title","f0","f1","f2","f3","f4","f5","f6","wide","modal","deep0","ack"]);
+        let formats = [
+            json!({"call":"formatNumber","args":{"value":1.5,"decimals":1e300}}),
+            json!({"call":"formatNumber","args":{"value":1.5,"decimals":-1e300}}),
+            json!({"call":"formatCurrency","args":{"value":1.75,"currency":"USD","decimals":65536}}),
+            json!({"call":"formatCurrency","args":{"value":1.75,"currency":"USD","decimals":-65536}}),
+            json!({"call":"formatString","args":{"value":"${formatNumber(value:1.5, decimals:65536)} ${formatCurrency(value:1.5, decimals:65536, currency:'GBP')}"}}),
+            json!({"call":"formatString","args":{"value":"${formatNumber(value:1.5, decimals:-65536)} ${formatCurrency(value:1.5, decimals:/precision, currency:'GBP')}"}}),
+            json!({"call":"formatString","args":{"value":{"path":"/template"}}}),
+        ];
+        for (i, text) in formats.into_iter().enumerate() {
+            c.push(json!({"id":format!("f{i}"),"component":"Text","text":text}));
+        }
+        c.push(json!({"id":"wide","component":"Text","text":"界e\u{301}\u{1b}[2J\u{202e} ".repeat(670)}));
+        c.push(json!({"id":"modal","component":"Modal","trigger":"trig","content":"overlay","open":true}));
+        c.push(json!({"id":"trig","component":"Text","text":"trigger"}));
+        c.push(json!({"id":"overlay","component":"Text","text":"y/N"}));
+        for i in 0..27 {
+            c.push(json!({"id":format!("deep{i}"),"component":"Column","children":[format!("deep{}", i + 1)]}));
+        }
+        c.push(json!({"id":"deep27","component":"Text","text":"deep component"}));
+        let mut d = fed(SPEC, value, 100);
+        d.hold_still();
+        let u = ui(&d);
+        assert_eq!(u.messages[0]["createSurface"]["dataModel"]["call"]["args"]["decimals"], 0);
+        let full = panel(&d, 120, 60);
+        assert!(full.contains("GBP 1.50000000000000000000"), "{full}");
+        assert!(full.contains("USD 1.75000000000000000000"), "{full}");
+        assert!(!full.contains("y/N"), "{full}");
+        for w in 1u16..=200 {
+            for h in 1u16..=60 {
+                d.hits.borrow_mut().clear();
+                d.drawn_rows.borrow_mut().clear();
+                d.panels[0].offset = if h % 2 == 0 { 0 } else { usize::MAX };
+                let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+                let inner = Rect::new(1, 1, w.saturating_sub(2), h.saturating_sub(2));
+                t.draw(|f| d.draw_a2ui(f, 0, inner, &u, None)).unwrap();
+                let buf = t.backend().buffer();
+                for y in 0..h {
+                    for x in 0..w {
+                        let cell = &buf[(x, y)];
+                        assert!(!cell.symbol().contains('\u{1b}'), "{w}x{h} at {x},{y}");
+                        if !inner.contains(ratatui::layout::Position {x, y}) {
+                            assert_eq!(cell, &ratatui::buffer::Cell::EMPTY, "{w}x{h} at {x},{y}");
+                        } else {
+                            assert!(cell.cell_width() <= inner.right() - x, "{w}x{h} at {x},{y}");
+                        }
+                    }
+                }
+                let _ = super::super::super::markdown::take();
+            }
+        }
+    }
+
+    #[test]
+    fn a2ui_top_border_does_not_enable_a_hidden_label() {
+        let mut d = fed(&format!("{SPEC}{ACK}"), card(0), 100);
+        d.interactive = true;
+        d.hold_still();
+        let text = frame(&d, 60, 20);
+        let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains('┌')).unwrap();
+        let x = line[..line.find('┌').unwrap()].chars().count() as u16;
+        let clipped = frame(&d, 60, y as u16 + 2);
+        assert!(clipped.contains('┌') && !clipped.contains("Acknowledge"), "{clipped}");
+        d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y as u16, modifiers: KeyModifiers::NONE });
+        assert!(d.popup.is_none());
+        d.panels[0].unpicked = false;
+        key(&mut d, KeyCode::Enter);
+        assert!(d.popup.is_none());
+        key(&mut d, KeyCode::Char('a'));
+        assert!(d.popup.is_none());
+        assert!(frame(&d, 60, 20).contains("Acknowledge"));
+        key(&mut d, KeyCode::Char('a'));
+        assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
+    }
+
+    #[test]
+    fn a2ui_buttons_use_board_click_and_text_rules() {
+        let mut value = card(0);
+        value["card"][1]["updateComponents"]["components"][5]["action"]["event"]["name"] =
+            json!("rollback\u{202e}");
+        let mut d = fed(SPEC, value, 100);
+        d.interactive = true;
+        d.hold_still();
+        let screen = frame(&d, 60, 20);
+        let (y, line) = screen.lines().enumerate().find(|(_, l)| l.contains("Roll back")).unwrap();
+        let x = line[..line.find("Roll back").unwrap()].chars().count() as u16;
+        let click = |d: &mut Dash, column, row| {
+            d.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row, modifiers: KeyModifiers::NONE });
+        };
+        click(&mut d, x, y as u16);
+        assert!(d.popup.is_none());
+        assert_eq!(d.status.as_ref().unwrap().0, r"no action for button rollback\u{202e}");
+        assert!(d.picked(0));
+        d.last_click = None;
+        click(&mut d, x, y as u16);
+        assert!(d.panels[0].unpicked);
+        d.last_click = None;
+        click(&mut d, x, y as u16);
+        click(&mut d, 2, 1);
+        assert!(d.panels[0].unpicked);
+        click(&mut d, x, y as u16);
+        click(&mut d, x, y as u16);
+        let Some(Popup::Detail { title, lines, .. }) = &d.popup else { panic!("details did not open") };
+        assert!(title.starts_with("Panel data · ") && title.contains(r"\u{202e}"), "{title}");
+        assert!(lines.iter().all(|line| line.starts_with("│ ") && !line.contains('\u{202e}')));
+        let (rows, _) = crate::dash::ui::links::tests::draw_at(&d, 22, 20);
+        assert!(rows.iter().any(|row| row.contains("Panel data")), "{rows:?}");
+        assert!(rows.iter().filter(|row| row.contains(r"\u{202e}")).all(|row| row.contains("│ │ ")), "{rows:?}");
+    }
+
+    #[test]
+    fn a2ui_shortcut_wins_when_a_log_panel_has_focus() {
+        for shortcut in ['g', 'G'] {
+            let action = ACK.replace("key = \"a\"", &format!("key = \"{shortcut}\""));
+            let spec = format!("{SPEC}[[panel]]\nid = \"log\"\ntitle = \"Log\"\nsource = \"s\"\nkind = \"log\"\n{action}");
+            let mut d = fed(&spec, card(0), 100);
+            d.hold_still();
+            d.interactive = true;
+            assert!(frame(&d, 60, 20).contains("Acknowledge"));
+            d.set_focus(1);
+            key(&mut d, KeyCode::Char(shortcut));
+            assert!(matches!(d.popup, Some(Popup::Confirm { .. })), "{shortcut}: {:?}", d.status);
+        }
+    }
+
+    #[test]
+    fn a2ui_markdown_paths_take_the_data_link_route() {
+        use crate::dash::ui::links::tests::{at, click, draw_at, scratch};
+        let temp = scratch("a2ui-links");
+        let board = temp.join("board");
+        std::fs::create_dir(&board).unwrap();
+        std::fs::write(temp.join("out.md"), "# Outside").unwrap();
+        std::fs::write(board.join("in.md"), "# Inside").unwrap();
+        let mut value = card(0);
+        value["card"][1]["updateComponents"]["components"][1]["text"] = json!("in.md ../out.md");
+        let mut d = fed(SPEC, value, 100);
+        d.dash.dir = board;
+        d.hold_still();
+        let (rows, _) = draw_at(&d, 60, 20);
+        let outside = at(&rows, "../out.md");
+        assert_eq!(d.md_at(outside.0, outside.1).as_deref(), Some("../out.md"));
+        click(&mut d, outside);
+        assert!(d.popup.is_none());
+        assert!(d.status.as_ref().unwrap().0.contains("outside the board’s folder") ||
+            d.status.as_ref().unwrap().0.contains("outside the board's folder"));
+        click(&mut d, at(&rows, "in.md"));
+        assert!(matches!(d.popup, Some(Popup::Reader { .. })));
+    }
+
+    #[test]
+    fn a2ui_source_errors_are_escaped_in_compact_chrome_and_toasts() {
+        let mut d = fed(SPEC, card(0), 100);
+        let error = "refresh\u{200b}\u{1b}y/N";
+        d.panels[0].data = Err(error.into());
+        let expected = r"refresh\u{200b}\u{1b}y/N";
+        assert!(d.panel_summary(0).contains(expected));
+        d.set_failed(0, error.into());
+        assert!(d.panel_summary(0).contains(expected));
+        assert!(d.toasts.last().unwrap().text.contains(expected));
+    }
+
+    #[test]
+    fn a2ui_confirm_keeps_the_reviewed_arguments_after_refresh() {
+        use crate::dash::ui::links::tests::draw_at;
+        let mut value = card(0);
+        value["card"][1]["updateComponents"]["components"][3]["action"]["event"]["context"]["deploy"] =
+            json!("old\u{200b} value");
+        let mut d = fed(&format!("{SPEC}{ACK}"), value, 100);
+        d.hold_still();
+        d.interactive = true;
+        draw_at(&d, 80, 24);
+        key(&mut d, KeyCode::Char('a'));
+        let Some(Popup::Confirm { args, .. }) = &d.popup else { panic!("no confirmation") };
+        let old = args.clone();
+        let (rows, _) = draw_at(&d, 80, 24);
+        assert!(rows.join("\n").contains(r"old\u{200b} value"));
+        d.confirm_written();
+        assert!(d.key(KeyEvent::from(KeyCode::Char('y'))).is_none());
+        super::super::tests::feed(&mut d, card(0));
+        let Some(Popup::Confirm { args, .. }) = &d.popup else { panic!("refresh replaced the confirmation") };
+        assert_eq!(args, &old);
+        d.a_moment_later();
+        assert!(matches!(d.key(KeyEvent::from(KeyCode::Char('y'))), Some(Effect::Run { args, .. }) if args == old));
     }
 
     #[test]
@@ -502,7 +753,7 @@ mod tests {
         key(&mut d, KeyCode::Right);
         key(&mut d, KeyCode::Enter);
         assert!(d.popup.is_none());
-        assert_eq!(d.status.as_ref().unwrap().0, "no action for rollback");
+        assert_eq!(d.status.as_ref().unwrap().0, "no action for button rollback");
         // A click on a button presses it.
         let screen = panel(&d, 60, 20);
         let (y, line) = screen.lines().enumerate().find(|(_, l)| l.contains("Acknowledge")).unwrap();

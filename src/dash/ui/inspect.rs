@@ -151,13 +151,20 @@ impl Dash {
             .unwrap_or(0)
             .min(inner.width as usize / 2);
         let w = inner.width.saturating_sub(2) as usize;
-        let body: Vec<Line> = lines
-            .iter()
-            .flat_map(|l| match l.split_once(": ") {
+        let body: Vec<Line> = if self.is_a2ui(panel) {
+            // A2UI detail lines have already been escaped. Keep their data
+            // marker on continuation rows and do not decode JSON escapes.
+            lines.iter().flat_map(|line| {
+                let data = line.strip_prefix("│ ").unwrap_or(line);
+                super::states::wrap(data, w.saturating_sub(2).max(1)).into_iter()
+                    .map(|row| Line::from(format!("│ {row}")))
+            }).collect()
+        } else {
+            lines.iter().flat_map(|l| match l.split_once(": ") {
                 Some((k, v)) => self.field_rows(Some(k), v, key_w, w),
                 None => self.field_rows(None, l, 0, w),
-            })
-            .collect();
+            }).collect()
+        };
         let text_r = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), inner.height);
         // A drawer's history over its fields.
         let top = drawer.as_ref().map_or(0, |m| self.draw_history(f, panel, text_r, m));

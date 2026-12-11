@@ -118,13 +118,6 @@ impl Dash {
             Kind::Pie => (n + 2).clamp(9, 18),
             Kind::Table => (n + 3).clamp(6, 60),
             Kind::List => (n + 2).clamp(5, 60),
-            // Text grows like a log: a line a row, while it has more to show.
-            Kind::Text | Kind::Typewriter => match &self.panels[i].data {
-                Ok(PanelData::Text(t)) => (t.lines().count() as u16 + 2)
-                    .clamp(5, 60)
-                    .max(self.natural_height(i)),
-                _ => self.natural_height(i),
-            },
             k if k.is_card() => self.card_max(i),
             _ => self.natural_height(i),
         }
@@ -142,10 +135,6 @@ impl Dash {
             // Every level, the header, the spread and the border.
             Kind::Orderbook => n + 4,
             Kind::Notifications => 2 * n + 2,
-            Kind::Text | Kind::Typewriter => match &self.panels[i].data {
-                Ok(PanelData::Text(t)) => t.lines().count().min(u16::MAX as usize - 2) as u16 + 2,
-                _ => 0,
-            },
             _ => 0,
         }
     }
@@ -179,10 +168,10 @@ impl Dash {
             Err(e) => {
                 let refreshing = p.source.is_some_and(|s| self.sources[s].refreshing);
                 let (t, c) = match p.source.and_then(|s| self.sources[s].error.as_ref()) {
-                    Some(err) => (format!("✕ {err}"), pal.bad),
+                    Some(err) => (format!("✕ {}", crate::dash::command::visible(err)), pal.bad),
                     None if refreshing => ("loading…".into(), pal.muted),
                     None if e == "no data yet" => ("no data yet: press r".into(), pal.muted),
-                    None => (format!("✕ {e}"), pal.bad),
+                    None => (format!("✕ {}", crate::dash::command::visible(e)), pal.bad),
                 };
                 return fit(vec![Span::styled(t, self.st(c))], w);
             }

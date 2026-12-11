@@ -29,10 +29,9 @@ jobs:
         run: |
           if [ ! -d boards ]; then echo "no boards/ folder"; exit 0; fi
           cargo build --locked
-          shopt -s nullglob globstar
           status=0
-          for f in boards/**/*.toml; do
+          while IFS= read -r -d '' f; do
             echo "faceplate dash check $f"
             HOME="$(mktemp -d)" ./target/debug/faceplate dash check "$f" || status=1
-          done
+          done < <(find boards -name '*.toml' -print0)
           exit $status

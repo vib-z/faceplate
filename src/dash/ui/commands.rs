@@ -21,6 +21,8 @@ pub(super) enum Item {
     Page(usize),
     Action(usize),
     Key(KeyCode),
+    /// A `.md` path the last frame drew: the reader opens on it.
+    Read(usize),
 }
 
 /// A match: what it runs, what kind it is, its name and its key.
@@ -106,6 +108,14 @@ impl Dash {
                 });
             }
         }
+        for (k, (path, _)) in self.readable.borrow().iter().enumerate() {
+            all.push(Found {
+                item: Item::Read(k),
+                kind: "file",
+                name: format!("read {path}"),
+                key: String::new(),
+            });
+        }
         let mut scored: Vec<(i32, Found)> = all
             .into_iter()
             .filter_map(|f| fuzzy(query, &f.name).map(|s| (s, f)))
@@ -161,6 +171,11 @@ impl Dash {
                 None
             }
             Item::Key(k) => self.key(KeyEvent::from(k)),
+            Item::Read(k) => {
+                let path = self.readable.borrow().get(k)?.0.clone();
+                self.open_reader(&path);
+                None
+            }
         }
     }
 

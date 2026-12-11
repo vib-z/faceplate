@@ -25,7 +25,7 @@ pub fn run(d: &mut Dash, cache: Option<&str>, out: &mut dyn Write, mut more: imp
     let rt = tokio::runtime::Runtime::new()?;
     let (tx, rx) = channel::<Msg>();
     let stale = d.stale(crate::views::now());
-    start_refresh(d, &rt, &tx, stale, &mut vec![]);
+    start_refresh(d, &rt, &tx, stale, &mut Default::default());
     while d.refreshing() {
         match rx.recv_timeout(Duration::from_secs(300)) {
             Ok(m) => apply(d, m),

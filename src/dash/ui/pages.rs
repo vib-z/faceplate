@@ -38,8 +38,8 @@ pub(super) struct Tab {
 
 impl Dash {
     /// The plan for some panels, in panel numbers.
-    pub(super) fn plan_of(&self, ids: &[usize], h: u16, mode: Mode) -> Plan {
-        let needs: Vec<_> = ids.iter().map(|&i| self.need(i)).collect();
+    pub(super) fn plan_of(&self, ids: &[usize], w: u16, h: u16, mode: Mode) -> Plan {
+        let needs = self.needs_of(ids, w, mode);
         self.plan_needs(ids, needs, h, mode)
     }
 
@@ -100,7 +100,7 @@ impl Dash {
             h,
             mode,
             focus: self.focus,
-            needs: self.needs(),
+            needs: self.needs(w, mode),
             strip: (0..self.dash.panels.len())
                 .filter(|&i| self.is_number(i))
                 .map(|i| {
@@ -572,7 +572,7 @@ mod split_tests {
         assert_eq!(tabs.len(), 2);
         println!("split: {plans} plans, {measured} measures, {} panels", d.dash.panels.len());
         let was = count().1;
-        let _ = d.needs();
+        let _ = d.needs(200, mode);
         assert_eq!(measured, count().1 - was, "one measure of the board");
         assert!(plans <= 12, "{plans} plans");
     }

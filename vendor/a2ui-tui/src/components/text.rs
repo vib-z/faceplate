@@ -4,9 +4,9 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::{Modifier, Style},
-    widgets::{Paragraph, Wrap},
+    text::Text,
+    widgets::Paragraph,
 };
-use unicode_width::UnicodeWidthStr;
 
 use a2ui_base::model::component_context::ComponentContext;
 use a2ui_base::protocol::common_types::DynamicString;
@@ -67,10 +67,9 @@ impl TuiComponent for TextComponent {
             return;
         }
 
-        let paragraph = Paragraph::new(text_content)
-            .style(style)
-            .wrap(Wrap { trim: false });
-        frame.render_widget(paragraph, inner);
+        let lines = Text::from(text_content).lines;
+        let wrapped = crate::wrap::wrap(lines, inner.width, false);
+        frame.render_widget(Paragraph::new(wrapped.rows).style(style), inner);
     }
 
     fn natural_height(
@@ -94,123 +93,9 @@ impl TuiComponent for TextComponent {
         } else {
             available_width
         };
-        // Avoid division-by-zero; ratatui can't render anything in 0 cols anyway.
-        let content_width = content_width.max(1) as usize;
-
-        let mut total: usize = 0;
-        for line in content.split('\n') {
-            total += wrapped_row_count(line, content_width);
-        }
-
-        // +2 for the margin the render adds via `padded_content` (1 cell top + 1 bottom),
-        // matching the horizontal subtraction above.
-        Some((total as u16).saturating_add(2))
+        let rows = crate::wrap::wrap(Text::from(content).lines, content_width.max(1), false).rows;
+        Some(rows.len().min(u16::MAX as usize - 2) as u16 + 2)
     }
-}
-
-/// Count how many display rows `line` occupies when wrapped at `content_width`
-/// using a greedy word-wrap that mirrors ratatui's `Wrap { trim: false }`.
-///
-/// Rules (matching ratatui 0.30 behaviour for `trim: false`):
-/// - Words are split on ASCII spaces (`' '`). Consecutive spaces are preserved
-///   (trim:false keeps leading/repeated whitespace).
-/// - A single separating space (width 1) is kept between words on the same row.
-/// - When the next word (+ a preceding space when the line is non-empty) no
-///   longer fits, it starts a new row.
-/// - A word wider than `content_width` is broken greedily at `content_width`
-///   boundaries (ratatui breaks long words), and any leftover width carries
-///   over to continue the row.
-/// - An empty line counts as 1 row.
-fn wrapped_row_count(line: &str, content_width: usize) -> usize {
-    // Split keeping the words; multiple consecutive spaces become empty "words"
-    // but each space between real words still consumes width in the line. We
-    // rebuild by iterating over the original spacing using split(' ') which
-    // yields empty strings for consecutive delimiters — those empty strings are
-    // treated as width-1 space separators (trim:false keeps them).
-    if line.is_empty() {
-        return 1;
-    }
-
-    let mut rows: usize = 0;
-    let mut line_width: usize = 0; // current row's used width
-    let mut started = false; // has any content been placed on the current row?
-
-    let push_sep = |w: &mut usize, started: &mut bool| {
-        // A separator space only counts when continuing a row that already has a word.
-        if *started {
-            *w += 1;
-        }
-    };
-
-    // Iterate words split on ' '. Track gaps via the empty-string fragments that
-    // split(' ') emits for consecutive delimiters.
-    for word in line.split(' ') {
-        let word_w = UnicodeWidthStr::width(word);
-
-        if word.is_empty() {
-            // A bare separator space (consecutive delimiters, or leading space).
-            // It belongs to the current row: add its width; if it overflows, wrap.
-            push_sep(&mut line_width, &mut started);
-            // The separator itself is 1 cell; if the row now exceeds width, it
-            // forces a wrap. With trim:false ratatui keeps the space on the
-            // current row (it does not move it down), so just mark started.
-            started = true;
-            continue;
-        }
-
-        // Tentative width if we append this word (with a separating space when
-        // the current row already has content).
-        let sep = if started { 1 } else { 0 };
-        if line_width + sep + word_w <= content_width {
-            // Fits on the current row.
-            line_width += sep + word_w;
-            started = true;
-            continue;
-        }
-
-        // Doesn't fit. Two sub-cases:
-        // (a) The word itself fits within content_width → start a fresh row.
-        // (b) The word is wider than content_width → it must be broken across rows.
-        if word_w <= content_width {
-            rows += 1; // close the previous row
-            line_width = word_w;
-            started = true;
-            continue;
-        }
-
-        // Long word: break greedily.
-        // First, if the current row has leftover space, ratatui fills it with as
-        // much of the word as fits, then continues on new rows. We account for
-        // the partial fill that fits in the remaining space (no separator here
-        // since we're mid-word).
-        let mut remaining = word_w;
-        if started && line_width < content_width {
-            // Fill the rest of the current row with the head of the word.
-            let fits = content_width - line_width; // no separator: continuing the word
-            // `fits` cells consumed from the word.
-            let _ = fits; // consumed implicitly: subtract below
-            // Consume `fits` worth of the word off the front.
-            remaining = remaining.saturating_sub(content_width - line_width);
-            rows += 1; // close this (now-full) row
-            started = false;
-            line_width = 0;
-        }
-        // Now break the rest of the word into full-width chunks.
-        while remaining > 0 {
-            if remaining > content_width {
-                rows += 1;
-                remaining -= content_width;
-            } else {
-                // Tail of the word fits on one row.
-                line_width = remaining;
-                started = true;
-                remaining = 0;
-            }
-        }
-    }
-
-    // Account for the final (open) row.
-    rows + 1
 }
 
 #[cfg(test)]
@@ -376,5 +261,15 @@ mod tests {
         let text = "supercalifragilisticexpialidocious is a very long word indeed";
         assert_consistent(text, 20, 30);
         assert_consistent(text, 16, 30);
+    }
+
+    #[test]
+    fn a2ui_text_measures_the_same_rows_it_wraps() {
+        for text in ["           ", "one       two", "x 界界界x y界", "e\u{301}   界界界 x", "x\n\n界界x"] {
+            for width in 4..=20 {
+                let expected = crate::wrap::wrap(Text::from(text).lines, width - 2, false);
+                assert_eq!(measure_text(text, width), expected.rows.len() as u16 + 2, "{width}: {text:?}");
+            }
+        }
     }
 }

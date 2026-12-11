@@ -119,8 +119,8 @@ impl Dash {
 
     /// A group's room: the most any of its panels wants, so switching tabs
     /// never moves the board.
-    pub(in crate::dash::ui) fn tab_group_need(&self, g: usize) -> Option<Need> {
-        let needs: Vec<Need> = self.tab_panels(g)?.iter().map(|&c| self.need(c)).collect();
+    pub(in crate::dash::ui) fn tab_group_need(&self, g: usize, w: u16) -> Option<Need> {
+        let needs: Vec<Need> = self.tab_panels(g)?.iter().map(|&c| self.need(c, w)).collect();
         let most = |f: fn(&Need) -> u16| needs.iter().map(f).max().unwrap_or(1);
         let p = &self.dash.panels[g];
         Some(Need {

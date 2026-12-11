@@ -32,7 +32,7 @@ KINDS = {
   "radial": "Rings that fill to a share of each goal.",
   "progress": "Steps of a job with a bar each.",
   "alert": "The one thing that is wrong, loud.",
-  "text": "A note in Markdown.",
+  "text": "A note in Markdown, with clickable links, tables, and .md names that open in a reader.",
   "badges": "Counts as labelled badges, such as pull requests by state.",
   "toggle": "Switches that are on or off, such as feature flags.",
   "transfer": "Bytes moving, with rate and time left.",

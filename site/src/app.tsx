@@ -176,6 +176,7 @@ export function App() {
             <div><dt>Connectors ask once per tool.</dt><dd>You confirm each connector and tool the first time.</dd></div>
             <div><dt>MCP tools must be read-only.</dt><dd>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</dd></div>
             <div><dt>Secret files are refused by name.</dt><dd>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</dd></div>
+            <div><dt>Server panels draw, never run.</dt><dd>An <code>a2ui</code> panel draws the UI a server's data describes, inside its own box. Its buttons run only the actions your board defines, and those still ask y/N.</dd></div>
             <div><dt>Actions need you.</dt><dd>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</dd></div>
           </dl>
         </Pane>

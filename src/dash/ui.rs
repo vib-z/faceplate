@@ -509,16 +509,16 @@ impl Dash {
     }
 
     pub fn set_failed(&mut self, s: usize, error: String) {
-        let message = super::command::visible(&error);
-        if self.choice_failed(s, &message) {
+        if self.choice_failed(s, &error) {
             return;
         }
+        let message = format!("{} refresh failed: {error}", self.dash.sources[s].id);
         let st = &mut self.sources[s];
         st.refreshing = false;
         st.live = false;
         st.done_at = Some(Instant::now());
-        st.error = Some(error.clone());
-        self.toast(motion::State::Error, format!("{} refresh failed: {message}", self.dash.sources[s].id));
+        st.error = Some(error);
+        self.toast(motion::State::Error, message);
     }
 
     /// An error line in the toasts and the `@` log.
@@ -878,7 +878,7 @@ impl Dash {
                     review: Default::default(),
                 })
             }
-            Err(e) => self.status = Some((format!("{}: {}", action.label, super::command::visible(&format!("{e:#}"))), true)),
+            Err(e) => self.status = Some((format!("{}: {e:#}", action.label), true)),
         }
     }
 
@@ -1005,7 +1005,7 @@ impl Dash {
                             if !kept {
                                 let what = want.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ");
                                 self.status = Some((
-                                    format!("{}: {what} is gone since the popup opened; nothing was sent", action.label),
+                                    format!("nothing was sent. {}: {what} is gone since the popup opened", action.label),
                                     true,
                                 ));
                                 return None;
@@ -1666,7 +1666,13 @@ impl Dash {
                 .sum::<u16>()
                 .saturating_sub(1)
         };
-        let status = self.status.as_ref().map(|(m, _)| len(m) + 1).unwrap_or(0);
+        // Measure the words as drawn: an escape takes more cells than the
+        // character it stands for.
+        let status = self.status.as_ref().map(|(msg, err)| {
+            let msg = super::command::visible(msg);
+            Span::styled(format!(" {msg}"), self.st(if *err { p.bad } else { p.muted }))
+        });
+        let status_width = status.as_ref().map_or(0, Span::width);
         let actions = |short: bool| -> u16 {
             self.dash
                 .actions
@@ -1676,7 +1682,8 @@ impl Dash {
         };
         // Action buttons shrink to their keys before help and quit go.
         let core: Vec<_> = hints.iter().filter(|h| h.1 <= 2).copied().collect();
-        let short = 1 + actions(false) + status + width(&core) + 1 > r.width;
+        let short = 2 + usize::from(actions(false)) + status_width + usize::from(width(&core))
+            > usize::from(r.width);
 
         let mut spans = vec![Span::raw(" ")];
         let mut x = r.x + 1;
@@ -1696,18 +1703,13 @@ impl Dash {
             spans.push(b);
             spans.push(Span::raw(" "));
         }
-        if let Some((msg, err)) = &self.status {
-            spans.push(Span::styled(
-                format!(" {msg}"),
-                self.st(if *err { p.bad } else { p.muted }),
-            ));
-        }
+        spans.extend(status);
         let left = Line::from(spans);
-        let used = left.width() as u16;
+        let used = left.width().min(usize::from(r.width)) as u16;
         f.render_widget(Paragraph::new(left), r);
 
         // The status wins: the hints with the highest rank go first.
-        let room = r.width.saturating_sub(used + 1);
+        let room = r.width.saturating_sub(used).saturating_sub(1);
         while width(&hints) > room {
             let Some((worst, _)) = hints
                 .iter()
@@ -3944,6 +3946,28 @@ value = "rows[].usage"
         assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
         let wide = render(&d, 120, 40);
         find(&wide, &format!("\"chosen\": {escaped}"));
+    }
+
+    #[test]
+    fn vanished_table_input_target_is_escaped_in_the_footer() {
+        let mut d = Dash::new(spec(), Palette::preset(Preset::Terminal), vec![]);
+        d.dash.actions[0].args = json!({"chosen": "{customer.email}", "message": "{input}"});
+        d.dash.actions[0].input = Some("Message?".into());
+        let mut row = charge("Ana Lima", "Pro", 49.0);
+        row["customer"]["email"] = json!("X\u{200b}Y");
+        d.set_fetched(0, Fetched {
+            at: 1,
+            result: text_result(json!({"data": [row]})),
+        });
+        d.request_action(0);
+        assert!(matches!(d.popup, Some(Popup::Input { .. })));
+        d.key(key(KeyCode::Char('x')));
+        d.set_fetched(0, Fetched { at: 2, result: text_result(json!({"data": []})) });
+        assert!(d.key(key(KeyCode::Enter)).is_none());
+        assert!(d.popup.is_none());
+        let (rows, _) = links::tests::draw_at(&d, 120, 20);
+        let footer = rows.last().unwrap();
+        assert!(footer.contains(r#"customer.email "X\u{200b}Y""#), "{footer:?}");
     }
 
     #[test]

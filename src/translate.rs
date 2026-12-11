@@ -448,7 +448,7 @@ fn with_more(text: String, total: usize) -> String {
     }
 }
 
-fn truncate(s: &str) -> String {
+pub(crate) fn truncate(s: &str) -> String {
     if s.chars().count() <= MAX_CHARS {
         return s.to_string();
     }

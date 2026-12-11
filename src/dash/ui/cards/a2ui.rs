@@ -283,7 +283,7 @@ impl Dash {
         self.a2ui_pick(i, k);
         match self.a2ui_action(i, &name) {
             Some(a) => self.request_action(a),
-            None => self.status = Some((format!("no action for button {}", crate::dash::command::visible(&name)), true)),
+            None => self.status = Some((format!("no action for button {name}"), true)),
         }
     }
 
@@ -531,7 +531,6 @@ mod tests {
         };
         click(&mut d, x, y as u16);
         assert!(d.popup.is_none());
-        assert_eq!(d.status.as_ref().unwrap().0, r"no action for button rollback\u{202e}");
         assert!(d.picked(0));
         d.last_click = None;
         click(&mut d, x, y as u16);
@@ -548,6 +547,9 @@ mod tests {
         let (rows, _) = crate::dash::ui::links::tests::draw_at(&d, 22, 20);
         assert!(rows.iter().any(|row| row.contains("Panel data")), "{rows:?}");
         assert!(rows.iter().filter(|row| row.contains(r"\u{202e}")).all(|row| row.contains("│ │ ")), "{rows:?}");
+        key(&mut d, KeyCode::Esc);
+        let (rows, _) = crate::dash::ui::links::tests::draw_at(&d, 60, 20);
+        assert!(rows.last().unwrap().contains(r"no action for button rollback\u{202e}"), "{rows:?}");
     }
 
     #[test]
@@ -985,6 +987,42 @@ mod tests {
             Some(Popup::Confirm { command: Some(c), .. }) => assert!(format!("{c:?}").contains("late"), "{c:?}"),
             other => panic!("{other:?} {:?}", d.status),
         }
+    }
+
+    fn submit_input_after_a2ui_button_disappears(value: &str) -> Dash {
+        use crate::dash::ui::links::tests::{at, click, draw_at};
+        let spec = format!("{SPEC}[[action]]\nkey = \"n\"\nlabel = \"Note\"\npanel = \"deploy\"\non = \"note\"\ninput = \"Why?\"\nexec = [\"echo\", \"{{deploy}}\", \"{{input}}\"]\n");
+        let mut data = card(0);
+        data["card"][1]["updateComponents"]["components"][3]["action"]["event"] =
+            json!({"name": "note", "context": {"deploy": value}});
+        let mut d = fed(&spec, data, 100);
+        d.hold_still();
+        d.interactive = true;
+        let (rows, _) = draw_at(&d, 90, 20);
+        click(&mut d, at(&rows, "Acknowledge"));
+        assert!(matches!(d.popup, Some(Popup::Input { .. })), "{:?}", d.popup);
+        key(&mut d, KeyCode::Char('x'));
+        super::super::tests::feed(&mut d, json!({"card": []}));
+        assert!(d.key(KeyEvent::from(KeyCode::Enter)).is_none());
+        assert!(d.popup.is_none(), "{:?}", d.popup);
+        d
+    }
+
+    #[test]
+    fn vanished_a2ui_input_target_is_escaped_in_the_footer() {
+        let d = submit_input_after_a2ui_button_disappears("X\u{200d}\u{202e}[2J\u{200b}Y");
+        let (rows, buffer) = crate::dash::ui::links::tests::draw_at(&d, 120, 20);
+        let footer = rows.last().unwrap();
+        assert!(footer.contains(r#"deploy "X\u{200d}\u{202e}[2J\u{200b}Y""#), "{footer:?}");
+        assert!(buffer.content.iter().all(|c| !c.symbol().contains(['\u{200d}', '\u{202e}', '\u{200b}'])));
+    }
+
+    #[test]
+    fn vanished_a2ui_input_target_shows_outcome_in_a_narrow_footer() {
+        let d = submit_input_after_a2ui_button_disappears(&"long deploy name ".repeat(40));
+        let (rows, _) = crate::dash::ui::links::tests::draw_at(&d, 30, 20);
+        let footer = rows.last().unwrap();
+        assert!(footer.contains("nothing was sent"), "{footer:?}");
     }
 
     #[test]

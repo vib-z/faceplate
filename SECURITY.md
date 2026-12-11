@@ -28,7 +28,7 @@ Clearing a row's highlight keeps that row as the target for its actions, just as
 
 Everything a server returns is treated as untrusted. MCP App HTML is never rendered or run. Control characters are stripped before drawing. Images are shown only from raster `data:` URLs, never from file paths. Result depth and size are capped (depth 6, 200 items per list, 4000 characters per string).
 
-An `a2ui` panel renders a server’s components inside its own titled box. Image components show descriptions and modal overlays stay out of the board’s chrome. A Markdown path drawn by the panel must lead inside the board’s folder. Details, button notices and errors show controls and invisible characters as escapes. Action questions label their source, and the reviewed values use quoted, escaped text.
+An `a2ui` panel renders a server’s components inside its own titled box. Image components show descriptions and modal overlays stay out of the board’s chrome. A Markdown path drawn by the panel must lead inside the board’s folder. Details, every status line and every toast show controls and invisible characters as escapes. Action questions label their source, and the reviewed values use quoted, escaped text.
 
 A server button can name a board-defined action. Only a user’s key or click on a drawn button can open that action’s question. A refresh leaves the reviewed action and arguments intact. The action still needs a separate y/N answer under the board’s confirmation guard. A button without a matching board action can only report its status.
 

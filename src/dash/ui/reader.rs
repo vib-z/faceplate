@@ -89,7 +89,7 @@ impl Dash {
                 self.popup = Some(Popup::Reader { title, path, text, scroll: Default::default(), drawn: Default::default() });
                 self.status = None;
             }
-            Err(e) => self.status = Some((crate::dash::command::visible(&format!("{e:#}")), true)),
+            Err(e) => self.status = Some((format!("{e:#}"), true)),
         }
     }
 

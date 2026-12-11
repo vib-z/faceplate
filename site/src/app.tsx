@@ -165,7 +165,7 @@ export function App() {
               <p class="sub">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
             </div>
             <div class="hero__do">
-              <Cmd lines={[INSTALL]} />
+              <Cmd lines={[INSTALL]} primary />
               <a class="go mono" href="#kinds">Browse the {nk} panel kinds <IconArrowDown {...ic} /></a>
             </div>
           </div>
@@ -235,7 +235,7 @@ export function App() {
         <div class="pair">
           <Pane id="install" title="install" meta="macOS · Linux" lit={on === "install"}>
             <h2>Install it. <span>One command, then open the gallery.</span></h2>
-            <Cmd lines={[INSTALL]} />
+            <Cmd lines={[INSTALL]} primary />
             <p class="lead2">On Linux without Homebrew, the shell installer:</p>
             <Cmd lines={[CURL]} />
             <Cmd lines={["faceplate dash gallery"]} />

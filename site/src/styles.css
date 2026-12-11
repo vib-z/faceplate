@@ -93,10 +93,12 @@ main { display: grid; gap: var(--gap); }
 .inset__m { right: 12px; color: var(--faint); }
 
 /* controls */
-.btn { font: 500 12.5px/1 var(--mono); min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn { font: 500 12.5px/1 var(--mono); min-height: 36px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .btn:hover { border-color: var(--ink); }
-.btn:active { transform: translateY(1px); }
-@media (pointer: coarse) { .btn, .go, .pick__list button { min-height: 44px; } }
+.btn:active, .go:active, .gh:active, .docs a:active, .links a:active { transform: translateY(1px); }
+/* one primary per area: the install line's Copy, filled in ink like the GitHub pill */
+.btn--primary, .gh { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn--primary:hover, .gh:hover { background: color-mix(in srgb, var(--ink) 82%, var(--bg)); border-color: var(--ink); }
 
 /* the header line: the mark and name, the section tabs, then GitHub */
 .bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 4px; height: var(--bar); margin: 0 calc(-1 * var(--edge)); padding: 0 var(--edge); font-size: 13px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
@@ -107,12 +109,12 @@ main { display: grid; gap: var(--gap); }
 .bar__wins a { padding: 6px 11px; border-radius: 6px; color: var(--muted); }
 .bar__wins a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .bar__wins a[aria-current] { background: var(--ink); color: var(--bg); }
-.gh { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 13px; border-radius: 999px; background: var(--ink); color: var(--bg); font: 500 14px/1 var(--sans); }
+.gh { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 13px; border: 1px solid var(--ink); border-radius: 999px; font: 500 14px/1 var(--sans); }
 .gh:not(:has(.gh__stars)) { padding-right: 14px; }
 .gh__i { flex: none; width: 16px; height: 16px; }
 .gh__stars { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 16%, transparent); font: 12.5px var(--mono); font-variant-numeric: tabular-nums; }
 .gh__stars svg { color: var(--star); }
-@media (max-width: 560px) { .bar__wins { display: none; } .gh { height: 40px; } }
+@media (max-width: 560px) { .bar__wins { display: none; } .gh { height: 44px; } }
 
 /* hero: the words beside a live board, filling the first screen */
 /* the words and the board are one block, centred as a pair in the page's own container; the facts close it in one
@@ -127,7 +129,7 @@ h1 { margin-left: -0.054em; font-size: min(calc(100cqi / 5.72), 132px); font-wei
 .lede { font-size: clamp(20px, 1.25rem + 0.45vw, 27px); line-height: 1.22; letter-spacing: -0.02em; max-width: 22ch; text-wrap: balance; }
 .lede span, h2 span { color: var(--muted); }
 .sub { color: var(--muted); max-width: 42ch; text-wrap: pretty; }
-.go { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 14px; border: 1px solid var(--line2); border-radius: 6px; font-size: 13px; color: var(--ink); text-decoration: none; }
+.go { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line2); border-radius: 6px; font: 500 12.5px/1 var(--mono); color: var(--ink); text-decoration: none; }
 .go:hover { border-color: var(--ink); }
 .go .ic { color: var(--acc); }
 .facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line2); }
@@ -282,6 +284,7 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; }
 .links a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 0; text-decoration: none; }
 .links a:hover { color: var(--acc); }
+@media (pointer: coarse) { .btn, .go, .links a, .bar__name, .pick__list button { min-height: 44px; } }
 .more-h { color: var(--faint); }
 .more-h { font-size: 12.5px; font-weight: 500; margin-bottom: 6px; }
 .docs--more a span:first-child { color: var(--muted); font-size: 14.5px; line-height: 1.5; }
@@ -360,7 +363,7 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
   .cursor { animation: blink 1.1s steps(1) infinite; }
   .pane, .pane__t, .pane__m, .inset, .card, .card__edge::before, .card__edge::after, .card__edge i, .kt__tabs button, .btn, .go, .bar a, .pick__list button { transition: border-color 0.18s steps(3), color 0.18s steps(3), background-color 0.18s steps(3); }
   .gh, .go .ic { transition: transform 0.2s var(--ease); }
-  .gh:hover { transform: translateY(-1px); }
-  .go:hover .ic { transform: translateY(2px); }
+  .gh:hover:not(:active) { transform: translateY(-1px); }
+  .go:hover:not(:active) .ic { transform: translateY(2px); }
 }
 @keyframes blink { 50% { opacity: 0; } }

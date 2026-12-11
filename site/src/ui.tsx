@@ -25,11 +25,11 @@ export function Copy({ text, label = "Copy", cls = "" }: { text: string; label?:
 }
 
 /** A shell command with its prompt and a Copy button. */
-export function Cmd({ lines, copy }: { lines: string[]; copy?: string }) {
+export function Cmd({ lines, copy, primary }: { lines: string[]; copy?: string; primary?: boolean }) {
   return (
     <div class="cmd">
       <pre>{lines.map((l, i) => <span class={lines[i - 1]?.endsWith("\\") ? "cmd__l" : "cmd__l cmd__l--p"}>{l.split(/(?<=\S) (?=\S)/).map((w, j) => <>{j ? " " : ""}{w.length > 32 ? w : <span class="nw">{w}</span>}</>)}{"\n"}</span>)}</pre>
-      <Copy text={copy ?? lines.join("\n")} />
+      <Copy text={copy ?? lines.join("\n")} cls={primary ? "btn--primary" : ""} />
     </div>
   );
 }

@@ -1,3 +1,6 @@
-<!-- Placeholder for faceplate's mark: the ◆ the page already used. Replace this one file with the chosen logo;
-     the nav and the favicon both read it. Keep it square. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#1e1e2e"/><path d="M16 7 25 16 16 25 7 16Z" fill="#94e2d5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect width="16" height="16" rx="3" fill="#0a0a0a"/>
+  <path fill="#fcfcfc" d="M2,2 9,2 9,4 4,4 4,9 2,9Z"/>
+  <path fill="#fcfcfc" d="M14,14 7,14 7,12 12,12 12,7 14,7Z"/>
+  <path fill="#94e2d5" d="M6,5 10,5 10,11 6,11Z"/>
+</svg>

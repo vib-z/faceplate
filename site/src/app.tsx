@@ -87,7 +87,8 @@ function useStars() {
 }
 
 /** The floating pill: the mark and name, three links in faceplate's own lowercase, and GitHub with its stars.
- *  The mark is docs/site/mark.svg, the same file as the favicon: the chosen logo replaces that one file. */
+ *  The mark is docs/site/mark.svg: swapping the logo on the page is that one file. favicon.svg and the PNG icons
+ *  beside it are copies of the mark, so a new logo is copied to them too. */
 function Nav({ on }: { on: string }) {
   const stars = useStars();
   return (

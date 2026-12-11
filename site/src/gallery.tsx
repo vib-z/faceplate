@@ -29,7 +29,7 @@ function Card({ k, on, wake, open }: { k: Kind; on: boolean; wake: () => void; o
 /**
  * The kinds as one terminal, a panel inside the pane as faceplate nests them: the groups as a tab strip, a `/`
  * prompt line, one group's cards, and a status line. ← → (and Home, End) move between groups, `/` finds across
- * every group, Enter opens a card, Escape clears the search. All 91 are one tab or one search away.
+ * every group, Enter opens a card, Escape clears the search. All of them are one tab or one search away.
  * The body takes the group's own height, so the page scrolls straight through it; the tabs and the prompt stick
  * under the bar and the status line to the foot of the screen while it passes.
  */
@@ -91,7 +91,7 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
     <>
       <div class="kt inset" ref={term}>
         <span class="inset__t mono" aria-hidden="true">faceplate dash gallery</span>
-        <span class="inset__m mono" aria-hidden="true">{kinds?.length ?? 91} kinds</span>
+        <span class="inset__m mono" aria-hidden="true">{kinds?.length ?? 92} kinds</span>
         <div class="kt__head">
         <div class="kt__tabs mono" role="tablist" aria-label="Groups of panel kinds" ref={tabs} onKeyDown={move}>
           {groups.map((x, i) => (

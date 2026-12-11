@@ -129,10 +129,15 @@ impl PanelData {
     }
 
     /// What tells item `i` from the others across refreshes, so a selection
-    /// stays on it: the row's `id`, else the field the panel's `key` names,
+    /// stays on it: an A2UI button's component and action, else the row's `id`, else the field the panel's `key` names,
     /// else the kind's own identity (a tree's path, a tool call's id, a book
     /// level's price), else the whole row.
     pub fn identity(&self, i: usize, key: Option<&super::mapping::Expr>) -> Option<String> {
+        // An A2UI button is its component and action name; an `id` in its
+        // row is the server's event context, which any button may copy.
+        if let PanelData::Card(c @ super::cards::Card::A2ui(_)) = self {
+            return c.key(i).map(|k| format!("a2ui {k}"));
+        }
         let row = self.row(i);
         if let Some(r) = &row {
             if let Some(id) = r.get("id").filter(|v| !v.is_null()) {
@@ -277,7 +282,11 @@ impl PanelData {
 
 /// Lines for the detail popup: the item, then its row as `key: value`.
 pub fn detail_lines(row: &Value) -> Vec<String> {
-    fn flat(prefix: &str, v: &Value, out: &mut Vec<String>, depth: usize) {
+    detail_lines_with(row, |s| crate::translate::clean(s).replace('\n', " ⏎ "))
+}
+
+pub(super) fn detail_lines_with(row: &Value, show: fn(&str) -> String) -> Vec<String> {
+    fn flat(prefix: &str, v: &Value, out: &mut Vec<String>, depth: usize, show: fn(&str) -> String) {
         match v {
             Value::Object(o) if depth < 3 => {
                 for (k, x) in o {
@@ -286,7 +295,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
                     } else {
                         format!("{prefix}.{k}")
                     };
-                    flat(&key, x, out, depth + 1);
+                    flat(&key, x, out, depth + 1, show);
                 }
             }
             other => {
@@ -294,7 +303,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
                     Value::String(s) => s.clone(),
                     x => x.to_string(),
                 };
-                let s = crate::translate::clean(&s).replace('\n', " ⏎ ");
+                let s = show(&s);
                 out.push(if prefix.is_empty() {
                     s
                 } else {
@@ -304,7 +313,7 @@ pub fn detail_lines(row: &Value) -> Vec<String> {
         }
     }
     let mut out = vec![];
-    flat("", row, &mut out, 0);
+    flat("", row, &mut out, 0, show);
     out.truncate(400);
     out
 }
@@ -450,6 +459,11 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
     };
     if let Some(e) = error_text(result) {
         return Err(e);
+    }
+    // The raw result: an A2UI payload can sit in a resource the root drops.
+    if panel.kind == Kind::A2ui {
+        let path = panel.cards.as_ref().and_then(|c| c.items.as_ref());
+        return super::cards::a2ui::evaluate(result, path).map(|u| PanelData::Card(super::cards::Card::A2ui(Box::new(u))));
     }
     let root = super::mapping::shared_root(result);
     if let Some(cfg) = &panel.collab {
@@ -647,7 +661,7 @@ pub fn evaluate_at(panel: &Panel, result: Option<&Value>, at: super::blocks::At)
         | Kind::Quota
         | Kind::Diff => unreachable!("collaboration panels are evaluated above"),
         Kind::Timeline | Kind::Uptime | Kind::Map | Kind::Flow => unreachable!("plots are evaluated above"),
-        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges => unreachable!("cards are evaluated above"),
+        Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges | Kind::A2ui => unreachable!("cards are evaluated above"),
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => unreachable!("motion2 kinds are evaluated above"),
         Kind::ColumnChart
         | Kind::DivergingBar

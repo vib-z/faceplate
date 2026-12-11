@@ -437,20 +437,19 @@ fn render(
     file: Option<&str>,
     title: Option<String>,
 ) -> Result<()> {
-    let text = match file {
-        None | Some("-") => {
-            let mut s = String::new();
-            std::io::stdin().read_to_string(&mut s)?;
-            s
-        }
-        Some(path) => {
-            let s = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-            if cli.delete_input {
-                let _ = std::fs::remove_file(path);
-            }
-            s
-        }
+    let mut bytes = Vec::new();
+    let cap = dash::MAX_READ;
+    match file {
+        None | Some("-") => std::io::stdin().lock().take(cap + 1).read_to_end(&mut bytes)?,
+        Some(path) => std::fs::File::open(path)
+            .and_then(|file| file.take(cap + 1).read_to_end(&mut bytes))
+            .with_context(|| format!("reading {path}"))?,
     };
+    anyhow::ensure!(bytes.len() as u64 <= cap, "render input is over 8 MB");
+    let text = std::str::from_utf8(&bytes).context("render input is not UTF-8")?;
+    if cli.delete_input && let Some(path) = file.filter(|path| *path != "-") {
+        let _ = std::fs::remove_file(path);
+    }
     let value: Value = serde_json::from_str(&text).context("input is not JSON")?;
     let title = title.unwrap_or_else(|| {
         file.filter(|f| *f != "-" && !cli.delete_input)
@@ -468,6 +467,19 @@ fn render(
     }
     let (_tx, rx) = channel();
     ui::run(app, rx, |_, _| {})
+}
+
+#[cfg(test)]
+#[test]
+fn render_refuses_over_eight_mb_before_parsing() {
+    let input = std::env::temp_dir().join(format!("faceplate-render-cap-{}.json", std::process::id()));
+    std::fs::File::create(&input).unwrap().set_len(dash::MAX_READ + 1).unwrap();
+    let path = input.to_str().unwrap();
+    let cli = Cli::parse_from(["faceplate", "--print", "render", path]);
+    let palette = theme::Palette::preset(theme::Preset::Terminal);
+    let error = render(&cli, Mode::Print, palette, Some(path), None).unwrap_err();
+    std::fs::remove_file(&input).unwrap();
+    assert_eq!(error.to_string(), "render input is over 8 MB");
 }
 
 // ---------------------------------------------------------------------------

@@ -57,9 +57,11 @@ The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.
 
 ## What it is
 
-faceplate draws live terminal dashboards that you and your agents both read. A dashboard is one TOML file: the sources to read (MCP tools, commands and files), the panels to draw from them, and the actions you may run. It has 91 panel kinds (numbers, charts, tables, market and agent boards), 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
+faceplate draws live terminal dashboards that you and your agents both read. A dashboard is one TOML file: the sources to read (MCP tools, commands and files), the panels to draw from them, and the actions you may run. It has 92 panel kinds, including numbers, charts, tables, agent panels and server-drawn A2UI, 33 ready recipes and a gallery of every kind on made-up data. It moves where the data moves: panels enter, numbers settle and changed cells flash, in your terminal's own colours. Every board can also be read as JSON, once or as a stream of changes, so an agent sees what you see.
 
 It runs on macOS and Linux. In an interactive terminal it draws live; outside Rex, with its output piped, it prints the board once as text. In [Rex](https://www.superlogical.com/rex) it opens in a split pane beside you.
+
+**Links, Markdown files and tables.** Text panels draw clickable links. Click a `.md` path to open it in the board’s reader. Tables draw as grids.
 
 ## Why it exists
 
@@ -239,7 +241,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 
 - [rmcp](https://github.com/modelcontextprotocol/rust-sdk), the official Rust MCP SDK (Apache-2.0).
 - [Ratatui](https://github.com/ratatui/ratatui) and [crossterm](https://github.com/crossterm-rs/crossterm) (MIT).
-- [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer for tool results. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with one Cargo.toml change; see `vendor/a2ui-tui/VENDORED.md`.
+- [a2ui-tui and a2ui-base](https://github.com/Liangdi/a2ui) by Liangdi (MIT): the A2UI renderer for tool results. `a2ui-tui` 0.3.1 is vendored in `vendor/a2ui-tui` with local renderer and build patches. See [VENDORED.md](vendor/a2ui-tui/VENDORED.md).
 - cell-motion (MIT): `src/motion/` is a Rust port of its generators. See [NOTICE](NOTICE).
 - The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps).
 - The recordings in `docs/media/` are made with [VHS](https://github.com/charmbracelet/vhs); the tapes are in `docs/media/tapes/`.

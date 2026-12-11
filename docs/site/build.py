@@ -32,7 +32,7 @@ KINDS = {
   "radial": "Rings that fill to a share of each goal.",
   "progress": "Steps of a job with a bar each.",
   "alert": "The one thing that is wrong, loud.",
-  "text": "A note in Markdown.",
+  "text": "A note in Markdown, with clickable links, tables, and .md names that open in a reader.",
   "badges": "Counts as labelled badges, such as pull requests by state.",
   "toggle": "Switches that are on or off, such as feature flags.",
   "transfer": "Bytes moving, with rate and time left.",
@@ -120,6 +120,7 @@ KINDS = {
  "Layout and navigation": {
   "metric_tabs": "Cards that choose what another chart shows.",
   "tab_group": "Several panels in one box, as tabs.",
+  "a2ui": "A server's own panel: the UI its tool result describes, its buttons running only the board's actions.",
  },
 }
 

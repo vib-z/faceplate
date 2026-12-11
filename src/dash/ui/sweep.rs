@@ -378,6 +378,14 @@ fn report(fails: &[Failure]) -> String {
     s
 }
 
+/// The sweep's board is the gallery, so it meets every kind, a2ui too.
+#[test]
+fn the_sweep_meets_the_a2ui_kind() {
+    let (d, titles) = hostile_board(Hostile::WideText, &[]);
+    let k = d.dash.panels.iter().position(|p| p.kind == crate::dash::spec::Kind::A2ui).expect("an a2ui panel in the sweep");
+    assert!(titles[k].starts_with("a2ui"), "{}", titles[k]);
+}
+
 #[test]
 fn hostile_data_never_panics_or_hangs() {
     let fails = run(ALL.iter().map(|h| (*h, None)).collect());

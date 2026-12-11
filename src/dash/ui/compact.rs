@@ -168,10 +168,10 @@ impl Dash {
             Err(e) => {
                 let refreshing = p.source.is_some_and(|s| self.sources[s].refreshing);
                 let (t, c) = match p.source.and_then(|s| self.sources[s].error.as_ref()) {
-                    Some(err) => (format!("✕ {err}"), pal.bad),
+                    Some(err) => (format!("✕ {}", crate::dash::command::visible(err)), pal.bad),
                     None if refreshing => ("loading…".into(), pal.muted),
                     None if e == "no data yet" => ("no data yet: press r".into(), pal.muted),
-                    None => (format!("✕ {e}"), pal.bad),
+                    None => (format!("✕ {}", crate::dash::command::visible(e)), pal.bad),
                 };
                 return fit(vec![Span::styled(t, self.st(c))], w);
             }

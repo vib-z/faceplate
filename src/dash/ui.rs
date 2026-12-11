@@ -512,12 +512,13 @@ impl Dash {
         if self.choice_failed(s, &error) {
             return;
         }
+        let message = format!("{} refresh failed: {error}", self.dash.sources[s].id);
         let st = &mut self.sources[s];
         st.refreshing = false;
         st.live = false;
         st.done_at = Some(Instant::now());
-        st.error = Some(error.clone());
-        self.toast(motion::State::Error, format!("{} refresh failed: {error}", self.dash.sources[s].id));
+        st.error = Some(error);
+        self.toast(motion::State::Error, message);
     }
 
     /// An error line in the toasts and the `@` log.
@@ -694,7 +695,7 @@ impl Dash {
                 self.collab_scroll(panel, d);
                 return self.collab_extent(panel).1 != before.1;
             }
-            Kind::Text | Kind::Typewriter => {
+            Kind::Text | Kind::Typewriter | Kind::A2ui => {
                 let lines = self.wheel.lines.borrow().get(&panel).copied();
                 lines.map_or(10_000, |n| n.saturating_sub(self.view(panel)))
             }
@@ -725,12 +726,19 @@ impl Dash {
         }
         let p = &self.dash.panels[panel];
         let ps = &self.panels[panel];
+        let detail = |row: &Value| {
+            if self.is_a2ui(panel) {
+                super::model::detail_lines_with(row, super::command::visible)
+            } else {
+                detail_lines(row)
+            }
+        };
         let (title, lines) = match &ps.data {
             Ok(d) if d.len() > 0 => (
                 d.caption(ps.selected, &p.fmt)
                     .unwrap_or_else(|| p.title.clone()),
                 d.row(ps.selected)
-                    .map(|r| detail_lines(&r))
+                    .map(|r| detail(&r))
                     .unwrap_or_default(),
             ),
             _ => {
@@ -748,7 +756,7 @@ impl Dash {
                 lines.extend(
                     data.map(|d| match d {
                         Value::String(s) => s.lines().map(str::to_string).collect(),
-                        other => detail_lines(&other),
+                        other => detail(&other),
                     })
                     .unwrap_or_default(),
                 );
@@ -757,6 +765,15 @@ impl Dash {
         };
         let mut lines = lines;
         lines.extend(self.related_lines(panel));
+        let title = if self.is_a2ui(panel) {
+            use super::command::visible;
+            for line in &mut lines {
+                *line = format!("│ {}", visible(line));
+            }
+            format!("Panel data · {}", visible(&title))
+        } else {
+            title
+        };
         self.popup = Some(Popup::Detail {
             title,
             lines,
@@ -770,6 +787,13 @@ impl Dash {
     pub fn request_action(&mut self, a: usize) {
         if let Err(why) = action_gate(self.interactive, self.print, self.busy()) {
             self.status = Some((why.into(), true));
+            return;
+        }
+        let action = &self.dash.actions[a];
+        if let (Some(name), Some(p)) = (action.on.clone(), action.panel)
+            && let Err(why) = self.a2ui_select(p, &name)
+        {
+            self.status = Some((format!("{}: {why}", self.dash.actions[a].label), true));
             return;
         }
         let action = &self.dash.actions[a];
@@ -815,11 +839,16 @@ impl Dash {
     fn confirm_action(&mut self, a: usize, input: Option<String>, mut row: Option<Value>) {
         let action = &self.dash.actions[a];
         if let Some(text) = input {
+            // On an A2UI button, what was typed is its value too.
+            let value = action.on.is_some().then(|| text.clone());
             match &mut row {
                 Some(Value::Object(m)) => {
                     m.insert("input".into(), Value::String(text));
                 }
                 _ => row = Some(serde_json::json!({ "input": text })),
+            }
+            if let (Some(v), Some(Value::Object(m))) = (value, &mut row) {
+                m.insert("value".into(), Value::String(v));
             }
         }
         let filled = super::spec::fill(&action.args, row.as_ref()).and_then(|args| {
@@ -976,7 +1005,7 @@ impl Dash {
                             if !kept {
                                 let what = want.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ");
                                 self.status = Some((
-                                    format!("{}: {what} is gone since the popup opened; nothing was sent", action.label),
+                                    format!("nothing was sent. {}: {what} is gone since the popup opened", action.label),
                                     true,
                                 ));
                                 return None;
@@ -1022,6 +1051,13 @@ impl Dash {
         if let Some(i) = self.charts.typing
             && self.filter_key(i, k)
         {
+            return None;
+        }
+        if let KeyCode::Char(c @ ('g' | 'G')) = k.code
+            && !self.panels.get(self.focus).is_some_and(|p| p.collab.editing)
+            && let Some(action) = self.dash.actions.iter().position(|a| a.key == c)
+        {
+            self.request_action(action);
             return None;
         }
         if let Some(effect) = self.blocks_key(k) {
@@ -1134,7 +1170,8 @@ impl Dash {
                     _ => false,
                 };
                 if here && let Some(path) = md {
-                    let out = if self.popup.is_none() { self.click(hit) } else { None };
+                    let button = matches!(hit, Some(Hit::Item(i, _)) if self.is_a2ui(i));
+                    let out = if self.popup.is_none() && !button { self.click(hit) } else { None };
                     self.open_reader(&path);
                     return out;
                 }
@@ -1187,7 +1224,12 @@ impl Dash {
             return effect;
         }
         match hit? {
-            Hit::Panel(i) => self.set_focus(i),
+            Hit::Panel(i) => {
+                self.set_focus(i);
+                if self.is_a2ui(i) {
+                    self.panels[i].unpicked = true;
+                }
+            }
             Hit::Title(i) | Hit::Strip(i) => {
                 self.set_focus(i);
                 if double {
@@ -1200,6 +1242,28 @@ impl Dash {
             }
             Hit::Tab(t) => self.go_tab(t),
             Hit::Choice(i, k) => self.choose(i, k),
+            Hit::Item(i, j) if self.is_a2ui(i) => {
+                self.set_focus(i);
+                let Some(j) = self.drawn_row(i, j) else {
+                    self.status = Some(("that button changed since it was drawn; nothing was sent".into(), true));
+                    return None;
+                };
+                if self.a2ui_bound(i, j) {
+                    self.touched = Some(self.tick().frame);
+                    self.a2ui_press(i, j);
+                } else if double || picked != Some((i, j)) {
+                    self.a2ui_pick(i, j);
+                    self.touched = Some(self.tick().frame);
+                    if double {
+                        self.open_detail(i);
+                    } else {
+                        self.a2ui_press(i, j);
+                    }
+                } else {
+                    self.panels[i].unpicked = true;
+                    self.hover = None;
+                }
+            }
             Hit::Item(i, j) => {
                 let j = self.drawn_row(i, j)?;
                 self.set_focus(i);
@@ -1285,7 +1349,7 @@ impl Dash {
 
     fn hit(&self, r: Rect, h: Hit) {
         if let Hit::Item(i, j) = h
-            && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List)
+            && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List | Kind::A2ui)
         {
             let ps = &self.panels[i];
             let cached = self.records.borrow().get(&i).filter(|(rev, _)| *rev == ps.rev).map(|(_, r)| r.clone());
@@ -1302,12 +1366,21 @@ impl Dash {
     }
 
     /// Panel `i`'s rows as records: each row's identity (its `id`, else
-    /// the panel's `key` when no other row shares it, else the whole row)
+    /// the panel's `key` when no other row shares it, else the whole row;
+    /// an A2UI button's component, action and context)
     /// and which of the rows with that identity it is.
     fn read_records(&self, i: usize) -> Vec<Record> {
         let Ok(d) = &self.panels[i].data else { return vec![] };
         let key = self.dash.panels[i].key.as_ref();
-        let ids: Vec<String> = (0..d.len()).map(|k| d.identity(k, key).unwrap_or_default()).collect();
+        let a2ui = self.is_a2ui(i);
+        let ids: Vec<String> = (0..d.len())
+            .map(|k| {
+                let id = d.identity(k, key).unwrap_or_default();
+                // A drawn A2UI button is also the context its action reads:
+                // after a refresh that changed it, it is not the button drawn.
+                if a2ui { format!("{id} {}", d.row(k).unwrap_or_default()) } else { id }
+            })
+            .collect();
         let mut count: std::collections::HashMap<&str, usize> = Default::default();
         for id in &ids {
             *count.entry(id).or_default() += 1;
@@ -1593,7 +1666,13 @@ impl Dash {
                 .sum::<u16>()
                 .saturating_sub(1)
         };
-        let status = self.status.as_ref().map(|(m, _)| len(m) + 1).unwrap_or(0);
+        // Measure the words as drawn: an escape takes more cells than the
+        // character it stands for.
+        let status = self.status.as_ref().map(|(msg, err)| {
+            let msg = super::command::visible(msg);
+            Span::styled(format!(" {msg}"), self.st(if *err { p.bad } else { p.muted }))
+        });
+        let status_width = status.as_ref().map_or(0, Span::width);
         let actions = |short: bool| -> u16 {
             self.dash
                 .actions
@@ -1603,7 +1682,8 @@ impl Dash {
         };
         // Action buttons shrink to their keys before help and quit go.
         let core: Vec<_> = hints.iter().filter(|h| h.1 <= 2).copied().collect();
-        let short = 1 + actions(false) + status + width(&core) + 1 > r.width;
+        let short = 2 + usize::from(actions(false)) + status_width + usize::from(width(&core))
+            > usize::from(r.width);
 
         let mut spans = vec![Span::raw(" ")];
         let mut x = r.x + 1;
@@ -1623,18 +1703,13 @@ impl Dash {
             spans.push(b);
             spans.push(Span::raw(" "));
         }
-        if let Some((msg, err)) = &self.status {
-            spans.push(Span::styled(
-                format!(" {msg}"),
-                self.st(if *err { p.bad } else { p.muted }),
-            ));
-        }
+        spans.extend(status);
         let left = Line::from(spans);
-        let used = left.width() as u16;
+        let used = left.width().min(usize::from(r.width)) as u16;
         f.render_widget(Paragraph::new(left), r);
 
         // The status wins: the hints with the highest rank go first.
-        let room = r.width.saturating_sub(used + 1);
+        let room = r.width.saturating_sub(used).saturating_sub(1);
         while width(&hints) > room {
             let Some((worst, _)) = hints
                 .iter()
@@ -1768,7 +1843,7 @@ impl Dash {
             | Kind::Listening => self.motion_height(i),
             Kind::MetricTabs => 5,
             Kind::TabGroup => 1,
-            Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges => self.card_height(i),
+            Kind::StatCard | Kind::TokenMeter | Kind::Tree | Kind::Changelog | Kind::Badges | Kind::A2ui => self.card_height(i),
             Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => self.motion2_height(i),
         }
     }
@@ -1980,7 +2055,7 @@ impl Dash {
         match (&ps.data, error) {
             (Ok(d), _) if hovered.is_some() => self.data_caption(i, d, hovered.unwrap_or(0)).map(|c| (c, pal.text)),
             (Ok(_), None) if kpi_exact.is_some() => kpi_exact.map(|e| (e, pal.muted)),
-            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {e}"), pal.bad)),
+            (Ok(_), Some(e)) => Some((format!("✕ refresh failed: {}", super::command::visible(e)), pal.bad)),
             // A block's own words: a range's window, a metric tab.
             (Ok(_), None) if self.block_caption_wins(i) => {
                 self.block_caption(i, width).map(|c| (c, pal.muted))
@@ -3871,6 +3946,28 @@ value = "rows[].usage"
         assert!(matches!(d.popup, Some(Popup::Confirm { .. })));
         let wide = render(&d, 120, 40);
         find(&wide, &format!("\"chosen\": {escaped}"));
+    }
+
+    #[test]
+    fn vanished_table_input_target_is_escaped_in_the_footer() {
+        let mut d = Dash::new(spec(), Palette::preset(Preset::Terminal), vec![]);
+        d.dash.actions[0].args = json!({"chosen": "{customer.email}", "message": "{input}"});
+        d.dash.actions[0].input = Some("Message?".into());
+        let mut row = charge("Ana Lima", "Pro", 49.0);
+        row["customer"]["email"] = json!("X\u{200b}Y");
+        d.set_fetched(0, Fetched {
+            at: 1,
+            result: text_result(json!({"data": [row]})),
+        });
+        d.request_action(0);
+        assert!(matches!(d.popup, Some(Popup::Input { .. })));
+        d.key(key(KeyCode::Char('x')));
+        d.set_fetched(0, Fetched { at: 2, result: text_result(json!({"data": []})) });
+        assert!(d.key(key(KeyCode::Enter)).is_none());
+        assert!(d.popup.is_none());
+        let (rows, _) = links::tests::draw_at(&d, 120, 20);
+        let footer = rows.last().unwrap();
+        assert!(footer.contains(r#"customer.email "X\u{200b}Y""#), "{footer:?}");
     }
 
     #[test]

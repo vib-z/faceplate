@@ -1,6 +1,6 @@
 ---
 name: faceplate
-description: Build, check and read faceplate boards, live terminal dashboards that a person and their agents both work from. A board is one TOML file of sources (MCP tools, files, read-only commands) and panels (91 kinds), and every board can be read as JSON. Use when the user asks for a terminal dashboard, a live view, a board of their coding agents, a chart or table that refreshes in the terminal, or wants an agent to read a dashboard's data; also to install faceplate, open its gallery or check a board.
+description: Build, check and read faceplate boards, live terminal dashboards that a person and their agents both work from. A board is one TOML file of sources (MCP tools, files, read-only commands) and panels (92 kinds), and every board can be read as JSON. Use when the user asks for a terminal dashboard, a live view, a board of their coding agents, a chart or table that refreshes in the terminal, or wants an agent to read a dashboard's data; also to install faceplate, open its gallery or check a board.
 ---
 
 # faceplate

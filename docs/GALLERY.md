@@ -9766,4 +9766,102 @@ size = "large"
                                                                                                                                     : commands  ? help  q quit
 ```
 
+### a2ui
+
+```toml
+[[source]]
+id = "a2ui"
+file = "data/a2ui.json"
+refresh_every = "2s"
+
+[[panel]]
+id = "deploy"
+title = "a2ui · a server's own panel"
+source = "a2ui"
+kind = "a2ui"
+path = "card"
+height = 12
+```
+
+30x6:
+
+```text
+ ◆ Gallery · eve…  ⟳ refresh
+╭ a2ui · a server's own panel╮
+│ Deploy api v2.14           │
+│ ✓ build passed             │
+╰────────────────────────────╯
+  a           ? help  q quit
+```
+
+60x20:
+
+```text
+ ◆ Gallery · ev… ● live · 2s  updated just now   ⟳ refresh
+╭ a2ui · a server's own panel ─────────────────────────────╮
+│ Deploy api v2.14                                         │
+│ ✓ build passed                                           │
+│ ✓ tests 412 passed                                       │
+│ ◐ canary 5% of traffic                                   │
+│ ○ rollout waits for you                                  │
+│ ┌──────────────────────────────────────────────────────┐ │
+│ │ Acknowledge                                          │ │
+│ └──────────────────────────────────────────────────────┘ │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+  a Acknowledge                 : commands  ? help  q quit
+```
+
+160x40:
+
+```text
+ ◆ Gallery · every panel kind                                                                                        ● live · 2s  updated just now   ⟳ refresh
+╭ a2ui · a server's own panel ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Deploy api v2.14                                                                                                                                             │
+│ ✓ build passed                                                                                                                                               │
+│ ✓ tests 412 passed                                                                                                                                           │
+│ ◐ canary 5% of traffic                                                                                                                                       │
+│ ○ rollout waits for you                                                                                                                                      │
+│ ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Acknowledge                                                                                                                                              │ │
+│ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  a Acknowledge                                                                                                                     : commands  ? help  q quit
+```
+
 <!-- end of captures -->

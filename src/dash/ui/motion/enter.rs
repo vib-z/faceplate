@@ -116,16 +116,26 @@ impl Dash {
         self.entrance(i).map_or(4, |u| ((u * 5.0).floor() as usize).clamp(1, 4))
     }
 
+    /// The first rows of `rows` that `unveil_rows` leaves showing: all of
+    /// them at rest.
+    pub(crate) fn unveiled(&self, i: usize, rows: Rect) -> Rect {
+        let Some(u) = self.entrance(i) else {
+            return rows;
+        };
+        let shown = (f64::from(rows.height) * u).ceil() as u16;
+        Rect { height: shown.min(rows.height), ..rows }
+    }
+
     /// The same mask from the top down: while panel `i` draws in, only the
     /// first rows of `rows` show, so its lines arrive in reading order.
     pub(crate) fn unveil_rows(&self, f: &mut Frame, i: usize, rows: Rect) {
-        let Some(u) = self.entrance(i) else {
+        let shown = self.unveiled(i, rows);
+        if shown == rows {
             return;
-        };
-        let front = rows.y + (f64::from(rows.height) * u).ceil() as u16;
+        }
         let rows = rows.intersection(f.area());
         let buf = f.buffer_mut();
-        for y in front.max(rows.y)..rows.bottom() {
+        for y in shown.bottom().max(rows.y)..rows.bottom() {
             for x in rows.left()..rows.right() {
                 buf[(x, y)].reset();
             }

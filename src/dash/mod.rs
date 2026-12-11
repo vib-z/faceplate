@@ -555,7 +555,7 @@ pub enum Msg {
 const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The most a file or a command's output may hold.
-const MAX_READ: u64 = 8 << 20;
+pub(crate) const MAX_READ: u64 = 8 << 20;
 
 /// A file or command source's data, wrapped as a tool result whose text the
 /// mapping reads (JSON, or text with pipe tables). A command runs as it was
@@ -928,10 +928,24 @@ fn apply(d: &mut Dash, msg: Msg) {
         Msg::ActionDone { action, result } => {
             d.action_running = false;
             let label = d.dash.actions[action].label.clone();
-            let (error, lines) = match &result {
+            let a2ui = d.dash.actions[action].on.is_some();
+            let (error, mut lines) = match &result {
+                Ok(r) if a2ui => {
+                    let lines = match mapping::data_root(r) {
+                        Value::String(s) => s.lines().map(str::to_owned).collect(),
+                        Value::Null => vec!["(no content)".into()],
+                        other => model::detail_lines_with(&other, command::visible),
+                    };
+                    (r["isError"] == true, lines)
+                }
                 Ok(r) => (r["isError"] == true, result_lines(r)),
                 Err(e) => (true, vec![e.clone()]),
             };
+            if a2ui {
+                for line in &mut lines {
+                    *line = format!("│ {}", command::visible(line));
+                }
+            }
             d.status = Some((
                 format!("{label}: {}", if error { "failed" } else { "done" }),
                 error,

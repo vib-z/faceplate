@@ -10,6 +10,7 @@ use super::Options;
 const SPEC: &str = include_str!("../../gallery/gallery.toml");
 const DATA: &[(&str, &str)] = &[
     ("prices", include_str!("../../gallery/data/prices.json")),
+    ("a2ui", include_str!("../../gallery/data/a2ui.json")),
     ("metrics", include_str!("../../gallery/data/metrics.json")),
     ("fleet", include_str!("../../gallery/data/fleet.json")),
     ("checks", include_str!("../../gallery/data/checks.json")),
@@ -102,6 +103,9 @@ mod tests {
         if let Some(g) = &mut one.panels[0].blocks.group {
             g.children = (1..=kids.len()).collect();
         }
+        // The panel's own actions, on its new number.
+        one.actions.retain(|a| a.panel == Some(panel));
+        one.actions.iter_mut().for_each(|a| a.panel = Some(0));
         let mut d = Dash::new(one, Palette::preset(Preset::Terminal), vec![]);
         // Captures are snapshots: every animation rests on its still frame.
         d.hold_still();
@@ -121,6 +125,28 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("backend");
         term.draw(|f| d.draw(f)).expect("draw");
         crate::dash::print_buffer(term.backend().buffer())
+    }
+
+    #[test]
+    fn a2ui_gallery_shows_the_whole_button_at_print_widths() {
+        let dash = Dashboard::parse(SPEC).expect("gallery spec");
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.hold_still();
+        for (i, s) in d.dash.sources.clone().iter().enumerate() {
+            let text = DATA.iter().find(|(n, _)| *n == s.id).expect("data").1;
+            d.set_fetched(i, Fetched {
+                at: crate::views::now(),
+                result: json!({"content": [{"type": "text", "text": text}]}),
+            });
+        }
+        for width in [45, 85, 140] {
+            let screen = super::super::print(&d, width);
+            let mut lines = screen.lines().peekable();
+            assert!(lines.any(|line| line.contains("a2ui · a server")), "missing A2UI at {width}");
+            let label = lines.find(|line| line.contains("│ Acknowledge")).unwrap_or_else(|| panic!("missing button label at {width}"));
+            assert!(label.ends_with("│ │"), "{width}: {label}");
+            assert!(lines.next().is_some_and(|line| line.contains('└') && line.contains('┘')), "button bottom clipped at {width}");
+        }
     }
 
     /// Every gallery panel's summary says something, carries no meaning in

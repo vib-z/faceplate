@@ -25,6 +25,129 @@ use crate::dash::command::{Review, hard_wrap, quoted};
 use crate::dash::ui::scroll;
 use crate::{rex, theme::Palette, translate::SURFACE};
 
+// The catalog also gets calls parsed inside formatString and arguments
+// resolved from paths. Bound precision again after that resolution.
+fn bounded_catalog() -> Catalog {
+    use a2ui_base::catalog::function_api::{FunctionImplementation, ReturnType};
+    use a2ui_base::{error::A2uiError, model::data_context::DataContext};
+    use std::collections::HashMap;
+
+    struct BoundedFormat(Box<dyn FunctionImplementation>);
+
+    impl FunctionImplementation for BoundedFormat {
+        fn name(&self) -> &'static str {
+            self.0.name()
+        }
+
+        fn return_type(&self) -> ReturnType {
+            self.0.return_type()
+        }
+
+        fn execute(&self, args: &HashMap<String, Value>, context: &DataContext) -> Result<Value, A2uiError> {
+            if self.name() == "formatString" {
+                let Some(template) = args.get("value").and_then(Value::as_str) else {
+                    return self.0.execute(args, context);
+                };
+                return self.string(template, context);
+            }
+            if args.get("decimals").and_then(Value::as_f64).is_some_and(|n| !(0.0..=20.0).contains(&n)) {
+                let mut args = args.clone();
+                crate::translate::cap_decimals(args.get_mut("decimals").expect("numeric precision"));
+                return self.0.execute(&args, context);
+            }
+            self.0.execute(args, context)
+        }
+    }
+
+    impl BoundedFormat {
+        fn string(&self, mut input: &str, context: &DataContext) -> Result<Value, A2uiError> {
+            // A nested formatString can read its own template from the model.
+            // Share the expansion budget across all nested calls.
+            thread_local! {
+                static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+            }
+            thread_local! {
+                static DEPTH: Cell<usize> = const { Cell::new(0) };
+            }
+            struct Reset(bool);
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    DEPTH.set(DEPTH.get() - 1);
+                    if self.0 {
+                        LEFT.set(None);
+                    }
+                }
+            }
+
+            if DEPTH.get() == 16 {
+                return Ok(Value::String("…".into()));
+            }
+            DEPTH.set(DEPTH.get() + 1);
+            input = &input[..input.floor_char_boundary(16_000)];
+            let outer = LEFT.get().is_none();
+            if outer {
+                LEFT.set(Some(128));
+            }
+            let _reset = Reset(outer);
+            let mut out = String::new();
+            while !input.is_empty() && out.len() < 16_000 {
+                let Some(start) = input.find("${") else {
+                    out.push_str(input);
+                    break;
+                };
+                if let Some(prefix) = input[..start].strip_suffix('\\') {
+                    out.push_str(prefix);
+                    out.push_str("${");
+                    input = &input[start + 2..];
+                    continue;
+                }
+                out.push_str(&input[..start]);
+                input = &input[start..];
+                if out.len() >= 16_000 {
+                    break;
+                }
+
+                let mut depth = 0;
+                let end = input.char_indices().find_map(|(at, ch)| {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => return None,
+                    }
+                    (depth == 0).then_some(at + 1)
+                });
+                let Some(end) = end else {
+                    out.push_str("${");
+                    input = &input[2..];
+                    continue;
+                };
+                let Some(left) = LEFT.get().and_then(|left| left.checked_sub(1)) else {
+                    out.push('…');
+                    break;
+                };
+                LEFT.set(Some(left));
+                // Let the catalog parse and resolve the expression. Keep only
+                // a bounded output so repeated bindings cannot multiply it.
+                let args = HashMap::from([("value".into(), Value::String(input[..end].into()))]);
+                if let Value::String(part) = self.0.execute(&args, context)? {
+                    out.push_str(&part[..part.floor_char_boundary(part.len().min(16_000 - out.len()))]);
+                }
+                input = &input[end..];
+            }
+            out.truncate(out.floor_char_boundary(16_000));
+            Ok(Value::String(out))
+        }
+    }
+
+    let mut catalog = build_basic_catalog();
+    for name in ["formatNumber", "formatCurrency", "formatString"] {
+        if let Some(function) = catalog.functions.remove(name) {
+            catalog = catalog.with_function(Box::new(BoundedFormat(function)));
+        }
+    }
+    catalog
+}
+
 /// An A2UI surface ready to draw.
 pub struct Surface {
     processor: MessageProcessor,
@@ -34,7 +157,7 @@ pub struct Surface {
 
 impl Surface {
     pub fn new(messages: &[Value]) -> Result<Surface> {
-        let mut processor = MessageProcessor::new(vec![build_basic_catalog()]);
+        let mut processor = MessageProcessor::new(vec![bounded_catalog()]);
         for m in messages {
             let msg =
                 MessageProcessor::parse_message(&m.to_string()).context("bad A2UI message")?;
@@ -45,7 +168,7 @@ impl Surface {
         Ok(Surface {
             processor,
             registry: build_basic_registry(),
-            catalog: build_basic_catalog(),
+            catalog: bounded_catalog(),
         })
     }
 
@@ -58,15 +181,39 @@ impl Surface {
         Some(SurfaceRenderer::new(surface, &self.registry, &self.catalog))
     }
 
-    /// Natural height at `width`; None when the renderer cannot measure it.
+    /// Height drawn at `width`: the natural height, cut at the render cap
+    /// (`a2ui_tui::surface::MAX_SCRATCH_ROWS`) so allocation, drawing and
+    /// scrolling all agree. None when the renderer cannot measure it.
     pub fn height(&self, width: u16) -> Option<u16> {
-        self.renderer().and_then(|r| r.measure(width))
+        self.renderer()
+            .and_then(|r| r.measure(width))
+            .map(|h| h.min(a2ui_tui::surface::MAX_SCRATCH_ROWS))
     }
 
     pub fn render(&self, frame: &mut Frame, area: Rect, scroll: usize) {
         if let Some(r) = self.renderer() {
             r.render_scrolled(frame, area, scroll, None);
         }
+    }
+
+    /// The tree laid out at its natural height (at most
+    /// `a2ui_tui::surface::MAX_SCRATCH_ROWS`) into `area` from its top, with
+    /// `focused` drawn focused; no modal overlays.
+    pub fn draw(&self, frame: &mut Frame, area: Rect, focused: Option<&str>) {
+        if let Some(r) = self.renderer() {
+            r.render_scrolled(frame, area, 0, focused);
+        }
+    }
+
+    /// The surface's components and data model, read-only.
+    pub fn with_model<T>(&self, f: impl FnOnce(&a2ui_base::model::components_model::SurfaceComponentsModel, &a2ui_base::model::data_model::DataModel) -> T) -> Option<T> {
+        let s = self
+            .processor
+            .model
+            .get_surface(SURFACE)
+            .or_else(|| self.processor.model.surfaces().next())?;
+        let (c, d) = (s.components.borrow(), s.data_model.borrow());
+        Some(f(&c, &d))
     }
 }
 
@@ -463,7 +610,7 @@ pub fn print(app: &App, width: u16) -> String {
     a2ui_tui::components::image::set_image_protocol(
         a2ui_tui::components::image::ImageProtocol::None,
     );
-    let h = (app.surface.height(width).unwrap_or(40) + 2).clamp(3, 2000);
+    let h = app.surface.height(width).unwrap_or(40).saturating_add(2).clamp(3, 2000);
     let mut term = Terminal::new(TestBackend::new(width, h)).expect("test backend");
     term.draw(|f| draw(f, app)).expect("draw");
     let buf = term.backend().buffer();
@@ -665,6 +812,30 @@ mod tests {
             assert_eq!(cell.bg, ratatui::style::Color::Reset, "{:?}", cell.symbol());
             assert!(!matches!(cell.fg, ratatui::style::Color::Rgb(..)));
         }
+    }
+
+    #[test]
+    fn a_column_that_sums_to_the_u16_limit_prints_bounded() {
+        let raw = json!([
+            {"version": "v1.0", "createSurface": {"surfaceId": "main", "catalogId": crate::translate::BASIC_CATALOG}},
+            {"version": "v1.0", "updateComponents": {"surfaceId": "main", "components": [
+                {"id": "root", "component": "Column", "children": ["a", "b"]},
+                {"id": "a", "component": "Text", "text": "top", "minHeight": 40000},
+                {"id": "b", "component": "Text", "text": "end", "minHeight": 40000}]}},
+        ]);
+        let app = App::new(Palette::preset(Preset::Terminal), "t", raw.as_array().unwrap()).unwrap();
+        let cap = a2ui_tui::surface::MAX_SCRATCH_ROWS;
+        assert_eq!(app.surface.height(80), Some(cap));
+        let text = print(&app, 80);
+        assert_eq!(text.lines().count(), usize::from(cap) + 2);
+        assert!(text.contains("top"));
+        // The scroll range is the drawn height, never past it.
+        let mut app = app;
+        let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| draw(f, &app)).unwrap();
+        assert_eq!(app.content_h.get(), cap);
+        app.key(KeyCode::Char('G'));
+        assert_eq!(app.scroll, usize::from(cap - app.view_h.get()));
     }
 
     #[test]

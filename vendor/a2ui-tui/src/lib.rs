@@ -5,3 +5,5 @@ pub mod focus_manager;
 pub mod components;
 pub mod catalogs;
 pub mod interaction;
+
+pub mod wrap;

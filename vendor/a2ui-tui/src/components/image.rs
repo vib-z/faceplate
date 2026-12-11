@@ -1,12 +1,10 @@
 //! Image component — renders an image in the TUI.
 //!
-//! Supports two image sources:
-//! - **`data:` URIs** — `data:image/svg+xml,…` (rasterized via `resvg`) and
-//!   `data:image/<png|jpeg|…>[;base64],…` (decoded via the `image` crate).
-//! - **Local file paths** — raster formats via `image`, plus `.svg` via `resvg`.
-//!
-//! Remote `http(s)` URLs are NOT fetched (no async/HTTP dependency) and fall
-//! back to the placeholder below, matching the other native backends.
+//! faceplate patch: one image source, as a source's data is untrusted: an
+//! inline raster `data:image/<png|jpeg|gif|webp>[;base64],…` URI of at most
+//! `MAX_ENCODED` bytes, decoded via the `image` crate with bounded size and
+//! memory. SVG, other types, local file paths and remote `http(s)` URLs are
+//! never read and fall back to the placeholder below.
 //!
 //! The terminal is probed **once** for the best native graphics protocol it
 //! supports and the renderer degrades automatically: **kitty → iTerm2 → Sixel →
@@ -130,8 +128,8 @@ fn render_placeholder(
 
 /// Image component implementation.
 ///
-/// Renders the real image via `ratatui-image` when the URL resolves to a
-/// `data:` URI or loadable local file; otherwise shows the placeholder
+/// Renders the real image via `ratatui-image` when the URL is an accepted
+/// raster `data:` URI (faceplate patch); otherwise shows the placeholder
 /// `[🖼 description]`. Applies a default 1-cell margin.
 pub struct ImageComponent;
 
@@ -186,8 +184,8 @@ impl TuiComponent for ImageComponent {
             "image".to_string()
         };
 
-        // Attempt real rendering. On any failure (non-local URL, missing file,
-        // decode error), fall back to the text placeholder so the render loop
+        // Attempt real rendering. On any failure (a source that is not an
+        // accepted `data:` image, a decode error), fall back to the text placeholder so the render loop
         // never panics.
         if let Ok(()) = real::render(&url, inner, frame) {
             return;
@@ -304,10 +302,10 @@ mod real {
     /// Decode the image at `url`, build a graphics protocol, and render it.
     ///
     /// Returns `Ok(())` only when the image was actually rendered; any failure
-    /// (unsupported scheme, missing file, decode/rasterize error, picker error,
-    /// or [`ImageProtocol::None`]) returns `Err` so the caller shows the
-    /// placeholder. Supported sources (see [`load_image`]): `data:` URIs (incl.
-    /// SVG) and local file paths (incl. `.svg`). Remote `http(s)` not fetched.
+    /// (unsupported source, decode error, picker error, or
+    /// [`ImageProtocol::None`]) returns `Err` so the caller shows the
+    /// placeholder. The one supported source (see [`load_image`], faceplate
+    /// patch) is a raster `data:` URI: no SVG, no file, no remote URL.
     pub fn render(url: &str, inner: Rect, frame: &mut Frame) -> Result<(), ()> {
         let protocol_type = match effective_type() {
             None => return Err(()), // text-only mode → placeholder
@@ -364,59 +362,38 @@ mod real {
         )
     }
 
-    /// Decode a [`image::DynamicImage`] from a `data:` URI or a local file path.
-    ///
-    /// - `data:image/svg+xml[,;base64],…` → SVG rasterized via `resvg`
-    ///   ([`rasterize_svg`]).
-    /// - `data:image/<raster>[;base64],…` → decoded via the `image` crate.
-    /// - local file: `.svg` → `resvg`; any other raster format → `image`.
-    ///
-    /// Remote `http(s)` URLs are rejected (no async/HTTP dependency) — they fall
-    /// back to the text placeholder, matching the other native backends.
+    /// Decode a [`image::DynamicImage`] from a raster `data:` URI. Local
+    /// paths, remote URLs and SVG fall back to the text placeholder.
     fn load_image(url: &str) -> Result<image::DynamicImage, ()> {
-        if let Some(rest) = url.strip_prefix("data:") {
-            return load_data_uri(rest);
+        // faceplate patch: a URL comes from untrusted source data, so only an
+        // inline `data:` image is ever decoded. No local file and no remote
+        // URL is opened.
+        match url.strip_prefix("data:") {
+            Some(rest) => load_data_uri(rest),
+            None => Err(()),
         }
-        // Remote URLs are not fetched (no heavy async/HTTP dependency).
-        if url.is_empty() || url.starts_with("http://") || url.starts_with("https://") {
-            return Err(());
-        }
-        let path = std::path::Path::new(url);
-        if !path.is_file() {
-            return Err(());
-        }
-
-        // Local SVG → rasterize; every other format → the `image` crate.
-        let is_svg = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-        if is_svg {
-            let bytes = std::fs::read(url).map_err(|_| ())?;
-            return rasterize_svg(&bytes);
-        }
-
-        image::ImageReader::open(url)
-            .map_err(|_| ())?
-            .with_guessed_format()
-            .map_err(|_| ())?
-            .decode()
-            .map_err(|_| ())
     }
 
-    /// Decode the body of a `data:` URI (the text after `data:`).
-    ///
-    /// Accepts both the `;base64` form (binary payloads, e.g. PNG/JPEG) and the
-    /// URL-percent-encoded form (the common SVG case — e.g. `1.json`'s avatar).
+    /// faceplate patch: the encoded body a `data:` image may have.
+    const MAX_ENCODED: usize = 8 << 20;
+
+    /// faceplate patch: the declared types decoded, and the formats the bytes
+    /// must sniff as.
+    const RASTER: [&str; 5] = ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"];
+    const RASTER_FORMATS: [image::ImageFormat; 4] =
+        [image::ImageFormat::Png, image::ImageFormat::Jpeg, image::ImageFormat::Gif, image::ImageFormat::WebP];
+
+    /// Decode the body of a `data:` URI (the text after `data:`), in the
+    /// `;base64` or the percent-encoded form.
     fn load_data_uri(rest: &str) -> Result<image::DynamicImage, ()> {
         let (metadata, data) = rest.split_once(',').ok_or(())?;
         let is_base64 = metadata.contains("base64");
-        // MIME type is the first `;`-delimited segment, e.g. "image/svg+xml".
-        let mime = metadata
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        // faceplate patch: before any buffer is made, the declared type is a
+        // raster (so no SVG) and the body is within its budget.
+        let mime = metadata.split(';').next().unwrap_or("");
+        if !RASTER.iter().any(|t| t.eq_ignore_ascii_case(mime)) || data.len() > MAX_ENCODED {
+            return Err(());
+        }
 
         let bytes: Vec<u8> = if is_base64 {
             use base64::Engine;
@@ -428,77 +405,65 @@ mod real {
             percent_encoding::percent_decode_str(data).collect()
         };
 
-        if mime == "image/svg+xml" {
-            return rasterize_svg(&bytes);
+        // faceplate patch: the bytes are one of the accepted rasters too, and
+        // the decode is bounded in size and memory, so a small payload cannot
+        // claim a huge image.
+        let format = image::guess_format(&bytes).map_err(|_| ())?;
+        if !RASTER_FORMATS.contains(&format) {
+            return Err(());
         }
-        image::load_from_memory(&bytes).map_err(|_| ())
-    }
-
-    /// Rasterize an SVG byte slice to a [`image::DynamicImage`] via `resvg`.
-    ///
-    /// Rendered at the SVG's intrinsic size, clamped to `[64, 1024]`px per side
-    /// so neither tiny icons nor pathologically large documents blow up memory;
-    /// SVGs without an intrinsic size fall back to 256×256. A white background
-    /// is painted first so transparent SVGs stay legible on dark terminals.
-    fn rasterize_svg(bytes: &[u8]) -> Result<image::DynamicImage, ()> {
-        use resvg::{tiny_skia, usvg};
-
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).map_err(|_| ())?;
-
-        let clamp = |v: f32| -> u32 {
-            if !v.is_finite() || v <= 0.0 {
-                256
-            } else {
-                v.round().clamp(64.0, 1024.0) as u32
-            }
-        };
-        let size = tree.size();
-        let width = clamp(size.width());
-        let height = clamp(size.height());
-
-        let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or(())?;
-        pixmap.fill(tiny_skia::Color::WHITE);
-        // Bind the mutable view so the borrow ends before `encode_png` below.
-        let mut target = pixmap.as_mut();
-        resvg::render(&tree, tiny_skia::Transform::default(), &mut target);
-
-        let png = pixmap.encode_png().map_err(|_| ())?;
-        image::load_from_memory(&png).map_err(|_| ())
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(64 << 20);
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+        reader.limits(limits);
+        reader.decode().map_err(|_| ())
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
 
-        /// The `a2ui-json/1.json` avatar shape: a URL-percent-encoded
-        /// `data:image/svg+xml` URI. Must percent-decode → parse → rasterize to
-        /// a real image with the SVG's intrinsic dimensions and content.
+        /// faceplate patch: SVG is refused, as `data:` or as a file.
         #[test]
-        fn svg_percent_encoded_data_uri_rasterizes() {
-            // 100×80 SVG fully filled red (#ff0000).
-            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><rect width="100" height="80" fill="#ff0000"/></svg>"##;
-            // Percent-encode exactly like `1.json`'s avatar (non-alphanumeric → %XX).
+        fn svg_is_refused() {
+            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="/etc/hosts"/></svg>"##;
             let encoded = percent_encoding::utf8_percent_encode(svg, percent_encoding::NON_ALPHANUMERIC);
-            let uri = format!("data:image/svg+xml,{encoded}");
-            let img = load_data_uri(&uri["data:".len()..]).expect("svg data uri should rasterize");
-            assert_eq!(img.width(), 100);
-            assert_eq!(img.height(), 80);
-            // The rect fills the whole canvas red — the center pixel must be red,
-            // not the white background painted for transparent SVGs.
-            let rgba = img.to_rgba8();
-            let px = rgba.get_pixel(50, 40);
-            assert_eq!(px.0, [255, 0, 0, 255], "center pixel should be opaque red");
+            assert!(load_image(&format!("data:image/svg+xml,{encoded}")).is_err());
         }
 
-        /// The `;base64` variant of an SVG data URI must also rasterize.
+        /// faceplate patch: only a PNG, JPEG, GIF or WebP within the byte
+        /// budget is decoded; another type, declared or sniffed, is not.
         #[test]
-        fn svg_base64_data_uri_rasterizes() {
+        fn only_a_bounded_raster_is_decoded() {
             use base64::Engine;
-            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#00ff00"/></svg>"##;
-            let b64 = base64::engine::general_purpose::STANDARD.encode(svg);
-            let uri = format!("data:image/svg+xml;base64,{b64}");
-            let img = load_data_uri(&uri["data:".len()..]).expect("base64 svg should rasterize");
-            assert_eq!((img.width(), img.height()), (96, 96));
+            let b64 = |f: image::ImageFormat| {
+                let mut out = std::io::Cursor::new(vec![]);
+                image::DynamicImage::new_rgb8(2, 2).write_to(&mut out, f).unwrap();
+                base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+            };
+            let png = b64(image::ImageFormat::Png);
+            assert!(load_image(&format!("data:image/png;base64,{png}")).is_ok());
+            assert!(load_image(&format!("data:IMAGE/PNG;base64,{png}")).is_ok());
+            // A type not accepted, declared or sniffed.
+            let bmp = b64(image::ImageFormat::Bmp);
+            assert!(load_image(&format!("data:image/bmp;base64,{bmp}")).is_err());
+            assert!(load_image(&format!("data:image/png;base64,{bmp}")).is_err());
+            assert!(load_image(&format!("data:image/svg+xml;base64,{png}")).is_err());
+            // Past the budget: refused before it is decoded.
+            let big = "A".repeat(MAX_ENCODED + 4);
+            assert!(load_image(&format!("data:image/png;base64,{big}")).is_err());
+        }
+
+        /// faceplate patch: a local path is never opened, even one that exists.
+        #[test]
+        fn local_path_is_refused() {
+            let p = std::env::temp_dir().join("a2ui-tui-local.png");
+            image::RgbImage::new(2, 2).save(&p).unwrap();
+            assert!(load_image(p.to_str().unwrap()).is_err());
+            assert!(load_image("/etc/hosts").is_err());
+            let _ = std::fs::remove_file(p);
         }
 
         /// Remote / empty URLs are not fetched → `Err` (caller shows placeholder).

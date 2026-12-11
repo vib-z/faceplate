@@ -623,7 +623,7 @@ impl Dash {
             frame: self.tick().frame,
             at: self.wall(),
             state,
-            text: crate::translate::clean(&text),
+            text: crate::dash::command::visible(&crate::translate::truncate(&text)),
         };
         self.toasts.push(t);
         if self.toasts.len() > TOAST_LOG {
@@ -2014,6 +2014,24 @@ pub(super) mod tests {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| d.draw(f)).unwrap();
         crate::dash::print_buffer(t.backend().buffer())
+    }
+
+    #[test]
+    fn a_toast_and_its_log_show_one_escape_per_invisible_character() {
+        use crate::dash::ui::links::tests::draw_at;
+        let mut d = sample(100);
+        let expected = r"X\u{200b}\u{202e}\u{1b}Y";
+        let escaped = crate::dash::command::visible("X\u{200b}\u{202e}\u{1b}Y");
+        assert_eq!(escaped, expected);
+        assert_eq!(crate::dash::command::visible(&escaped), escaped);
+        d.tell(format!("raw X\u{200b}\u{202e}\u{1b}Y already escaped {escaped}"));
+        let message = format!("raw {expected} already escaped {expected}");
+        let (rows, _) = draw_at(&d, 100, 20);
+        assert!(rows.iter().any(|row| row.contains(&message)), "{rows:?}");
+        d.open_toasts();
+        d.toasts.clear();
+        let (rows, _) = draw_at(&d, 120, 24);
+        assert!(rows.iter().any(|row| row.contains(&message)), "{rows:?}");
     }
 
     /// Review M4: a toast sits below the page tabs and the number strip, and

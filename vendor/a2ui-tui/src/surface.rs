@@ -20,6 +20,11 @@ use a2ui_base::protocol::common_types::DynamicBoolean;
 use super::component_impl::ComponentRegistry;
 use super::component_impl::TuiComponent;
 
+/// faceplate patch: the most rows `render_scrolled` lays out off screen. A
+/// server's `minHeight` can make the natural height reach `u16::MAX`; past
+/// this the surface is cut, so the scratch buffer stays bounded.
+pub const MAX_SCRATCH_ROWS: u16 = 1000;
+
 /// Renders a [`SurfaceModel`] into a ratatui frame by walking the component tree.
 pub struct SurfaceRenderer<'a> {
     surface: &'a SurfaceModel,
@@ -76,7 +81,7 @@ impl<'a> SurfaceRenderer<'a> {
     /// full-surface floating dialog, which is meaningless inside a clipped slice.
     /// Use [`Self::render`] when you want modals.
     ///
-    /// If the root's natural height cannot be measured, falls back to [`render`].
+    /// If the root's natural height cannot be measured, paints the tree without overlays.
     ///
     /// [`Modal`]: a2ui_base::model::component_model::ComponentModel
     pub fn render_scrolled(
@@ -91,9 +96,9 @@ impl<'a> SurfaceRenderer<'a> {
         }
         // Fall back to the plain fill-render when we cannot size the content.
         let natural = match self.measure(viewport.width) {
-            Some(n) => n,
+            Some(n) => n.min(MAX_SCRATCH_ROWS),
             None => {
-                self.render(frame, viewport, focused_id);
+                self.render_tree(frame, viewport, focused_id);
                 return;
             }
         };

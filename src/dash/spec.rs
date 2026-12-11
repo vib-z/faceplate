@@ -211,6 +211,9 @@ pub enum Kind {
     Changelog,
     /// Pills of a glyph, a word and a count, on lines that wrap.
     Badges,
+    /// The UI its source describes, A2UI messages or any tool result
+    /// translated, drawn by a2ui-tui inside the box.
+    A2ui,
     // Things that move (motion2), drawn in ui/motion2.rs.
     /// An order book: asks over bids, a spread row between, depth bars.
     Orderbook,
@@ -451,6 +454,8 @@ pub struct PanelSpec {
     pub versus: Option<bool>,
     /// Compare table: the option to star.
     pub recommend: Option<String>,
+    /// A2UI: where the UI is in the source's data (default: all of it).
+    pub path: Option<String>,
     // charts2 options.
     /// Column chart: stack the series instead of grouping them.
     pub stack: Option<bool>,
@@ -483,6 +488,9 @@ pub struct ActionSpec {
     pub exec: Option<Vec<String>>,
     /// Ask for a line of text first; `{input}` in `exec` or `args` is it.
     pub input: Option<String>,
+    /// With `panel` naming an a2ui panel: the A2UI action name of the
+    /// button that runs this action.
+    pub on: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -649,6 +657,8 @@ pub struct Action {
     pub confirm: String,
     /// Asked for before the confirm; fills `{input}`.
     pub input: Option<String>,
+    /// The A2UI button (by action name) on `panel` that runs it.
+    pub on: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1115,6 +1125,17 @@ impl Dashboard {
                     }
                     None => None,
                 };
+                if let Some(name) = &a.on {
+                    if !panel.is_some_and(|p| panels[p].kind == Kind::A2ui) {
+                        bail!("{what}: on names an A2UI button, so panel must name an a2ui panel");
+                    }
+                    if name.trim().is_empty() || name.chars().any(char::is_control) {
+                        bail!("{what}: on must be an A2UI action name");
+                    }
+                    if actions.iter().any(|o| o.panel == panel && o.on.as_ref() == Some(name)) {
+                        bail!("{what}: another action is already on {name:?} in that panel");
+                    }
+                }
                 actions.push(Action {
                     key,
                     label: a.label.clone(),
@@ -1127,6 +1148,7 @@ impl Dashboard {
                         .clone()
                         .unwrap_or_else(|| format!("Run {}?", a.label)),
                     input: a.input.clone(),
+                    on: a.on.clone(),
                 });
                 Ok(())
             })();
@@ -1610,7 +1632,7 @@ fn compile_panel(i: usize, p: &PanelSpec, sources: &[Source], earlier: &[Panel])
         // Checked by blocks::compile and blocks::link.
         Kind::MetricTabs | Kind::TabGroup => {}
         Kind::StatCard => need(value.is_some(), "a stat card needs value")?,
-        Kind::TokenMeter | Kind::Changelog | Kind::Badges => {}
+        Kind::TokenMeter | Kind::Changelog | Kind::Badges | Kind::A2ui => {}
         Kind::Tree => need(label.is_some(), "a tree needs label: a path such as files[].path, or a name with fields.parent")?,
         // Checked by motion2::compile.
         Kind::Orderbook | Kind::Notifications | Kind::Reasoning | Kind::Globe | Kind::Routes | Kind::Trades | Kind::Beam | Kind::Carousel | Kind::Orbit => {}

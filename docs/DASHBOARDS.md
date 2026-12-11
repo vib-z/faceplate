@@ -453,7 +453,7 @@ A value that breaks a rule stops the action before its confirm, with a message.
 
 ### Keys in these panels
 
-`/` filters the focused panel, Enter keeps the filter and Esc clears it. `f` pauses or follows a log, thread or call list, and End follows too. `w` wraps a log's long lines. `←` and `→` move between kanban lanes and fold an inspect tree. `[` and `]`, or `p` and `n`, jump between a diff's hunks. PgUp, PgDn, Home, End, `g` and `G` move as usual. Space on a toggle panel flips the selected switch with the panel's action, behind y/N. A spec action on the same key wins over a panel's own key, and `?` lists the keys of the focused panel.
+`/` filters the focused panel, Enter keeps the filter and Esc clears it. `f` pauses or follows a log, thread or call list, and End follows too. `w` wraps a log's long lines. `←` and `→` move between kanban lanes and fold an inspect tree. `[` and `]`, or `p` and `n`, jump between a diff's hunks. PgUp, PgDn, Home and End move as usual. `g` and `G` move as usual unless the board has an action on that key. The action wins on every kind. Space on a toggle panel flips the selected switch with the panel's action, behind y/N. A spec action on the same key wins over a panel's own key, and `?` lists the keys of the focused panel.
 
 ## For agents: `--json`
 
@@ -851,6 +851,7 @@ Card kinds display data the way a web dashboard's cards, tables and lists do, af
 | `token_meter` | a context window as one bar of input, output, reasoning and cache tokens, the share used and the cost; a row per agent | `items`, `fields` (`label`, `input`, `output`, `reasoning`, `cache`, `max`, `cost`, `input_cost`, `output_cost`, `reasoning_cost`, `cache_cost`), `max` |
 | `badges` | pills of a glyph, a word and a count on lines that wrap: `● open 12   ▲ blocked 2   ✓ merged 31`, a zero dim, a signed count a move (see [badges](#badges)) | `items`, `fields` (`label`, `value`, `state`, `waiting`), `format`, `good` |
 | `changelog` | releases and incidents newest first along a rail: a header with the version, day, tag and age, the title, notes in Markdown, an incident's stage (see [changelog](#changelog)) | `items`, `fields` (`version`, `date`, `tag`, `title`, `body`, `status`) |
+| `a2ui` | the UI its source describes: A2UI messages drawn as they are, any other tool result through the same mapping `faceplate render` uses; buttons run only the board's own actions (see [a2ui](#a2ui)) | `path`; actions with `on` |
 
 ### stat_card
 
@@ -1220,6 +1221,66 @@ title = "Releases"
 source = "status"
 kind = "changelog"
 items = "changes"
+```
+
+### a2ui
+
+A panel whose source draws it. An MCP server author ships their own panel as A2UI, and every faceplate user sees it with no new faceplate build:
+
+```text
+╭ Deploy ─────────────────────────────── 12s ago ╮
+│ Deploy api v2.14                               │
+│ ✓ build passed                                 │
+│ ✓ tests 412 passed                             │
+│ ◐ canary 25% of traffic                        │
+│ ○ rollout waits for you                        │
+│ ┌────────────────────────────────────────────┐ │
+│ │ Acknowledge                                │ │
+│ └────────────────────────────────────────────┘ │
+╰────────────────────────────────────────────────╯
+```
+
+- `source` is any source. `path` (optional) says where the UI is in its data; without it the whole result is read.
+- If the data is A2UI messages (a list of `createSurface`, `updateComponents` and `updateDataModel` messages, in `structuredContent`, a JSON text block, or an embedded resource whose mime type says `a2ui`), they are drawn as they are. Anything else goes through the tool result mapping that `faceplate render` uses, so any tool result can be a panel: objects as `key: value` lines, lists as cards, number lists as sparklines.
+- MCP Apps (HTML `ui://` resources) are not drawn: the panel shows the result's text fallback under one line saying so.
+- The panel draws in the terminal's colours, by theme role, with no painted backgrounds. The margins a2ui-tui leaves around each component for a full screen are dropped, so it fits small boxes. Images show as their description in brackets.
+- Use `↑↓`, PgUp, PgDn, Home, End or the wheel to scroll. `g` and `G` scroll when the board has no action on those keys. Use `←→` to pick a button and Enter to press it.
+- A click on a button with a board action opens that action’s question. The button’s label must be on screen. Click an unbound button to select it and see its status. A second single click clears the selection, and a double-click opens its details. A click on empty panel space clears the selection.
+- A complete `.md` path drawn in the panel can open the reader. It must lead inside the board’s folder, including through symlinks. A click on the path opens the reader even when the path is part of a button label.
+- One line, and `--json`'s `summary`: the first heading, else the first text, else `N items`. `--json` also gives `buttons` (each one's A2UI action `name`, `label` and the row its action reads), `components`, `app` and the sanitized `messages`.
+- **Motion**: in, the rows arrive top down, as in a text panel. Update: the surface is laid out again and draws whole. Rest: the surface.
+
+**Buttons.** A button runs nothing by itself. It runs only an `[[action]]` the board defines for that panel, matched by the button's A2UI action name with `on`:
+
+```toml
+[[panel]]
+id = "deploy"
+title = "Deploy"
+source = "deploys"
+kind = "a2ui"
+path = "card"
+
+[[action]]
+key = "a"
+label = "Acknowledge"
+panel = "deploy"
+on = "ack"
+exec = ["deployctl", "ack", "--", "{deploy}"]
+confirm = "Acknowledge the deploy?"
+```
+
+- The action goes through the usual path: its confirm with the exact command or tool and final arguments, the same hostile-data rules as any row (a value never becomes the program or an option; free text goes after `--`), and the button can be pressed only when the frame showed its label and the action context still matches.
+- `{fields}` read the pressed button: `{name}` its action name, `{label}` its words, `{button}` its component id, and each key of the A2UI action's `context`, a path in it read from the surface's data.
+- With `input = "..."` the action asks for a line first; what you type fills both `{input}` and `{value}`.
+- The action's own key presses its button too. A button with no matching action is drawn dim, and pressing it says which button has no action.
+- `on` needs `panel` to name an `a2ui` panel; two actions cannot be on one name in one panel. A button inside a template list is drawn but cannot be pressed.
+
+**Safety.** What a server sends is untrusted. Every string has control characters stripped and is cut at 4,000 characters; lists and objects keep 200 items; data nests at most six levels; a surface keeps 800 components and draws at most 500 rows. Only the first surface is drawn. Number and currency precision is limited to 20 places. Button rows have a 4 KB limit each and a 64 KB limit together. A component tree that contains itself, nests more than 32 deep or would draw more than 50,000 components is not drawn; the panel says why. Images appear as descriptions. URLs and filenames in image components never load.
+
+**A server returning A2UI.** A tool's result can carry the UI as its `structuredContent`, or as a JSON text block:
+
+```json
+{"content": [{"type": "text", "text": "[{\"version\": \"v1.0\", \"createSurface\": {\"surfaceId\": \"deploy\", \"catalogId\": \"basic\"}}, {\"version\": \"v1.0\", \"updateComponents\": {\"surfaceId\": \"deploy\", \"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"title\", \"ack\"]}, {\"id\": \"title\", \"component\": \"Text\", \"text\": \"Deploy api v2.14\", \"variant\": \"h3\"}, {\"id\": \"ack\", \"component\": \"Button\", \"child\": \"ack_label\", \"action\": {\"event\": {\"name\": \"ack\", \"context\": {\"deploy\": \"api v2.14\"}}}}, {\"id\": \"ack_label\", \"component\": \"Text\", \"text\": \"Acknowledge\"}]}}]"}]}
 ```
 
 ## Things that move
@@ -1768,7 +1829,7 @@ A table (GitHub's pipe tables, read by pulldown-cmark) fits the panel: when it i
 
 A one-line summary shows the first line without its markup; a table row as its cells, `Day · What · Owner`.
 
-Links in a `text` panel, in `changelog` notes and in the reader are clickable:
+Links in a `text` panel, in `changelog` notes and in the reader are clickable, and so is a bare web address or `.md` path an `a2ui` panel draws:
 
 - A web address (`[label](https://...)`, `<https://...>` or a bare `https://...`) is an OSC 8 hyperlink, label and address both, opened with the terminal's own link click; with the mouse captured, many terminals need Cmd or Shift. Only `http` and `https` addresses are linked. A `<…>` that is no valid web address is plain text. A link with no label, `[](https://...)` or `[](plan.md)`, is drawn as its address alone, as `<…>` is. A label whose address is neither a web address nor a `.md` path (`[text]()`, `[text](#top)`, `[text](mailto:a@b.example)`), with `http://` or `https://` anywhere in it as drawn, in any case and past any zero-width character (`[Docs:https://a.example](https://b.example)`), unless the label is its own address (`[https://a.example](https://a.example)` still links), or with a `.md` path that is not the file its link leads to, read as drawn and past any zero-width character too (`[a.md](b.md)`, `[see a.md](b.md)`; `[a.md](docs/a.md)` still links), is drawn as plain text and links nowhere: only the address beside it does. A label links even when its address wrapped onto the next row, or the label itself wrapped, as long as the address is drawn whole; a label with a wide letter, such as `[計画](plan.md)`, never links, on one row or wrapped, and only its address does. The text drawn is the same as without links, and `--print`, `--json`, a run whose output is not a terminal, and `FACEPLATE_LINKS=0` write no OSC 8.
 - A `.md` path opens the reader: a Markdown link to one, a bare path ending in `.md` in a `text` panel, or a top-level text field of a row a panel draws this frame (not a nested one, and not one only the inspector shows) that ends in `.md` and has no spaces, wherever that text is drawn whole in a panel, a toast or the inspector. The header and the footer link nothing: the footer naming a path you clicked is no link. Each is underlined. The reader fills the body like a zoomed panel, titled with the file name, and draws the whole file as a `text` panel does. The path starts at the spec's folder (a link inside the reader, at that file's folder), or is absolute, or starts with `~/`. A path drawn on screen only in the spec's own text, a `text` panel with no source, may lead anywhere; a path spelled out whole on one row anywhere else too (in any other panel, in a `text` panel with a source, in a strip, in a toast, or in the inspector), linked there or not, or a link inside a file the reader shows, must stay inside the board's folder, links and all, even when the spec's text names it too. A copy that a panel cuts short or wraps across rows is not spelled out whole, so it does not count. The reader applies the checks of a `file` source: a regular file only, no secret-looking name, and the file the path leads to must end in `.md` too. It refuses a file over 1 MB. It reads the file again each time it opens and runs nothing, so it asks nothing. A missing or refused path shows one line in the footer instead: the path as written and the reason first, the full paths last.
@@ -1805,6 +1866,7 @@ Roles: `text`, `muted`, `line`, `background`, `accent` (focus, selection), `good
 - A yes, for a command or a server, is for its pathname, as above: if the program file, or a symlink to it, is replaced, faceplate does not notice. The question comes when a command or server you have not confirmed would first run or start, so a dashboard that opens on fresh cached data may ask only at its next refresh. `y` saves exactly what the question showed; a command or server that lost its yes while the question was open stays blocked and says `not confirmed`. Every question and confirm draws each value exactly, at any window size: a long value wraps character by character, never at a word, so no space or other character is lost at the end of a row, and its rows read together are the value. That covers folders, programs and arguments, connector and tool names, HTTP URLs, the path of a board that reads your sessions, and an action's tool and JSON arguments.
 - Sources only read. An `exec` command that looks like it writes is refused when the spec loads (see Files and commands). That word check is an early warning; your yes is the guard. A source tool named like a writer (`send_*`, `create_*`, `delete_*`...) is refused. A server tool must say `readOnlyHint: true`. The first refresh of a connector tool asks you whether it only reads, in the same one question, and remembers a yes in `~/.config/faceplate/read-only.json`. That yes is for the exact connector and tool pair. If an older yes was stored as one line and either name contains a space, faceplate asks again. Going back to v0.1.1 makes it ask everything again if you saved a yes for a connector with a space in its name or its tool name, and the first yes you give there replaces the saved answers. Two faceplate processes saving a yes at the same time keep both answers in the store.
 - Actions run only from their key or button, never during a refresh you started (a live fetch in the background does not block them), never in `--print` or without a terminal, and only after `y` on a confirm that shows the exact tool and final arguments, and the command that starts its server when it has one, every name and value in plain ASCII with other characters escaped as `\u{...}`. The action's `label` is in the popup border. Each row of the board author's `confirm` or `input` question starts with a vertical bar, even when the words wrap. The words keep their script and width. They are not covered by a yes and cannot change what runs. Controls and invisible format characters show as escapes like `\u{200b}`. The Input popup uses the same ASCII escapes and character wrap for its row target. Enter goes on to the confirm.
+- An `a2ui` panel draws what a server describes, but its buttons run only actions the board itself defines (`on`), behind the same confirm; the server's text is cleaned and capped (see [a2ui](#a2ui)).
 - Spec files never hold secrets: arguments, commands and URLs that look like keys or tokens are refused.
 - All connector sources refresh in one `claude -p` run (haiku), allowed only those tools. Each panel shows the tool's raw result, matched by its call id and checked against the arguments asked for. A connector action runs in its own `claude -p` allowed only that tool.
 

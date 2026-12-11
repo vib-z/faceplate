@@ -354,7 +354,7 @@ impl Dash {
             }
             (Hit::Panel(i) | Hit::Item(i, _) | Hit::Title(i), _) if crate::dash::motion2::wheels(kind(i)) => Some(i),
             (Hit::Panel(i) | Hit::Item(i, _) | Hit::Column(i, _) | Hit::Title(i), _)
-                if matches!(kind(i), Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter)
+                if matches!(kind(i), Kind::Bar | Kind::Pie | Kind::Table | Kind::List | Kind::Text | Kind::Typewriter | Kind::A2ui)
                     || super::motion::scrolls(kind(i))
                     || super::cards::scrolls(kind(i))
                     || kind(i).is_collab() =>
@@ -432,7 +432,7 @@ impl Dash {
         }
         let ps = &self.panels[i];
         Some(match kind {
-            Kind::Text | Kind::Typewriter => (*self.wheel.lines.borrow().get(&i)?, ps.offset, self.view(i)),
+            Kind::Text | Kind::Typewriter | Kind::A2ui => (*self.wheel.lines.borrow().get(&i)?, ps.offset, self.view(i)),
             _ => (self.len(i), ps.offset, self.view(i)),
         })
     }

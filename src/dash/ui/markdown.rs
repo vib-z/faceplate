@@ -54,6 +54,16 @@ fn note_word(chars: &[char]) {
     note(w);
 }
 
+/// Notes bare links in the cells a server-drawn panel actually shows.
+pub(super) fn note_buffer(buf: &ratatui::buffer::Buffer, area: ratatui::layout::Rect) {
+    for y in area.top()..area.bottom() {
+        let row: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
+        for word in row.split_whitespace() {
+            note_word(&word.chars().collect::<Vec<_>>());
+        }
+    }
+}
+
 /// Draws `text` as lines; a rule is `width` wide.
 pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
     lines(text, pal, width, &mut vec![])

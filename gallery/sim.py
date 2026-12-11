@@ -1186,6 +1186,33 @@ def product(days=91):
 FEEDS.update({f.__name__: f for f in [product]})
 
 
+def a2ui():
+    """A deploy card as A2UI messages, the way an MCP server ships its own
+    panel: a heading, the steps so far and one button. The canary's share
+    climbs every ten seconds; the button only names the action "ack", and
+    the board decides what that runs."""
+    s = int(NOW)
+    canary = [5, 10, 25, 50][s // 10 % 4]
+    steps = [f"✓ build passed", "✓ tests 412 passed", f"◐ canary {canary}% of traffic", "○ rollout waits for you"]
+    comps = [
+        {"id": "root", "component": "Column", "children": ["title", "steps", "ack"]},
+        {"id": "title", "component": "Text", "text": "Deploy api v2.14", "variant": "h3"},
+        {"id": "steps", "component": "List", "children": [f"s{k}" for k in range(len(steps))]},
+        *({"id": f"s{k}", "component": "Text", "text": t, "variant": "body"} for k, t in enumerate(steps)),
+        {"id": "ack", "component": "Button", "child": "ack_label",
+         "action": {"event": {"name": "ack", "context": {"deploy": "api v2.14"}}}},
+        {"id": "ack_label", "component": "Text", "text": "Acknowledge"},
+    ]
+    card = [
+        {"version": "v1.0", "createSurface": {"surfaceId": "deploy", "catalogId": "basic"}},
+        {"version": "v1.0", "updateComponents": {"surfaceId": "deploy", "components": comps}},
+    ]
+    return {"updated": iso(NOW), "card": card}
+
+
+FEEDS.update({f.__name__: f for f in [a2ui]})
+
+
 def write_all(folder):
     os.makedirs(folder, exist_ok=True)
     for name, f in FEEDS.items():

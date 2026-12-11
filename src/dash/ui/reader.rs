@@ -3,11 +3,10 @@
 
 use ratatui::{
     Frame,
-    buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Paragraph, Widget, Wrap},
+    widgets::{Block, BorderType, Paragraph},
 };
 
 use super::links::find;
@@ -65,90 +64,7 @@ impl Drawn {
     }
 }
 
-/// `lines` wrapped at width `w`: the scratch buffer they were drawn into,
-/// their area in it, and the rows, none wider than `w`.
-pub(super) struct Wrapped {
-    pub buf: Buffer,
-    pub area: Rect,
-    pub rows: Vec<Line<'static>>,
-    /// The first of `rows` each row of `area` became.
-    pub first: Vec<usize>,
-    /// The text had more rows than a Buffer holds, and the rest are left out.
-    pub cut: bool,
-}
-
-/// Wraps `lines` at width `w`, as a wrapped `Paragraph` would, into rows
-/// that each fit in `w`. Every wrapped Paragraph is drawn through this.
-///
-/// ponytail: works around ratatui-widgets 0.3.2's `WordWrapper`
-/// (`reflow.rs:129`), which can end a row wider than its area and so write
-/// past it: a lost letter, or a panic at the frame's edge. The text is drawn
-/// into a buffer wider by the widest letter, and cells past `w` become a
-/// row of their own after their row. Fixed upstream in ratatui#2680: delete
-/// this, and wrap with `Paragraph` again, once a release has that fix.
-pub(super) fn wrap(lines: Vec<Line<'_>>, w: u16, trim: bool) -> Wrapped {
-    use ratatui::buffer::CellWidth;
-    // The wrap leaves out a letter wider than `w`.
-    // A cell never drawn holds `unset`, so it takes no colour and the
-    // background shows through. Unused by the text, so a colour the text
-    // sets, the terminal's default among them, is kept.
-    let used: Vec<_> = lines.iter().flat_map(|l| l.spans.iter().map(|s| s.style).chain([l.style])).flat_map(|s| [s.fg, s.bg, s.underline_color]).flatten().collect();
-    let unset = (0..=u8::MAX).map(|n| Color::Rgb(1, 2, n)).find(|c| !used.contains(c)).unwrap_or(Color::Reset);
-    let over = lines.iter().flat_map(|l| l.styled_graphemes(Style::default())).map(|g| g.symbol.cell_width()).filter(|&c| c <= w).max().unwrap_or(0);
-    let p = Paragraph::new(lines).wrap(Wrap { trim });
-    // ponytail: a text past 65,535 rows (1 MB under 16 columns) is cut
-    // there, as a Buffer's height is a u16.
-    let all = p.line_count(w);
-    let h = all.min(u16::MAX as usize) as u16;
-    let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(Rect::new(0, 0, w.saturating_add(over), h));
-    buf.set_style(buf.area, Style::new().fg(unset).bg(unset).underline_color(unset));
-    p.render(area, &mut buf);
-    let (mut rows, mut first) = (vec![], vec![]);
-    for y in 0..h {
-        first.push(rows.len());
-        rows_of(&buf, w, y, unset, &mut rows);
-    }
-    Wrapped { buf, area, rows, first, cut: all > h as usize }
-}
-
-/// Row `y` of `b` as lines of spans, cut into pieces no wider than `w`:
-/// a wide letter's second cell left out, the blank cells at each piece's
-/// end dropped, a piece past the first only if it draws something, and no
-/// colour where the cell holds `unset`, so the background shows through.
-fn rows_of(b: &Buffer, w: u16, y: u16, unset: Color, out: &mut Vec<Line<'static>>) {
-    use ratatui::buffer::CellWidth;
-    let some = |c: Color| (c != unset).then_some(c);
-    let mut pieces: Vec<Vec<(&str, Style)>> = vec![vec![]];
-    let (mut x, mut used) = (b.area.left(), 0);
-    while x < b.area.right() {
-        let c = &b[(x, y)];
-        let cw = c.cell_width().max(1);
-        if used > 0 && used + cw > w {
-            pieces.push(vec![]);
-            used = 0;
-        }
-        pieces.last_mut().unwrap().push((c.symbol(), Style { fg: some(c.fg), bg: some(c.bg), underline_color: some(c.underline_color), add_modifier: c.modifier, sub_modifier: Modifier::empty() }));
-        used += cw;
-        x = x.saturating_add(cw);
-    }
-    for (n, mut cells) in pieces.into_iter().enumerate() {
-        if n > 0 && cells.iter().all(|&(s, _)| s == " ") {
-            continue;
-        }
-        while cells.last().is_some_and(|&(s, st)| s == " " && st == Style::default()) {
-            cells.pop();
-        }
-        let mut spans: Vec<Span<'static>> = vec![];
-        for (sym, st) in cells {
-            match spans.last_mut() {
-                Some(sp) if sp.style == st => sp.content.to_mut().push_str(sym),
-                _ => spans.push(Span::styled(sym.to_string(), st)),
-            }
-        }
-        out.push(Line::from(spans));
-    }
-}
+pub(super) use a2ui_tui::wrap::wrap;
 
 impl Dash {
     /// Opens the reader on `path`: from the spec's folder, or from the
@@ -167,7 +83,7 @@ impl Dash {
         let root = (!own).then_some(self.dash.dir.as_path());
         match crate::dash::read_markdown(&dir, path, root) {
             Ok((path, text)) => {
-                let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                let title = path.file_name().map_or(String::new(), |n| crate::dash::command::visible(&n.to_string_lossy()));
                 // Cleaned once here, whole: the reader shows every line.
                 let text = crate::translate::strip(&text);
                 self.popup = Some(Popup::Reader { title, path, text, scroll: Default::default(), drawn: Default::default() });
@@ -258,27 +174,25 @@ mod tests {
     use super::super::links::tests::*;
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers, MouseEvent, MouseEventKind};
+    use ratatui::{buffer::Buffer, widgets::Widget};
 
     /// Over cells that already hold a colour, the helper's rows paint what a
     /// wrapped `Paragraph` painted, the terminal's default colour included.
     #[test]
     fn wrapped_rows_paint_the_default_colour_over_a_coloured_cell() {
-        use crate::theme::{Palette, Preset};
         use ratatui::style::Color;
-        let pal = Palette::preset(Preset::Terminal);
-        let text = "# Title\n\nSome **bold** words and `code` and [a link](x.md), wrapped.\n\n- one\n- two";
-        for w in [12, 20, 40] {
-            let lines = super::super::markdown::render(text, &pal, w);
-            let area = Rect::new(0, 0, w, 20);
-            let under = |b: &mut Buffer| b.set_style(area, Style::new().fg(Color::Red).bg(Color::Blue).underline_color(Color::Green));
-            let mut base = Buffer::empty(area);
-            under(&mut base);
-            Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).render(area, &mut base);
-            let mut head = Buffer::empty(area);
-            under(&mut head);
-            Paragraph::new(wrap(lines, w, false).rows).render(area, &mut head);
-            assert_eq!(head, base, "width {w}");
-        }
+        let foreground = Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD);
+        let background = Style::new().bg(Color::Reset);
+        let first = Span::styled("first", foreground);
+        let second = Span::styled("second", background);
+        let area = Rect::new(0, 0, 6, 3);
+        let mut base = Buffer::empty(area);
+        base.set_style(area, Style::new().fg(Color::Red).bg(Color::Blue).underline_color(Color::Green));
+        let mut head = base.clone();
+        Paragraph::new(vec![Line::from(first.clone()), Line::from(second.clone())]).render(area, &mut base);
+        let line = Line::from(vec![first, Span::raw(" "), second]);
+        Paragraph::new(wrap(vec![line], area.width, false).rows).render(area, &mut head);
+        assert_eq!(head, base);
     }
 
     #[test]

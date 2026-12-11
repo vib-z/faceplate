@@ -43,7 +43,7 @@ To learn a tool's result shape before writing panels, call it once and save the 
 - How much: `kpi`, `stat_card`, `scorecard`, `gauge`, `radial`, `bullet`, `meter`, `quota`, `token_meter`, `odometer`.
 - Over time: `line`, `area`, `share_area`, `combo`, `column_chart`, `sparkline`, `level`, `candles`, `calendar`, `heatmap`, `multiples`, `bump`, `timeline`, `uptime`, `changelog`.
 - Compare and compose: `bar`, `diverging_bar`, `range_bar`, `stacked`, `grouped`, `waterfall`, `pie`, `waffle`, `treemap`, `icicle`, `sankey`, `funnel`, `histogram`, `boxplot`, `scatter`, `radar`, `map`, `globe`, `routes`.
-- Rows: `table`, `list`, `tree`, `badges`, `text` (Markdown), `inspect` (a JSON tree), `image`.
+- Rows: `table`, `list`, `tree`, `badges`, `text` (Markdown), `inspect` (a JSON tree), `image`, `a2ui` (the UI an A2UI source describes, with buttons bound to `[[action]] on = "<name>"`).
 - Markets: `orderbook`, `depth`, `trades`, `tape`, `candles`.
 - Work in motion: `flow`, `progress`, `steps`, `stepper`, `jobprogress`, `status`, `heartbeat`, `queue`, `transfer`, `countdown`, `clock`, `agenda`, `marquee`, `carousel`, `beam`, `orbit`, `typewriter`, `toggle`, `listening`.
 - People and agents: `agents`, `needs`, `approvals`, `tasks`, `kanban`, `log`, `calls`, `feed`, `notifications`, `reasoning`, `thread`, `alert`, `checks`, `diffstat`, `diff`.

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX, IconFileOff, IconHandClick, IconLock, IconPlug,
-  IconStarFilled, IconTerminal2,
+  IconAppWindow, IconStarFilled, IconTerminal2,
 } from "@tabler/icons-preact";
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
@@ -40,6 +40,7 @@ const RULES = [
   [IconPlug, "Connectors ask once per tool.", <>You confirm each connector and tool the first time.</>],
   [IconLock, "MCP tools must be read-only.", <>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</>],
   [IconFileOff, "Secret files are refused by name.", <>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</>],
+  [IconAppWindow, "Server panels draw, never run.", <>An <code>a2ui</code> panel draws the UI a server's data describes, inside its own box. Its buttons run only the actions your board defines, and those still ask y/N.</>],
   [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
 ] as const;
 
@@ -138,6 +139,8 @@ function Wordmark() {
 export function App() {
   const { kinds, recipes, failed: kindsFailed, fit } = useCaptures();
   const on = useOn();
+  /** How many kinds, from kinds.json once it loads; the number before that is the same count, written down. */
+  const nk = kinds?.length ?? 92;
   const drawn = recipes?.filter((r) => r.html).length ?? 15;
   return (
     <div class="page">
@@ -152,14 +155,14 @@ export function App() {
             </div>
             <div class="hero__do">
               <Cmd lines={[INSTALL]} />
-              <a class="go mono" href="#kinds">Browse the 91 panel kinds <IconArrowDown {...ic} /></a>
+              <a class="go mono" href="#kinds">Browse the {nk} panel kinds <IconArrowDown {...ic} /></a>
             </div>
           </div>
           <div class="pane pane--board" data-on>
             <Board fit={fit} />
           </div>
           <dl class="facts">
-            <div><dt class="mono">91</dt><dd>panel kinds</dd></div>
+            <div><dt class="mono">{nk}</dt><dd>panel kinds</dd></div>
             <div><dt class="mono">33</dt><dd>ready recipes</dd></div>
             <div><dt class="mono">1</dt><dd>TOML file per board</dd></div>
             <div><dt class="mono">--json</dt><dd>for agents, once or as a stream</dd></div>
@@ -174,8 +177,8 @@ export function App() {
           </div>
         </Pane>
 
-        <Pane id="kinds" title="kinds" meta="91 · simulated data" lit={on === "kinds"}>
-          <h2>91 panel kinds. <span>Every capture below is real output.</span></h2>
+        <Pane id="kinds" title="kinds" meta={`${nk} · simulated data`} lit={on === "kinds"}>
+          <h2>{nk} panel kinds. <span>Every capture below is real output.</span></h2>
           <p class="lead2">One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
           {kindsFailed
             ? <p class="empty">The captures did not load. Run <code>docs/site/build.sh</code>, then serve this folder.</p>

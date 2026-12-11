@@ -482,6 +482,30 @@ fields = { id = "n[].id", parent = "n[].up" }
     }
 
     #[test]
+    fn an_action_on_g_or_big_g_wins_over_the_trees_top_and_bottom() {
+        for c in ['g', 'G'] {
+            let spec = format!("{SPEC}[[action]]\nkey = \"{c}\"\nlabel = \"Go\"\nexec = [\"echo\", \"go\"]\n");
+            let mut d = fed(&spec, files(900, false), 100);
+            d.interactive = true;
+            d.hold_still();
+            panel(&d, 50, 12);
+            key(&mut d, KeyCode::Down);
+            let sel = d.panels[0].selected;
+            key(&mut d, KeyCode::Char(c));
+            assert!(matches!(d.popup, Some(crate::dash::ui::Popup::Confirm { action: 0, .. })), "{c}: {:?} {:?}", d.popup, d.status);
+            assert_eq!(d.panels[0].selected, sel, "{c}: the tree did not move");
+        }
+        // Without one, they still go to the top and bottom.
+        let mut d = fed(SPEC, files(900, false), 100);
+        d.hold_still();
+        panel(&d, 50, 12);
+        key(&mut d, KeyCode::Char('G'));
+        assert_ne!(d.panels[0].selected, 0);
+        key(&mut d, KeyCode::Char('g'));
+        assert_eq!(d.panels[0].selected, 0);
+    }
+
+    #[test]
     fn a_tree_folds_filters_and_marks_a_fold_that_hides_a_blocked_node() {
         let mut d = fed(SPEC, files(900, false), 100);
         d.hold_still();

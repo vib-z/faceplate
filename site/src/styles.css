@@ -46,7 +46,7 @@
 *, ::before, ::after { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 88px; scrollbar-color: var(--line2) transparent; -webkit-text-size-adjust: 100%; }
 html:has(dialog[open]) { overflow: hidden; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); overflow-x: clip; caret-color: var(--acc); -webkit-font-smoothing: antialiased; }
+body { --page: var(--bg); margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); overflow-x: clip; caret-color: var(--acc); -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--acc); color: var(--bg); }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 4px; }
 a { color: inherit; text-decoration-color: var(--line2); text-underline-offset: 3px; }
@@ -186,7 +186,13 @@ h3 span, .sub span { color: var(--faint); font-size: 13px; font-weight: 400; mar
 .cmd .btn { position: absolute; top: 7px; right: 7px; }
 
 /* the gallery: one terminal window. A tab strip of groups, a `/` prompt, one group's cards, a status line. */
-.kt { margin-top: 28px; display: flex; flex-direction: column; scroll-margin-top: 80px; }
+.kt { --bar: 64px; margin-top: 28px; display: flex; flex-direction: column; scroll-margin-top: 80px; overflow: visible; }
+.kt > .frame__bar { border-radius: 14px 14px 0 0; }
+.kt__mark { height: 0; }
+.kt__head { position: sticky; top: var(--bar); z-index: 2; background: var(--scr); }
+.kt[data-stuck] .kt__head { box-shadow: 0 14px 24px -16px rgb(0 0 0 / 0.7); }
+/* once stuck, the strip between the nav and the head is the page again, so no card shows above the tabs */
+.kt[data-stuck] .kt__head::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: calc(var(--bar) + 1px); background: var(--page); box-shadow: -20px 0 var(--page), 20px 0 var(--page); } /* shadows widen it past the frame without widening the page */
 .kt__total { justify-self: end; color: #7f849c; }
 .kt__tabs { display: flex; gap: 2px; padding: 8px 10px 0; background: #181825; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; font-size: 13px; }
 .kt__tabs::-webkit-scrollbar { display: none; }
@@ -204,13 +210,13 @@ h3 span, .sub span { color: var(--faint); font-size: 13px; font-weight: 400; mar
 .kt__find:focus-within { box-shadow: inset 2px 0 0 var(--acc); }
 .kt__find input::placeholder { color: var(--faint); }
 .kt__find input::-webkit-search-cancel-button { display: none; }
-.kt__body { height: clamp(440px, 72vh, 760px); overflow-y: auto; overscroll-behavior: contain; padding: 14px clamp(10px, 1.4vw, 16px) 18px; scrollbar-color: var(--line2) transparent; }
+.kt__body { padding: 14px clamp(10px, 1.4vw, 16px) 18px; overflow-anchor: none; }
 .kt__body:focus-visible { outline-offset: -3px; }
-.kt__status { display: flex; justify-content: space-between; gap: 16px; padding: 7px 14px; font-size: 12px; color: var(--muted); background: #181825; border-top: 1px solid var(--line); }
+.kt__status { position: sticky; bottom: 0; z-index: 2; border-radius: 0 0 14px 14px; display: flex; justify-content: space-between; gap: 16px; padding: 7px 14px; font-size: 12px; color: var(--muted); background: #181825; border-top: 1px solid var(--line); }
 .kt__keys { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .kt__keys kbd { color: var(--ink); background: var(--line); border: 0; }
 @media (pointer: coarse) { .kt__tabs button { min-height: 44px; } .kt__find input { font-size: 16px; } }
-@media (max-width: 640px) { .kt__body { height: 70svh; } .kt__keys { display: none; } .kt__status { justify-content: flex-end; } .kt .frame__bar { grid-template-columns: auto 1fr; gap: 12px; } .kt__total { display: none; } }
+@media (max-width: 640px) { .kt__keys { display: none; } .kt__status { justify-content: flex-end; } .kt .frame__bar { grid-template-columns: auto 1fr; gap: 12px; } .kt__total { display: none; } }
 .count { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px 8px; }
 /* a kind in minimal mode: no chrome until hover, focus or a tap asks for it */

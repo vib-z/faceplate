@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Copy, Lightbox, Screen, type Kind, type Recipe, type Shot } from "./ui";
 
 const CLIP = 10; // rows a gallery card shows; taller captures fade out and open whole in the large view
@@ -29,6 +29,8 @@ function Card({ k, on, wake, open }: { k: Kind; on: boolean; wake: () => void; o
  * The kinds as one terminal window, as `faceplate dash gallery` would hold them: a title bar, the groups as a
  * tab strip, a `/` prompt line, one group's cards on the terminal's ground, and a status line.
  * Arrow keys move between tabs, `/` finds across every group, Enter opens a card, Escape clears the search.
+ * The body takes the group's own height, so the page scrolls straight through it and never stops in it. The tabs and
+ * the prompt stick under the nav, and the status line to the foot of the screen, while the terminal passes.
  */
 export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const [group, setGroup] = useState("");
@@ -37,7 +39,10 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const [woke, wake] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
+  const term = useRef<HTMLDivElement>(null);
+  const mark = useRef<HTMLDivElement>(null);
+  const pin = useRef<number | null>(null);
+  const [stuck, setStuck] = useState(false);
 
   useEffect(() => { // "/" finds, as it does in faceplate
     const key = (e: KeyboardEvent) => {
@@ -49,6 +54,15 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
     return () => document.removeEventListener("keydown", key);
   }, []);
 
+  useEffect(() => { // the head is stuck once the line just above it has gone off the top of the screen. The watched
+    // band is everything above the screen, so even a jump straight past the terminal changes the answer.
+    const el = mark.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setStuck(!!e?.isIntersecting), { rootMargin: "100000px 0px -100% 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
   const groups = useMemo(() => [...new Set((kinds ?? []).map((k) => k.group))], [kinds]);
   const g = group || groups[0] || "";
   const s = q.trim().toLowerCase();
@@ -57,10 +71,23 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const shots: Shot[] = useMemo(() => shown.map((k) => ({ name: k.kind, group: k.group, line: k.line, html: k.html, cols: 60, toml: k.toml, check: k.check })), [shown]);
   const gi = groups.indexOf(g);
 
+  /** Before the cards change, note where the terminal's top edge is, so the page does not jump when the group's
+   *  height does. If the head was already stuck (you were reading inside the group), the new group starts from its
+   *  first row instead, with the edge just under the nav. */
+  const hold = () => { pin.current = term.current?.getBoundingClientRect().top ?? null; };
+  useLayoutEffect(() => {
+    const was = pin.current, el = term.current;
+    pin.current = null;
+    if (was === null || !el) return;
+    const bar = parseFloat(getComputedStyle(el).getPropertyValue("--bar")) || 64;
+    const want = was < bar ? bar + 12 : was;
+    const d = el.getBoundingClientRect().top - want;
+    if (Math.abs(d) >= 1) window.scrollBy({ top: d, behavior: "instant" });
+  }, [g, s]);
+
   const pick = (to: string, focus = false) => {
-    setGroup(to); setQ("");
-    if (body.current) body.current.scrollTop = 0;
-    if (focus) (tabs.current?.children[groups.indexOf(to)] as HTMLElement | undefined)?.focus();
+    hold(); setGroup(to); setQ("");
+    if (focus) (tabs.current?.children[groups.indexOf(to)] as HTMLElement | undefined)?.focus({ preventScroll: true });
   };
   const move = (e: KeyboardEvent) => {
     const n = groups.length;
@@ -71,8 +98,10 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
 
   return (
     <>
-    <div class="frame night kt">
+    <div class="frame night kt" ref={term} data-stuck={stuck || undefined}>
       <div class="frame__bar mono" aria-hidden="true"><span class="frame__dots"><i /><i /><i /></span><span>faceplate dash gallery · kinds</span><span class="kt__total">{kinds?.length ?? 91} kinds</span></div>
+      <div ref={mark} class="kt__mark" aria-hidden="true" />
+      <div class="kt__head">
       <div class="kt__tabs mono" role="tablist" aria-label="Groups of panel kinds" ref={tabs} onKeyDown={move}>
         {groups.map((x, i) => (
           <button type="button" role="tab" id={`kt-${i}`} aria-selected={!s && x === g} aria-controls="kt-panel" tabIndex={x === g ? 0 : -1} onClick={() => pick(x)}>
@@ -85,11 +114,12 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
         <span class="kt__slash" aria-hidden="true">/</span>
         <span class="sr">Search all kinds</span>
         <input ref={input} id="find-kind" type="search" placeholder="find a kind, e.g. latency" value={q} autocomplete="off" spellcheck={false}
-          onInput={(e) => { setQ(e.currentTarget.value); if (body.current) body.current.scrollTop = 0; }}
-          onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} />
+          onInput={(e) => { hold(); setQ(e.currentTarget.value); }}
+          onKeyDown={(e) => { if (e.key === "Escape") { hold(); setQ(""); e.currentTarget.blur(); } }} />
         <kbd aria-hidden="true">{q ? "esc" : "/"}</kbd>
       </label>
-      <div class="kt__body" ref={body} role="tabpanel" id="kt-panel" tabIndex={0}
+      </div>
+      <div class="kt__body" role="tabpanel" id="kt-panel" tabIndex={0}
         {...(s ? { "aria-label": `Kinds matching ${q}` } : { "aria-labelledby": `kt-${gi}` })}>
         {!kinds && <div class="grid" aria-hidden="true">{Array.from({ length: 6 }, () => <div class="card card--wait" />)}</div>}
         {kinds && !shown.length && (

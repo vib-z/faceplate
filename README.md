@@ -243,6 +243,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - cell-motion (MIT): `src/motion/` is a Rust port of its generators. See [NOTICE](NOTICE).
 - The [A2UI specification](https://github.com/a2ui-project/a2ui) (Apache-2.0) and the [MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps).
 - The recordings in `docs/media/` are made with [VHS](https://github.com/charmbracelet/vhs); the tapes are in `docs/media/tapes/`.
+- The site's GitHub button, with its star count, is reused from [stampede](https://github.com/vib-z/stampede)'s site. The GitHub mark belongs to GitHub and links to the repository under GitHub's logo guidelines.
 
 ## Made by
 

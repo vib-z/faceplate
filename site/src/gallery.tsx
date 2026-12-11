@@ -25,12 +25,19 @@ function Card({ k, on, wake, open }: { k: Kind; on: boolean; wake: () => void; o
   );
 }
 
+/**
+ * The kinds as one terminal window, as `faceplate dash gallery` would hold them: a title bar, the groups as a
+ * tab strip, a `/` prompt line, one group's cards on the terminal's ground, and a status line.
+ * Arrow keys move between tabs, `/` finds across every group, Enter opens a card, Escape clears the search.
+ */
 export function Kinds({ kinds }: { kinds: Kind[] | null }) {
-  const [group, setGroup] = useState("All");
+  const [group, setGroup] = useState("");
   const [q, setQ] = useState("");
   const [at, setAt] = useState(-1);
   const [woke, wake] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
 
   useEffect(() => { // "/" finds, as it does in faceplate
     const key = (e: KeyboardEvent) => {
@@ -43,45 +50,62 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   }, []);
 
   const groups = useMemo(() => [...new Set((kinds ?? []).map((k) => k.group))], [kinds]);
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return (kinds ?? []).filter((k) => (group === "All" || k.group === group) && (!s || `${k.kind} ${k.line} ${k.title} ${k.group}`.toLowerCase().includes(s)));
-  }, [kinds, group, q]);
+  const g = group || groups[0] || "";
+  const s = q.trim().toLowerCase();
+  const hit = (k: Kind) => !s || `${k.kind} ${k.line} ${k.title} ${k.group}`.toLowerCase().includes(s);
+  const shown = useMemo(() => (kinds ?? []).filter((k) => (s ? hit(k) : k.group === g)), [kinds, g, s]);
   const shots: Shot[] = useMemo(() => shown.map((k) => ({ name: k.kind, group: k.group, line: k.line, html: k.html, cols: 60, toml: k.toml, check: k.check })), [shown]);
-  const sections = group === "All" && !q.trim() ? groups.map((g) => [g, shown.filter((k) => k.group === g)] as const) : [["", shown] as const];
+  const gi = groups.indexOf(g);
+
+  const pick = (to: string, focus = false) => {
+    setGroup(to); setQ("");
+    if (body.current) body.current.scrollTop = 0;
+    if (focus) (tabs.current?.children[groups.indexOf(to)] as HTMLElement | undefined)?.focus();
+  };
+  const move = (e: KeyboardEvent) => {
+    const n = groups.length;
+    const i = e.key === "ArrowRight" ? (gi + 1) % n : e.key === "ArrowLeft" ? (gi - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (i < 0) return;
+    e.preventDefault(); pick(groups[i]!, true);
+  };
 
   return (
     <>
-      <div class="tools">
-        <div class="chips" role="group" aria-label="Filter by group">
-          {["All", ...groups].map((g) => (
-            <button type="button" class="chip" aria-pressed={g === group} onClick={() => setGroup(g)}>
-              {g} <span>{g === "All" ? kinds?.length ?? 91 : kinds!.filter((k) => k.group === g).length}</span>
-            </button>
-          ))}
-        </div>
-        <label class="find">
-          <span class="sr">Search kinds</span>
-          <input ref={input} id="find-kind" type="search" placeholder="Search, e.g. latency" value={q} autocomplete="off" spellcheck={false}
-            onInput={(e) => setQ(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} />
-          <kbd aria-hidden="true">/</kbd>
-        </label>
+    <div class="frame night kt">
+      <div class="frame__bar mono" aria-hidden="true"><span class="frame__dots"><i /><i /><i /></span><span>faceplate dash gallery · kinds</span><span class="kt__total">{kinds?.length ?? 91} kinds</span></div>
+      <div class="kt__tabs mono" role="tablist" aria-label="Groups of panel kinds" ref={tabs} onKeyDown={move}>
+        {groups.map((x, i) => (
+          <button type="button" role="tab" id={`kt-${i}`} aria-selected={!s && x === g} aria-controls="kt-panel" tabIndex={x === g ? 0 : -1} onClick={() => pick(x)}>
+            {x} <small>{(kinds ?? []).filter((k) => k.group === x && hit(k)).length}</small>
+          </button>
+        ))}
+        {!kinds && <span class="kt__wait">loading the captures…</span>}
       </div>
-      <p class="count mono" aria-live="polite">{kinds ? `${shown.length} of ${kinds.length} kinds` : "Loading the captures"}</p>
-      {!kinds && <div class="grid" aria-hidden="true">{Array.from({ length: 8 }, () => <div class="card card--wait" />)}</div>}
-      {kinds && !shown.length && (
-        <div class="empty">
-          <p>No kind matches <q>{q}</q>{group !== "All" && <> in {group}</>}.</p>
-          <button type="button" class="btn" onClick={() => { setQ(""); setGroup("All"); }}>Show all 91</button>
-        </div>
-      )}
-      {sections.map(([g, ks]) => !!ks.length && (
-        <section class="group" key={g}>
-          {g && <h3>{g} <span class="mono">{ks.length}</span></h3>}
-          <div class="grid">{ks.map((k) => <Card key={k.kind} k={k} on={woke === k.kind} wake={() => wake(k.kind)} open={() => setAt(shown.indexOf(k))} />)}</div>
-        </section>
-      ))}
-      {at >= 0 && shots[at] && <Lightbox shots={shots} at={at} go={setAt} close={() => setAt(-1)} />}
+      <label class="kt__find mono">
+        <span class="kt__slash" aria-hidden="true">/</span>
+        <span class="sr">Search all kinds</span>
+        <input ref={input} id="find-kind" type="search" placeholder="find a kind, e.g. latency" value={q} autocomplete="off" spellcheck={false}
+          onInput={(e) => { setQ(e.currentTarget.value); if (body.current) body.current.scrollTop = 0; }}
+          onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} />
+        <kbd aria-hidden="true">{q ? "esc" : "/"}</kbd>
+      </label>
+      <div class="kt__body" ref={body} role="tabpanel" id="kt-panel" tabIndex={0}
+        {...(s ? { "aria-label": `Kinds matching ${q}` } : { "aria-labelledby": `kt-${gi}` })}>
+        {!kinds && <div class="grid" aria-hidden="true">{Array.from({ length: 6 }, () => <div class="card card--wait" />)}</div>}
+        {kinds && !shown.length && (
+          <div class="empty">
+            <p>No kind matches <q>{q}</q>.</p>
+            <button type="button" class="btn" onClick={() => pick(g)}>Clear the search</button>
+          </div>
+        )}
+        {!!shown.length && <div class="grid">{shown.map((k, i) => <Card key={k.kind} k={k} on={woke === k.kind} wake={() => wake(k.kind)} open={() => setAt(i)} />)}</div>}
+      </div>
+      <div class="kt__status mono">
+        <span class="kt__keys" aria-hidden="true"><kbd>←</kbd><kbd>→</kbd> group <kbd>/</kbd> find <kbd>↵</kbd> open <kbd>esc</kbd> clear</span>
+        <span aria-live="polite">{kinds ? (s ? `${shown.length} of ${kinds.length} match` : `${g} · ${shown.length} of ${kinds.length}`) : "loading"}</span>
+      </div>
+    </div>
+    {at >= 0 && shots[at] && <Lightbox shots={shots} at={at} go={setAt} close={() => setAt(-1)} />}
     </>
   );
 }

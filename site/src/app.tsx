@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX, IconCheck, IconCopy,
-  IconFileOff, IconHandClick, IconLock, IconPlug, IconStar, IconTerminal2,
+  IconFileOff, IconHandClick, IconLock, IconPlug, IconTerminal2,
 } from "@tabler/icons-preact";
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
@@ -11,7 +11,9 @@ import { cellFit, Cmd, ic, Screen, Term, Toml, type Kind, type Recipe } from "./
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = "brew install vib-z/tap/faceplate";
 const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
-const NAV = ["why", "watch", "agents", "kinds", "recipes", "safety", "install"] as const;
+const NAV = ["kinds", "recipes", "docs"] as const;
+/** GitHub's own mark, used to link to the repository under GitHub's logo guidelines. */
+const GH = "M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.75 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.82 1.18 3.08 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.15v3.19c0 .31.21.68.79.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z";
 const DOCS = [
   ["Repository and README", REPO],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
@@ -68,35 +70,35 @@ function useOn() {
     const io = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) setOn(e.target.id);
     }, { rootMargin: "-45% 0px -50% 0px" });
-    for (const id of ["top", "demo", ...NAV, "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
+    for (const id of ["top", "demo", "why", "watch", "agents", ...NAV, "safety", "install", "creator"]) { const el = document.getElementById(id); if (el) io.observe(el); }
     return () => io.disconnect();
   }, []);
   return on;
 }
 
-/** The repository's star count, when GitHub answers. Nothing is shown until it does. */
+/** The repository's star count, 0 included, when GitHub answers. A failed fetch shows no number at all. */
 function useStars() {
   const [n, set] = useState<number | null>(null);
   useEffect(() => {
     fetch("https://api.github.com/repos/vib-z/faceplate").then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j?.stargazers_count > 0) set(j.stargazers_count); }).catch(() => {});
+      .then((j) => { if (Number.isFinite(j?.stargazers_count)) set(j.stargazers_count); }).catch(() => {});
   }, []);
   return n;
 }
 
-/** The floating pill: the name, the sections in faceplate's own lowercase, the state line, and GitHub. */
+/** The floating pill: the mark and name, three links in faceplate's own lowercase, and GitHub with its stars.
+ *  The mark is docs/site/mark.svg, the same file as the favicon: the chosen logo replaces that one file. */
 function Nav({ on }: { on: string }) {
   const stars = useStars();
   return (
     <header class="nav">
-      <a class="nav__name mono" href="#top"><b aria-hidden="true">◆</b> faceplate</a>
+      <a class="nav__name mono" href="#top"><img class="nav__mark" src="mark.svg" width="18" height="18" alt="" />faceplate</a>
       <nav class="nav__links mono" aria-label="Sections">
         {NAV.map((id) => <a href={`#${id}`} aria-current={on === id ? "true" : undefined}>{id}</a>)}
       </nav>
-      <span class="nav__state mono"><em aria-hidden="true">●</em> live · 91 kinds · 33 recipes</span>
       <a class="nav__gh" href={REPO} aria-label={`faceplate on GitHub${stars !== null ? `, ${stars} stars` : ""}`}>
-        <IconBrandGithub {...ic} size={16} /><span class="nav__ghw">GitHub</span>
-        {stars !== null && <span class="nav__stars mono"><IconStar {...ic} size={12} />{stars}</span>}
+        <svg class="nav__ghi" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={GH} /></svg><span class="nav__ghw">GitHub</span>
+        {stars !== null && <span class="nav__stars mono"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.6 2.9 6 6.5.8-4.8 4.5 1.2 6.5L12 17.2l-5.8 3.2 1.2-6.5-4.8-4.5 6.5-.8Z" /></svg>{stars}</span>}
       </a>
     </header>
   );
@@ -218,7 +220,7 @@ export function App() {
         <section class="sec" id="kinds" aria-labelledby="kinds-h">
           <div class="sec__head">
             <H2 id="kinds-h" a="91 panel kinds." b="Every capture below is real output." />
-            <p>One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
+            <p>One board per kind, drawn by the binary at 60 columns and captured with its colours. They use your terminal's own 16 colours, shown here as a dark terminal draws them. Pick a group, or press <kbd>/</kbd> to find one. All data is simulated.</p>
           </div>
           {kindsFailed
             ? <p class="empty">The captures did not load. Run <code>docs/site/build.sh</code>, then serve this folder.</p>
@@ -258,7 +260,7 @@ export function App() {
               {NEXT.map(([c, d]) => <div><dt class="mono">{c}</dt><dd>{d}</dd></div>)}
             </dl>
           </div>
-          <nav class="last__docs" aria-labelledby="docs-h">
+          <nav class="last__docs" id="docs" aria-labelledby="docs-h">
             <h3 id="docs-h">Read more.</h3>
             <ul class="docs">
               {DOCS.map(([label, href]) => <li><a href={href}><span>{label}</span><IconArrowUpRight {...ic} /></a></li>)}

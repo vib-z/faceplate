@@ -1,6 +1,6 @@
 {
   "name": "faceplate",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Teaches Claude to build, check and read faceplate boards: live terminal dashboards that you and your agents both work from.",
   "author": { "name": "vib-z", "url": "https://github.com/vib-z" },
   "homepage": "https://github.com/vib-z/faceplate",

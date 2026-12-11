@@ -79,7 +79,7 @@ main { display: grid; gap: clamp(72px, 9vw, 128px); }
 .nav a { text-decoration: none; white-space: nowrap; }
 .nav__name { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; margin-right: 14px; }
 /* the mark's slot: one square file, also the favicon */
-.nav__mark { flex: none; width: 18px; height: 18px; border-radius: 4px; }
+.nav__mark { flex: none; width: 18px; height: 18px; }
 .foot__name b { color: var(--acc); font-weight: 400; }
 .nav__links { display: flex; gap: 1px; margin-right: 6px; }
 .nav__links a { flex: none; padding: 6px 10px; border-radius: 999px; color: var(--muted); }

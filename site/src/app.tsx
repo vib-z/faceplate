@@ -87,13 +87,14 @@ function useStars() {
 }
 
 /** The floating pill: the mark and name, three links in faceplate's own lowercase, and GitHub with its stars.
- *  The mark is docs/site/mark.svg: swapping the logo on the page is that one file. favicon.svg and the PNG icons
- *  beside it are copies of the mark, so a new logo is copied to them too. */
+ *  The mark is drawn inline with no tile, so its panels take the nav's text colour in either theme and the
+ *  prompts and mouth are cut out to the nav behind. The tiled icons (favicon.svg, the PNGs, docs/media/logo)
+ *  are separate files. */
 function Nav({ on }: { on: string }) {
   const stars = useStars();
   return (
     <header class="nav">
-      <a class="nav__name mono" href="#top"><img class="nav__mark" src="mark.svg" width="18" height="18" alt="" />faceplate</a>
+      <a class="nav__name mono" href="#top"><svg class="nav__mark" viewBox="0 0 32 32" width="18" height="18" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M4,6H15V18H4Z M6,9H8L11,12 8,15H6L9,12Z M11,13H13V15H11Z M4,20H28V26H4Z M8,22H24V24H8Z" /><path fill="#42d6e8" fill-rule="evenodd" d="M17,6H28V18H17Z M19,9H21L24,12 21,15H19L22,12Z M24,13H26V15H24Z" /></svg>faceplate</a>
       <nav class="nav__links mono" aria-label="Sections">
         {NAV.map((id) => <a href={`#${id}`} aria-current={on === id ? "true" : undefined}>{id}</a>)}
       </nav>

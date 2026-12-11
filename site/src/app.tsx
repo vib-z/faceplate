@@ -65,11 +65,22 @@ function useCaptures() {
 function useOn() {
   const [on, setOn] = useState("");
   useEffect(() => {
-    const io = new IntersectionObserver((es) => {
-      for (const e of es) if (e.isIntersecting) setOn(e.target.id);
-    }, { rootMargin: "-45% 0px -50% 0px" });
-    for (const id of PANES) { const el = document.getElementById(id); if (el) io.observe(el); }
-    return () => io.disconnect();
+    // The trigger is a 1px line across the middle of the screen, in pixels: a percentage rootMargin resolves against
+    // the root's width, not its height. A pane is current while it covers the line; in a gap between panes none is.
+    let io: IntersectionObserver | undefined;
+    const lit = new Set<string>();
+    const build = () => {
+      io?.disconnect(); lit.clear();
+      const mid = Math.floor(innerHeight / 2);
+      io = new IntersectionObserver((es) => {
+        for (const e of es) e.isIntersecting ? lit.add(e.target.id) : lit.delete(e.target.id);
+        setOn(PANES.find((id) => lit.has(id)) ?? "");
+      }, { rootMargin: `${-mid}px 0px ${-(innerHeight - mid - 1)}px 0px` });
+      for (const id of PANES) { const el = document.getElementById(id); if (el) io.observe(el); }
+    };
+    build();
+    addEventListener("resize", build);
+    return () => { removeEventListener("resize", build); io?.disconnect(); };
   }, []);
   return on;
 }

@@ -190,6 +190,7 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
 .kt__slash { color: var(--acc); font-weight: 700; }
 .kt__find input { flex: 1; height: 100%; padding: 0; border: 0; background: none; font: inherit; color: var(--ink); caret-color: var(--acc); }
 .kt__find input:focus-visible { outline: 0; }
+.kt__find:has(input:focus-visible) { outline: 2px solid var(--acc); outline-offset: -2px; }
 .kt__find input::-webkit-search-cancel-button { display: none; }
 .kt__body { padding: 20px 14px 22px; overflow-anchor: none; }
 .kt__status { position: sticky; bottom: 0; z-index: 2; border-radius: 0 0 8px 8px; background: var(--bg); display: flex; justify-content: space-between; gap: 16px; padding: 9px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }

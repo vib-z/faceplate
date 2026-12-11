@@ -60,7 +60,9 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
   const s = q.trim().toLowerCase();
   const hit = (k: Kind) => !s || `${k.kind} ${k.line} ${k.title} ${k.group}`.toLowerCase().includes(s);
   const shown = useMemo(() => (kinds ?? []).filter((k) => (s ? hit(k) : k.group === g)), [kinds, g, s]);
-  const shots: Shot[] = useMemo(() => shown.map((k) => ({ name: k.kind, group: k.group, line: k.line, html: k.html, cols: 60, toml: k.toml, check: k.check })), [shown]);
+  /** What the large view steps through: every kind in tab order, or the matches while a search is on. */
+  const seq = useMemo(() => (s ? shown : groups.flatMap((x) => (kinds ?? []).filter((k) => k.group === x))), [s, shown, groups, kinds]);
+  const shots: Shot[] = useMemo(() => seq.map((k) => ({ name: k.kind, group: k.group, line: k.line, html: k.html, cols: 60, toml: k.toml, check: k.check })), [seq]);
   const gi = groups.indexOf(g);
   /** Before the cards change, note where the terminal's top edge is, so the page does not jump when the group's
    *  height does. If the edge was already under the bar (you were reading inside the group), the new group starts
@@ -80,6 +82,19 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
     hold(); setGroup(to); setQ("");
     if (focus) (tabs.current?.children[groups.indexOf(to)] as HTMLElement | undefined)?.focus();
   };
+  const clear = () => { hold(); setQ(""); input.current?.focus({ preventScroll: true }); };
+  /** Next and Previous cross group boundaries; the tab follows, held so the page behind the dialog stays put. */
+  const go = (i: number) => {
+    const to = seq[i]?.group;
+    if (!s && to && to !== g) { hold(); setGroup(to); }
+    setAt(i);
+  };
+  /** The card it came from may be gone (the group changed), so focus the card of the kind it closed on. */
+  const shut = () => {
+    const name = seq[at]?.kind;
+    setAt(-1);
+    if (name) requestAnimationFrame(() => term.current?.querySelector<HTMLElement>(`[aria-describedby="k-${CSS.escape(name)}"]`)?.focus());
+  };
   const move = (e: KeyboardEvent) => {
     const n = groups.length;
     const i = e.key === "ArrowRight" ? (gi + 1) % n : e.key === "ArrowLeft" ? (gi - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
@@ -95,7 +110,7 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
         <div class="kt__head">
         <div class="kt__tabs mono" role="tablist" aria-label="Groups of panel kinds" ref={tabs} onKeyDown={move}>
           {groups.map((x, i) => (
-            <button type="button" role="tab" id={`kt-${i}`} aria-selected={!s && x === g} aria-controls="kt-panel" tabIndex={x === g ? 0 : -1} onClick={() => pick(x)}>
+            <button type="button" role="tab" id={`kt-${i}`} aria-selected={!s && x === g} aria-controls={s ? undefined : "kt-panel"} tabIndex={x === g ? 0 : -1} onClick={() => pick(x)}>
               {x}<small>{(kinds ?? []).filter((k) => k.group === x && hit(k)).length}</small>
             </button>
           ))}
@@ -106,27 +121,26 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
           <span class="sr">Search all kinds</span>
           <input ref={input} id="find-kind" type="search" placeholder="find a kind, e.g. latency" value={q} autocomplete="off" spellcheck={false}
             onInput={(e) => { hold(); setQ(e.currentTarget.value); }}
-            onKeyDown={(e) => { if (e.key === "Escape") { hold(); setQ(""); e.currentTarget.blur(); } }} />
+            onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); if (q) clear(); else e.currentTarget.blur(); }} />
           <kbd aria-hidden="true">{q ? "esc" : "/"}</kbd>
         </label>
         </div>
-        <div class="kt__body" role="tabpanel" id="kt-panel"
-          {...(s ? { "aria-label": `Kinds matching ${q}` } : { "aria-labelledby": `kt-${gi}` })}>
+        <div class="kt__body" {...(s ? { role: "region", "aria-label": "Search results" } : { role: "tabpanel", id: "kt-panel", "aria-labelledby": `kt-${gi}` })}>
           {!kinds && <div class="grid" aria-hidden="true">{Array.from({ length: 6 }, () => <div class="card card--wait" />)}</div>}
           {kinds && !shown.length && (
             <div class="empty">
               <p>No kind matches <q>{q}</q>.</p>
-              <button type="button" class="btn" onClick={() => pick(g)}>Clear the search</button>
+              <button type="button" class="btn" onClick={clear}>Clear the search</button>
             </div>
           )}
-          {!!shown.length && <div class="grid">{shown.map((k, i) => <Card key={k.kind} k={k} on={woke === k.kind} wake={() => wake(k.kind)} open={() => setAt(i)} />)}</div>}
+          {!!shown.length && <div class="grid">{shown.map((k) => <Card key={k.kind} k={k} on={woke === k.kind} wake={() => wake(k.kind)} open={() => setAt(seq.indexOf(k))} />)}</div>}
         </div>
         <div class="kt__status mono">
           <span class="kt__keys" aria-hidden="true"><kbd>←</kbd><kbd>→</kbd> group <kbd>/</kbd> find <kbd>↵</kbd> open <kbd>esc</kbd> clear</span>
-          <span aria-live="polite">{kinds ? (s ? `${shown.length} of ${kinds.length} match` : `${g} · ${shown.length} of ${kinds.length}`) : "loading"}</span>
+          <span aria-live="polite">{kinds ? (s ? (shown.length ? `${shown.length} of ${kinds.length} match` : "No match") : `${g} · ${shown.length} of ${kinds.length}`) : "loading"}</span>
         </div>
       </div>
-      {at >= 0 && shots[at] && <Lightbox shots={shots} at={at} go={setAt} close={() => setAt(-1)} />}
+      {at >= 0 && shots[at] && <Lightbox shots={shots} at={at} go={go} close={shut} />}
     </>
   );
 }

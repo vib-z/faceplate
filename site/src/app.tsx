@@ -76,12 +76,12 @@ function useOn() {
   return on;
 }
 
-/** The repository's star count, 0 included, when GitHub answers. A failed fetch shows no number at all. */
+/** The repository's star count once it is above 0. At 0, or when the fetch fails, the button shows no number. */
 function useStars() {
   const [n, set] = useState<number | null>(null);
   useEffect(() => {
     fetch("https://api.github.com/repos/vib-z/faceplate").then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (Number.isFinite(j?.stargazers_count)) set(j.stargazers_count); }).catch(() => {});
+      .then((j) => { if (Number.isFinite(j?.stargazers_count) && j.stargazers_count > 0) set(j.stargazers_count); }).catch(() => {});
   }, []);
   return n;
 }

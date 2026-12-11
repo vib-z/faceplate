@@ -7,7 +7,7 @@
 //! wrapped on its own with its width forced, so ratatui's diff never counts
 //! the escape as columns and no link stays open past its cell.
 
-use std::num::NonZeroU16;
+use std::{collections::HashMap, num::NonZeroU16};
 
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
@@ -24,6 +24,7 @@ use super::{Dash, Hit, Popup, markdown};
 pub struct Link {
     pub target: String,
     pub area: Rect,
+    pub label_only: bool,
 }
 
 /// An `http` or `https` address safe to put in an escape: printable ASCII only.
@@ -64,8 +65,8 @@ fn link_starts(row: &[&str]) -> Vec<bool> {
 /// Text after a link: nothing, a space or a border, after any closing marks
 /// and punctuation. A mark with more of the word after it (`_bar`, `)x`)
 /// means a longer word, so the link is not drawn whole there.
-fn closes(rest: &[&str]) -> bool {
-    for &s in rest {
+fn closes<'a>(rest: impl IntoIterator<Item = &'a str>) -> bool {
+    for s in rest {
         if s.trim().is_empty() || ["│", "|"].contains(&s) {
             return true;
         }
@@ -83,7 +84,7 @@ fn fnv(h: u64, c: char) -> u64 {
 
 const FNV: u64 = 0xcbf29ce484222325;
 
-/// Where each of `targets` is drawn whole in `buf`, and the underlined label
+/// Where each of `targets` is drawn in `buf`, and the underlined label
 /// drawn before a `label ‹target›`. A word on screen is hashed as it grows,
 /// never past the longest target word, and looked up by that hash; the text
 /// is compared only on a hit. A target with a space in it is keyed by its
@@ -98,11 +99,15 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
     if targets.is_empty() {
         return vec![];
     }
-    let mut whole: std::collections::HashMap<u64, Vec<Vec<char>>> = Default::default();
+    let mut whole: HashMap<u64, Vec<Vec<char>>> = Default::default();
     let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
     let mut longest = 0;
+    let mut longest_web = 0;
     let firsts: std::collections::HashSet<char> = targets.iter().filter_map(|t| t.chars().next()).collect();
     for t in targets {
+        if is_web(t) {
+            longest_web = longest_web.max(t.len());
+        }
         let chars: Vec<char> = t.chars().collect();
         let k = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
         longest = longest.max(k);
@@ -125,8 +130,7 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
         }
     }
     let own = |x: usize, y: u16| owner[(y - a.y) as usize * a.width as usize + x];
-    let mut found = vec![];
-    let mut addresses: Vec<Rect> = vec![];
+    let mut matches = vec![];
     for y in a.top()..a.bottom() {
         let row: Vec<&str> = (a.left()..a.right()).map(|x| buf[(x, y)].symbol()).collect();
         let chars: Vec<Option<char>> = row
@@ -136,11 +140,12 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
                 c.next().filter(|_| c.next().is_none())
             })
             .collect();
-        let mut here: Vec<(usize, usize, String)> = vec![];
-        let mut hit = |s: usize, e: usize, h: u64| {
+        let mut here = vec![];
+        let hit = |here: &mut Vec<_>, s: usize, e: usize, h: u64| {
             for t in whole.get(&h).into_iter().flatten().filter(|t| t.len() == e - s) {
-                if t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c) && closes(&row[e..]) && (s..e).all(|x| own(x, y) == own(s, y)) {
-                    here.push((s, t.len(), t.iter().collect()));
+                if t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c) && closes(row[e..].iter().copied()) && (s..e).all(|x| own(x, y) == own(s, y)) {
+                    let area = Rect::new(a.left() + s as u16, y, (e - s) as u16, 1);
+                    here.push((s, vec![area], t.iter().collect()));
                 }
             }
         };
@@ -149,6 +154,18 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
             if !open[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
                 continue;
             }
+            if chars[s] == Some('h') && let Some(k) = own(s, y) {
+                let text = areas[k].1.intersection(a);
+                let start = a.left() + s as u16;
+                if y + 1 < text.bottom() && usize::from(text.right() - start) < longest_web
+                    && let Some((parts, target)) = wrapped_web(buf, text, start, y, longest_web, &whole, |x, y| {
+                        own(usize::from(x - a.left()), y) == Some(k)
+                    })
+                {
+                    here.push((s, parts, target));
+                    continue;
+                }
+            }
             let (mut h, mut e) = (FNV, s);
             while e < row.len().min(s + longest) {
                 match chars[e] {
@@ -156,7 +173,7 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
                     _ => break,
                 }
                 e += 1;
-                hit(s, e, h);
+                hit(&mut here, s, e, h);
             }
             // A whole word that starts a target with a space: on past it.
             if e > s && chars.get(e).is_some_and(|c| c.is_some_and(char::is_whitespace)) {
@@ -165,21 +182,75 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
                     let Some(c) = chars[e] else { break };
                     h = fnv(h, c);
                     e += 1;
-                    hit(s, e, h);
+                    hit(&mut here, s, e, h);
                 }
             }
         }
-        addresses.extend(here.iter().map(|&(s, n, _)| Rect::new(a.left() + s as u16, y, n as u16, 1)));
-        for (s, n, t) in here {
-            found.push(Link { target: t.clone(), area: Rect::new(a.left() + s as u16, y, n as u16, 1) });
-            if let Some(k) = own(s, y).filter(|_| s >= 1 && row[s - 1] == "‹") {
-                // A label never covers a link found on its row or above.
-                let labels = label(buf, &|x, y| own(x, y) == Some(k), areas[k].1, y, s - 1, s + n).into_iter().filter(|r| !addresses.iter().any(|l| l.intersects(*r)));
-                found.extend(labels.map(|area| Link { target: t.clone(), area }));
-            }
+        matches.extend(here);
+    }
+
+    let addresses: Vec<Rect> = matches.iter().flat_map(|(_, parts, _)| parts.iter().copied()).collect();
+    let mut found = vec![];
+    for (s, parts, target) in matches {
+        let first = parts[0];
+        found.extend(parts.into_iter().map(|area| Link { target: target.clone(), area, label_only: false }));
+        if let Some(k) = own(s, first.y).filter(|_| s > 0 && buf[(first.x - 1, first.y)].symbol() == "‹") {
+            let labels = label(buf, &|x, y| own(x, y) == Some(k), areas[k].1.intersection(a), first.y, s - 1, s + first.width as usize);
+            found.extend(labels.into_iter().filter(|r| !addresses.iter().any(|l| l.intersects(*r)))
+                .map(|area| Link { target: target.clone(), area, label_only: false }));
         }
     }
     found
+}
+
+/// Match an address that runs off the right edge of its text and resumes
+/// at the left edge of the next row. Every cell must belong to that text.
+fn wrapped_web(
+    buf: &Buffer,
+    text: Rect,
+    start: u16,
+    y: u16,
+    max: usize,
+    targets: &HashMap<u64, Vec<Vec<char>>>,
+    inside: impl Fn(u16, u16) -> bool,
+) -> Option<(Vec<Rect>, String)> {
+    let mut chars = vec![];
+    let mut parts = vec![];
+    let mut hash = FNV;
+    let mut matched = None;
+    'rows: for row in y..text.bottom() {
+        let left = if row == y { start } else { text.left() };
+        for x in left..text.right() {
+            if !inside(x, row) || chars.len() == max {
+                break 'rows;
+            }
+            let [byte] = buf[(x, row)].symbol().as_bytes() else { break 'rows };
+            if !byte.is_ascii_graphic() {
+                break 'rows;
+            }
+            let c = char::from(*byte);
+            chars.push(c);
+            // Stop at the first mismatch in the scheme, even if it wraps.
+            if chars.len() <= 8 && !["http://", "https://"].iter().any(|scheme| {
+                scheme.chars().zip(&chars).all(|(a, b)| a == *b)
+            }) {
+                break 'rows;
+            }
+            hash = fnv(hash, c);
+            if row > y && targets.get(&hash).is_some_and(|ts| ts.contains(&chars))
+                && closes((x + 1..text.right()).take_while(|&x| inside(x, row)).map(|x| buf[(x, row)].symbol()))
+            {
+                let target: String = chars.iter().collect();
+                if is_web(&target) {
+                    let mut full = parts.clone();
+                    full.push(Rect::new(left, row, x + 1 - left, 1));
+                    matched = Some((full, target));
+                }
+            }
+        }
+        parts.push(Rect::new(left, row, text.right() - left, 1));
+    }
+    matched
 }
 
 /// The underlined label of the `label ‹address›` whose `‹` is at column
@@ -326,6 +397,22 @@ impl Dash {
                 let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
                 hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast | Hit::Strip(_)) && r.contains(pos))
             });
+        }
+        // The Markdown renderer placed these labels as it drew their spans.
+        // The last box over a cell must still be the panel that painted it.
+        {
+            let hits = self.hits.borrow();
+            let labels: Vec<_> = markdown::take_labels().into_iter().filter_map(|(panel, link)| {
+                let top = hits.iter().rev()
+                    .find(|(r, h)| r.intersects(link.area) && matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast));
+                let visible = top.is_some_and(|(r, h)| {
+                    *h == Hit::Panel(panel) && r.intersection(link.area) == link.area
+                        && buf.area.intersection(link.area) == link.area
+                });
+                visible.then_some(link)
+            }).collect();
+            links.retain(|l| !labels.iter().any(|label| label.area.intersects(l.area)));
+            links.extend(labels);
         }
         // The palette lists only what is on screen, not a text panel's
         // scrolled-off lines.
@@ -624,13 +711,13 @@ columns = ["[].name", "[].path"]
     }
 
     #[test]
-    fn links_keep_their_text_and_md_paths_are_underlined_and_clickable() {
+    fn web_and_md_links_are_underlined_and_clickable() {
         let dir = scratch("click");
         std::fs::write(dir.join("plan.md"), "# The plan\n\nStep one.\n").unwrap();
         let mut d = board(&dir);
         let (rows, b) = draw(&d);
         let all = rows.join("\n");
-        assert!(all.contains("See the runbook ‹https://x.dev/run› and the plan ‹plan.md›."), "{all}");
+        assert!(all.contains("See the runbook and the plan ‹plan.md›."), "{all}");
         assert!(all.contains("Also notes/later.md, and https://x.dev/bare here."), "{all}");
         assert!(!all.contains('\x1b'), "a drawn frame holds no escape; only the terminal writer adds OSC 8");
         for word in ["plan.md›", "notes/later.md", "guide.md"] {
@@ -640,7 +727,7 @@ columns = ["[].name", "[].path"]
         }
         let mut webs: Vec<String> = d.links.borrow().iter().filter(|l| is_web(&l.target)).map(|l| l.target.clone()).collect();
         webs.sort();
-        assert_eq!(webs, ["https://x.dev/bare", "https://x.dev/run", "https://x.dev/run"], "bare, address and label");
+        assert_eq!(webs, ["https://x.dev/bare", "https://x.dev/run"], "bare address and label-only link");
         let readable: Vec<(String, bool)> = d.readable.borrow().clone();
         let readable: Vec<(&str, bool)> = readable.iter().map(|(p, o)| (p.as_str(), *o)).collect();
         assert_eq!(readable, [("plan.md", true), ("notes/later.md", true), ("guide.md", false)]);
@@ -1530,8 +1617,8 @@ G [the notes in notes.md](docs/notes.md)
                     for l in d.links.borrow().iter() {
                         let row: Vec<char> = rows[l.area.y as usize].chars().collect();
                         let drawn: String = row.iter().skip(l.area.x as usize).take(l.area.width as usize).collect();
-                        // `x` is the next line's own label, its address beside it.
-                        let own_x = drawn == "x" && row.get(l.area.right() as usize + 1) == Some(&'‹');
+                        // x is the next line's own label.
+                        let own_x = drawn == "x" && (l.label_only || row.get(l.area.right() as usize + 1) == Some(&'‹'));
                         assert!(drawn == l.target || own_x, "{first} {w} wide, a label tied to an address:\n{screen}");
                     }
                 }
@@ -1598,7 +1685,8 @@ G [the notes in notes.md](docs/notes.md)
         let spec = format!("title = \"Try\"\n[[panel]]\ntitle = \"Click these\"\nkind = \"text\"\nsize = \"full\"\ntext = '''\n{TRY}'''\n");
         let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
         dash.dir = dir.to_path_buf();
-        let d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        let mut d = Dash::new(dash, Palette::preset(Preset::Terminal), vec![]);
+        d.interactive = false; // Exercise the visible web label and address.
         for w in [80, 60, 50] {
             let (rows, _) = draw_at(&d, w, 30);
             let screen = rows.join("\n");
@@ -1776,6 +1864,154 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             }
             assert!(wrapped > 0, "{chrome:?}: some width wraps the label away from its address");
         }
+    }
+
+    const WRAPPED_WEB: &str = "https://x.test/a-long-address";
+
+    #[test]
+    fn wrapped_web_cells_and_label_share_the_full_osc8_target() {
+        let mut b = buf(&["│Guide ‹https://x.│", "│test/a-long-addre│", "│ss›              │"]);
+        underline(&mut b, 0, 1..6);
+        let links = find(&b, &strs(&[WRAPPED_WEB]), &boxed(&b));
+        hyperlink(&mut b, &links);
+        let mut ids = std::collections::HashSet::new();
+        for (y, cells) in [(0, 1..6), (0, 8..18), (1, 1..18), (2, 1..3)] {
+            for x in cells {
+                let symbol = b[(x, y)].symbol();
+                let (id, rest) = symbol.strip_prefix("\x1b]8;id=").and_then(|s| s.split_once(';'))
+                    .unwrap_or_else(|| panic!("missing OSC 8 at ({x}, {y}): {symbol:?}"));
+                assert!(rest.starts_with(&format!("{WRAPPED_WEB}\x1b\\")), "{symbol:?}");
+                ids.insert(id);
+            }
+        }
+        assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
+    fn wrapping_requires_exact_adjacent_cells_including_the_text_edges() {
+        let target = strs(&[WRAPPED_WEB]);
+        for rows in [
+            ["https://x.test/a-", "long-addrexs"],
+            ["https://x.test/a-", " long-address"],
+            ["https://x.test/a- ", "long-address"],
+            ["https://x.test/a-", "long-address-tail"],
+            ["https://x.test/a-", "long-address"],
+        ] {
+            let b = buf(&rows);
+            let mut area = b.area;
+            if rows[1].ends_with("-tail") {
+                area.width = rows[0].len() as u16;
+            }
+            let found = find(&b, &target, &[(area, area)]);
+            if rows[1] == "long-address" && !rows[0].ends_with(' ') {
+                assert_eq!(found.len(), 2, "exact continuation: {rows:?}");
+            } else {
+                assert!(found.is_empty(), "invalid continuation: {rows:?} {found:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_web_wrap_cannot_cross_panels_or_an_overlay() {
+        let b = buf(&["https://x.test/a-", "long-address"]);
+        let targets = strs(&[WRAPPED_WEB]);
+        let a = b.area;
+        let top = Rect { height: 1, ..a };
+        let bottom = Rect { y: 1, height: 1, ..a };
+        assert!(find(&b, &targets, &[(top, top), (bottom, bottom)]).is_empty());
+        for popup in [Rect::new(0, 1, 1, 1), Rect::new(16, 0, 1, 1)] {
+            assert!(find(&b, &targets, &[(a, a), (popup, popup)]).is_empty());
+        }
+        assert_eq!(find(&b, &targets, &whole(&b)).len(), 2, "one unobscured panel");
+    }
+
+    #[test]
+    fn md_paths_still_need_one_row_when_web_addresses_wrap() {
+        let b = buf(&["https://x.test/a-", "long-address", "notes/long-files-", "name.md"]);
+        let found = find(&b, &strs(&[WRAPPED_WEB, "notes/long-files-name.md"]), &whole(&b));
+        assert!(found.iter().all(|l| !is_md(&l.target)));
+        assert_eq!(found.len(), 2, "only the web address spans rows");
+    }
+
+    #[test]
+    fn only_sourceless_text_hides_the_address_and_links_its_label() {
+        let dir = scratch("label-only");
+        let text = "[Project guide](https://x.test/guide)";
+        let own = text_board(&dir, &format!("{text}[Project guide](https://x.test/other)"));
+        own.hold_still();
+        let (rows, mut b) = draw_at(&own, 60, 14);
+        let data = spec_board(&dir, r#"
+title = "Links"
+[[source]]
+id = "notes"
+file = "notes.md"
+[[panel]]
+title = "Text"
+kind = "text"
+source = "notes"
+"#, text);
+        assert!(draw_at(&data, 60, 14).0.join("\n").contains("Project guide ‹https://x.test/guide›"));
+        assert!(!rows.join("\n").contains('‹'), "own address must be hidden: {rows:?}");
+        assert!(b.content().iter().all(|cell| cell.underline_color == ratatui::style::Color::Reset));
+        own.hyperlink(&mut b);
+        let (start, y) = at(&rows, "Project guide");
+        for x in start..start + 13 {
+            assert!(b[(x, y)].symbol().contains(";https://x.test/guide\x1b\\"));
+            assert_eq!(b[(x, y)].fg, own.palette.accent);
+            assert!(b[(x, y)].modifier.contains(Modifier::UNDERLINED));
+            assert!(b[(x + 13, y)].symbol().contains(";https://x.test/other\x1b\\"));
+        }
+    }
+
+    #[test]
+    fn spoofing_labels_stay_plain_when_other_labels_hide_their_addresses() {
+        let dir = scratch("label-spoof");
+        let d = text_board(&dir, "[Friendly](https://x.test/guide)\n[See https://good.test](https://evil.test)\n[notes.md](https://evil.test)");
+        d.hold_still();
+        let (rows, mut b) = draw_at(&d, 60, 14);
+        d.hyperlink(&mut b);
+        for label in ["See https://good.test", "notes.md"] {
+            let pos = at(&rows, label);
+            assert!(!b[pos].modifier.contains(Modifier::UNDERLINED));
+            assert!(!b[pos].symbol().contains("\x1b]8"));
+        }
+        let screen = rows.join("\n");
+        assert_eq!(screen.matches("‹https://evil.test›").count(), 2);
+        assert!(!screen.contains("‹https://x.test/guide›"), "eligible label should hide its address");
+    }
+
+    #[test]
+    fn label_hover_shows_its_destination_until_the_pointer_leaves() {
+        let dir = scratch("label-hover");
+        let mut d = text_board(&dir, "[Project guide](https://x.test/guide)");
+        d.hold_still();
+        let (rows, _) = draw_at(&d, 60, 14);
+        let (x, y) = at(&rows, "Project guide");
+        let moved = |column, row| crossterm::event::Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved, column, row, modifiers: KeyModifiers::NONE,
+        });
+        d.batch_with(&[moved(x, y)], std::time::Instant::now(), &mut |_, _| true);
+        assert!(draw_at(&d, 60, 14).0.last().unwrap().contains("https://x.test/guide"), "hover should show the destination in the footer");
+        // Exercise the footer's escaping even though an OSC 8 target is
+        // currently restricted to printable ASCII.
+        let mut terminal = Terminal::new(TestBackend::new(60, 14)).unwrap();
+        d.links.borrow_mut().iter_mut().find(|link| link.label_only).unwrap().target = "https://x.test/a\u{202e}b".into();
+        terminal.draw(|f| d.draw_link_destination(f)).unwrap();
+        let footer: String = (0..60).map(|x| terminal.backend().buffer()[(x, 13)].symbol()).collect();
+        assert!(footer.contains(r"https://x.test/a\u{202e}b"), "{footer}");
+        assert!(!footer.contains('\u{202e}'), "{footer}");
+        d.batch_with(&[moved(0, 0)], std::time::Instant::now(), &mut |_, _| true);
+        assert!(!draw_at(&d, 60, 14).0.last().unwrap().contains("https://x.test/guide"));
+    }
+
+    #[test]
+    fn print_keeps_the_address_that_live_text_hides() {
+        let dir = scratch("label-print");
+        let d = text_board(&dir, "[Project guide](https://x.test/guide)");
+        d.hold_still();
+        let printed = crate::dash::print(&d, 60);
+        assert!(printed.contains("Project guide ‹https://x.test/guide›"), "{printed}");
+        assert!(!draw_at(&d, 60, 14).0.join("\n").contains("‹https://x.test/guide›"), "live label should hide its address");
     }
 
     #[test]

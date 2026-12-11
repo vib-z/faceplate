@@ -371,21 +371,24 @@ mod tests {
         d
     }
 
-    /// Every link found, at any width, covers only text of its own cell:
-    /// its label and address, never the header or another cell's text.
-    fn links_stay_in_their_cells(d: &Dash, w: u16) {
-        let (rows, _) = draw_at(d, w, 30);
+    /// Each link stays within its table cell. Its address can span rows,
+    /// but the linked text still spells the entire address in order.
+    fn links_stay_in_their_cells(d: &Dash, rows: &[String], w: u16) {
         let screen = rows.join("\n");
-        for l in d.links.borrow().iter() {
-            let row: Vec<char> = rows[l.area.y as usize].chars().collect();
-            let drawn: String = row[l.area.x as usize..l.area.right() as usize].iter().collect();
-            let ok = match l.target.as_str() {
-                "https://x.dev/r" => ["https://x.dev/r", "Reddit"].contains(&drawn.as_str()),
-                "https://x.dev/agent" => ["https://x.dev/agent", "the agent", "the", "agent"].contains(&drawn.as_str()),
-                "plan.md" => drawn == "plan.md",
-                t => panic!("{w}: {t} found:\n{screen}"),
-            };
-            assert!(ok, "{w}: {} tied to {drawn:?}:\n{screen}", l.target);
+        let links = d.links.borrow();
+        let drawn = |l: &super::super::links::Link| {
+            rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect::<String>()
+        };
+        for l in links.iter() {
+            assert!(["https://x.dev/r", "https://x.dev/agent", "plan.md"].contains(&l.target.as_str()), "{w}: unexpected {}:\n{screen}", l.target);
+            if l.target == "plan.md" {
+                assert_eq!(drawn(l), "plan.md", "{w}:\n{screen}");
+            }
+        }
+        for (target, labels) in [("https://x.dev/r", &["Reddit"][..]), ("https://x.dev/agent", &["the agent", "the", "agent"][..])] {
+            let address: String = links.iter().filter(|l| l.target == target).map(drawn)
+                .filter(|s| !labels.contains(&s.as_str())).collect();
+            assert!(address.is_empty() || address == target, "{w}: {target} tied to {address:?}:\n{screen}");
         }
     }
 
@@ -405,7 +408,8 @@ mod tests {
         assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "plan.md"), "{:?} {:?}", d.popup, d.status);
         let d = text_board(&dir, TABLE);
         for w in (16..=150).step_by(3) {
-            links_stay_in_their_cells(&d, w);
+            let (rows, _) = draw_at(&d, w, 30);
+            links_stay_in_their_cells(&d, &rows, w);
         }
     }
 
@@ -438,11 +442,7 @@ mod tests {
         assert_eq!(d.md_at(at(&rows, "plan.md").0, at(&rows, "plan.md").1).as_deref(), Some("plan.md"));
         for w in (20..=150).step_by(7) {
             let (rows, _) = draw_at(&d, w, 30);
-            let screen = rows.join("\n");
-            for l in d.links.borrow().iter() {
-                let drawn: String = rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect();
-                assert!(l.target.ends_with(drawn.as_str()) || ["Reddit", "the agent", "the", "agent"].contains(&drawn.as_str()), "{w}: {} tied to {drawn:?}:\n{screen}", l.target);
-            }
+            links_stay_in_their_cells(&d, &rows, w);
         }
         for _ in 0..80 {
             press(&mut d, KeyCode::PageDown);

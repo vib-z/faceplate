@@ -146,11 +146,15 @@ mod tests {
 
     #[test]
     fn web_links_go_out_as_osc8_and_move_no_column() {
-        let spec = "title = \"L\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\n\
-            text = \"see [the docs](https://x.dev/a) or https://x.dev/b, and 日本 [語](https://x.dev/c)\"\n";
+        let spec = "title = \"L\"\n[[source]]\nid = \"notes\"\nfile = \"notes.md\"\n\
+            [[panel]]\ntitle = \"Notes\"\nkind = \"text\"\nsource = \"notes\"\n";
         let bytes = |interactive: bool| {
             let dash = crate::dash::spec::Dashboard::parse(spec).unwrap();
             let mut d = Dash::new(dash, crate::theme::Palette::preset(crate::theme::Preset::Terminal), vec![]);
+            let result = serde_json::json!({"content": [{"type": "text", "text":
+                "see [the docs](https://x.dev/a) or https://x.dev/b, and 日本 [語](https://x.dev/c)"
+            }]});
+            d.set_fetched(0, crate::dash::ui::Fetched { at: 1, result });
             d.interactive = interactive;
             d.hold_still();
             let (mut f, mut t) = (Frames::default(), term(100, 8));

@@ -1400,7 +1400,7 @@ pub fn print(d: &Dash, width: u16) -> String {
     d.hold_still();
     let mut term =
         Terminal::new(TestBackend::new(width, d.screen_height(width))).expect("test backend");
-    term.draw(|f| d.draw(f)).expect("draw");
+    term.draw(|f| d.draw_snapshot(f)).expect("draw");
     print_buffer(term.backend().buffer())
 }
 

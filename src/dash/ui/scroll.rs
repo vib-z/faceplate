@@ -214,6 +214,7 @@ impl Dash {
                 Event::FocusLost => {
                     self.wheel.latch = None;
                     moved = None;
+                    self.pointer = None;
                     self.pane_focus(false);
                     None
                 }

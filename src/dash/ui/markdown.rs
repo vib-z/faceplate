@@ -4,12 +4,14 @@
 //! fenced code, quotes, rules, and inline bold, italic, code and links.
 //! A table (GFM) is parsed by pulldown-cmark and drawn as a grid that fits
 //! the width, or as `Header: value` lines when it is too narrow for one.
-//! A link keeps its address in sight, so a capture of the pane still has it.
+//! Links from data keep their addresses in sight. A spec can draw just
+//! its own web labels and note their positions when it paints them.
 //! Every web address and `.md` path drawn is noted for the frame (`take`):
 //! the frame finds them on screen, to make them clickable.
 
 use ratatui::{
-    style::{Modifier, Style},
+    layout::Rect,
+    style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 
@@ -17,11 +19,44 @@ use crate::theme::Palette;
 
 thread_local! {
     static NOTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+    static LABELS: std::cell::RefCell<Vec<(usize, super::links::Link)>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 /// The addresses and `.md` paths drawn since the last call.
 pub fn take() -> Vec<String> {
     NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
+/// Label-only links painted in this frame, with their panel and screen rect.
+pub(super) fn take_labels() -> Vec<(usize, super::links::Link)> {
+    LABELS.with(|labels| std::mem::take(&mut *labels.borrow_mut()))
+}
+
+/// The wrapper preserves styles when it splits or joins spans. Use that
+/// channel to carry each label's index through wrapping. These underline
+/// colour values are scratch tags and are removed before painting.
+fn label_tag(index: usize) -> Color {
+    let [_, r, g, b] = (index as u32).to_be_bytes();
+    Color::Rgb(r, g, b)
+}
+
+pub(super) fn note_labels(row: &mut Line<'_>, panel: Option<usize>, mut x: u16, y: u16, targets: &[String]) {
+    for span in &mut row.spans {
+        let width = span.width() as u16;
+        if let Some(Color::Rgb(r, g, b)) = span.style.underline_color {
+            span.style.underline_color = None;
+            let index = u32::from_be_bytes([0, r, g, b]) as usize;
+            if width > 0 && let Some(panel) = panel {
+                let link = super::links::Link {
+                    target: targets[index].clone(),
+                    area: Rect::new(x, y, width, 1),
+                    label_only: true,
+                };
+                LABELS.with(|labels| labels.borrow_mut().push((panel, link)));
+            }
+        }
+        x += width;
+    }
 }
 
 /// Notes `t` when it is a web address or a `.md` path.
@@ -66,7 +101,12 @@ pub(super) fn note_buffer(buf: &ratatui::buffer::Buffer, area: ratatui::layout::
 
 /// Draws `text` as lines; a rule is `width` wide.
 pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
-    lines(text, pal, width, &mut vec![])
+    lines(text, pal, width, &mut vec![], None)
+}
+
+/// Renders the spec's own prose with its eligible web addresses hidden.
+pub(super) fn render_labels(text: &str, pal: &Palette, width: u16, targets: &mut Vec<String>) -> Vec<Line<'static>> {
+    lines(text, pal, width, &mut vec![], Some(targets))
 }
 
 /// `render` for a caller that keeps the lines and draws only some: for
@@ -77,7 +117,7 @@ pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
 pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> Vec<(Vec<Line<'static>>, Vec<String>)> {
     let from = noted();
     let mut starts = vec![];
-    let out = lines(text, pal, width, &mut starts);
+    let out = lines(text, pal, width, &mut starts, None);
     let made = NOTED.with(|n| n.borrow_mut().split_off(from));
     let mut each: Vec<(Vec<Line<'static>>, Vec<String>)> = text.lines().map(|_| (vec![], vec![])).collect();
     let ends = starts.iter().skip(1).map(|s| s.1).chain([from + made.len()]);
@@ -100,7 +140,14 @@ pub fn note_again(notes: &[String]) {
 
 /// One line a source line, but for a table; `starts` gets each line's
 /// source line and where its notes begin.
-fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>) -> Vec<Line<'static>> {
+fn lines(
+    text: &str,
+    pal: &Palette,
+    width: u16,
+    starts: &mut Vec<(usize, usize)>,
+    mut targets: Option<&mut Vec<String>>,
+) -> Vec<Line<'static>> {
+    let mut prose = |text: &str, style| inline_links(text, style, pal, targets.as_deref_mut());
     let st = |c| Style::default().fg(c);
     let mut fence: Option<String> = None;
     let mut out = vec![];
@@ -152,7 +199,7 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>
             let head = Style::default()
                 .fg(color)
                 .add_modifier(Modifier::BOLD | extra);
-            out.push(Line::from(inline(t[hashes..].trim(), head, pal)));
+            out.push(Line::from(prose(t[hashes..].trim(), head)));
             continue;
         }
         let rule = ['-', '*', '_'].iter().any(|&m| {
@@ -169,11 +216,7 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>
         let body = st(pal.text);
         if let Some(q) = t.strip_prefix('>') {
             let mut l = vec![Span::raw(pad), Span::styled("▎ ", st(pal.muted))];
-            l.extend(inline(
-                q.trim_start(),
-                body.fg(pal.muted).add_modifier(Modifier::ITALIC),
-                pal,
-            ));
+            l.extend(prose(q.trim_start(), body.fg(pal.muted).add_modifier(Modifier::ITALIC)));
             out.push(Line::from(l));
             continue;
         }
@@ -184,7 +227,7 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>
                 None => (if indent >= 2 { "◦ " } else { "• " }, item, pal.accent),
             };
             let mut l = vec![Span::raw(pad), Span::styled(mark, st(color))];
-            l.extend(inline(rest, body, pal));
+            l.extend(prose(rest, body));
             out.push(Line::from(l));
             continue;
         }
@@ -194,12 +237,12 @@ fn lines(text: &str, pal: &Palette, width: u16, starts: &mut Vec<(usize, usize)>
                 Span::raw(pad),
                 Span::styled(format!("{}. ", &t[..digits]), st(pal.accent)),
             ];
-            l.extend(inline(&t[digits + 2..], body, pal));
+            l.extend(prose(&t[digits + 2..], body));
             out.push(Line::from(l));
             continue;
         }
         let mut l = vec![Span::raw(pad)];
-        l.extend(inline(t, body, pal));
+        l.extend(prose(t, body));
         out.push(Line::from(l));
     }
     out
@@ -527,6 +570,10 @@ fn bare(t: &str) -> String {
 
 /// Bold, italic, code, links and escapes within a line.
 fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
+    inline_links(s, base, pal, None)
+}
+
+fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Vec<String>>) -> Vec<Span<'static>> {
     let chars: Vec<char> = s.chars().collect();
     let closes = |from: usize, pat: &[char]| -> Option<usize> {
         (from..chars.len().saturating_sub(pat.len() - 1)).find(|&k| chars[k..k + pat.len()] == *pat)
@@ -603,12 +650,12 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                     flush(&mut buf, &mut out, style(bold, em));
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
-                    note(&url);
                     // An address with no label is drawn as itself, as `<…>`
                     // is, so no row above can pass for its label. The label
                     // is read as drawn, without its zero-width characters.
                     let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
                     if drawn.is_empty() && (super::links::is_web(&url) || super::links::is_md(&url)) {
+                        note(&url);
                         out.push(Span::styled(url, base.fg(pal.accent).add_modifier(Modifier::UNDERLINED)));
                         k = e + 1;
                         continue;
@@ -628,10 +675,20 @@ fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
                                     !named && super::links::is_md(w)
                                 })));
                     let link = if other {
-                        style(bold, em)
+                        style(bold, em).remove_modifier(Modifier::UNDERLINED)
                     } else {
                         style(bold, em).fg(pal.accent).add_modifier(Modifier::UNDERLINED)
                     };
+                    if !other && !drawn.trim().is_empty() && super::links::is_web(&url)
+                        && let Some(targets) = targets.as_deref_mut()
+                    {
+                        let tag = label_tag(targets.len());
+                        targets.push(url);
+                        out.push(Span::styled(label, link.underline_color(tag)));
+                        k = e + 1;
+                        continue;
+                    }
+                    note(&url);
                     out.push(Span::styled(label.clone(), link));
                     if !url.is_empty() && url != label {
                         out.push(Span::styled(format!(" ‹{url}›"), base.fg(pal.muted)));
@@ -1015,7 +1072,7 @@ pub(in crate::dash::ui) mod tests {
             vec![],
         );
         for (w, h, want) in [
-            (120, 40, "2. See the runbook ‹https://example.com/run›"),
+            (120, 40, "2. See the runbook"),
             (80, 24, "✓ Tag the build"),
             (40, 12, "Release 4.2"),
         ] {

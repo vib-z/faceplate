@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Layout, Rect},
+    layout::{Alignment, Constraint, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     symbols,
     text::{Line, Span},
@@ -284,6 +284,7 @@ pub struct Dash {
     pub panels: Vec<PanelState>,
     pub focus: usize,
     pub hover: Option<Hit>,
+    pointer: Option<Position>,
     pub popup: Option<Popup>,
     /// Footer message, and whether it is an error.
     pub status: Option<(String, bool)>,
@@ -308,9 +309,10 @@ pub struct Dash {
     /// The page on show, and the pages of the last frame.
     tab: Cell<usize>,
     tabs: RefCell<Vec<pages::Tab>>,
-    /// Rows each text panel's text draws, by (panel, inner width): the
+    /// Rows a text panel draws, by (panel, inner width, label-only links): the
     /// data revision measured and the most rows it has drawn there.
-    text_rows: RefCell<std::collections::HashMap<(usize, u16), (u64, usize)>>,
+    text_rows: RefCell<std::collections::HashMap<(usize, u16, bool), (u64, usize)>>,
+    label_links: Cell<bool>,
     /// The last automatic split into pages and what it was made from.
     tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
     follow_focus: Cell<bool>,
@@ -380,6 +382,7 @@ impl Dash {
             palette,
             focus: 0,
             hover: None,
+            pointer: None,
             popup: None,
             status: None,
             action_running: false,
@@ -395,6 +398,7 @@ impl Dash {
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
             text_rows: RefCell::new(Default::default()),
+            label_links: Cell::new(false),
             tabs_memo: RefCell::new(None),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
@@ -1148,6 +1152,7 @@ impl Dash {
     }
 
     pub fn mouse(&mut self, m: MouseEvent) -> Option<Effect> {
+        self.pointer = Some(Position::new(m.column, m.row));
         let hit = self.hit_at(m.column, m.row);
         // A press on a `.md` link acts at once, even when it also reveals
         // hidden chrome.
@@ -1470,8 +1475,18 @@ impl Dash {
     }
 
     pub fn draw(&self, f: &mut Frame) {
+        self.draw_with_links(f, self.interactive && !self.print && links::links_on());
+    }
+
+    pub(super) fn draw_snapshot(&self, f: &mut Frame) {
+        self.draw_with_links(f, false);
+    }
+
+    fn draw_with_links(&self, f: &mut Frame, label_links: bool) {
+        self.label_links.set(label_links);
         let tab = self.tab.get();
         markdown::take();
+        markdown::take_labels();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
@@ -1479,9 +1494,12 @@ impl Dash {
         // drawn before the board names it.
         if self.counted_flashes() || self.tab.get() != tab {
             f.buffer_mut().reset();
+            markdown::take_labels();
             self.draw_frame(f);
         }
         self.frame_links(f.buffer_mut());
+        self.draw_link_destination(f);
+        self.label_links.set(false);
     }
 
     fn draw_frame(&self, f: &mut Frame) {
@@ -1627,6 +1645,23 @@ impl Dash {
             Rect::new(right.right().saturating_sub(bw + 1), r.y, bw, 1),
             Hit::Refresh,
         );
+    }
+
+    fn draw_link_destination(&self, f: &mut Frame) {
+        let links = self.links.borrow();
+        let Some(link) = links.iter().find(|l| l.label_only && self.pointer.is_some_and(|p| l.area.contains(p))) else {
+            return;
+        };
+        let area = f.area();
+        if area.height < 3 {
+            return;
+        }
+        let foot = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+        self.hits.borrow_mut().retain(|(r, _)| r.intersection(foot) != *r);
+        self.clear(f, foot);
+        let address = super::command::visible(&link.target);
+        let text = Span::styled(format!(" {address}"), self.st(self.palette.muted));
+        f.render_widget(Paragraph::new(text), foot);
     }
 
     fn draw_footer(&self, f: &mut Frame, r: Rect) {
@@ -2718,7 +2753,8 @@ impl Dash {
         let Ok(PanelData::Text(t)) = &ps.data else { return None };
         let inner = inner.max(1);
         let mut memo = self.text_rows.borrow_mut();
-        let seen = memo.get(&(i, inner)).copied();
+        let key = (i, inner, self.hide_web_addresses(i));
+        let seen = memo.get(&key).copied();
         if let Some((rev, rows)) = seen
             && rev == ps.rev
         {
@@ -2726,30 +2762,52 @@ impl Dash {
         }
         #[cfg(test)]
         TEXT_WRAPS.with(|n| n.set(n.get() + 1));
-        let lines = markdown::render(&crate::translate::clean(t), &self.palette, inner);
+        let lines = self.text_panel_lines(i, t, inner, &mut vec![]);
         let rows = reader::wrap(lines, inner, false).rows.len().max(seen.map_or(0, |s| s.1));
         // ponytail: forgets every width at once past a few per panel; a
         // resize after that measures each text once more.
         if memo.len() >= 8 * self.panels.len() {
             memo.clear();
         }
-        memo.insert((i, inner), (ps.rev, rows));
+        memo.insert(key, (ps.rev, rows));
         Some(rows)
     }
 
+    fn hide_web_addresses(&self, i: usize) -> bool {
+        let panel = &self.dash.panels[i];
+        self.label_links.get() && panel.kind == Kind::Text && panel.source.is_none()
+    }
+
+    fn text_panel_lines(&self, i: usize, text: &str, width: u16, targets: &mut Vec<String>) -> Vec<Line<'static>> {
+        let text = crate::translate::clean(text);
+        if self.hide_web_addresses(i) {
+            markdown::render_labels(&text, &self.palette, width, targets)
+        } else {
+            markdown::render(&text, &self.palette, width)
+        }
+    }
+
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
-        let lines = markdown::render(&crate::translate::clean(text), &self.palette, r.width);
+        let mut targets = vec![];
+        let lines = self.text_panel_lines(i, text, r.width, &mut targets);
         let rows = reader::wrap(lines, r.width, false).rows;
         let all = rows.len();
         // Rewrapped wider, an old offset can pass the end: keep the last lines.
         let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize));
         self.wheel.lines.borrow_mut().insert(i, all);
         self.visible.borrow_mut()[i] = r.height as usize;
-        let shown: Vec<Line> = rows.into_iter().skip(scroll).take(r.height as usize).collect();
-        let used = shown.len() as u16;
+        let mut shown: Vec<Line> = rows.into_iter().skip(scroll).take(r.height as usize).collect();
+        let painted = Rect::new(r.x, r.y, r.width, shown.len() as u16);
+        if !targets.is_empty() {
+            let visible = self.unveiled(i, painted).height as usize;
+            for (y, row) in shown.iter_mut().enumerate() {
+                let note = (y < visible).then_some(i);
+                markdown::note_labels(row, note, r.x, r.y + y as u16, &targets);
+            }
+        }
         f.render_widget(Paragraph::new(shown), r);
         // On first data the lines arrive top down.
-        self.unveil_rows(f, i, Rect::new(r.x, r.y, r.width, used));
+        self.unveil_rows(f, i, painted);
     }
 
     fn draw_popup(&self, f: &mut Frame, area: Rect, popup: &Popup) {

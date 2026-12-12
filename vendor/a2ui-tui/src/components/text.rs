@@ -68,8 +68,8 @@ impl TuiComponent for TextComponent {
         }
 
         let lines = Text::from(text_content).lines;
-        let wrapped = crate::wrap::wrap(lines, inner.width, false);
-        frame.render_widget(Paragraph::new(wrapped.rows).style(style), inner);
+        let rows = crate::wrap::web::wrap_text(lines, inner);
+        frame.render_widget(Paragraph::new(rows).style(style), inner);
     }
 
     fn natural_height(

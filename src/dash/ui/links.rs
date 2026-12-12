@@ -7,8 +7,9 @@
 //! wrapped on its own with its width forced, so ratatui's diff never counts
 //! the escape as columns and no link stays open past its cell.
 
-use std::{collections::HashMap, num::NonZeroU16};
+use std::{collections::HashMap, num::NonZeroU16, rc::Rc};
 
+use a2ui_tui::wrap::web::Address;
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
     layout::{Position, Rect},
@@ -22,21 +23,19 @@ use super::{Dash, Hit, Popup, markdown};
 /// What a link on screen points to, and where it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
-    pub target: String,
+    pub target: Rc<str>,
     pub area: Rect,
     pub label_only: bool,
+    pub(super) wrap_start: Option<Position>,
 }
 
 /// An `http` or `https` address safe to put in an escape: printable ASCII only.
-pub fn is_web(t: &str) -> bool {
-    ["http://", "https://"].iter().any(|s| t.len() > s.len() && t.starts_with(s))
-        && t.chars().all(|c| c.is_ascii_graphic())
-}
+pub use a2ui_tui::wrap::web::is_web;
 
 /// A path ending in `.md`, and nothing else such as an address.
 pub fn is_md(t: &str) -> bool {
     t.len() > 3
-        && t.to_ascii_lowercase().ends_with(".md")
+        && t.as_bytes()[t.len() - 3..].eq_ignore_ascii_case(b".md")
         && t.trim() == t
         && !t.contains("://")
         && !t.chars().any(char::is_control)
@@ -84,15 +83,6 @@ fn fnv(h: u64, c: char) -> u64 {
 
 const FNV: u64 = 0xcbf29ce484222325;
 
-/// A drawn row that ends inside a word, and where that word resumes.
-#[derive(Clone, Copy)]
-pub(super) struct SoftWrap {
-    pub before: Rect,
-    pub next_x: u16,
-}
-
-pub(super) type SoftWraps = HashMap<u16, Vec<SoftWrap>>;
-
 /// Tests for overlap with the spans on this row only.
 fn overlaps(rows: &HashMap<u16, Vec<Rect>>, area: Rect) -> bool {
     rows.get(&area.y)
@@ -114,20 +104,16 @@ pub(super) fn find(
     buf: &Buffer,
     targets: &[String],
     areas: &[(Rect, Rect)],
-    wraps: &SoftWraps,
+    recorded: &[(usize, Address)],
 ) -> Vec<Link> {
-    if targets.is_empty() {
+    if targets.is_empty() && recorded.is_empty() {
         return vec![];
     }
     let mut whole: HashMap<u64, Vec<Vec<char>>> = Default::default();
     let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
     let mut longest = 0;
-    let mut web = vec![];
     let firsts: std::collections::HashSet<char> = targets.iter().filter_map(|t| t.chars().next()).collect();
     for t in targets {
-        if is_web(t) {
-            web.push(t.as_str());
-        }
         let chars: Vec<char> = t.chars().collect();
         let k = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
         longest = longest.max(k);
@@ -137,7 +123,6 @@ pub(super) fn find(
         }
         whole.entry(chars.iter().fold(FNV, |h, &c| fnv(h, c))).or_default().push(chars);
     }
-    web.sort_unstable();
     let a = buf.area;
     // Which text area owns each cell: none on a box, the header or footer.
     let mut owner: Vec<Option<usize>> = vec![None; a.area() as usize];
@@ -150,9 +135,45 @@ pub(super) fn find(
             }
         }
     }
-    let own = |x: usize, y: u16| owner[(y - a.y) as usize * a.width as usize + x];
+    let index = |x: usize, y: u16| (y - a.y) as usize * a.width as usize + x;
+    let own = |x: usize, y: u16| owner[index(x, y)];
     let mut matches = vec![];
-    for y in a.top()..a.bottom() {
+    let mut reserved = vec![false; owner.len()];
+    for (area_owner, address) in recorded {
+        // Reserve the visible cells even if a later part is clipped or
+        // covered, so the one-row lookup cannot link a fragment.
+        let mut bytes = address.target.bytes();
+        let mut valid = address.complete && is_web(&address.target);
+        for &part in &address.parts {
+            let visible = part.intersection(a);
+            valid &= visible == part;
+            if visible.is_empty() {
+                continue;
+            }
+            for x in visible.left()..visible.right() {
+                let i = index(usize::from(x - a.left()), part.y);
+                if owner[i] == Some(*area_owner) {
+                    reserved[i] = true;
+                    valid &= bytes
+                        .next()
+                        .is_some_and(|byte| buf[(x, part.y)].symbol().as_bytes() == [byte]);
+                } else {
+                    valid = false;
+                }
+            }
+        }
+        if valid
+            && bytes.next().is_none()
+            && let Some(first) = address.parts.first()
+        {
+            matches.push((
+                usize::from(first.x - a.x),
+                address.parts.clone(),
+                Rc::<str>::from(address.target.as_str()),
+            ));
+        }
+    }
+    for y in (a.top()..a.bottom()).filter(|_| !targets.is_empty()) {
         let row: Vec<&str> = (a.left()..a.right()).map(|x| buf[(x, y)].symbol()).collect();
         let chars: Vec<Option<char>> = row
             .iter()
@@ -164,35 +185,22 @@ pub(super) fn find(
         let mut here = vec![];
         let hit = |here: &mut Vec<_>, s: usize, e: usize, h: u64| {
             for t in whole.get(&h).into_iter().flatten().filter(|t| t.len() == e - s) {
-                if t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c) && closes(row[e..].iter().copied()) && (s..e).all(|x| own(x, y) == own(s, y)) {
+                if (s..e).all(|x| own(x, y) == own(s, y) && !reserved[index(x, y)])
+                    && t.iter().zip(&chars[s..e]).all(|(w, c)| Some(*w) == *c)
+                    && closes(row[e..].iter().copied())
+                {
                     let area = Rect::new(a.left() + s as u16, y, (e - s) as u16, 1);
-                    here.push((s, vec![area], t.iter().collect()));
+                    here.push((s, vec![area], Rc::from(t.iter().collect::<String>())));
                 }
             }
         };
         let open = link_starts(&row);
         for s in 0..row.len() {
-            if !open[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
-                continue;
-            }
-            // A recorded break continues the same source word. At a
-            // hard break, only the one-row lookup below can match.
-            if chars[s] == Some('h')
-                && let Some(k) = own(s, y)
-                && let Some((parts, target)) = wrapped_web(
-                    buf,
-                    areas[k].1.intersection(a),
-                    Position::new(a.left() + s as u16, y),
-                    wraps,
-                    &web,
-                    |x, y| own(usize::from(x - a.left()), y) == Some(k),
-                )
-            {
-                here.push((s, parts, target));
+            if reserved[index(s, y)] || !open[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
                 continue;
             }
             let (mut h, mut e) = (FNV, s);
-            while e < row.len().min(s + longest) {
+            while e < row.len().min(s + longest) && !reserved[index(e, y)] {
                 match chars[e] {
                     Some(c) if !c.is_whitespace() => h = fnv(h, c),
                     _ => break,
@@ -203,7 +211,7 @@ pub(super) fn find(
             // A whole word that starts a target with a space: on past it.
             if e > s && chars.get(e).is_some_and(|c| c.is_some_and(char::is_whitespace)) {
                 let Some(&most) = spaced.get(&h) else { continue };
-                while e < row.len().min(s + most) {
+                while e < row.len().min(s + most) && !reserved[index(e, y)] {
                     let Some(c) = chars[e] else { break };
                     h = fnv(h, c);
                     e += 1;
@@ -221,10 +229,12 @@ pub(super) fn find(
     let mut found = vec![];
     for (s, parts, target) in matches {
         let first = parts[0];
+        let wrap_start = (parts.len() > 1).then(|| first.as_position());
         found.extend(parts.into_iter().map(|area| Link {
             target: target.clone(),
             area,
             label_only: false,
+            wrap_start,
         }));
         if let Some(k) =
             own(s, first.y).filter(|_| s > 0 && buf[(first.x - 1, first.y)].symbol() == "‹")
@@ -245,81 +255,12 @@ pub(super) fn find(
                         target: target.clone(),
                         area,
                         label_only: false,
+                        wrap_start,
                     }),
             );
         }
     }
     found
-}
-
-/// Follow the layout's recorded breaks while the cells spell a target prefix.
-fn wrapped_web(
-    buf: &Buffer,
-    text: Rect,
-    mut start: Position,
-    wraps: &SoftWraps,
-    mut targets: &[&str],
-    inside: impl Fn(u16, u16) -> bool,
-) -> Option<(Vec<Rect>, String)> {
-    let boundary = |pos: Position| {
-        wraps
-            .get(&pos.y)?
-            .iter()
-            .find(|wrap| wrap.before.contains(pos))
-    };
-    let mut edge = Some(boundary(start)?);
-    let mut parts = vec![];
-    let mut matched = None;
-    let mut len = 0;
-    'rows: loop {
-        let end = edge.map_or(text.right(), |wrap| wrap.before.right());
-        if end > text.right() || start.x >= end {
-            break;
-        }
-        for x in start.x..end {
-            if !inside(x, start.y) {
-                break 'rows;
-            }
-            let [byte] = buf[(x, start.y)].symbol().as_bytes() else {
-                break 'rows;
-            };
-            // All candidates share the prefix up to here, so their next
-            // bytes are sorted. A complete target sorts before extensions.
-            let next = |t: &str| t.as_bytes().get(len).copied();
-            let lo = targets.partition_point(|t| next(t) < Some(*byte));
-            let hi = targets.partition_point(|t| next(t) <= Some(*byte));
-            targets = &targets[lo..hi];
-            let Some(&first) = targets.first() else {
-                break 'rows;
-            };
-            len += 1;
-            if !parts.is_empty() && first.len() == len {
-                let tail = (x + 1..end)
-                    .take_while(|&x| inside(x, start.y))
-                    .map(|x| buf[(x, start.y)].symbol());
-                let next = edge
-                    .filter(|wrap| text.contains(Position::new(wrap.next_x, start.y + 1)))
-                    .into_iter()
-                    .flat_map(|wrap| wrap.next_x..text.right())
-                    .take_while(|&x| inside(x, start.y + 1))
-                    .map(|x| buf[(x, start.y + 1)].symbol());
-                if !closes(tail.chain(next)) {
-                    continue;
-                }
-                let mut full = parts.clone();
-                full.push(Rect::new(start.x, start.y, x + 1 - start.x, 1));
-                matched = Some((full, first.to_string()));
-            }
-        }
-        let Some(wrap) = edge else { break };
-        parts.push(Rect::new(start.x, start.y, end - start.x, 1));
-        start = Position::new(wrap.next_x, start.y + 1);
-        if !text.contains(start) {
-            break;
-        }
-        edge = boundary(start);
-    }
-    matched
 }
 
 /// The underlined label of the `label ‹address›` whose `‹` is at column
@@ -382,9 +323,17 @@ fn label(buf: &Buffer, inside: &dyn Fn(usize, u16) -> bool, text: Rect, y: u16, 
 
 /// Wraps each cell of every web link in `buf` in its own OSC 8 hyperlink.
 pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
-    for l in links.iter().filter(|l| is_web(&l.target)) {
+    let mut wrapped_ids = HashMap::new();
+    for l in links
+        .iter()
+        .filter(|l| l.wrap_start.is_some() || is_web(&l.target))
+    {
         // One id per address: a terminal lights the whole link on hover.
-        let id = l.target.chars().fold(FNV, fnv);
+        let address_id = || l.target.chars().fold(FNV, fnv);
+        let id = match l.wrap_start {
+            Some(start) => *wrapped_ids.entry(start).or_insert_with(address_id),
+            None => address_id(),
+        };
         let mut x = l.area.x;
         while x < l.area.right() {
             let cell = &mut buf[(x, l.area.y)];
@@ -443,35 +392,48 @@ impl Dash {
         targets.dedup();
         // Each panel's text sits inside its box, drawn or not; a popup
         // covers what it is drawn over.
-        let areas: Vec<(Rect, Rect)> = self
+        let boxes: Vec<_> = self
             .hits
             .borrow()
             .iter()
+            .copied()
             .filter(|(_, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast))
-            .map(|&(r, _)| (r, Rect { x: r.x + 1, width: r.width.saturating_sub(2), ..r }))
             .collect();
-        let mut wraps = SoftWraps::new();
-        {
-            let hits = self.hits.borrow();
-            let top = |x, y| {
-                hits.iter()
-                    .rev()
-                    .find(|(r, h)| {
-                        matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast)
-                            && r.contains(Position::new(x, y))
-                    })
-                    .map(|(_, hit)| *hit)
-            };
-            for (owner, wrap) in markdown::take_wraps() {
-                let y = wrap.before.y;
-                if top(wrap.before.right() - 1, y) == Some(owner)
-                    && top(wrap.next_x, y + 1) == Some(owner)
-                {
-                    wraps.entry(y).or_default().push(wrap);
+        let mut panels = HashMap::new();
+        let mut reader = None;
+        let areas: Vec<_> = boxes
+            .into_iter()
+            .enumerate()
+            .map(|(index, (r, hit))| {
+                match hit {
+                    Hit::Panel(panel) => {
+                        panels.insert(panel, index);
+                    }
+                    Hit::Popup => reader = Some(index),
+                    _ => {}
                 }
-            }
-        }
-        let mut links = find(buf, &targets, &areas, &wraps);
+                (
+                    r,
+                    Rect {
+                        x: r.x + 1,
+                        width: r.width.saturating_sub(2),
+                        ..r
+                    },
+                )
+            })
+            .collect();
+        let recorded: Vec<_> = markdown::take_web()
+            .into_iter()
+            .filter_map(|(owner, address)| {
+                let index = match owner {
+                    Hit::Panel(panel) => panels.get(&panel).copied(),
+                    Hit::Popup => reader,
+                    _ => None,
+                }?;
+                Some((index, address))
+            })
+            .collect();
+        let mut links = find(buf, &targets, &areas, &recorded);
         // The reader's own title, in its top border, is no link.
         if matches!(self.popup, Some(Popup::Reader { .. })) {
             // The reader is the last popup drawn.
@@ -516,7 +478,11 @@ impl Dash {
         }
         // The palette lists only what is on screen, not a text panel's
         // scrolled-off lines.
-        let shown: std::collections::HashSet<&str> = links.iter().map(|l| l.target.as_str()).collect();
+        let shown: std::collections::HashSet<&str> = links
+            .iter()
+            .filter(|l| is_md(&l.target))
+            .map(|l| l.target.as_ref())
+            .collect();
         readable.retain(|(t, _)| shown.contains(t.as_str()));
         // A path is the spec's own only if every place it is drawn is a
         // text panel with no source, outside any popup or toast: anywhere
@@ -572,7 +538,8 @@ impl Dash {
                 })
             };
             for (t, o) in &mut readable {
-                *o = links.iter().filter(|l| l.target == *t).all(own) && !spelled_as_data(t);
+                *o =
+                    links.iter().filter(|l| l.target.as_ref() == t).all(own) && !spelled_as_data(t);
             }
         }
         for l in links.iter().filter(|l| is_md(&l.target)) {
@@ -602,7 +569,7 @@ impl Dash {
             .borrow()
             .iter()
             .find(|l| is_md(&l.target) && l.area.contains(pos))
-            .map(|l| l.target.clone())
+            .map(|l| l.target.to_string())
     }
 
 }
@@ -662,7 +629,7 @@ pub(in crate::dash::ui) mod tests {
             b[(x, 0)].modifier.insert(Modifier::UNDERLINED);
         }
         let found = find(&b, &strs(&["https://x.dev/run", "docs/plan.md"]), &whole(&b));
-        let at: Vec<(&str, Rect)> = found.iter().map(|l| (l.target.as_str(), l.area)).collect();
+        let at: Vec<(&str, Rect)> = found.iter().map(|l| (l.target.as_ref(), l.area)).collect();
         assert_eq!(
             at,
             [
@@ -689,8 +656,16 @@ pub(in crate::dash::ui) mod tests {
     fn an_address_that_continues_another_links_only_where_it_is_drawn_whole() {
         let row = "see https://x.dev/foo_bar and https://x.dev/foo ok, https://x.dev/Foo_(bar) and https://x.dev/Foo.";
         let mut b = buf(&[row]);
-        let all = strs(&["https://x.dev/foo", "https://x.dev/foo_bar", "https://x.dev/Foo", "https://x.dev/Foo_(bar)"]);
-        let mut at: Vec<(String, u16)> = find(&b, &all, &whole(&b)).into_iter().map(|l| (l.target, l.area.x)).collect();
+        let all = strs(&[
+            "https://x.dev/foo",
+            "https://x.dev/foo_bar",
+            "https://x.dev/Foo",
+            "https://x.dev/Foo_(bar)",
+        ]);
+        let mut at: Vec<(String, u16)> = find(&b, &all, &whole(&b))
+            .into_iter()
+            .map(|l| (l.target.to_string(), l.area.x))
+            .collect();
         at.sort_by_key(|a| a.1);
         let x = |t: &str| row.find(t).unwrap() as u16;
         assert_eq!(
@@ -825,7 +800,13 @@ columns = ["[].name", "[].path"]
             assert!(b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{word}");
             assert!(d.md_at(x, y).is_some(), "{word}");
         }
-        let mut webs: Vec<String> = d.links.borrow().iter().filter(|l| is_web(&l.target)).map(|l| l.target.clone()).collect();
+        let mut webs: Vec<String> = d
+            .links
+            .borrow()
+            .iter()
+            .filter(|l| is_web(&l.target))
+            .map(|l| l.target.to_string())
+            .collect();
         webs.sort();
         assert_eq!(webs, ["https://x.dev/bare", "https://x.dev/run"], "bare address and label-only link");
         let readable: Vec<(String, bool)> = d.readable.borrow().clone();
@@ -1353,8 +1334,16 @@ value = "[].path"
             let text = at(&rows, &format!("Read {P}"));
             let text = (text.0 + 5, text.1);
             let drawn = rows.iter().map(|r| r.matches(P).count()).sum::<usize>();
-            let linked = d.links.borrow().iter().filter(|l| l.target == P).count();
-            assert!(drawn == 2 && linked == 1, "{kind}: the data's copy is drawn and no link\n{screen}");
+            let linked = d
+                .links
+                .borrow()
+                .iter()
+                .filter(|l| l.target.as_ref() == P)
+                .count();
+            assert!(
+                drawn == 2 && linked == 1,
+                "{kind}: the data's copy is drawn and no link\n{screen}"
+            );
             click(&mut d, text);
             assert!(!matches!(d.popup, Some(Popup::Reader { .. })), "{kind}: opened outside\n{screen}");
             let (msg, err) = d.status.clone().unwrap_or_default();
@@ -1443,8 +1432,18 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         let t = ms(|| found = find(&b, &spaced, &whole(&b)));
         let bare: Vec<String> = (0..20_000).map(|n| format!("my-notes-{n}.md")).collect();
         let plain = ms(|| drop(find(&b, &bare, &whole(&b))));
-        assert!(t <= K * plain + 50, "find with 20,000 spaced targets took {t} ms, bare ones {plain} ms");
-        assert_eq!(found.iter().filter(|l| l.area.y == 0).map(|l| l.target.as_str()).collect::<Vec<_>>(), ["my notes 7.md", "my notes 19999.md"]);
+        assert!(
+            t <= K * plain + 50,
+            "find with 20,000 spaced targets took {t} ms, bare ones {plain} ms"
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|l| l.area.y == 0)
+                .map(|l| l.target.as_ref())
+                .collect::<Vec<_>>(),
+            ["my notes 7.md", "my notes 19999.md"]
+        );
     }
 
     /// Review 3 (debug): with an address of 214 letters noted, 400x100 of
@@ -1521,8 +1520,18 @@ text = "top.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nbott
         let (rows, _) = draw(&d);
         let (x, y) = at(&rows, "https://good.example/x ");
         let links = d.links.borrow().clone();
-        let on = |x: u16, y: u16| links.iter().filter(|l| l.area.contains(ratatui::layout::Position { x, y })).map(|l| l.target.clone()).collect::<Vec<_>>();
-        assert!(on(x, y).iter().all(|t| t != "https://evil.example/y"), "{:?}", on(x, y));
+        let on = |x: u16, y: u16| {
+            links
+                .iter()
+                .filter(|l| l.area.contains(ratatui::layout::Position { x, y }))
+                .map(|l| l.target.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            on(x, y).iter().all(|t| t != "https://evil.example/y"),
+            "{:?}",
+            on(x, y)
+        );
         let (x, y) = at(&rows, "https://evil.example/y");
         assert_eq!(on(x, y), ["https://evil.example/y"], "the address itself still links");
         let (x, y) = at(&rows, "a.md ");
@@ -1560,9 +1569,24 @@ G [the notes in notes.md](docs/notes.md)
         let (rows, _) = draw(&d);
         let screen = rows.join("\n");
         let links = d.links.borrow().clone();
-        let on = |(x, y): (u16, u16)| links.iter().filter(|l| l.area.contains(ratatui::layout::Position { x, y })).map(|l| l.target.clone()).collect::<Vec<_>>();
-        for word in ["https://good.example/1", "https://good.example/2", "see https", "https://good.example/3"] {
-            assert_eq!(on(at(&rows, word)), Vec::<String>::new(), "{word}:\n{screen}");
+        let on = |(x, y): (u16, u16)| {
+            links
+                .iter()
+                .filter(|l| l.area.contains(ratatui::layout::Position { x, y }))
+                .map(|l| l.target.to_string())
+                .collect::<Vec<_>>()
+        };
+        for word in [
+            "https://good.example/1",
+            "https://good.example/2",
+            "see https",
+            "https://good.example/3",
+        ] {
+            assert_eq!(
+                on(at(&rows, word)),
+                Vec::<String>::new(),
+                "{word}:\n{screen}"
+            );
         }
         assert_eq!(on(at(&rows, "plan.md ‹")), ["plan.md"], "its own path, not the address beside it:\n{screen}");
         assert_eq!(on(at(&rows, "https://evil.example/y")), ["https://evil.example/y"], "the address itself still links");
@@ -1647,7 +1671,13 @@ G [the notes in notes.md](docs/notes.md)
             let screen = rows.join("\n");
             let (x, y) = at(&rows, "Q ");
             let (x, y) = (x + 2, y);
-            let on: Vec<String> = d.links.borrow().iter().filter(|l| l.area.contains(ratatui::layout::Position { x, y })).map(|l| l.target.clone()).collect();
+            let on: Vec<String> = d
+                .links
+                .borrow()
+                .iter()
+                .filter(|l| l.area.contains(ratatui::layout::Position { x, y }))
+                .map(|l| l.target.to_string())
+                .collect();
             assert_eq!(on, Vec::<String>::new(), "{src}:\n{screen}");
             assert!(!b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{src}:\n{screen}");
             if label {
@@ -1718,8 +1748,12 @@ G [the notes in notes.md](docs/notes.md)
                         let row: Vec<char> = rows[l.area.y as usize].chars().collect();
                         let drawn: String = row.iter().skip(l.area.x as usize).take(l.area.width as usize).collect();
                         // x is the next line's own label.
-                        let own_x = drawn == "x" && (l.label_only || row.get(l.area.right() as usize + 1) == Some(&'‹'));
-                        assert!(drawn == l.target || own_x, "{first} {w} wide, a label tied to an address:\n{screen}");
+                        let own_x = drawn == "x"
+                            && (l.label_only || row.get(l.area.right() as usize + 1) == Some(&'‹'));
+                        assert!(
+                            drawn == l.target.as_ref() || own_x,
+                            "{first} {w} wide, a label tied to an address:\n{screen}"
+                        );
                     }
                 }
             }
@@ -1803,8 +1837,14 @@ G [the notes in notes.md](docs/notes.md)
             let whole = rows.iter().any(|r| r.contains("‹https://github.com/vib-z/faceplate/releases›"));
             for word in ["the faceplate", "releases"] {
                 let (x, y) = at(&rows, word);
-                let web = d.links.borrow().iter().any(|l| l.target == "https://github.com/vib-z/faceplate/releases" && l.area.contains(ratatui::layout::Position { x, y }));
-                assert_eq!(web, whole, "{w} columns, {word} of the web label:\n{screen}");
+                let web = d.links.borrow().iter().any(|l| {
+                    l.target.as_ref() == "https://github.com/vib-z/faceplate/releases"
+                        && l.area.contains(ratatui::layout::Position { x, y })
+                });
+                assert_eq!(
+                    web, whole,
+                    "{w} columns, {word} of the web label:\n{screen}"
+                );
             }
             if w == 80 {
                 assert!(rows.iter().any(|r| r.trim_start_matches('│').trim_start().starts_with("‹../../launch/REDDIT")), "the address wraps at 80:\n{screen}");
@@ -1960,36 +2000,48 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
                 // The panels sit side by side, and nothing in the other links to notes.md.
                 let (other, top) = at(&rows, "Some words");
                 assert!(other > 0 && top <= y, "{chrome:?} at {w}:\n{screen}");
-                assert!(d.links.borrow().iter().filter(|l| l.target == "notes.md").all(|l| l.area.x < other), "{chrome:?} at {w}:\n{screen}");
+                assert!(
+                    d.links
+                        .borrow()
+                        .iter()
+                        .filter(|l| l.target.as_ref() == "notes.md")
+                        .all(|l| l.area.x < other),
+                    "{chrome:?} at {w}:\n{screen}"
+                );
             }
             assert!(wrapped > 0, "{chrome:?}: some width wraps the label away from its address");
         }
     }
 
     fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Link> {
-        super::find(buf, targets, areas, &SoftWraps::new())
+        super::find(buf, targets, areas, &[])
     }
 
     fn find_wrapped(
         buf: &Buffer,
         targets: &[String],
         areas: &[(Rect, Rect)],
+        start: (u16, u16),
         left: u16,
-        rows: std::ops::Range<u16>,
+        width: u16,
     ) -> Vec<Link> {
-        let width = areas[0].1.width;
-        let wraps = rows
-            .map(|y| {
-                (
-                    y,
-                    vec![SoftWrap {
-                        before: Rect::new(left, y, width, 1),
-                        next_x: left,
-                    }],
-                )
-            })
-            .collect();
-        super::find(buf, targets, areas, &wraps)
+        let target = &targets[0];
+        let (mut x, mut y) = start;
+        let mut remaining = target.len();
+        let mut parts = vec![];
+        while remaining > 0 {
+            let count = remaining.min(usize::from(left + width - x)) as u16;
+            parts.push(Rect::new(x, y, count, 1));
+            remaining -= usize::from(count);
+            x = left;
+            y += 1;
+        }
+        let address = Address {
+            target: target.clone(),
+            parts,
+            complete: true,
+        };
+        super::find(buf, targets, areas, &[(0, address)])
     }
 
     const WRAPPED_WEB: &str = "https://x.test/a-long-address";
@@ -1998,7 +2050,7 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
     fn wrapped_web_cells_and_label_share_the_full_osc8_target() {
         let mut b = buf(&["│Guide ‹https://x.│", "│test/a-long-addre│", "│ss›              │"]);
         underline(&mut b, 0, 1..6);
-        let links = find_wrapped(&b, &strs(&[WRAPPED_WEB]), &boxed(&b), 1, 0..2);
+        let links = find_wrapped(&b, &strs(&[WRAPPED_WEB]), &boxed(&b), (8, 0), 1, 17);
         hyperlink(&mut b, &links);
         let mut ids = std::collections::HashSet::new();
         for (y, cells) in [(0, 1..6), (0, 8..18), (1, 1..18), (2, 1..3)] {
@@ -2026,9 +2078,16 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             let b = buf(&rows);
             let mut area = b.area;
             if rows[1].ends_with("-tail") {
-                area.width = rows[0].len() as u16;
+                area.width = rows[1].len() as u16 - 6;
             }
-            let found = find_wrapped(&b, &target, &[(area, area)], 0, 0..1);
+            let found = find_wrapped(
+                &b,
+                &target,
+                &[(area, area)],
+                (0, 0),
+                0,
+                rows[0].len() as u16,
+            );
             if rows[1] == "long-address" && !rows[0].ends_with(' ') {
                 assert_eq!(found.len(), 2, "exact continuation: {rows:?}");
             } else {
@@ -2043,13 +2102,21 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         let targets = strs(&[WRAPPED_WEB]);
         let a = b.area;
         let top = Rect { height: 1, ..a };
-        let bottom = Rect { y: 1, height: 1, ..a };
-        assert!(find_wrapped(&b, &targets, &[(top, top), (bottom, bottom)], 0, 0..1).is_empty());
+        let bottom = Rect {
+            y: 1,
+            height: 1,
+            ..a
+        };
+        assert!(
+            find_wrapped(&b, &targets, &[(top, top), (bottom, bottom)], (0, 0), 0, 17).is_empty()
+        );
         for popup in [Rect::new(0, 1, 1, 1), Rect::new(16, 0, 1, 1)] {
-            assert!(find_wrapped(&b, &targets, &[(a, a), (popup, popup)], 0, 0..1).is_empty());
+            assert!(
+                find_wrapped(&b, &targets, &[(a, a), (popup, popup)], (0, 0), 0, 17).is_empty()
+            );
         }
         assert_eq!(
-            find_wrapped(&b, &targets, &whole(&b), 0, 0..1).len(),
+            find_wrapped(&b, &targets, &whole(&b), (0, 0), 0, 17).len(),
             2,
             "one unobscured panel"
         );
@@ -2067,8 +2134,9 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             &b,
             &strs(&[WRAPPED_WEB, "notes/long-files-name.md"]),
             &whole(&b),
+            (0, 0),
             0,
-            0..3,
+            17,
         );
         assert!(found.iter().all(|l| !is_md(&l.target)));
         assert_eq!(found.len(), 2, "only the web address spans rows");
@@ -2125,7 +2193,58 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         assert_eq!(b.area, Rect::new(0, 0, 20, 1_000));
         let target = [format!("https://x.test/{}", "b".repeat(19_985))];
         let start = std::time::Instant::now();
-        assert!(find_wrapped(&b, &target, &whole(&b), 0, 0..999).is_empty());
+        assert!(find_wrapped(&b, &target, &whole(&b), (0, 0), 0, 20).is_empty());
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(250),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn obscured_address_does_not_link_to_its_shorter_prefix() {
+        let rows = [
+            "https://x.test/aaaaa",
+            "b...................",
+            "....................",
+            "z",
+        ];
+        let b = buf(&rows);
+        assert_eq!(b.area, Rect::new(0, 0, 20, 4));
+        let popup = Rect::new(0, 3, 1, 1);
+        let targets = [rows.concat(), "https://x.test/aaaaab".into()];
+        let found = find_wrapped(
+            &b,
+            &targets,
+            &[(b.area, b.area), (popup, popup)],
+            (0, 0),
+            0,
+            20,
+        );
+        assert!(found.is_empty(), "{found:?}");
+
+        // An independently noted copy of the first row can link elsewhere.
+        // Inside the obscured run it is still only a fragment.
+        let targets = [rows.concat(), rows[0].into()];
+        let found = find_wrapped(
+            &b,
+            &targets,
+            &[(b.area, b.area), (popup, popup)],
+            (0, 0),
+            0,
+            20,
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn repeated_web_prefixes_do_not_rescan_a_tall_buffer() {
+        let row = "https://x.test/aaaaa";
+        let b = buf(&[row; 1_000]);
+        assert_eq!(b.area, Rect::new(0, 0, 20, 1_000));
+        let target = [format!("{}z", row.repeat(1_000))];
+        let start = std::time::Instant::now();
+        assert!(find_wrapped(&b, &target, &whole(&b), (0, 0), 0, 20).is_empty());
         assert!(
             start.elapsed() < std::time::Duration::from_millis(250),
             "{:?}",
@@ -2222,6 +2341,35 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         let (rows, _) = draw_at(&d, 60, 14);
         assert!(rows[13].contains("missing.md was refused"), "{rows:?}");
         assert!(rows[12].contains(target), "{rows:?}");
+    }
+
+    #[test]
+    fn hover_leaves_the_action_result_popup_intact() {
+        let dir = scratch("hover-action-result");
+        let target = format!("https://x.test/{}", "a".repeat(105));
+        let mut d = text_board(&dir, &format!("[Guide]({target})"));
+        d.hold_still();
+        d.popup = Some(Popup::Result {
+            title: "Action result".into(),
+            lines: strs(&[
+                "Result one",
+                "Result two",
+                "Result three",
+                "Last result line",
+            ]),
+            error: false,
+            scroll: 0,
+        });
+        d.status = Some(("Action finished".into(), false));
+        let (before, _) = draw_at(&d, 100, 8);
+        let hits = d.hits.borrow().clone();
+        assert_eq!(at(&before, "Guide"), (1, 2));
+        at(&before, "Last result line");
+        at(&before, "Action finished");
+        d.pointer = Some(Position::new(1, 2));
+        let (after, _) = draw_at(&d, 100, 8);
+        assert_eq!(after, before);
+        assert_eq!(*d.hits.borrow(), hits);
     }
 
     #[test]

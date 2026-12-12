@@ -1,5 +1,7 @@
 //! faceplate patch: shared Paragraph word wrap for the reader and Text.
 
+pub mod web;
+
 use ratatui::{buffer::Buffer, layout::Rect, style::{Color, Modifier, Style}, text::{Line, Span}, widgets::{Paragraph, Widget, Wrap}};
 
 /// `lines` wrapped at width `w`: the scratch buffer they were drawn into,

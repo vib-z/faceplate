@@ -2,6 +2,7 @@
 //! its title, its notes in Markdown (the first lines; Enter opens it all),
 //! and an incident's stages.
 
+use a2ui_tui::wrap::web::{Address, Layout};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -11,7 +12,7 @@ use ratatui::{
 
 use super::super::motion::State;
 use super::super::motion::enter;
-use super::super::{Dash, Hit, Popup};
+use super::super::{Dash, Hit, Popup, markdown};
 use super::cells as width;
 use crate::dash::cards::Card;
 use crate::dash::cards::changelog::{Entry, STAGES};
@@ -23,10 +24,10 @@ const NOTES: usize = 3;
 /// A rendered line in lines of at most `w` cells, broken between words, a
 /// bullet's text hanging under its first word. A word longer than a line
 /// is cut.
-fn wrap(l: Line<'static>, w: usize) -> Vec<(Line<'static>, Option<usize>)> {
+fn wrap(l: Line<'static>, w: usize) -> Vec<Line<'static>> {
     let cells: Vec<(char, Style)> = l.spans.iter().flat_map(|s| s.content.chars().map(move |c| (c, s.style))).collect();
     if cells.len() <= w {
-        return vec![(l, None)];
+        return vec![l];
     }
     let lead = cells.iter().take_while(|c| c.0 == ' ').count();
     let marker = cells[lead..].iter().take_while(|c| c.0 != ' ').count();
@@ -46,27 +47,23 @@ fn wrap(l: Line<'static>, w: usize) -> Vec<(Line<'static>, Option<usize>)> {
         }
         let word = &cells[k..end];
         if line.len() > hang && line.len() + word.len() > w {
-            out.push((std::mem::replace(&mut line, pad()), None));
+            out.push(std::mem::replace(&mut line, pad()));
             line.extend(word.iter().skip_while(|c| c.0 == ' '));
         } else {
             line.extend_from_slice(word);
         }
         while line.len() > w {
             let rest = line.split_off(w);
-            let continued = !line[w - 1].0.is_whitespace() && !rest[0].0.is_whitespace();
-            out.push((
-                std::mem::replace(&mut line, pad()),
-                continued.then_some(hang),
-            ));
+            out.push(std::mem::replace(&mut line, pad()));
             line.extend(rest);
         }
         k = end;
     }
     if line.len() > hang {
-        out.push((line, None));
+        out.push(line);
     }
     out.into_iter()
-        .map(|(cs, continuation)| {
+        .map(|cs| {
             let mut spans: Vec<Span<'static>> = vec![];
             for (c, st) in cs {
                 match spans.last_mut() {
@@ -74,7 +71,7 @@ fn wrap(l: Line<'static>, w: usize) -> Vec<(Line<'static>, Option<usize>)> {
                     _ => spans.push(Span::styled(c.to_string(), st)),
                 }
             }
-            (Line::from(spans), continuation)
+            Line::from(spans)
         })
         .collect()
 }
@@ -85,7 +82,6 @@ struct Row {
     spans: Vec<Span<'static>>,
     entry: usize,
     head: bool,
-    continuation: Option<usize>,
 }
 
 impl Dash {
@@ -132,10 +128,17 @@ impl Dash {
 
     /// The rows of every entry, rail excluded: `notes` lines of each one's
     /// notes at most.
-    fn changelog_rows(&self, e: &[Entry], w: usize, notes: usize, color: Color) -> Vec<Row> {
+    fn changelog_rows(
+        &self,
+        e: &[Entry],
+        w: usize,
+        notes: usize,
+        color: Color,
+    ) -> (Vec<Row>, Vec<Address>) {
         let pal = &self.palette;
         let now = self.wall();
         let mut out = vec![];
+        let mut addresses = vec![];
         for (k, x) in e.iter().enumerate() {
             // The header drops its age, then its tag, then its day.
             let parts = x.head_parts(now);
@@ -171,7 +174,6 @@ impl Dash {
                 spans,
                 entry: k,
                 head: true,
-                continuation: None,
             });
             if x.version.is_some()
                 && let Some(t) = &x.title
@@ -183,7 +185,6 @@ impl Dash {
                     )],
                     entry: k,
                     head: false,
-                    continuation: None,
                 });
             }
             if x.stage().is_some() || x.status.is_some() {
@@ -191,27 +192,34 @@ impl Dash {
                     spans: self.stages(x, w),
                     entry: k,
                     head: false,
-                    continuation: None,
                 });
             }
             // Notes wrap; their blank lines are for the whole entry.
-            let lines: Vec<_> = super::super::markdown::render(&x.body, pal, w as u16)
-                .into_iter()
-                .filter(|l| l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty()))
-                .flat_map(|l| wrap(l, w))
-                .collect();
+            let mut layout = Layout::default();
+            let mut lines: Vec<_> =
+                markdown::render_for_layout(&x.body, pal, w as u16, &mut layout)
+                    .into_iter()
+                    .filter(|l| {
+                        l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty())
+                    })
+                    .flat_map(|l| wrap(l, w))
+                    .collect();
+            let laid_out = layout.finish(&mut lines);
             let n = lines.len();
             let shown = if n > notes {
                 notes.saturating_sub(1)
             } else {
                 notes
             };
-            for (i, (line, continuation)) in lines.into_iter().take(shown).enumerate() {
+            if let Ok(y) = u16::try_from(out.len()) {
+                let view = Rect::new(0, 0, w as u16, u16::try_from(shown).unwrap_or(u16::MAX));
+                addresses.extend(markdown::visible_web(&laid_out, view, (0, y).into()));
+            }
+            for line in lines.into_iter().take(shown) {
                 out.push(Row {
                     spans: line.spans,
                     entry: k,
                     head: false,
-                    continuation: continuation.filter(|_| i + 1 < shown),
                 });
             }
             if n > notes {
@@ -223,7 +231,6 @@ impl Dash {
                     )],
                     entry: k,
                     head: false,
-                    continuation: None,
                 });
             }
             if k + 1 < e.len() {
@@ -231,15 +238,14 @@ impl Dash {
                     spans: vec![],
                     entry: k,
                     head: false,
-                    continuation: None,
                 });
             }
         }
-        out
+        (out, addresses)
     }
 
     pub(in crate::dash::ui) fn changelog_height(&self, e: &[Entry]) -> u16 {
-        (self.changelog_rows(e, 60, NOTES, Color::Reset).len() as u16 + 2).clamp(5, 24)
+        (self.changelog_rows(e, 60, NOTES, Color::Reset).0.len() as u16 + 2).clamp(5, 24)
     }
 
     pub(in crate::dash::ui) fn draw_changelog(&self, f: &mut Frame, i: usize, r: Rect, e: &[Entry], color: Color, hovered: Option<usize>) {
@@ -250,7 +256,7 @@ impl Dash {
             return self.quiet(f, r, "no entries yet");
         }
         let notes = if self.print { usize::MAX } else { NOTES };
-        let mut rows = self.changelog_rows(e, w - 2, notes, color);
+        let (mut rows, addresses) = self.changelog_rows(e, w - 2, notes, color);
         let sel = ps.selected.min(e.len() - 1);
         // Printed: the newest entries in full, then a count of the rest.
         if self.print && rows.len() > h {
@@ -267,7 +273,6 @@ impl Dash {
                     spans: vec![Span::styled(format!("+{rest} older"), self.st(pal.muted))],
                     entry: e.len(),
                     head: false,
-                    continuation: None,
                 });
             }
         }
@@ -296,7 +301,7 @@ impl Dash {
         let mut seen_new = 0;
         let buf = f.buffer_mut();
         let mut y = r.y;
-        let mut previous_wrap = None;
+        let mut painted = vec![None; rows.len()];
         for (dy, row) in rows.iter().enumerate().skip(top).take(h) {
             if dy - top >= reach {
                 break;
@@ -305,7 +310,6 @@ impl Dash {
             if row.entry < e.len() && fresh(&e[x]) {
                 seen_new += 1;
                 if seen_new > opened {
-                    previous_wrap = None;
                     continue;
                 }
             }
@@ -339,20 +343,26 @@ impl Dash {
                 line = line.patch_style(Style::default().add_modifier(Modifier::BOLD));
             }
             buf.set_line(r.x + 2, y, &line, r.width - 2);
-            if let Some((entry, indent)) = previous_wrap
-                && entry == row.entry
-            {
-                super::super::markdown::note_wrap(
-                    Hit::Panel(i),
-                    Rect::new(r.x + 2, y - 1, r.width - 2, 1),
-                    r.x + 2 + indent as u16,
-                );
-            }
-            previous_wrap = row.continuation.map(|indent| (row.entry, indent));
             if row.entry < e.len() {
+                painted[dy] = Some(y);
                 self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, x));
             }
             y += 1;
+        }
+        for mut address in addresses {
+            address.parts.retain_mut(|part| {
+                if let Some(&Some(y)) = painted.get(usize::from(part.y)) {
+                    part.x += r.x + 2;
+                    part.y = y;
+                    true
+                } else {
+                    address.complete = false;
+                    false
+                }
+            });
+            if !address.parts.is_empty() {
+                markdown::note_web(Hit::Panel(i), address);
+            }
         }
     }
 

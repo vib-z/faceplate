@@ -1494,7 +1494,7 @@ impl Dash {
         let tab = self.tab.get();
         markdown::take();
         markdown::take_labels();
-        markdown::take_wraps();
+        markdown::take_web();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
@@ -1503,7 +1503,7 @@ impl Dash {
         if self.counted_flashes() || self.tab.get() != tab {
             f.buffer_mut().reset();
             markdown::take_labels();
-            markdown::take_wraps();
+            markdown::take_web();
             self.draw_frame(f);
         }
         self.frame_links(f.buffer_mut());
@@ -1657,6 +1657,9 @@ impl Dash {
     }
 
     fn draw_link_destination(&self, f: &mut Frame) {
+        if self.popup.is_some() {
+            return;
+        }
         let Some(pointer) = self.pointer else {
             return;
         };
@@ -1676,7 +1679,18 @@ impl Dash {
         let overlay = Rect::new(area.x, bottom - height, area.width, height);
         // If the preview covers the hovered label, the painted cells
         // under that pointer still open the address on display.
-        links.retain(|l| l.label_only && l.area.contains(pointer) || !overlay.intersects(l.area));
+        let covered_wraps: std::collections::HashSet<_> = links
+            .iter()
+            .filter(|link| overlay.intersects(link.area))
+            .filter_map(|link| link.wrap_start)
+            .collect();
+        links.retain(|link| {
+            link.label_only && link.area.contains(pointer)
+                || (!overlay.intersects(link.area)
+                    && !link
+                        .wrap_start
+                        .is_some_and(|start| covered_wraps.contains(&start)))
+        });
         self.hits.borrow_mut().retain_mut(|(r, _)| {
             if overlay.intersects(*r) {
                 r.height = overlay.y.saturating_sub(r.y);
@@ -2785,7 +2799,7 @@ impl Dash {
         }
         #[cfg(test)]
         TEXT_WRAPS.with(|n| n.set(n.get() + 1));
-        let lines = self.text_panel_lines(i, t, inner, &mut vec![]);
+        let lines = self.text_panel_lines(i, t, inner, &mut vec![], &mut Default::default());
         let rows = reader::wrap(lines, inner, false).rows.len().max(seen.map_or(0, |s| s.1));
         // ponytail: forgets every width at once past a few per panel; a
         // resize after that measures each text once more.
@@ -2801,20 +2815,28 @@ impl Dash {
         self.label_links.get() && panel.kind == Kind::Text && panel.source.is_none()
     }
 
-    fn text_panel_lines(&self, i: usize, text: &str, width: u16, targets: &mut Vec<String>) -> Vec<Line<'static>> {
+    fn text_panel_lines(
+        &self,
+        i: usize,
+        text: &str,
+        width: u16,
+        targets: &mut Vec<String>,
+        layout: &mut a2ui_tui::wrap::web::Layout,
+    ) -> Vec<Line<'static>> {
         if self.hide_web_addresses(i) {
             let text = crate::translate::truncate(text);
-            markdown::render_labels(&text, &self.palette, width, targets)
+            markdown::render_labels(&text, &self.palette, width, targets, layout)
         } else {
             let text = crate::translate::clean(text);
-            markdown::render(&text, &self.palette, width)
+            markdown::render_for_layout(&text, &self.palette, width, layout)
         }
     }
 
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let mut targets = vec![];
-        let lines = self.text_panel_lines(i, text, r.width, &mut targets);
-        let (wrapped, breaks) = markdown::wrap(lines, r.width);
+        let mut layout = a2ui_tui::wrap::web::Layout::default();
+        let lines = self.text_panel_lines(i, text, r.width, &mut targets, &mut layout);
+        let (wrapped, addresses) = markdown::wrap(lines, r.width, &layout);
         let all = wrapped.rows.len();
         // Rewrapped wider, an old offset can pass the end: keep the last lines.
         let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize));
@@ -2828,15 +2850,9 @@ impl Dash {
             .collect();
         let painted = Rect::new(r.x, r.y, r.width, shown.len() as u16);
         let visible = self.unveiled(i, painted).height as usize;
-        for y in breaks
-            .into_iter()
-            .filter(|&y| y >= scroll && y + 1 < scroll + visible)
-        {
-            markdown::note_wrap(
-                Hit::Panel(i),
-                Rect::new(r.x, r.y + (y - scroll) as u16, r.width, 1),
-                r.x,
-            );
+        let view = Rect::new(0, scroll as u16, r.width, visible as u16);
+        for address in markdown::visible_web(&addresses, view, r.as_position()) {
+            markdown::note_web(Hit::Panel(i), address);
         }
         if !targets.is_empty() {
             for (y, row) in shown.iter_mut().enumerate() {

@@ -10,22 +10,22 @@
 //! the frame finds them on screen, to make them clickable.
 
 use ratatui::{
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
 };
 
 use crate::dash::command;
 use crate::theme::Palette;
 
-use super::{Hit, links::SoftWrap};
+use super::Hit;
+use a2ui_tui::wrap::web::{Address, Layout, SpanKind, bare_word};
 
 pub(super) const MAX_HIDDEN_ADDRESS: usize = 120;
 
 thread_local! {
     static NOTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
-    static WRAPS: std::cell::RefCell<Vec<(Hit, SoftWrap)>> = const { std::cell::RefCell::new(vec![]) };
+    static WEB: std::cell::RefCell<Vec<(Hit, Address)>> = const { std::cell::RefCell::new(vec![]) };
     static LABELS: std::cell::RefCell<Vec<(usize, super::links::Link)>> = const { std::cell::RefCell::new(vec![]) };
 }
 
@@ -39,78 +39,62 @@ pub(super) fn take_labels() -> Vec<(usize, super::links::Link)> {
     LABELS.with(|labels| std::mem::take(&mut *labels.borrow_mut()))
 }
 
-/// Word continuations painted since the last call, in screen coordinates.
-pub(super) fn take_wraps() -> Vec<(Hit, SoftWrap)> {
-    WRAPS.with(|wraps| std::mem::take(&mut *wraps.borrow_mut()))
+/// Addresses placed in this frame, including any visible pieces of a clipped address.
+pub(super) fn take_web() -> Vec<(Hit, Address)> {
+    WEB.with(|web| std::mem::take(&mut *web.borrow_mut()))
 }
 
-pub(super) fn note_wrap(owner: Hit, before: Rect, next_x: u16) {
-    WRAPS.with(|wraps| {
-        wraps
-            .borrow_mut()
-            .push((owner, SoftWrap { before, next_x }))
+pub(super) fn note_web(owner: Hit, address: Address) {
+    WEB.with(|web| web.borrow_mut().push((owner, address)));
+}
+
+pub(super) fn visible_web(
+    addresses: &[Address],
+    view: Rect,
+    at: Position,
+) -> impl Iterator<Item = Address> {
+    addresses.iter().filter_map(move |address| {
+        if address.parts.last().unwrap().y < view.top() || address.parts[0].y >= view.bottom() {
+            return None;
+        }
+        let mut address = address.clone();
+        address.crop(view);
+        for part in &mut address.parts {
+            part.x = at.x + (part.x - view.x);
+            part.y = at.y + (part.y - view.y);
+        }
+        (!address.parts.is_empty()).then_some(address)
+    })
+}
+
+// The parser uses these until the address layout assigns real scratch
+// tags. Indexed colours are distinct from the RGB tags used by both layouts.
+const EXPLICIT_WEB: Color = Color::Indexed(255);
+const PLAIN_LABEL: Color = Color::Indexed(254);
+
+fn tag_web(layout: &mut Layout, lines: &mut [Line<'_>]) {
+    layout.tag(lines, |span| match span.style.underline_color {
+        Some(EXPLICIT_WEB) => {
+            span.style.underline_color = None;
+            SpanKind::Address
+        }
+        Some(PLAIN_LABEL) => {
+            span.style.underline_color = None;
+            SpanKind::Ignore
+        }
+        Some(Color::Rgb(..)) => SpanKind::Ignore,
+        _ => SpanKind::Plain,
     });
 }
 
-/// Wrap the logical Markdown lines and keep the row indices where a word
-/// continues onto the next row. Paragraph wraps each input line separately.
-pub(super) fn wrap(lines: Vec<Line<'static>>, width: u16) -> (a2ui_tui::wrap::Wrapped, Vec<usize>) {
-    let wrapped = a2ui_tui::wrap::wrap(lines.clone(), width, false);
-    let mut breaks = vec![];
-    let mut start = 0;
-    for line in lines {
-        if start >= wrapped.first.len() {
-            break;
-        }
-        let count = if line.width() <= usize::from(width) {
-            1
-        } else {
-            Paragraph::new(line.clone())
-                .wrap(Wrap { trim: false })
-                .line_count(width)
-        };
-        let from = wrapped.first[start];
-        start += count;
-        let end = wrapped
-            .first
-            .get(start)
-            .copied()
-            .unwrap_or(wrapped.rows.len());
-        if end - from > 1 {
-            word_breaks(&line, &wrapped.rows[from..end], from, &mut breaks);
-        }
-    }
-    (wrapped, breaks)
-}
-
-/// Paragraph can discard spaces at a wrap. Record a continuation only
-/// when both sides are adjacent in the input word, too.
-fn word_breaks(line: &Line<'_>, rows: &[Line<'_>], from: usize, breaks: &mut Vec<usize>) {
-    let mut source = line.styled_graphemes(Style::default()).peekable();
-    let mut previous_is_word = false;
-    for (i, row) in rows.iter().enumerate() {
-        let mut drawn = row.styled_graphemes(Style::default()).peekable();
-        if i > 0
-            && previous_is_word
-            && drawn.peek().is_some_and(|g| !g.is_whitespace())
-            && drawn.peek().map(|g| g.symbol) == source.peek().map(|g| g.symbol)
-        {
-            breaks.push(from + i - 1);
-        }
-        previous_is_word = false;
-        for g in drawn {
-            while source
-                .peek()
-                .is_some_and(|s| s.is_whitespace() && s.symbol != g.symbol)
-            {
-                source.next();
-            }
-            if source.next().is_none_or(|s| s.symbol != g.symbol) {
-                return;
-            }
-            previous_is_word = !g.is_whitespace();
-        }
-    }
+pub(super) fn wrap(
+    lines: Vec<Line<'static>>,
+    width: u16,
+    layout: &Layout,
+) -> (a2ui_tui::wrap::Wrapped, Vec<Address>) {
+    let mut wrapped = a2ui_tui::wrap::wrap(lines, width, false);
+    let addresses = layout.finish(&mut wrapped.rows);
+    (wrapped, addresses)
 }
 
 /// The wrapper preserves styles when it splits or joins spans. Use that
@@ -121,7 +105,13 @@ fn label_tag(index: usize) -> Color {
     Color::Rgb(r, g, b)
 }
 
-pub(super) fn note_labels(row: &mut Line<'_>, panel: Option<usize>, mut x: u16, y: u16, targets: &[String]) {
+pub(super) fn note_labels(
+    row: &mut Line<'_>,
+    panel: Option<usize>,
+    mut x: u16,
+    y: u16,
+    targets: &[String],
+) {
     for span in &mut row.spans {
         let width = span.width() as u16;
         if let Some(Color::Rgb(r, g, b)) = span.style.underline_color {
@@ -129,9 +119,10 @@ pub(super) fn note_labels(row: &mut Line<'_>, panel: Option<usize>, mut x: u16, 
             let index = u32::from_be_bytes([0, r, g, b]) as usize;
             if width > 0 && let Some(panel) = panel {
                 let link = super::links::Link {
-                    target: targets[index].clone(),
+                    target: targets[index].as_str().into(),
                     area: Rect::new(x, y, width, 1),
                     label_only: true,
+                    wrap_start: None,
                 };
                 LABELS.with(|labels| labels.borrow_mut().push((panel, link)));
             }
@@ -152,42 +143,72 @@ pub fn note(t: &str) {
 fn note_word(chars: &[char]) {
     let end = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
     let word: String = chars[..end].iter().collect();
-    let mut w = word.trim_start_matches(['(', '[', '"', '\'', '*', '_', '`', '|']);
-    loop {
-        let t = w.trim_end_matches(['.', ',', ';', ':', '!', '?', '`', '*', '_', '"', '\'', '|']);
-        // A closing bracket stays when it closes one the word opened.
-        let t = match t.chars().last() {
-            Some(c @ (')' | ']')) if t.matches(c).count() > t.matches(if c == ')' { '(' } else { '[' }).count() => {
-                &t[..t.len() - 1]
-            }
-            _ => t,
-        };
-        if t == w {
-            break;
-        }
-        w = t;
-    }
-    note(w);
+    note(bare_word(&word));
 }
 
 /// Notes bare links in the cells a server-drawn panel actually shows.
-pub(super) fn note_buffer(buf: &ratatui::buffer::Buffer, area: ratatui::layout::Rect) {
+pub(super) fn note_buffer(buf: &ratatui::buffer::Buffer, area: Rect, addresses: &[Address]) {
+    let mut recorded = vec![vec![false; usize::from(area.width)]; usize::from(area.height)];
+    for part in addresses.iter().flat_map(|address| &address.parts) {
+        let part = part.intersection(area);
+        if !part.is_empty() {
+            recorded[usize::from(part.y - area.y)]
+                [usize::from(part.x - area.x)..usize::from(part.right() - area.x)]
+                .fill(true);
+        }
+    }
     for y in area.top()..area.bottom() {
-        let row: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
-        for word in row.split_whitespace() {
-            note_word(&word.chars().collect::<Vec<_>>());
+        let row = &recorded[usize::from(y - area.y)];
+        let mut word = String::new();
+        let mut in_record = false;
+        for x in area.left()..=area.right() {
+            let symbol = if x == area.right() {
+                " "
+            } else {
+                buf[(x, y)].symbol()
+            };
+            if symbol.trim().is_empty() {
+                let target = bare_word(&word);
+                if !in_record || super::links::is_md(target) {
+                    note(target);
+                }
+                word.clear();
+                in_record = false;
+            } else {
+                in_record |= row[usize::from(x - area.x)];
+                word.push_str(symbol);
+            }
         }
     }
 }
 
-/// Draws `text` as lines; a rule is `width` wide.
-pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
-    lines(text, pal, width, &mut vec![], None)
+/// Draws `text` as lines and tags web destinations for the layout.
+pub(super) fn render_for_layout(
+    text: &str,
+    pal: &Palette,
+    width: u16,
+    layout: &mut Layout,
+) -> Vec<Line<'static>> {
+    lines(text, pal, width, &mut vec![], None, layout)
+}
+
+#[cfg(test)]
+fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
+    let mut layout = Layout::default();
+    let mut rows = render_for_layout(text, pal, width, &mut layout);
+    layout.finish(&mut rows);
+    rows
 }
 
 /// Renders the spec's own prose with its eligible web addresses hidden.
-pub(super) fn render_labels(text: &str, pal: &Palette, width: u16, targets: &mut Vec<String>) -> Vec<Line<'static>> {
-    let mut rows = lines(text, pal, width, &mut vec![], Some(targets));
+pub(super) fn render_labels(
+    text: &str,
+    pal: &Palette,
+    width: u16,
+    targets: &mut Vec<String>,
+    layout: &mut Layout,
+) -> Vec<Line<'static>> {
+    let mut rows = lines(text, pal, width, &mut vec![], Some(targets), layout);
     // The label-only decision sees the original text. Paint the same
     // control-character sanitisation as the rest of the text panels.
     for span in rows.iter_mut().flat_map(|row| &mut row.spans) {
@@ -196,15 +217,17 @@ pub(super) fn render_labels(text: &str, pal: &Palette, width: u16, targets: &mut
     rows
 }
 
-/// `render` for a caller that keeps the lines and draws only some: for
-/// each source line, the lines drawn for it (one, but a table's rows draw
-/// several and its delimiter row may draw none) and the notes they made,
-/// which are taken out of the frame's list; `note_again` puts back those of
-/// the lines drawn.
-pub fn render_by_line(text: &str, pal: &Palette, width: u16) -> Vec<(Vec<Line<'static>>, Vec<String>)> {
+/// `render_for_layout` for a caller that keeps the lines and draws only some.
+/// Keep each source line's rows and notes together, for scrolling and resize.
+pub(super) fn render_by_line(
+    text: &str,
+    pal: &Palette,
+    width: u16,
+    layout: &mut Layout,
+) -> Vec<(Vec<Line<'static>>, Vec<String>)> {
     let from = noted();
     let mut starts = vec![];
-    let out = lines(text, pal, width, &mut starts, None);
+    let out = lines(text, pal, width, &mut starts, None, layout);
     let made = NOTED.with(|n| n.borrow_mut().split_off(from));
     let mut each: Vec<(Vec<Line<'static>>, Vec<String>)> = text.lines().map(|_| (vec![], vec![])).collect();
     let ends = starts.iter().skip(1).map(|s| s.1).chain([from + made.len()]);
@@ -233,6 +256,7 @@ fn lines(
     width: u16,
     starts: &mut Vec<(usize, usize)>,
     mut targets: Option<&mut Vec<String>>,
+    layout: &mut Layout,
 ) -> Vec<Line<'static>> {
     let mut prose = |text: &str, style| inline_links(text, style, pal, targets.as_deref_mut());
     let st = |c| Style::default().fg(c);
@@ -245,7 +269,7 @@ fn lines(
             continue;
         }
         if fence.is_none()
-            && let Some(n) = table(&src, i, pal, width, &mut out, starts)
+            && let Some(n) = table(&src, i, pal, width, &mut out, starts, layout)
         {
             skip = i + n;
             continue;
@@ -332,6 +356,7 @@ fn lines(
         l.extend(prose(t, body));
         out.push(Line::from(l));
     }
+    tag_web(layout, &mut out);
     out
 }
 
@@ -375,6 +400,7 @@ fn table(
     width: u16,
     out: &mut Vec<Line<'static>>,
     starts: &mut Vec<(usize, usize)>,
+    layout: &mut Layout,
 ) -> Option<usize> {
     if !src[i].contains('|') || !delimiter_row(src.get(i + 1)?) {
         return None;
@@ -456,6 +482,9 @@ fn table(
                 let mut cut = wrap_cell(&inline(h, head, pal), 39);
                 let mut l = cut.remove(0);
                 if !cut.is_empty() {
+                    for span in &mut l {
+                        span.style = span.style.underline_color(PLAIN_LABEL);
+                    }
                     l.push(Span::styled("…", head));
                 }
                 if !l.is_empty() {
@@ -491,8 +520,19 @@ fn table(
         }
         return Some(end - i);
     };
-    let wrapped: Vec<Vec<Vec<Vec<Span<'static>>>>> =
-        cells.iter().map(|row| row.iter().zip(&cols).map(|(c, &w)| wrap_cell(c, w)).collect()).collect();
+    let wrapped: Vec<Vec<Vec<Vec<Span<'static>>>>> = cells
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .zip(&cols)
+                .map(|(cell, &w)| {
+                    let mut line = Line::from(cell);
+                    tag_web(layout, std::slice::from_mut(&mut line));
+                    wrap_cell(&line.spans, w)
+                })
+                .collect()
+        })
+        .collect();
     let tall = wrapped.iter().skip(1).any(|row| row.iter().any(|c| c.len() > 1));
     let rule = |l: &str, m: &str, r: &str| {
         let mid: Vec<String> = cols.iter().map(|&w| "─".repeat(w + 2)).collect();
@@ -707,7 +747,13 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                     flush(&mut buf, &mut out, style(bold, em));
                     let code: String = chars[k + 1..end].iter().collect();
                     note(&code);
-                    out.push(Span::styled(code, base.fg(pal.accent)));
+                    let st = base.fg(pal.accent);
+                    let st = if super::links::is_web(&code) {
+                        st.underline_color(EXPLICIT_WEB)
+                    } else {
+                        st
+                    };
+                    out.push(Span::styled(code, st));
                     k = end + 1;
                     continue;
                 }
@@ -743,7 +789,13 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                     let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
                     if drawn.is_empty() && (super::links::is_web(&url) || super::links::is_md(&url)) {
                         note(&url);
-                        out.push(Span::styled(url, base.fg(pal.accent).add_modifier(Modifier::UNDERLINED)));
+                        let st = base.fg(pal.accent).add_modifier(Modifier::UNDERLINED);
+                        let st = if super::links::is_web(&url) {
+                            st.underline_color(EXPLICIT_WEB)
+                        } else {
+                            st
+                        };
+                        out.push(Span::styled(url, st));
                         k = e + 1;
                         continue;
                     }
@@ -780,9 +832,24 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                         continue;
                     }
                     note(&url);
-                    out.push(Span::styled(label.clone(), link));
+                    let web = super::links::is_web(&url);
+                    let label_style = if web && url == label {
+                        link.underline_color(EXPLICIT_WEB)
+                    } else if other || invisible || !web {
+                        link.underline_color(PLAIN_LABEL)
+                    } else {
+                        link
+                    };
+                    out.push(Span::styled(label.clone(), label_style));
                     if !url.is_empty() && url != label {
-                        out.push(Span::styled(format!(" ‹{url}›"), base.fg(pal.muted)));
+                        let st = base.fg(pal.muted);
+                        if web {
+                            out.push(Span::styled(" ‹", st));
+                            out.push(Span::styled(url, st.underline_color(EXPLICIT_WEB)));
+                            out.push(Span::styled("›", st));
+                        } else {
+                            out.push(Span::styled(format!(" ‹{url}›"), st));
+                        }
                     }
                     k = e + 1;
                     continue;
@@ -796,7 +863,9 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                         flush(&mut buf, &mut out, style(bold, em));
                         out.push(Span::styled(
                             url,
-                            base.fg(pal.accent).add_modifier(Modifier::UNDERLINED),
+                            base.fg(pal.accent)
+                                .add_modifier(Modifier::UNDERLINED)
+                                .underline_color(EXPLICIT_WEB),
                         ));
                         k = e + 1;
                         continue;
@@ -1102,7 +1171,7 @@ pub(in crate::dash::ui) mod tests {
         let pal = Palette::preset(crate::theme::Preset::Terminal);
         let t = "| alpha | beta |\n|---|---|\nafter";
         assert_eq!(text(&render(t, &pal, 8)), ["alpha", "beta", "after"]);
-        let each = render_by_line(t, &pal, 8);
+        let each = render_by_line(t, &pal, 8, &mut Layout::default());
         assert_eq!(each.iter().map(|e| e.0.len()).collect::<Vec<_>>(), [2, 0, 1]);
     }
 
@@ -1142,7 +1211,7 @@ pub(in crate::dash::ui) mod tests {
         let pal = Palette::preset(crate::theme::Preset::Terminal);
         take();
         for w in [160, 40, 18] {
-            let each = render_by_line(TABLE, &pal, w);
+            let each = render_by_line(TABLE, &pal, w, &mut Layout::default());
             assert_eq!(each.len(), TABLE.lines().count());
             let notes: Vec<&Vec<String>> = each.iter().map(|e| &e.1).collect();
             assert_eq!(notes[3], &["https://reddit.com/r/ClaudeCode"], "{w}");

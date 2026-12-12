@@ -8,7 +8,10 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use a2ui_tui::components::button::record_buttons;
+use a2ui_tui::{
+    components::button::record_buttons,
+    wrap::web::{self, Address},
+};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
@@ -21,7 +24,7 @@ use ratatui::{
 };
 use serde_json::Value;
 
-use super::super::{Dash, Effect, Hit};
+use super::super::{Dash, Effect, Hit, markdown};
 use crate::dash::cards::Card;
 use crate::dash::cards::a2ui::Ui;
 use crate::dash::model::PanelData;
@@ -39,6 +42,7 @@ pub struct Drawn {
     pub buttons: Vec<Option<(Rect, u16)>>,
     /// Each button's checks pass: it can be pressed.
     pub enabled: Vec<bool>,
+    addresses: Vec<Address>,
 }
 
 type Cache = Vec<(u16, Vec<Value>, Rc<Drawn>)>;
@@ -70,32 +74,50 @@ pub fn drawn(u: &Ui, width: u16) -> Rc<Drawn> {
 
 fn lay_out(u: &Ui, width: u16) -> Drawn {
     let Ok(s) = crate::ui::Surface::new(&u.messages) else {
-        return Drawn { buf: Buffer::empty(Rect::new(0, 0, width, 1)), buttons: vec![], enabled: vec![] };
+        return Drawn {
+            buf: Buffer::empty(Rect::new(0, 0, width, 1)),
+            buttons: vec![],
+            enabled: vec![],
+            addresses: vec![],
+        };
     };
     let rows = s.height(width).unwrap_or(1).clamp(1, MAX_ROWS);
     let area = Rect::new(0, 0, width, rows);
     // One render, which says where it drew each button.
     let mut t = Terminal::new(TestBackend::new(width, rows)).expect("test backend");
-    let (_, drawn) = record_buttons(|| t.draw(|f| s.draw(f, area, None)).map(|_| ()));
+    let ((_, drawn), addresses) =
+        web::record(|| record_buttons(|| t.draw(|f| s.draw(f, area, None)).map(|_| ())));
     let buf = t.backend().buffer().clone();
     let spot = |id: &str| drawn.iter().find(|d| d.id == id && !d.templated);
     let buttons = u.buttons.iter().map(|b| spot(&b.id).filter(|d| d.label_row < area.bottom()).map(|d| (d.area.intersection(area), d.label_row))).collect();
     let enabled = u.buttons.iter().map(|b| spot(&b.id).is_some_and(|d| d.enabled)).collect();
-    squeeze(buf, buttons, enabled)
+    squeeze(buf, buttons, enabled, addresses)
 }
 
 /// a2ui-tui gives every component a margin of a cell on each side, made for
 /// a full screen. In a box that is mostly air: drop each row that holds only
 /// spaces and vertical borders, and move the buttons with their rows.
-fn squeeze(buf: Buffer, buttons: Vec<Option<(Rect, u16)>>, enabled: Vec<bool>) -> Drawn {
+fn squeeze(
+    buf: Buffer,
+    buttons: Vec<Option<(Rect, u16)>>,
+    enabled: Vec<bool>,
+    mut addresses: Vec<Address>,
+) -> Drawn {
     let (w, h) = (buf.area.width, buf.area.height);
     let air = |y: u16| (0..w).all(|x| matches!(buf[(x, y)].symbol(), " " | "" | "│" | "┃" | "║"));
     let keep: Vec<u16> = (0..h).filter(|&y| !air(y)).collect();
     if keep.is_empty() {
-        return Drawn { buf: Buffer::empty(Rect::new(0, 0, w, 1)), buttons: vec![None; buttons.len()], enabled };
+        return Drawn {
+            buf: Buffer::empty(Rect::new(0, 0, w, 1)),
+            buttons: vec![None; buttons.len()],
+            enabled,
+            addresses: vec![],
+        };
     }
     let mut out = Buffer::empty(Rect::new(0, 0, w, keep.len() as u16));
+    let mut mapped = vec![None; usize::from(h)];
     for (ny, &y) in keep.iter().enumerate() {
+        mapped[usize::from(y)] = Some(ny as u16);
         for x in 0..w {
             out[(x, ny as u16)] = buf[(x, y)].clone();
         }
@@ -111,7 +133,25 @@ fn squeeze(buf: Buffer, buttons: Vec<Option<(Rect, u16)>>, enabled: Vec<bool>) -
             Some((Rect::new(b.x, first as u16, b.width, (last - first + 1) as u16), label))
         })
         .collect();
-    Drawn { buf: out, buttons, enabled }
+    addresses.retain_mut(|address| {
+        address.crop(buf.area);
+        address.parts.retain_mut(|part| {
+            if let Some(y) = mapped[usize::from(part.y)] {
+                part.y = y;
+                true
+            } else {
+                address.complete = false;
+                false
+            }
+        });
+        !address.parts.is_empty()
+    });
+    Drawn {
+        buf: out,
+        buttons,
+        enabled,
+        addresses,
+    }
 }
 
 impl Dash {
@@ -182,7 +222,13 @@ impl Dash {
         // only where the final frame shows it.
         let rows = Rect::new(r.x, r.y, r.width, used);
         let shown = self.unveiled(i, rows);
-        super::super::markdown::note_buffer(f.buffer_mut(), shown);
+        let view = Rect::new(0, top as u16, shown.width, shown.height);
+        let addresses: Vec<_> =
+            markdown::visible_web(&d.addresses, view, shown.as_position()).collect();
+        markdown::note_buffer(f.buffer_mut(), shown, &addresses);
+        for address in addresses {
+            markdown::note_web(Hit::Panel(i), address);
+        }
         let ps = &self.panels[i];
         for (k, (b, at)) in u.buttons.iter().zip(&d.buttons).enumerate() {
             let Some((at, label)) = at else { continue };
@@ -565,6 +611,34 @@ mod tests {
             key(&mut d, KeyCode::Char(shortcut));
             assert!(matches!(d.popup, Some(Popup::Confirm { .. })), "{shortcut}: {:?}", d.status);
         }
+    }
+
+    #[test]
+    fn a2ui_wrapped_web_address_links_only_to_the_full_target() {
+        use crate::dash::ui::links::tests::draw_at;
+        let target = format!("https://x.test/{}", "a".repeat(100));
+        let value = json!({"card": [
+            {"version": "v1.0", "createSurface": {"surfaceId": "deploy", "catalogId": "basic"}},
+            {"version": "v1.0", "updateComponents": {"surfaceId": "deploy", "components": [
+                {"id": "root", "component": "Column", "children": ["text"]},
+                {"id": "text", "component": "Text", "text": target},
+            ]}},
+        ]});
+        let d = fed(SPEC, value, 100);
+        d.hold_still();
+        let (_, mut buf) = draw_at(&d, 60, 14);
+        d.hyperlink(&mut buf);
+        let targets: Vec<_> = buf
+            .content
+            .iter()
+            .filter_map(|c| c.symbol().strip_prefix("\x1b]8;id="))
+            .map(|s| s.split_once(';').unwrap().1.split_once("\x1b\\").unwrap().0)
+            .collect();
+        assert!(
+            targets.iter().all(|&actual| actual == target),
+            "{targets:?}"
+        );
+        assert_eq!(targets.len(), target.len());
     }
 
     #[test]

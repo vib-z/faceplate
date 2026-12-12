@@ -21,5 +21,6 @@ Source changes, each marked `faceplate patch` in the code, because what a source
   not, with its visible label row, so a caller hit-tests the button only once the label is drawn.
 - `src/wrap.rs` and `src/components/text.rs`: Text and the board reader use the same wrap
   workaround for ratatui-widgets 0.3.2. Text measures the same wrapped rows it renders.
+- `src/wrap/web.rs`: Text can report the parts of each web address its layout paints.
 
 Drop this copy and depend on the published crate again once upstream makes chafa optional.

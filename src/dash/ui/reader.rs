@@ -9,7 +9,9 @@ use ratatui::{
     widgets::{Block, BorderType, Paragraph},
 };
 
-use super::links::{SoftWrap, SoftWraps, find};
+use a2ui_tui::wrap::web::{Address, Layout};
+
+use super::links::find;
 use super::{Dash, Hit, Popup, markdown};
 
 /// The reader's text drawn at one width: every screen row, wrapped once,
@@ -21,7 +23,14 @@ pub struct Drawn {
     rows: Vec<Line<'static>>,
     notes: Vec<Vec<String>>,
     first_rows: Vec<usize>,
-    breaks: Vec<usize>,
+    addresses: Vec<LineAddresses>,
+}
+
+#[derive(Debug, PartialEq)]
+struct LineAddresses {
+    base: usize,
+    end: usize,
+    addresses: Vec<Address>,
 }
 
 impl Drawn {
@@ -32,54 +41,55 @@ impl Drawn {
             rows: vec![],
             notes: vec![],
             first_rows: vec![0],
-            breaks: vec![],
+            addresses: vec![],
         };
-        for (mut lines, mut noted) in markdown::render_by_line(text, pal, w) {
-            // A line that fits is its own row, and draws its notes there.
-            if lines.len() == 1 && lines[0].width() <= w as usize {
-                noted.dedup();
-                d.rows.extend(lines.pop());
-                d.notes.push(noted);
-                d.first_rows.push(d.rows.len());
-                continue;
-            }
+        let mut layout = Layout::default();
+        for (mut lines, mut noted) in markdown::render_by_line(text, pal, w, &mut layout) {
             // A table's delimiter row may draw nothing.
             if lines.is_empty() {
                 d.first_rows.push(d.rows.len());
                 continue;
             }
-            // Wrapped, or a table row's lines: the notes are found in them.
-            let (wr, breaks) = markdown::wrap(lines, w);
             let base = d.rows.len();
-            d.breaks.extend(breaks.iter().map(|&y| base + y));
-            d.notes.extend(wr.rows.iter().map(|_| vec![]));
-            d.rows.extend(wr.rows);
-            if noted.is_empty() {
-                d.first_rows.push(d.rows.len());
-                continue;
-            }
-            noted.sort();
-            noted.dedup();
-            let mut wraps = SoftWraps::new();
-            for y in breaks {
-                if let Ok(row) = wr.first.binary_search(&y)
-                    && wr.first.get(row + 1) == Some(&(y + 1))
-                {
-                    wraps.entry(row as u16).or_default().push(SoftWrap {
-                        before: Rect::new(0, row as u16, w, 1),
-                        next_x: 0,
-                    });
-                }
-            }
-            for l in find(&wr.buf, &noted, &[(wr.area, wr.area)], &wraps) {
-                let row = &mut d.notes[base + wr.first[l.area.y as usize]];
-                if !row.contains(&l.target) {
-                    row.push(l.target);
+            if lines.len() == 1 && lines[0].width() <= usize::from(w) {
+                d.add_addresses(base, layout.finish(&mut lines));
+                noted.dedup();
+                d.rows.extend(lines);
+                d.notes.push(noted);
+            } else {
+                let (wr, addresses) = markdown::wrap(lines, w, &layout);
+                d.add_addresses(base, addresses);
+                d.notes.extend(wr.rows.iter().map(|_| vec![]));
+                d.rows.extend(wr.rows);
+                noted.sort();
+                noted.dedup();
+                // The scratch buffer still holds layout tags. Only link
+                // symbols matter to the existing one-row path lookup.
+                for l in find(&wr.buf, &noted, &[(wr.area, wr.area)], &[]) {
+                    let row = &mut d.notes[base + wr.first[l.area.y as usize]];
+                    if !row.iter().any(|target| target == l.target.as_ref()) {
+                        row.push(l.target.to_string());
+                    }
                 }
             }
             d.first_rows.push(d.rows.len());
         }
         d
+    }
+
+    fn add_addresses(&mut self, base: usize, addresses: Vec<Address>) {
+        if let Some(last) = addresses
+            .iter()
+            .filter_map(|a| a.parts.last())
+            .map(|part| part.bottom())
+            .max()
+        {
+            self.addresses.push(LineAddresses {
+                base,
+                end: base + usize::from(last),
+                addresses,
+            });
+        }
     }
 }
 
@@ -184,17 +194,17 @@ impl Dash {
         for n in &d.notes[top..end] {
             markdown::note_again(n);
         }
-        let first_break = d.breaks.partition_point(|&y| y < top);
-        for y in d.breaks[first_break..]
-            .iter()
-            .copied()
-            .take_while(|&y| y + 1 < end)
-        {
-            markdown::note_wrap(
-                Hit::Popup,
-                Rect::new(inner.x, inner.y + (y - top) as u16, inner.width, 1),
-                inner.x,
-            );
+        let first = d.addresses.partition_point(|group| group.end <= top);
+        for group in &d.addresses[first..] {
+            if group.base >= end {
+                break;
+            }
+            let from = top.saturating_sub(group.base);
+            let at = (inner.x, inner.y + group.base.saturating_sub(top) as u16).into();
+            let view = Rect::new(0, from as u16, w, (end - group.base.max(top)) as u16);
+            for address in markdown::visible_web(&group.addresses, view, at) {
+                markdown::note_web(Hit::Popup, address);
+            }
         }
         f.render_widget(Paragraph::new(d.rows[top..end].to_vec()), inner);
     }
@@ -302,7 +312,12 @@ mod tests {
         // As a frame of its first 100 lines: the rest is not drawn again.
         assert!(t <= K * screen + 50, "a frame of the reader on 1 MB took {t} ms, on its first 100 lines {screen} ms");
         let (x, y) = at(&rows, "https://x.dev/1 ");
-        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
+        assert!(
+            d.links
+                .borrow()
+                .iter()
+                .any(|l| l.target.as_ref() == "https://x.dev/1" && l.area.x == x && l.area.y == y)
+        );
         let (x, y) = at(&rows, "doc1.md");
         assert_eq!(d.md_at(x, y).as_deref(), Some("doc1.md"));
     }
@@ -330,7 +345,12 @@ mod tests {
         // As a frame of its first 10 KB: the line is not wrapped whole again.
         assert!(t <= K * screen + 50, "a frame of the reader on one 1 MB line took {t} ms, on its first 10 KB {screen} ms");
         let (x, y) = at(&rows, "https://x.dev/1 ");
-        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/1" && l.area.x == x && l.area.y == y));
+        assert!(
+            d.links
+                .borrow()
+                .iter()
+                .any(|l| l.target.as_ref() == "https://x.dev/1" && l.area.x == x && l.area.y == y)
+        );
         let (x, y) = at(&rows, "doc1.md");
         assert_eq!(d.md_at(x, y).as_deref(), Some("doc1.md"));
         // Further down, the links are still found.
@@ -411,15 +431,35 @@ mod tests {
             rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect::<String>()
         };
         for l in links.iter() {
-            assert!(["https://x.dev/r", "https://x.dev/agent", "plan.md"].contains(&l.target.as_str()), "{w}: unexpected {}:\n{screen}", l.target);
-            if l.target == "plan.md" {
+            assert!(
+                ["https://x.dev/r", "https://x.dev/agent", "plan.md"].contains(&l.target.as_ref()),
+                "{w}: unexpected {}:\n{screen}",
+                l.target
+            );
+            if l.target.as_ref() == "plan.md" {
                 assert_eq!(drawn(l), "plan.md", "{w}:\n{screen}");
             }
         }
-        for (target, labels) in [("https://x.dev/r", &["Reddit"][..]), ("https://x.dev/agent", &["the agent", "the", "agent"][..])] {
-            let address: String = links.iter().filter(|l| l.target == target).map(drawn)
-                .filter(|s| !labels.contains(&s.as_str())).collect();
-            assert!(address.is_empty() || address == target, "{w}: {target} tied to {address:?}:\n{screen}");
+        for (target, labels) in [
+            ("https://x.dev/r", &["Reddit"][..]),
+            ("https://x.dev/agent", &["the agent", "the", "agent"][..]),
+        ] {
+            let address: String = links
+                .iter()
+                .filter(|l| l.target.as_ref() == target)
+                .filter_map(|link| {
+                    let text = drawn(link);
+                    let is_address = link.wrap_start.map_or_else(
+                        || !labels.contains(&text.as_str()),
+                        |start| (link.area.y, link.area.x) >= (start.y, start.x),
+                    );
+                    is_address.then_some(text)
+                })
+                .collect();
+            assert!(
+                address.is_empty() || address == target,
+                "{w}: {target} tied to {address:?}:\n{screen}"
+            );
         }
     }
 
@@ -432,7 +472,14 @@ mod tests {
         assert!(rows.join("\n").contains("│ Tue 15 │"), "{}", rows.join("\n"));
         for (word, target) in [("https://x.dev/r", "https://x.dev/r"), ("Reddit", "https://x.dev/r"), ("https://x.dev/agent", "https://x.dev/agent")] {
             let (x, y) = at(&rows, word);
-            assert!(d.links.borrow().iter().any(|l| l.target == target && l.area.x == x && l.area.y == y), "{word}:\n{}", rows.join("\n"));
+            assert!(
+                d.links
+                    .borrow()
+                    .iter()
+                    .any(|l| l.target.as_ref() == target && l.area.x == x && l.area.y == y),
+                "{word}:\n{}",
+                rows.join("\n")
+            );
         }
         // A table in a sourceless text panel is the spec's own: it opens.
         click(&mut d, at(&rows, "plan.md"));
@@ -441,6 +488,36 @@ mod tests {
         for w in (16..=150).step_by(3) {
             let (rows, _) = draw_at(&d, w, 30);
             links_stay_in_their_cells(&d, &rows, w);
+        }
+    }
+
+    #[test]
+    fn a_wrapped_table_address_keeps_its_full_target_in_panel_and_reader() {
+        let dir = scratch("wrapped-table-address");
+        let target = format!("https://x.test/{}", "a".repeat(100));
+        let table = format!("| Link | Note |\n|---|---|\n| <{target}> | separate cell |");
+        std::fs::write(dir.join("table.md"), &table).unwrap();
+        let mut d = text_board(&dir, &table);
+        for reader in [false, true] {
+            if reader {
+                d.open_reader("table.md");
+                assert!(matches!(d.popup, Some(Popup::Reader { .. })));
+            }
+            let (rows, _) = draw_at(&d, 45, 14);
+            let links = d.links.borrow();
+            assert!(links.len() > 1, "{reader}: {rows:?}");
+            assert!(
+                links
+                    .iter()
+                    .all(|link| link.target.as_ref() == target.as_str())
+            );
+            assert_eq!(
+                links
+                    .iter()
+                    .map(|link| usize::from(link.area.width))
+                    .sum::<usize>(),
+                target.len()
+            );
         }
     }
 
@@ -469,8 +546,19 @@ mod tests {
         let (rows, _) = draw(&d);
         // The shown file's own: its links open, the .md one in the reader.
         let (x, y) = at(&rows, "https://x.dev/r");
-        assert!(d.links.borrow().iter().any(|l| l.target == "https://x.dev/r" && l.area.x == x && l.area.y == y), "{}", rows.join("\n"));
-        assert_eq!(d.md_at(at(&rows, "plan.md").0, at(&rows, "plan.md").1).as_deref(), Some("plan.md"));
+        assert!(
+            d.links
+                .borrow()
+                .iter()
+                .any(|l| l.target.as_ref() == "https://x.dev/r" && l.area.x == x && l.area.y == y),
+            "{}",
+            rows.join("\n")
+        );
+        assert_eq!(
+            d.md_at(at(&rows, "plan.md").0, at(&rows, "plan.md").1)
+                .as_deref(),
+            Some("plan.md")
+        );
         for w in (20..=150).step_by(7) {
             let (rows, _) = draw_at(&d, w, 30);
             links_stay_in_their_cells(&d, &rows, w);

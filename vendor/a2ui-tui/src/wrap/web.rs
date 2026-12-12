@@ -159,6 +159,8 @@ pub enum SpanKind {
     Plain,
     Address,
     Ignore,
+    /// Keep these cells out of the fallback scan as well.
+    Unlinked,
 }
 
 /// Scratch underline colours carry address identity through the same
@@ -218,6 +220,8 @@ impl Layout {
                                 span.content.to_string(),
                                 offset..offset + span.content.len(),
                             ));
+                        } else if kind == SpanKind::Unlinked {
+                            ranges.push((String::new(), offset..offset + span.content.len()));
                         }
                     }
                 }
@@ -323,8 +327,8 @@ impl Layout {
             }
         }
         for address in &mut addresses {
-            address.complete =
-                address.parts.iter().map(|p| p.width).sum::<usize>() == address.target.len();
+            address.complete = !address.target.is_empty()
+                && address.parts.iter().map(|p| p.width).sum::<usize>() == address.target.len();
         }
         addresses
     }

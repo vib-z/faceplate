@@ -2486,6 +2486,186 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         d.batch_with(&[moved], std::time::Instant::now(), &mut |_, _| true);
     }
 
+    async fn check_markdown_destinations(from_file: bool) {
+        let dir = scratch(if from_file {
+            "markdown-destinations-file"
+        } else {
+            "markdown-destinations-authored"
+        });
+        let mut failures = Vec::new();
+        for (source, destination, clickable) in [
+            (
+                "[Guide](https://example.com/wiki/Plan_(v2))",
+                Some("https://example.com/wiki/Plan_(v2)"),
+                true,
+            ),
+            (
+                r"[Guide](https://example.com/a_\(b\))",
+                Some("https://example.com/a_(b)"),
+                true,
+            ),
+            (
+                "[Guide](<https://example.com/a b>)",
+                Some("https://example.com/a b"),
+                false,
+            ),
+            ("[Guide](https://example.com/a_(b)", None, false),
+            ("[Guide](<https://example.com/a)", None, false),
+            ("[Guide](https://example.com/a", None, false),
+        ] {
+            let mut d = if from_file {
+                std::fs::write(dir.join("notes.md"), source).unwrap();
+                let mut board = spec_board(
+                    &dir,
+                    "title = \"Links\"\n[[source]]\nid = \"notes\"\nfile = \"notes.md\"\n\
+                     [[panel]]\ntitle = \"Notes\"\nkind = \"text\"\nsource = \"notes\"",
+                    "",
+                );
+                let result = crate::dash::fetch_local(&board.dash.sources[0], &dir)
+                    .await
+                    .unwrap();
+                board.set_fetched(0, crate::dash::Fetched { at: 1, result });
+                board
+            } else {
+                let spec = format!(
+                    "title = \"Links\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = '{source}'"
+                );
+                spec_board(&dir, &spec, "")
+            };
+            let hidden = clickable && !from_file;
+            let expected_text = match destination {
+                Some(_) if hidden => "Guide".to_owned(),
+                Some(url) => format!("Guide ‹{url}›"),
+                None => source.to_owned(),
+            };
+            let (rows, mut buf) = draw_at(&d, 60, 14);
+            let (x, y) = at(&rows, "Guide");
+            let drawn = rows[y as usize].trim_matches('│').trim();
+            d.hyperlink(&mut buf);
+            let target = |symbol: &str| {
+                symbol
+                    .strip_prefix("\x1b]8;id=")
+                    .and_then(|osc| osc.split_once(';'))
+                    .and_then(|(_, osc)| osc.split_once("\x1b\\"))
+                    .map(|(url, _)| url.to_owned())
+            };
+            let linked: Vec<_> = (0..60)
+                .filter_map(|col| target(buf[(col, y)].symbol()).map(|url| (col, url)))
+                .collect();
+            let mut expected_links = Vec::new();
+            if let Some(url) = destination.filter(|_| clickable) {
+                expected_links.extend((x..x + 5).map(|col| (col, url.to_owned())));
+                if from_file {
+                    let start = x + 7;
+                    expected_links
+                        .extend((start..start + url.len() as u16).map(|col| (col, url.to_owned())));
+                }
+            }
+            hover_guide(&mut d, 60);
+            let hovered = draw_at(&d, 60, 14).0;
+            let expected_footer = if hidden {
+                destination.unwrap()
+            } else {
+                rows[13].trim()
+            };
+            if drawn != expected_text
+                || linked != expected_links
+                || hovered[13].trim() != expected_footer
+            {
+                failures.push((
+                    source,
+                    drawn.to_owned(),
+                    linked
+                        .iter()
+                        .map(|(_, url)| url.as_str())
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>(),
+                    linked.len(),
+                    hovered[13].trim().to_owned(),
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "(source, drawn, OSC 8 targets, linked cells, footer): {failures:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn complete_markdown_destinations_in_authored_text() {
+        check_markdown_destinations(false).await;
+    }
+
+    #[tokio::test]
+    async fn complete_markdown_destinations_in_file_text() {
+        check_markdown_destinations(true).await;
+    }
+
+    #[test]
+    fn complete_markdown_destinations_open_local_paths_in_the_reader() {
+        let dir = scratch("markdown-destinations-reader");
+        std::fs::write(dir.join("Plan_(v2).md"), "[Appendix](Appendix_(v2).md)").unwrap();
+        std::fs::write(dir.join("Appendix_(v2).md"), "Appendix body").unwrap();
+        let mut d = text_board(&dir, "[Guide](Plan_(v2).md)");
+        d.hold_still();
+        let (rows, _) = draw_at(&d, 60, 14);
+        click(&mut d, at(&rows, "Plan_(v2).md"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "Plan_(v2).md"));
+        let (rows, _) = draw_at(&d, 60, 14);
+        click(&mut d, at(&rows, "Appendix_(v2).md"));
+        assert!(
+            matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "Appendix_(v2).md")
+        );
+    }
+
+    #[test]
+    fn complete_markdown_destinations_in_changelog_notes() {
+        let dir = scratch("markdown-destinations-changelog");
+        let spec = "title = \"Links\"\n[[source]]\nid = \"releases\"\nfile = \"releases.json\"\n\
+                    [[panel]]\ntitle = \"Releases\"\nkind = \"changelog\"\nsource = \"releases\"";
+        let d = spec_board(
+            &dir,
+            spec,
+            r#"[{"version":"v2","title":"Release","body":"[Guide](https://example.com/wiki/Plan_(v2))"}]"#,
+        );
+        let (rows, mut buf) = draw_at(&d, 60, 14);
+        let (x, y) = at(&rows, "Guide");
+        d.hyperlink(&mut buf);
+        for col in x..x + 5 {
+            assert!(
+                buf[(col, y)]
+                    .symbol()
+                    .contains(";https://example.com/wiki/Plan_(v2)\x1b\\")
+            );
+        }
+        assert!(
+            rows[y as usize].contains("Guide ‹https://example.com/wiki/Plan_(v2)›"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn complete_markdown_destinations_cannot_link_an_unfinished_copy() {
+        let dir = scratch("markdown-destinations-unfinished-copy");
+        let d = text_board(
+            &dir,
+            "[Guide](https://example.com/a_(b)\nhttps://example.com/a_(b",
+        );
+        d.hold_still();
+        let (rows, mut buf) = draw_at(&d, 60, 14);
+        let (_, y) = at(&rows, "Guide");
+        d.hyperlink(&mut buf);
+        assert!((0..60).all(|col| !buf[(col, y)].symbol().contains("\x1b]8")));
+        let (x, offset) = at(&rows[usize::from(y + 1)..], "https://example.com/a_(b");
+        assert!(
+            buf[(x, y + 1 + offset)]
+                .symbol()
+                .contains(";https://example.com/a_(b\x1b\\")
+        );
+    }
+
     #[test]
     fn long_hover_address_is_drawn_whole_at_40_columns() {
         let dir = scratch("long-hover");

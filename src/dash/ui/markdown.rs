@@ -96,6 +96,7 @@ pub(super) fn note_web(owner: Option<usize>, address: Address) {
 // tags. Indexed colours are distinct from the RGB tags used by both layouts.
 const EXPLICIT_WEB: Color = Color::Indexed(255);
 const PLAIN_LABEL: Color = Color::Indexed(254);
+const UNLINKED: Color = Color::Indexed(253);
 
 fn tag_web(layout: &mut Layout, lines: &mut [Line<'_>]) {
     layout.tag(lines, |span| match span.style.underline_color {
@@ -106,6 +107,10 @@ fn tag_web(layout: &mut Layout, lines: &mut [Line<'_>]) {
         Some(PLAIN_LABEL) => {
             span.style.underline_color = None;
             SpanKind::Ignore
+        }
+        Some(UNLINKED) => {
+            span.style.underline_color = None;
+            SpanKind::Unlinked
         }
         Some(Color::Rgb(..)) => SpanKind::Ignore,
         _ => SpanKind::Plain,
@@ -840,12 +845,22 @@ fn inline_links(
                 continue;
             }
             '[' => {
-                let mid = closes(k + 1, &[']', '(']);
-                let end = mid.and_then(|m| closes(m + 2, &[')']));
-                if let (Some(m), Some(e)) = (mid, end) {
+                if let Some(m) = closes(k + 1, &[']', '(']) {
                     flush(&mut buf, &mut out, style(bold, em));
+                    let (url, end) = match link_destination(&chars[m + 2..]) {
+                        Ok((url, len)) => (url, m + 2 + len),
+                        Err(len) => {
+                            let end = m + 2 + len;
+                            let source: String = chars[k..end].iter().collect();
+                            out.push(Span::styled(
+                                source,
+                                style(bold, em).underline_color(UNLINKED),
+                            ));
+                            k = end;
+                            continue;
+                        }
+                    };
                     let label: String = chars[k + 1..m].iter().collect();
-                    let url: String = chars[m + 2..e].iter().collect();
                     let web = super::links::is_web(&url);
                     // An address with no label is drawn as itself, as `<…>`
                     // is, so no row above can pass for its label. The label
@@ -860,7 +875,7 @@ fn inline_links(
                             st
                         };
                         out.push(Span::styled(url, st));
-                        k = e + 1;
+                        k = end;
                         continue;
                     }
                     // A label whose address is no web address or `.md` path,
@@ -900,7 +915,7 @@ fn inline_links(
                             _ => style(bold, em).remove_modifier(Modifier::UNDERLINED),
                         };
                         out.push(Span::styled(label, style));
-                        k = e + 1;
+                        k = end;
                         continue;
                     }
                     note(&url);
@@ -919,10 +934,18 @@ fn inline_links(
                             out.push(Span::styled(url, st.underline_color(EXPLICIT_WEB)));
                             out.push(Span::styled("›", st));
                         } else {
+                            let st = if url.split_once("://").is_some_and(|(scheme, _)| {
+                                scheme.eq_ignore_ascii_case("http")
+                                    || scheme.eq_ignore_ascii_case("https")
+                            }) {
+                                st.underline_color(UNLINKED)
+                            } else {
+                                st
+                            };
                             out.push(Span::styled(format!(" ‹{url}›"), st));
                         }
                     }
-                    k = e + 1;
+                    k = end;
                     continue;
                 }
             }
@@ -951,6 +974,54 @@ fn inline_links(
     }
     flush(&mut buf, &mut out, style(bold, em));
     out
+}
+
+/// Read the destination and the outer closing parenthesis. On failure,
+/// return the extent of the unfinished destination for literal drawing.
+fn link_destination(chars: &[char]) -> Result<(String, usize), usize> {
+    let mut rest = chars.iter().copied().enumerate().peekable();
+    while rest.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
+    let angle = rest.next_if(|(_, c)| *c == '<').is_some();
+    let mut depth = 0;
+    let mut url = String::new();
+    while let Some((i, c)) = rest.next() {
+        match c {
+            '\\' if rest.peek().is_some_and(|(_, next)| {
+                matches!(next, '(' | ')' | '\\') || angle && matches!(next, '<' | '>')
+            }) =>
+            {
+                url.push(rest.next().unwrap().1)
+            }
+            '(' if !angle => {
+                depth += 1;
+                url.push(c);
+            }
+            ')' if !angle && depth == 0 => return Ok((url, i + 1)),
+            ')' if !angle => {
+                depth -= 1;
+                url.push(c);
+            }
+            '<' if angle => return Err(chars.len()),
+            '>' if angle => break,
+            c if !angle && c.is_ascii_whitespace() => {
+                if depth != 0 {
+                    return Err(i);
+                }
+                // Allow space before the outer closing parenthesis.
+                while rest.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
+                return match rest.next() {
+                    Some((end, ')')) => Ok((url, end + 1)),
+                    _ => Err(i),
+                };
+            }
+            _ => url.push(c),
+        }
+    }
+    while rest.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
+    match rest.next() {
+        Some((end, ')')) => Ok((url, end + 1)),
+        _ => Err(chars.len()),
+    }
 }
 
 fn names_file(url: &str, word: &str, web: bool) -> bool {

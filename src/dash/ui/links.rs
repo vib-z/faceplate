@@ -29,6 +29,13 @@ pub struct Link {
     pub(super) wrap_start: Option<Position>,
 }
 
+/// A label's cells and the box that painted them.
+pub(super) struct PositionedLabel {
+    pub(super) owner: usize,
+    pub(super) link: Link,
+    pub(super) complete: bool,
+}
+
 /// An `http` or `https` address safe to put in an escape: printable ASCII only.
 pub use a2ui_tui::wrap::web::is_web;
 
@@ -105,8 +112,9 @@ pub(super) fn find(
     targets: &[String],
     areas: &[(Rect, Rect)],
     recorded: &[(usize, Address)],
+    labels: Vec<PositionedLabel>,
 ) -> Vec<Link> {
-    if targets.is_empty() && recorded.is_empty() {
+    if targets.is_empty() && recorded.is_empty() && labels.is_empty() {
         return vec![];
     }
     let mut whole: HashMap<u64, Vec<Vec<char>>> = Default::default();
@@ -124,47 +132,63 @@ pub(super) fn find(
         whole.entry(chars.iter().fold(FNV, |h, &c| fnv(h, c))).or_default().push(chars);
     }
     let a = buf.area;
-    // Which text area owns each cell: none on a box, the header or footer.
-    let mut owner: Vec<Option<usize>> = vec![None; a.area() as usize];
+    // The topmost box and whether the cell lies inside its text area.
+    let mut owner = vec![None; a.area() as usize];
     for (k, &(outer, inner)) in areas.iter().enumerate() {
-        for (r, o) in [(outer, None), (inner, Some(k))] {
+        for (r, text) in [(outer, false), (inner, true)] {
             let r = r.intersection(a);
+            if r.is_empty() {
+                continue;
+            }
             for y in r.top()..r.bottom() {
                 let row = (y - a.y) as usize * a.width as usize;
-                owner[row + (r.x - a.x) as usize..row + (r.right() - a.x) as usize].fill(o);
+                owner[row + (r.x - a.x) as usize..row + (r.right() - a.x) as usize]
+                    .fill(Some((k, text)));
             }
         }
     }
     let index = |x: usize, y: u16| (y - a.y) as usize * a.width as usize + x;
-    let own = |x: usize, y: u16| owner[index(x, y)];
+    let own = |x: usize, y: u16| owner[index(x, y)].and_then(|(k, text)| text.then_some(k));
     let row_symbols = |y| (a.left()..a.right()).map(move |x| buf[(x, y)].symbol());
     let mut starts_by_row = HashMap::new();
     let mut matches = vec![];
     let mut reserved = vec![false; owner.len()];
-    for (area_owner, address) in recorded {
-        // Reserve the visible cells even if a later part is clipped or
-        // covered, so the one-row lookup cannot link a fragment.
-        let mut bytes = address.target.bytes();
-        let mut valid = address.complete && is_web(&address.target);
-        for &part in &address.parts {
-            let visible = part.intersection(a);
-            valid &= visible == part;
-            if visible.is_empty() {
-                continue;
-            }
+    // Every record claims the cells it still owns, even if validation
+    // fails. The fallback can neither relink those cells nor claim them
+    // as part of a longer match. Cells repainted by another box belong to it.
+    let mut reserve = |part: Rect, area_owner| {
+        let visible = part.intersection(a);
+        let mut whole = visible == part;
+        for y in visible.top()..visible.bottom() {
             for x in visible.left()..visible.right() {
-                let i = index(usize::from(x - a.left()), part.y);
-                if owner[i] == Some(*area_owner) {
-                    reserved[i] = true;
-                    valid &= bytes
-                        .next()
-                        .is_some_and(|byte| buf[(x, part.y)].symbol().as_bytes() == [byte]);
-                } else {
-                    valid = false;
-                }
+                let i = index(usize::from(x - a.x), y);
+                reserved[i] |= owner[i].is_some_and(|(k, _)| k == area_owner);
+                whole &= owner[i] == Some((area_owner, true));
             }
         }
+        whole
+    };
+    let mut positioned_labels = vec![];
+    for label in labels {
+        let visible = reserve(label.link.area, label.owner);
+        if visible && label.complete {
+            positioned_labels.push(label.link);
+        }
+    }
+    for (area_owner, address) in recorded {
+        let mut valid = address.complete && is_web(&address.target);
+        for &part in &address.parts {
+            valid &= reserve(part, *area_owner);
+        }
+        let mut bytes = address.target.bytes();
         if valid
+            && address.parts.iter().all(|part| {
+                (part.left()..part.right()).all(|x| {
+                    bytes
+                        .next()
+                        .is_some_and(|byte| buf[(x, part.y)].symbol().as_bytes() == [byte])
+                })
+            })
             && bytes.next().is_none()
             && let Some((first, last)) = address.parts.first().zip(address.parts.last())
         {
@@ -260,7 +284,11 @@ pub(super) fn find(
             found.extend(
                 labels
                     .into_iter()
-                    .filter(|r| !overlaps(&addresses, *r))
+                    .filter(|r| {
+                        !overlaps(&addresses, *r)
+                            && (r.left()..r.right())
+                                .all(|x| !reserved[index(usize::from(x - a.x), r.y)])
+                    })
                     .map(|area| Link {
                         target: target.clone(),
                         area,
@@ -270,6 +298,7 @@ pub(super) fn find(
             );
         }
     }
+    found.extend(positioned_labels);
     found
 }
 
@@ -362,6 +391,12 @@ pub fn hyperlink(buf: &mut Buffer, links: &[Link]) {
 }
 
 impl Dash {
+    /// The renderer paints records inside the panel or popup just registered
+    /// by the enclosing draw. Each registration allocates a new box index.
+    pub(super) fn link_box(&self) -> Option<usize> {
+        self.link_boxes.borrow().len().checked_sub(1)
+    }
+
     /// The `.md` paths held as values by the rows this frame drew, of any
     /// panel. A value with a space in it is a sentence, not a path.
     fn md_cells(&self) -> Vec<String> {
@@ -403,28 +438,13 @@ impl Dash {
         }
         targets.sort();
         targets.dedup();
-        // Each panel's text sits inside its box, drawn or not; a popup
-        // covers what it is drawn over.
-        let boxes: Vec<_> = self
-            .hits
+        // Each drawn box has its own index, including any other copy of
+        // the same panel. Later boxes cover earlier ones.
+        let areas: Vec<_> = self
+            .link_boxes
             .borrow()
             .iter()
-            .copied()
-            .filter(|(_, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast))
-            .collect();
-        let mut panels = HashMap::new();
-        let mut reader = None;
-        let areas: Vec<_> = boxes
-            .into_iter()
-            .enumerate()
-            .map(|(index, (r, hit))| {
-                match hit {
-                    Hit::Panel(panel) => {
-                        panels.insert(panel, index);
-                    }
-                    Hit::Popup => reader = Some(index),
-                    _ => {}
-                }
+            .map(|&r| {
                 (
                     r,
                     Rect {
@@ -435,18 +455,13 @@ impl Dash {
                 )
             })
             .collect();
-        let recorded: Vec<_> = markdown::take_web()
-            .into_iter()
-            .filter_map(|(owner, address)| {
-                let index = match owner {
-                    Hit::Panel(panel) => panels.get(&panel).copied(),
-                    Hit::Popup => reader,
-                    _ => None,
-                }?;
-                Some((index, address))
-            })
-            .collect();
-        let mut links = find(buf, &targets, &areas, &recorded);
+        let mut links = find(
+            buf,
+            &targets,
+            &areas,
+            &markdown::take_web(),
+            markdown::take_labels(),
+        );
         // The reader's own title, in its top border, is no link.
         if matches!(self.popup, Some(Popup::Reader { .. })) {
             // The reader is the last popup drawn.
@@ -462,32 +477,6 @@ impl Dash {
                 let pos = ratatui::layout::Position { x: l.area.x, y: l.area.y };
                 hits.iter().any(|(r, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast | Hit::Strip(_)) && r.contains(pos))
             });
-        }
-        // The Markdown renderer placed these labels as it drew their spans.
-        // The last box over a cell must still be the panel that painted it.
-        {
-            let hits = self.hits.borrow();
-            let mut occupied = HashMap::<u16, Vec<Rect>>::new();
-            let labels: Vec<_> = markdown::take_labels()
-                .into_iter()
-                .filter_map(|(panel, link)| {
-                    let top = hits.iter().rev().find(|(r, h)| {
-                        r.intersects(link.area)
-                            && matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast)
-                    });
-                    let visible = top.is_some_and(|(r, h)| {
-                        *h == Hit::Panel(panel)
-                            && r.intersection(link.area) == link.area
-                            && buf.area.intersection(link.area) == link.area
-                    });
-                    if visible {
-                        occupied.entry(link.area.y).or_default().push(link.area);
-                    }
-                    visible.then_some(link)
-                })
-                .collect();
-            links.retain(|l| !overlaps(&occupied, l.area));
-            links.extend(labels);
         }
         // The palette lists only what is on screen, not a text panel's
         // scrolled-off lines.
@@ -2122,7 +2111,7 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
     }
 
     fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Link> {
-        super::find(buf, targets, areas, &[])
+        super::find(buf, targets, areas, &[], vec![])
     }
 
     fn find_wrapped(
@@ -2149,7 +2138,7 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             parts,
             complete: true,
         };
-        super::find(buf, targets, areas, &[(0, address)])
+        super::find(buf, targets, areas, &[(0, address)], vec![])
     }
 
     const WRAPPED_WEB: &str = "https://x.test/a-long-address";
@@ -2237,6 +2226,32 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             2,
             "one unobscured panel"
         );
+    }
+
+    #[test]
+    fn an_invalid_record_reserves_the_cells_its_box_still_owns() {
+        const PREFIX: &str = "https://x.test/a-";
+        let b = buf(&[PREFIX, "long-address"]);
+        let bounds = b.area;
+        let first_row = Rect::new(0, 0, bounds.width, 1);
+        let text = Rect::new(0, 1, bounds.width, 1);
+        let targets = strs(&[WRAPPED_WEB, PREFIX]);
+        let areas = [(bounds, text)];
+        assert!(
+            find(&b, &targets, &areas)
+                .iter()
+                .any(|link| link.target.as_ref() == PREFIX)
+        );
+        let found = find_wrapped(&b, &targets, &areas, (0, 0), 0, bounds.width);
+        assert!(
+            found.is_empty(),
+            "fallback linked an invalid record: {found:?}"
+        );
+
+        let covered = [(bounds, text), (first_row, first_row)];
+        let found = find_wrapped(&b, &targets, &covered, (0, 0), 0, bounds.width);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].target.as_ref(), PREFIX);
     }
 
     #[test]
@@ -2643,6 +2658,67 @@ panels = ["Next"]
             let (rows, _) = draw_at(&d, 60, 14);
             assert_eq!(rows[13].contains(TARGET), show, "{rows:?}");
         }
+    }
+
+    #[test]
+    fn a_shared_panel_keeps_each_pages_wrapped_address_and_guide_link() {
+        let prefix = format!("https://x.test/{}", "a".repeat(43));
+        let continuation = "b".repeat(40);
+        let target = format!("{prefix}{continuation}");
+        let spec = SCROLL_BOARD
+            .replace("First line", &prefix)
+            .replace("Third line", &target)
+            .replace("panels = [\"Next\"]", "panels = [\"Runbook\", \"Next\"]");
+        let dir = scratch("shared-panel-address");
+        let mut d = spec_board(&dir, &spec, "");
+        draw_at(&d, 60, 14);
+        scroll_board_three_rows(&mut d);
+
+        let check = |d: &Dash, expected_row| {
+            let (rows, mut buf) = draw_at(d, 60, 14);
+            let second = at(&rows, &continuation);
+            assert_eq!(second, (1, expected_row + 1), "{rows:?}");
+            assert!(rows[expected_row as usize].contains(&prefix), "{rows:?}");
+            let guide = at(&rows, "Guide");
+            assert_eq!(guide, (1, expected_row + 3), "{rows:?}");
+            d.hyperlink(&mut buf);
+            let mut ids = std::collections::HashSet::new();
+            for (y, width) in [(expected_row, prefix.len()), (second.1, continuation.len())] {
+                for x in 1..=width as u16 {
+                    let symbol = buf[(x, y)].symbol();
+                    let (id, rest) = symbol
+                        .strip_prefix("\x1b]8;id=")
+                        .and_then(|s| s.split_once(';'))
+                        .unwrap_or_else(|| panic!("missing OSC 8 at ({x}, {y}): {symbol:?}"));
+                    assert!(
+                        rest.starts_with(&format!("{target}\x1b\\")),
+                        "wrong OSC 8 destination at ({x}, {y}): {symbol:?}"
+                    );
+                    ids.insert(id);
+                }
+            }
+            assert_eq!(ids.len(), 1);
+            for x in 1..=5 {
+                assert!(
+                    buf[(x, guide.1)]
+                        .symbol()
+                        .contains(";https://example.com/guide\x1b\\"),
+                    "missing Guide link at ({x}, {})",
+                    guide.1
+                );
+            }
+        };
+        check(&d, 2);
+        let copies: Vec<_> = d
+            .hits
+            .borrow()
+            .iter()
+            .filter_map(|(r, hit)| (*hit == Hit::Panel(0)).then_some(r.y))
+            .collect();
+        assert_eq!(copies, [2, 10]);
+        // Bring the second copy's address and label fully into view.
+        d.page.set(11);
+        check(&d, 5);
     }
 
     #[test]

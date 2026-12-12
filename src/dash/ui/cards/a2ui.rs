@@ -268,8 +268,9 @@ impl Dash {
             })
             .collect();
         markdown::note_buffer(f.buffer_mut(), shown, &addresses);
+        let owner = self.link_box();
         for address in addresses {
-            markdown::note_web(Hit::Panel(i), address);
+            markdown::note_web(owner, address);
         }
         let ps = &self.panels[i];
         for (k, (b, at)) in u.buttons.iter().zip(&d.buttons).enumerate() {

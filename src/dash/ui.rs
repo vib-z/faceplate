@@ -323,6 +323,8 @@ pub struct Dash {
     follow_focus: Cell<bool>,
     more_below: Cell<bool>,
     hits: RefCell<Vec<(Rect, Hit)>>,
+    /// Boxes in paint order. Their indexes identify draws, including page copies.
+    link_boxes: RefCell<Vec<Rect>>,
     /// Web addresses and `.md` paths on screen in the last frame.
     links: RefCell<Vec<links::Link>>,
     /// The `.md` paths the last frame drew, for the palette, each with
@@ -410,6 +412,7 @@ impl Dash {
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
             hits: RefCell::new(vec![]),
+            link_boxes: RefCell::new(vec![]),
             links: RefCell::new(vec![]),
             readable: RefCell::new(vec![]),
             drawn_commands: RefCell::new(vec![]),
@@ -1360,6 +1363,9 @@ impl Dash {
     }
 
     fn hit(&self, r: Rect, h: Hit) {
+        if matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast) {
+            self.link_boxes.borrow_mut().push(r);
+        }
         if let Hit::Item(i, j) = h
             && matches!(self.dash.panels[i].kind, Kind::Table | Kind::List | Kind::A2ui)
         {
@@ -1526,6 +1532,7 @@ impl Dash {
 
     fn draw_frame(&self, f: &mut Frame, allow_preview: bool) -> bool {
         self.hits.borrow_mut().clear();
+        self.link_boxes.borrow_mut().clear();
         self.drawn_rows.borrow_mut().clear();
         self.chrome_start();
         let area = f.area();
@@ -2891,15 +2898,16 @@ impl Dash {
             .collect();
         let painted = Rect::new(r.x, r.y, r.width, shown.len() as u16);
         let view = self.unveiled(i, painted);
+        let owner = self.link_box();
         for address in addresses
             .iter()
             .filter_map(|address| address.visible(scroll, view))
         {
-            markdown::note_web(Hit::Panel(i), address);
+            markdown::note_web(owner, address);
         }
         if !targets.is_empty() {
             for (y, row) in shown.iter_mut().enumerate() {
-                let note = (y < usize::from(view.height)).then_some(i);
+                let note = owner.filter(|_| y < usize::from(view.height));
                 let row_area = Rect::new(r.x, r.y.saturating_add(y as u16), r.width, 1);
                 markdown::note_labels(row, note, row_area, &targets);
             }

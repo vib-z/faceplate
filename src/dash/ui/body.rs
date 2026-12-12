@@ -420,6 +420,7 @@ impl Dash {
         let mut off = ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.right(), h))
             .expect("a test backend never fails");
         let mark = self.hits.borrow().len();
+        let box_mark = self.link_boxes.borrow().len();
         let chrome = self.chrome_mark();
         let links = markdown::link_mark();
         let mut frame = off.get_frame();
@@ -432,19 +433,24 @@ impl Dash {
         let bottom = (y + i32::from(h)).min(i32::from(area.bottom()));
         let source = Rect::new(area.x, (top - y) as u16, area.width, (bottom - top) as u16);
         let dest = Rect::new(area.x, top as u16, source.width, source.height);
+        let copy_rect = |r: Rect| {
+            let mut r = r.intersection(source);
+            if !r.is_empty() {
+                r.y = dest.y + (r.y - source.y);
+            }
+            r
+        };
         let mut hits = self.hits.borrow_mut();
         let moved: Vec<_> = hits
             .drain(mark..)
-            .filter_map(|(r, hit)| {
-                let mut r = r.intersection(source);
-                if r.is_empty() {
-                    return None;
-                }
-                r.y = dest.y + (r.y - source.y);
-                Some((r, hit))
-            })
+            .map(|(r, hit)| (copy_rect(r), hit))
+            .filter(|(r, _)| !r.is_empty())
             .collect();
         hits.extend(moved);
+        // Keep the indexes stable even for boxes wholly outside the copy.
+        for r in &mut self.link_boxes.borrow_mut()[box_mark..] {
+            *r = copy_rect(*r);
+        }
         markdown::copy_links(links, source, dest.as_position());
         let src = off.current_buffer_mut();
         let buf = f.buffer_mut();

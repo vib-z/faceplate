@@ -82,7 +82,7 @@ impl Drawn {
                 noted.dedup();
                 // The scratch buffer still holds layout tags. Only link
                 // symbols matter to the existing one-row path lookup.
-                for l in find(&wr.buf, &noted, &[(wr.area, wr.area)], &[]) {
+                for l in find(&wr.buf, &noted, &[(wr.area, wr.area)], &[], vec![]) {
                     let row = &mut d.notes[base + wr.first[l.area.y as usize]];
                     if !row.iter().any(|target| target == l.target.as_ref()) {
                         row.push(l.target.to_string());
@@ -193,6 +193,7 @@ impl Dash {
         let inner = block.inner(r);
         f.render_widget(block, r);
         self.hit(r, Hit::Popup);
+        let owner = self.link_box();
         let w = inner.width;
         let cached = drawn.borrow().clone();
         let d = match cached {
@@ -234,7 +235,7 @@ impl Dash {
                 #[cfg(test)]
                 ADDRESS_VISITS.set(ADDRESS_VISITS.get() + 1);
                 if let Some(address) = group.addresses[index].visible(from, view) {
-                    markdown::note_web(Hit::Popup, address);
+                    markdown::note_web(owner, address);
                 }
             }
         }

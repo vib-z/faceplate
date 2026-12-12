@@ -18,15 +18,15 @@ use ratatui::{
 use crate::dash::command;
 use crate::theme::Palette;
 
-use super::Hit;
+use super::links::PositionedLabel;
 use a2ui_tui::wrap::web::{Address, Layout, LogicalAddress, SpanKind, bare_word};
 
 pub(super) const MAX_HIDDEN_ADDRESS: usize = 120;
 
 thread_local! {
     static NOTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
-    static WEB: std::cell::RefCell<Vec<(Hit, Address)>> = const { std::cell::RefCell::new(vec![]) };
-    static LABELS: std::cell::RefCell<Vec<(usize, super::links::Link)>> = const { std::cell::RefCell::new(vec![]) };
+    static WEB: std::cell::RefCell<Vec<(usize, Address)>> = const { std::cell::RefCell::new(vec![]) };
+    static LABELS: std::cell::RefCell<Vec<PositionedLabel>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 /// The addresses and `.md` paths drawn since the last call.
@@ -34,13 +34,13 @@ pub fn take() -> Vec<String> {
     NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
 
-/// Label-only links painted in this frame, with their panel and screen rect.
-pub(super) fn take_labels() -> Vec<(usize, super::links::Link)> {
+/// Label-only links painted in this frame, with their drawn box and screen rect.
+pub(super) fn take_labels() -> Vec<PositionedLabel> {
     LABELS.with(|labels| std::mem::take(&mut *labels.borrow_mut()))
 }
 
 /// Addresses placed in this frame, including any visible pieces of a clipped address.
-pub(super) fn take_web() -> Vec<(Hit, Address)> {
+pub(super) fn take_web() -> Vec<(usize, Address)> {
     WEB.with(|web| std::mem::take(&mut *web.borrow_mut()))
 }
 
@@ -72,19 +72,24 @@ pub(super) fn copy_links(mark: LinkMark, source: Rect, to: Position) {
     LABELS.with(|labels| {
         let mut labels = labels.borrow_mut();
         let mut copied = labels.split_off(mark.labels);
-        copied.retain_mut(|(_, link)| {
-            if source.intersection(link.area) != link.area {
+        copied.retain_mut(|label| {
+            let visible = source.intersection(label.link.area);
+            if visible.is_empty() {
                 return false;
             }
-            move_rect(&mut link.area);
+            label.complete &= visible == label.link.area;
+            label.link.area = visible;
+            move_rect(&mut label.link.area);
             true
         });
         labels.extend(copied);
     });
 }
 
-pub(super) fn note_web(owner: Hit, address: Address) {
-    WEB.with(|web| web.borrow_mut().push((owner, address)));
+pub(super) fn note_web(owner: Option<usize>, address: Address) {
+    if let Some(owner) = owner {
+        WEB.with(|web| web.borrow_mut().push((owner, address)));
+    }
 }
 
 // The parser uses these until the address layout assigns real scratch
@@ -127,7 +132,7 @@ fn label_tag(index: usize) -> Color {
 
 pub(super) fn note_labels(
     row: &mut Line<'_>,
-    panel: Option<usize>,
+    owner: Option<usize>,
     row_area: Rect,
     targets: &[String],
 ) {
@@ -139,7 +144,7 @@ pub(super) fn note_labels(
             let index = u32::from_be_bytes([0, r, g, b]) as usize;
             if width > 0
                 && x + width <= usize::from(row_area.width)
-                && let Some(panel) = panel
+                && let Some(owner) = owner
             {
                 let link = super::links::Link {
                     target: targets[index].as_str().into(),
@@ -152,7 +157,13 @@ pub(super) fn note_labels(
                     label_only: true,
                     wrap_start: None,
                 };
-                LABELS.with(|labels| labels.borrow_mut().push((panel, link)));
+                LABELS.with(|labels| {
+                    labels.borrow_mut().push(PositionedLabel {
+                        owner,
+                        link,
+                        complete: true,
+                    });
+                });
             }
         }
         x += width;

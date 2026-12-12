@@ -482,6 +482,7 @@ impl Dash {
             }
             y += 1;
         }
+        let owner = self.link_box();
         for address in addresses {
             #[cfg(test)]
             ADDRESS_PROJECTIONS.set(ADDRESS_PROJECTIONS.get() + 1);
@@ -499,7 +500,7 @@ impl Dash {
                 })
             });
             if let Some(address) = projected {
-                markdown::note_web(Hit::Panel(i), address);
+                markdown::note_web(owner, address);
             }
         }
     }

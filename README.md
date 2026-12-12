@@ -187,7 +187,7 @@ Each kind of source has its own gate:
 - Connector sources ask once per connector and tool.
 - Direct MCP sources (`command` or `url`) start or connect to the server and call a tool only if the server marks it `readOnlyHint: true`. Any other tool is declined without asking.
 - File sources refuse a file whose name looks like it holds a secret (`token`, `password`, `.env`). That is a filename check, not a scan of the contents.
-- `--json`, `--print`, `--follow` and `dash check` never ask. They skip `exec` sources and connector tools you have not confirmed, and they do start direct MCP servers.
+- `--json`, `--print`, `--follow` and `dash check` never ask. They skip `exec` sources, MCP servers a board starts and connector tools you have not confirmed. An HTTP MCP server (`url`) starts no local process, so they still read it.
 - Actions run only when you pick one on purpose, with its key, a click or the command palette, and then answer y/N. Never during a refresh, never in `--print` or `--json`.
 - Server content is untrusted: App HTML is never run and control characters are stripped.
 

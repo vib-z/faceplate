@@ -2535,6 +2535,127 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         assert!(buf[(1, 2)].symbol().contains(&target));
     }
 
+    const SCROLL_BOARD: &str = r#"
+title = "P"
+[[panel]]
+title = "Runbook"
+kind = "text"
+text = """
+First line
+Second line
+Third line
+Fourth line
+[Guide](https://example.com/guide)
+Last line
+"""
+[[panel]]
+title = "Next"
+kind = "text"
+text = "Next page"
+[[page]]
+title = "First"
+panels = ["Runbook"]
+[[page]]
+title = "Second"
+panels = ["Next"]
+"#;
+
+    fn scroll_board_three_rows(d: &mut Dash) {
+        let event = crossterm::event::Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 0,
+            row: 8,
+            modifiers: KeyModifiers::NONE,
+        });
+        d.batch_at(&[event], std::time::Instant::now());
+        assert_eq!(d.page.get(), 3);
+        let mut clock = d.clock.get();
+        clock.pinned = Some(d.tick().frame + 1000);
+        d.clock.set(clock);
+    }
+
+    #[test]
+    fn a_scrolled_page_moves_its_label_link_and_hover() {
+        const TARGET: &str = "https://example.com/guide";
+        let dir = scratch("scrolled-label");
+        let mut d = spec_board(&dir, SCROLL_BOARD, "");
+        let (rows, mut buf) = draw_at(&d, 60, 14);
+        assert_eq!(at(&rows, "Guide"), (1, 7));
+        d.hyperlink(&mut buf);
+        assert!(buf[(1, 7)].symbol().contains(TARGET));
+
+        scroll_board_three_rows(&mut d);
+        let (rows, mut buf) = draw_at(&d, 60, 14);
+        assert_eq!(at(&rows, "Guide"), (1, 4));
+        d.hyperlink(&mut buf);
+        for x in 1..6 {
+            assert!(
+                buf[(x, 4)].symbol().contains(TARGET),
+                "missing OSC 8 at ({x}, 4)"
+            );
+        }
+
+        for (row, show) in [(4, true), (7, false)] {
+            d.batch_at(
+                &[crossterm::event::Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Moved,
+                    column: 1,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                })],
+                std::time::Instant::now(),
+            );
+            let (rows, _) = draw_at(&d, 60, 14);
+            assert_eq!(rows[13].contains(TARGET), show, "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_address_cut_by_the_page_edge_reserves_its_visible_cells() {
+        let prefix = format!("https://x.test/{}", "a".repeat(43));
+        let continuation = "b".repeat(58);
+        let target = format!("{prefix}{continuation}c");
+        let spec = SCROLL_BOARD
+            .replace("Last line", &prefix)
+            .replace("Next page", &target);
+        let dir = scratch("scrolled-address");
+        let mut d = spec_board(&dir, &spec, "");
+        draw_at(&d, 60, 14);
+        scroll_board_three_rows(&mut d);
+        let (rows, mut buf) = draw_at(&d, 60, 14);
+        let prefix_rows: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(y, row)| row.contains(&prefix).then_some(y as u16))
+            .collect();
+        assert_eq!(prefix_rows.len(), 2, "{rows:?}");
+        let (x, y) = at(&rows, &continuation);
+        assert_eq!(y, 12, "{rows:?}");
+        let panel = d
+            .hits
+            .borrow()
+            .iter()
+            .find_map(|(area, hit)| (*hit == Hit::Panel(1)).then_some(*area))
+            .unwrap();
+        let text = Rect::new(panel.x + 1, panel.y, panel.width - 2, panel.height);
+        let unreserved = find(&buf, std::slice::from_ref(&prefix), &[(panel, text)]);
+        assert!(
+            unreserved.iter().any(|link| link.area.y == prefix_rows[1]),
+            "the fallback would link the prefix without the clipped record"
+        );
+        d.hyperlink(&mut buf);
+        for (row, first) in [(prefix_rows[1], 1), (y, x)] {
+            for col in first..first + 58 {
+                assert!(
+                    !buf[(col, row)].symbol().contains("\x1b]8"),
+                    "clipped address linked at ({col}, {row}) to {:?}",
+                    buf[(col, row)].symbol()
+                );
+            }
+        }
+        assert!(buf[(1, prefix_rows[0])].symbol().contains(&prefix));
+    }
+
     #[test]
     fn only_sourceless_text_hides_the_address_and_links_its_label() {
         let dir = scratch("label-only");

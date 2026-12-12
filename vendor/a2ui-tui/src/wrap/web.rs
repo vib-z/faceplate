@@ -7,7 +7,7 @@ use std::{
 };
 
 use ratatui::{
-    layout::Rect,
+    layout::{Position, Rect},
     style::Color,
     text::{Line, Span},
 };
@@ -29,6 +29,16 @@ impl Address {
             *part = visible;
             !part.is_empty()
         });
+    }
+
+    /// Keep and move the parts whose cells are copied to `to`.
+    pub fn place(&mut self, source: Rect, to: Position) -> bool {
+        self.crop(source);
+        for part in &mut self.parts {
+            part.x = to.x + (part.x - source.x);
+            part.y = to.y + (part.y - source.y);
+        }
+        !self.parts.is_empty()
     }
 }
 
@@ -328,6 +338,20 @@ pub fn record<T>(draw: impl FnOnce() -> T) -> (T, Vec<Address>) {
         result,
         DRAWN.with(|d| d.replace(before)).unwrap_or_default(),
     )
+}
+
+pub(crate) fn mark() -> usize {
+    DRAWN.with(|drawn| drawn.borrow().as_ref().map_or(0, Vec::len))
+}
+
+pub(crate) fn copy_since(mark: usize, source: Rect, to: Position) {
+    DRAWN.with(|drawn| {
+        if let Some(drawn) = drawn.borrow_mut().as_mut() {
+            let mut copied = drawn.split_off(mark);
+            copied.retain_mut(|address| address.place(source, to));
+            drawn.extend(copied);
+        }
+    });
 }
 
 pub(crate) fn wrap_text(mut lines: Vec<Line<'_>>, area: Rect) -> Vec<Line<'static>> {

@@ -129,6 +129,7 @@ impl Dash {
     pub(super) fn draw_charts2(&self, f: &mut Frame, i: usize, r: Rect, d: &PanelData, hovered: Option<usize>) {
         let r = r.intersection(f.buffer_mut().area);
         let hits = self.hits.borrow().len();
+        let links = super::markdown::link_mark();
         let room = if cfg!(test) { Rect::new(f.area().x, r.y.saturating_sub(1), f.area().width, r.height + 2).intersection(f.area()) } else { r };
         let mut own = ratatui::buffer::Buffer::empty(room);
         std::mem::swap(f.buffer_mut(), &mut own);
@@ -140,6 +141,7 @@ impl Dash {
                 buf[(x, y)] = own[(x, y)].clone();
             }
         }
+        super::markdown::copy_links(links, r, r.as_position());
         for h in &mut self.hits.borrow_mut()[hits..] {
             h.0 = h.0.intersection(r);
         }

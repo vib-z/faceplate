@@ -315,6 +315,7 @@ pub struct Dash {
     /// Rows a text panel draws, by (panel, inner width, label-only links): the
     /// data revision measured and the most rows it has drawn there.
     text_rows: RefCell<std::collections::HashMap<TextRowsKey, TextRowsMeasurement>>,
+    changelog_layouts: RefCell<cards::ChangelogCache>,
     label_links: Cell<bool>,
     label_preview: Cell<bool>,
     /// The last automatic split into pages and what it was made from.
@@ -402,6 +403,7 @@ impl Dash {
             tab: Cell::new(0),
             tabs: RefCell::new(vec![]),
             text_rows: RefCell::new(Default::default()),
+            changelog_layouts: RefCell::new(Default::default()),
             label_links: Cell::new(false),
             label_preview: Cell::new(false),
             tabs_memo: RefCell::new(None),

@@ -10,6 +10,7 @@ mod cohort;
 mod month;
 mod compare;
 mod changelog;
+pub(super) use changelog::LayoutCache as ChangelogCache;
 mod badges;
 mod a2ui;
 mod groups;
@@ -83,7 +84,7 @@ impl Dash {
             // The weekdays, two lines a week and the month's line.
             Some(Card::Month(mo)) => 2 * mo.weeks().max(5) as u16 + 4,
             Some(Card::Compare(c)) => Self::compare_height(c),
-            Some(Card::Changelog(e)) => self.changelog_height(e),
+            Some(Card::Changelog(e)) => self.changelog_height(i, e),
             Some(Card::Badges(b)) => Self::badges_height(b),
             Some(Card::A2ui(u)) => Self::a2ui_height(u),
             None => match self.dash.panels[i].kind {

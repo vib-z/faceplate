@@ -264,12 +264,7 @@ impl Dash {
             .into_iter()
             .filter_map(|index| {
                 let mut address = d.addresses[index].clone();
-                address.crop(view);
-                for part in &mut address.parts {
-                    part.x = shown.x.saturating_add(part.x - view.x);
-                    part.y = shown.y.saturating_add(part.y - view.y);
-                }
-                (!address.parts.is_empty()).then_some(address)
+                address.place(view, shown.as_position()).then_some(address)
             })
             .collect();
         markdown::note_buffer(f.buffer_mut(), shown, &addresses);
@@ -690,6 +685,51 @@ mod tests {
             "{targets:?}"
         );
         assert_eq!(targets.len(), target.len());
+    }
+
+    #[test]
+    fn a2ui_scratch_copies_place_and_clip_recorded_parts() {
+        let target = format!("https://x.test/{}", "a".repeat(100));
+        let messages = [
+            json!({"version": "v1.0", "createSurface": {"surfaceId": "main", "catalogId": crate::translate::BASIC_CATALOG}}),
+            json!({"version": "v1.0", "updateComponents": {"surfaceId": "main", "components": [
+                {"id": "root", "component": "Column", "children": ["text"]},
+                {"id": "text", "component": "Text", "text": target},
+            ]}}),
+        ];
+        let surface = crate::ui::Surface::new(&messages).unwrap();
+        let draw = |height, scroll| {
+            let mut t = super::Terminal::new(super::TestBackend::new(60, 14)).unwrap();
+            let area = ratatui::layout::Rect::new(3, 4, 40, height);
+            let (result, addresses) = a2ui_tui::wrap::web::record(|| {
+                t.draw(|f| surface.render(f, area, scroll)).map(|_| ())
+            });
+            result.unwrap();
+            (t.backend().buffer().clone(), addresses)
+        };
+        let (buf, full) = draw(8, 0);
+        assert_eq!(full.len(), 1);
+        assert!(full[0].complete);
+        let shown: String = full[0]
+            .parts
+            .iter()
+            .flat_map(|r| (r.left()..r.right()).map(|x| buf[(x, r.y)].symbol()))
+            .collect();
+        assert_eq!(shown, target);
+
+        let second = full[0].parts[1];
+        let (buf, cut) = draw(1, usize::from(second.y - 4));
+        assert_eq!(cut.len(), 1);
+        assert!(!cut[0].complete);
+        assert_eq!(cut[0].target, target);
+        let [part] = cut[0].parts.as_slice() else {
+            panic!("expected one visible part: {cut:?}");
+        };
+        assert_eq!((part.x, part.y, part.width), (second.x, 4, second.width));
+        let shown: String = (part.left()..part.right())
+            .map(|x| buf[(x, part.y)].symbol())
+            .collect();
+        assert_eq!(shown, "a".repeat(usize::from(part.width)));
     }
 
     #[test]

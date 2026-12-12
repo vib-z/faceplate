@@ -10,7 +10,7 @@
 //! the frame finds them on screen, to make them clickable.
 
 use ratatui::{
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
@@ -42,6 +42,45 @@ pub(super) fn take_labels() -> Vec<(usize, super::links::Link)> {
 /// Addresses placed in this frame, including any visible pieces of a clipped address.
 pub(super) fn take_web() -> Vec<(Hit, Address)> {
     WEB.with(|web| std::mem::take(&mut *web.borrow_mut()))
+}
+
+/// The positioned records already in the frame before a scratch draw.
+pub(super) struct LinkMark {
+    web: usize,
+    labels: usize,
+}
+
+pub(super) fn link_mark() -> LinkMark {
+    LinkMark {
+        web: WEB.with(|web| web.borrow().len()),
+        labels: LABELS.with(|labels| labels.borrow().len()),
+    }
+}
+
+/// Keep records for the copied cells and give them those cells' new coordinates.
+pub(super) fn copy_links(mark: LinkMark, source: Rect, to: Position) {
+    let move_rect = |r: &mut Rect| {
+        r.x = to.x + (r.x - source.x);
+        r.y = to.y + (r.y - source.y);
+    };
+    WEB.with(|web| {
+        let mut web = web.borrow_mut();
+        let mut copied = web.split_off(mark.web);
+        copied.retain_mut(|(_, address)| address.place(source, to));
+        web.extend(copied);
+    });
+    LABELS.with(|labels| {
+        let mut labels = labels.borrow_mut();
+        let mut copied = labels.split_off(mark.labels);
+        copied.retain_mut(|(_, link)| {
+            if source.intersection(link.area) != link.area {
+                return false;
+            }
+            move_rect(&mut link.area);
+            true
+        });
+        labels.extend(copied);
+    });
 }
 
 pub(super) fn note_web(owner: Hit, address: Address) {
@@ -231,6 +270,16 @@ pub(super) fn render_by_line(
         each[src].1.extend_from_slice(&made[start - from..end - from]);
     }
     each
+}
+
+/// Collect the fallback notes from one layout without adding them to the frame.
+pub(super) fn capture_notes<T>(draw: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let from = noted();
+    let result = draw();
+    (
+        result,
+        NOTED.with(|notes| notes.borrow_mut().split_off(from)),
+    )
 }
 
 /// How many notes are in the frame's list.

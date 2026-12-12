@@ -1,6 +1,8 @@
 //! The reader: a `.md` file drawn whole over the body, like a zoomed panel,
 //! wrapped once a width. Its links are found as the board's are.
 
+use std::collections::BTreeSet;
+
 use ratatui::{
     Frame,
     layout::Rect,
@@ -13,6 +15,11 @@ use a2ui_tui::wrap::web::{Layout, LogicalAddress};
 
 use super::links::find;
 use super::{Dash, Hit, Popup, markdown};
+
+#[cfg(test)]
+thread_local! {
+    static ADDRESS_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The reader's text drawn at one width: every screen row, wrapped once,
 /// the notes each row draws whole, and the row each source line starts on
@@ -32,6 +39,7 @@ struct LineAddresses {
     base: usize,
     end: usize,
     addresses: Vec<LogicalAddress>,
+    by_row: Vec<Vec<usize>>,
 }
 
 impl Drawn {
@@ -93,10 +101,17 @@ impl Drawn {
             .map(|part| part.y + 1)
             .max()
         {
+            let mut by_row = vec![vec![]; last];
+            for (index, address) in addresses.iter().enumerate() {
+                for part in &address.parts {
+                    by_row[part.y].push(index);
+                }
+            }
             self.addresses.push(LineAddresses {
                 base,
                 end: base + last,
                 addresses,
+                by_row,
             });
         }
     }
@@ -213,12 +228,14 @@ impl Dash {
                 .y
                 .saturating_add(group.base.saturating_sub(top) as u16);
             let view = Rect::new(inner.x, y, w, (end - group.base.max(top)) as u16);
-            for address in group
-                .addresses
-                .iter()
-                .filter_map(|address| address.visible(from, view))
-            {
-                markdown::note_web(Hit::Popup, address);
+            let to = end.min(group.end) - group.base;
+            let visible: BTreeSet<_> = group.by_row[from..to].iter().flatten().copied().collect();
+            for index in visible {
+                #[cfg(test)]
+                ADDRESS_VISITS.set(ADDRESS_VISITS.get() + 1);
+                if let Some(address) = group.addresses[index].visible(from, view) {
+                    markdown::note_web(Hit::Popup, address);
+                }
             }
         }
         f.render_widget(Paragraph::new(d.rows[top..end].to_vec()), inner);
@@ -374,6 +391,26 @@ mod tests {
         let word = rows.iter().find_map(|r| r.split(' ').find(|w| w.starts_with("doc") && w.ends_with(".md")).map(str::to_string)).unwrap();
         let (x, y) = at(&rows, &format!("{word} "));
         assert_eq!(d.md_at(x, y), Some(word));
+    }
+
+    #[test]
+    fn a_reader_redraw_visits_only_addresses_on_visible_rows() {
+        let dir = scratch("oneline-visits");
+        let big: String = (0..40_000)
+            .map(|n| format!("word https://x.dev/{n} and doc{n}.md "))
+            .collect();
+        std::fs::write(dir.join("big.md"), &big[..(1 << 20) - 1]).unwrap();
+        let mut d = board(&dir);
+        d.open_reader("big.md");
+        draw(&d);
+        ADDRESS_VISITS.set(0);
+        let (rows, _) = draw(&d);
+        let visible: usize = rows
+            .iter()
+            .map(|row| row.matches("https://x.dev/").count())
+            .sum();
+        assert!(visible > 0);
+        assert_eq!(ADDRESS_VISITS.get(), visible);
     }
 
     /// The source line at the top of the reader.

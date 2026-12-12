@@ -116,26 +116,29 @@ impl<'a> SurfaceRenderer<'a> {
         // TestBackend never errors, so this construction is infallible.
         let scratch_backend = TestBackend::new(viewport.width, natural);
         let mut scratch = Terminal::new(scratch_backend).unwrap();
+        let links = crate::wrap::web::mark();
         let _ = scratch.draw(|f| self.render_tree(f, f.area(), focused_id));
         let src = scratch.backend().buffer();
 
         // Blit only the visible rows into the live frame, clamped to the viewport.
         let dst = frame.buffer_mut();
         let vis_h = ((natural as usize) - scroll_offset).min(viewport.height as usize);
-        let bottom = viewport.bottom();
-        for row in 0..vis_h {
-            let sy = (scroll_offset + row) as u16;
-            let dy = viewport.y + row as u16;
-            if dy >= bottom {
-                break;
-            }
-            for col in 0..viewport.width {
-                let dx = viewport.x + col;
-                if let (Some(src_cell), Some(dst_cell)) =
-                    (src.cell((col, sy)), dst.cell_mut((dx, dy)))
-                {
-                    *dst_cell = src_cell.clone();
-                }
+        let dest =
+            Rect::new(viewport.x, viewport.y, viewport.width, vis_h as u16).intersection(dst.area);
+        let source = if dest.is_empty() {
+            Rect::ZERO
+        } else {
+            Rect::new(
+                dest.x - viewport.x,
+                scroll_offset as u16 + (dest.y - viewport.y),
+                dest.width,
+                dest.height,
+            )
+        };
+        crate::wrap::web::copy_since(links, source, dest.as_position());
+        for (sy, dy) in (source.top()..source.bottom()).zip(dest.top()..dest.bottom()) {
+            for (sx, dx) in (source.left()..source.right()).zip(dest.left()..dest.right()) {
+                dst[(dx, dy)] = src[(sx, sy)].clone();
             }
         }
     }

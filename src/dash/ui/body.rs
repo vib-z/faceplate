@@ -11,7 +11,7 @@ use ratatui::{
 };
 use serde_json::Value;
 
-use super::{Dash, Hit};
+use super::{Dash, Hit, markdown};
 use crate::dash::layout::{Mode, Need, Plan};
 use crate::dash::mapping::{NumFmt, display};
 use crate::dash::spec::Kind;
@@ -410,7 +410,7 @@ impl Dash {
 
     /// `draw` into a box `h` rows tall at `y` (above the area when
     /// negative). A box that runs past an edge of `area` is drawn whole off
-    /// screen and the part in view copied in, its hits moved and cut with
+    /// screen and the part in view copied in, its hits and links cut with
     /// it and its chrome hidden there: a panel cut by an edge shows what is
     /// in view, never a blank.
     fn draw_cut<T>(&self, f: &mut Frame, area: Rect, y: i32, h: u16, draw: impl FnOnce(&mut Frame, Rect) -> T) -> T {
@@ -421,31 +421,36 @@ impl Dash {
             .expect("a test backend never fails");
         let mark = self.hits.borrow().len();
         let chrome = self.chrome_mark();
+        let links = markdown::link_mark();
         let mut frame = off.get_frame();
         // The board's background, not the terminal's, under the page.
         let all = frame.area();
         self.clear(&mut frame, all);
         let out = draw(&mut frame, Rect::new(area.x, 0, area.width, h));
         self.chrome_since(&mut frame, chrome);
+        let top = y.max(i32::from(area.top()));
+        let bottom = (y + i32::from(h)).min(i32::from(area.bottom()));
+        let source = Rect::new(area.x, (top - y) as u16, area.width, (bottom - top) as u16);
+        let dest = Rect::new(area.x, top as u16, source.width, source.height);
         let mut hits = self.hits.borrow_mut();
         let moved: Vec<_> = hits
             .drain(mark..)
             .filter_map(|(r, hit)| {
-                let top = (i32::from(r.y) + y).max(i32::from(area.y));
-                let bottom = (i32::from(r.bottom()) + y).min(i32::from(area.bottom()));
-                (bottom > top).then(|| (Rect::new(r.x, top as u16, r.width, (bottom - top) as u16), hit))
+                let mut r = r.intersection(source);
+                if r.is_empty() {
+                    return None;
+                }
+                r.y = dest.y + (r.y - source.y);
+                Some((r, hit))
             })
             .collect();
         hits.extend(moved);
+        markdown::copy_links(links, source, dest.as_position());
         let src = off.current_buffer_mut();
         let buf = f.buffer_mut();
-        for oy in 0..h {
-            let sy = y + i32::from(oy);
-            if sy < i32::from(area.y) || sy >= i32::from(area.bottom()) {
-                continue;
-            }
-            for x in area.x..area.right() {
-                buf[(x, sy as u16)] = src[(x, oy)].clone();
+        for (oy, sy) in (source.top()..source.bottom()).zip(dest.top()..dest.bottom()) {
+            for x in dest.left()..dest.right() {
+                buf[(x, sy)] = src[(x, oy)].clone();
             }
         }
         out

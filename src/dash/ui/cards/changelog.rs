@@ -2,6 +2,8 @@
 //! its title, its notes in Markdown (the first lines; Enter opens it all),
 //! and an incident's stages.
 
+use std::{collections::HashMap, rc::Rc};
+
 use a2ui_tui::wrap::web::{Layout, LogicalAddress};
 use ratatui::{
     Frame,
@@ -23,6 +25,7 @@ const NOTES: usize = 3;
 
 #[cfg(test)]
 thread_local! {
+    static ADDRESS_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ADDRESS_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -89,6 +92,25 @@ struct Row {
     head: bool,
 }
 
+#[derive(Default)]
+pub(in crate::dash::ui) struct LayoutCache {
+    // One width for measurement, one for painting, per panel.
+    panels: HashMap<(usize, bool), CachedLayout>,
+}
+
+struct CachedLayout {
+    rev: u64,
+    width: u16,
+    layout: Rc<ChangelogLayout>,
+}
+
+#[derive(Default)]
+struct ChangelogLayout {
+    rows: Vec<Row>,
+    addresses: Vec<LogicalAddress>,
+    notes: Vec<Vec<String>>,
+}
+
 impl Dash {
     fn changelog(&self, i: usize) -> Option<&Vec<Entry>> {
         match &self.panels[i].data {
@@ -131,54 +153,72 @@ impl Dash {
         out
     }
 
+    fn changelog_head(&self, x: &Entry, w: usize, color: Color) -> Vec<Span<'static>> {
+        let pal = &self.palette;
+        let now = self.wall();
+        // The header drops its age, then its tag, then its day.
+        let parts = x.head_parts(now);
+        let age = x.at.map(|t| crate::views::ago(now - t)).unwrap_or_default();
+        let tagged = x.tag.is_some();
+        let mut forms = vec![];
+        for n in (1..=parts.len()).rev() {
+            forms.push((n, true));
+            forms.push((n, false));
+        }
+        let fits = |&(n, aged): &(usize, bool)| {
+            let head = width(&parts[..n].join(" · "));
+            if aged {
+                !age.is_empty() && head + 2 + width(&age) <= w
+            } else {
+                head <= w
+            }
+        };
+        let (n, aged) = forms.iter().copied().find(fits).unwrap_or((1, false));
+        let mut spans = vec![];
+        for (j, p) in parts[..n].iter().enumerate() {
+            if j > 0 {
+                spans.push(Span::styled(" · ", self.st(pal.line)));
+            }
+            let st = match j {
+                0 => self.st(pal.text).add_modifier(Modifier::BOLD),
+                _ if tagged && j + 1 == parts.len() => self.st(color).add_modifier(Modifier::BOLD),
+                _ => self.st(pal.muted),
+            };
+            spans.push(Span::styled(
+                if n == 1 {
+                    super::super::charts::trunc(p, w)
+                } else {
+                    p.clone()
+                },
+                st,
+            ));
+        }
+        if aged {
+            let gap = w - spans.iter().map(Span::width).sum::<usize>() - width(&age);
+            spans.push(Span::styled(
+                format!("{}{age}", " ".repeat(gap)),
+                self.st(pal.muted),
+            ));
+        }
+        spans
+    }
+
     /// The rows of every entry, rail excluded: `notes` lines of each one's
-    /// notes at most.
+    /// notes at most. Headers get their current age when painted.
     fn changelog_rows(
         &self,
         e: &[Entry],
         inner_width: u16,
         notes: usize,
-        color: Color,
         collect_web: bool,
-    ) -> (Vec<Row>, Vec<LogicalAddress>) {
+    ) -> ChangelogLayout {
         let w = usize::from(inner_width);
         let pal = &self.palette;
-        let now = self.wall();
-        let mut out = vec![];
-        let mut addresses = vec![];
+        let mut result = ChangelogLayout::default();
+        let out = &mut result.rows;
         for (k, x) in e.iter().enumerate() {
-            // The header drops its age, then its tag, then its day.
-            let parts = x.head_parts(now);
-            let age = x.at.map(|t| crate::views::ago(now - t)).unwrap_or_default();
-            let tagged = x.tag.is_some();
-            let mut forms = vec![];
-            for n in (1..=parts.len()).rev() {
-                forms.push((n, true));
-                forms.push((n, false));
-            }
-            let fits = |&(n, aged): &(usize, bool)| {
-                let head = width(&parts[..n].join(" · "));
-                if aged { !age.is_empty() && head + 2 + width(&age) <= w } else { head <= w }
-            };
-            let (n, aged) = forms.iter().copied().find(fits).unwrap_or((1, false));
-            let mut spans = vec![];
-            for (j, p) in parts[..n].iter().enumerate() {
-                if j > 0 {
-                    spans.push(Span::styled(" · ", self.st(pal.line)));
-                }
-                let st = match j {
-                    0 => self.st(pal.text).add_modifier(Modifier::BOLD),
-                    _ if tagged && j + 1 == parts.len() => self.st(color).add_modifier(Modifier::BOLD),
-                    _ => self.st(pal.muted),
-                };
-                spans.push(Span::styled(if n == 1 { super::super::charts::trunc(p, w) } else { p.clone() }, st));
-            }
-            if aged {
-                let gap = w - spans.iter().map(Span::width).sum::<usize>() - width(&age);
-                spans.push(Span::styled(format!("{}{age}", " ".repeat(gap)), self.st(pal.muted)));
-            }
             out.push(Row {
-                spans,
+                spans: vec![],
                 entry: k,
                 head: true,
             });
@@ -207,15 +247,18 @@ impl Dash {
             } else {
                 Layout::untracked()
             };
-            let mut lines: Vec<_> =
+            let (lines, noted) = markdown::capture_notes(|| {
                 markdown::render_for_layout(&x.body, pal, inner_width, &mut layout)
-                    .into_iter()
-                    .filter(|l| {
-                        l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty())
-                    })
-                    .flat_map(|l| wrap(l, w))
-                    .collect();
+            });
+            result.notes.push(noted);
+            let mut lines: Vec<_> = lines
+                .into_iter()
+                .filter(|l| l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty()))
+                .flat_map(|l| wrap(l, w))
+                .collect();
             let laid_out = layout.finish_logical(&mut lines);
+            #[cfg(test)]
+            ADDRESS_BUILDS.set(ADDRESS_BUILDS.get() + laid_out.len());
             let n = lines.len();
             let shown = if n > notes {
                 notes.saturating_sub(1)
@@ -232,7 +275,7 @@ impl Dash {
                     true
                 });
                 if !address.parts.is_empty() {
-                    addresses.push(address);
+                    result.addresses.push(address);
                 }
             }
             for line in lines.into_iter().take(shown) {
@@ -261,16 +304,43 @@ impl Dash {
                 });
             }
         }
-        (out, addresses)
+        result
     }
 
-    pub(in crate::dash::ui) fn changelog_height(&self, e: &[Entry]) -> u16 {
-        (self
-            .changelog_rows(e, 60, NOTES, Color::Reset, false)
-            .0
+    fn changelog_layout(
+        &self,
+        i: usize,
+        e: &[Entry],
+        width: u16,
+        collect_web: bool,
+    ) -> Rc<ChangelogLayout> {
+        let rev = self.panels[i].rev;
+        let key = (i, collect_web);
+        let mut cache = self.changelog_layouts.borrow_mut();
+        if let Some(cached) = cache.panels.get(&key)
+            && cached.rev == rev
+            && cached.width == width
+        {
+            return cached.layout.clone();
+        }
+        let layout = Rc::new(self.changelog_rows(e, width, NOTES, collect_web));
+        cache.panels.insert(
+            key,
+            CachedLayout {
+                rev,
+                width,
+                layout: layout.clone(),
+            },
+        );
+        layout
+    }
+
+    pub(in crate::dash::ui) fn changelog_height(&self, i: usize, e: &[Entry]) -> u16 {
+        self.changelog_layout(i, e, 60, false)
+            .rows
             .len()
-            .saturating_add(2))
-        .clamp(5, 24) as u16
+            .saturating_add(2)
+            .clamp(5, 24) as u16
     }
 
     pub(in crate::dash::ui) fn draw_changelog(&self, f: &mut Frame, i: usize, r: Rect, e: &[Entry], color: Color, hovered: Option<usize>) {
@@ -280,27 +350,44 @@ impl Dash {
         if e.is_empty() || h == 0 || w < 4 {
             return self.quiet(f, r, "no entries yet");
         }
-        let notes = if self.print { usize::MAX } else { NOTES };
-        let (mut rows, addresses) = self.changelog_rows(e, r.width - 2, notes, color, !self.print);
         let sel = ps.selected.min(e.len() - 1);
-        // Printed: the newest entries in full, then a count of the rest.
-        if self.print && rows.len() > h {
-            // Entries whose every row fits above the count line.
-            let fit = (0..e.len()).take_while(|&k| rows.iter().rposition(|r| r.entry == k && !r.spans.is_empty()).is_some_and(|last| last < h - 1)).count().max(1);
-            let rest = e.len().saturating_sub(fit);
-            rows.retain(|r| r.entry < fit);
-            rows.truncate(h - usize::from(rest > 0));
-            if rows.last().is_some_and(|r| r.spans.is_empty()) {
-                rows.pop();
+        let mut printed;
+        let cached;
+        let layout = if self.print {
+            // Printed: the newest entries in full, then a count of the rest.
+            printed = self.changelog_rows(e, r.width - 2, usize::MAX, false);
+            let rows = &mut printed.rows;
+            if rows.len() > h {
+                // Entries whose every row fits above the count line.
+                let fit = (0..e.len())
+                    .take_while(|&k| {
+                        rows.iter()
+                            .rposition(|r| r.entry == k && (r.head || !r.spans.is_empty()))
+                            .is_some_and(|last| last < h - 1)
+                    })
+                    .count()
+                    .max(1);
+                let rest = e.len().saturating_sub(fit);
+                rows.retain(|r| r.entry < fit);
+                rows.truncate(h - usize::from(rest > 0));
+                if rows.last().is_some_and(|r| !r.head && r.spans.is_empty()) {
+                    rows.pop();
+                }
+                if rest > 0 {
+                    rows.push(Row {
+                        spans: vec![Span::styled(format!("+{rest} older"), self.st(pal.muted))],
+                        entry: e.len(),
+                        head: false,
+                    });
+                }
             }
-            if rest > 0 {
-                rows.push(Row {
-                    spans: vec![Span::styled(format!("+{rest} older"), self.st(pal.muted))],
-                    entry: e.len(),
-                    head: false,
-                });
-            }
-        }
+            &printed
+        } else {
+            cached = self.changelog_layout(i, e, r.width - 2, true);
+            &cached
+        };
+        let rows = &layout.rows;
+        let addresses = &layout.addresses;
         // The rows from the selected entry's when it would end below.
         let first = rows.iter().position(|r| r.entry == sel).unwrap_or(0);
         let last = rows.iter().rposition(|r| r.entry == sel).unwrap_or(0);
@@ -330,6 +417,7 @@ impl Dash {
             _ => usize::MAX,
         };
         let mut seen_new = 0;
+        let mut noted_entry = None;
         let buf = f.buffer_mut();
         let mut y = r.y;
         let mut painted = if addresses.is_empty() {
@@ -371,7 +459,11 @@ impl Dash {
                 };
                 buf.set_string(r.x, y, g, st);
             }
-            let mut line = Line::from(row.spans.clone());
+            let mut line = Line::from(if row.head {
+                self.changelog_head(&e[x], w - 2, color)
+            } else {
+                row.spans.clone()
+            });
             if row.head && self.picked(i) && x == sel {
                 line = line.patch_style(Style::default().add_modifier(Modifier::REVERSED));
             } else if row.head && hovered == Some(x) {
@@ -379,6 +471,10 @@ impl Dash {
             }
             buf.set_line(r.x + 2, y, &line, r.width - 2);
             if row.entry < e.len() {
+                if noted_entry != Some(x) && !row.head && !row.spans.is_empty() {
+                    markdown::note_again(&layout.notes[x]);
+                    noted_entry = Some(x);
+                }
                 if let Some(painted_row) = painted.get_mut(dy - top) {
                     *painted_row = Some(y);
                 }
@@ -517,6 +613,30 @@ mod tests {
             .count();
         assert_eq!(visible, 3, "{rows:?}");
         assert_eq!(super::ADDRESS_PROJECTIONS.get(), visible);
+    }
+
+    #[test]
+    fn a_changelog_redraw_reuses_address_layout() {
+        use crate::dash::ui::links::tests::draw_at;
+
+        let data = (0..100)
+            .map(|i| json!({"title": "Entry", "body": format!("[Guide](https://x.test/{i:03})")}))
+            .collect::<Vec<_>>();
+        let d = fed(SPEC, json!(data), 100);
+        d.hold_still();
+        let (first, _) = draw_at(&d, 60, 14);
+        super::ADDRESS_BUILDS.set(0);
+        super::ADDRESS_PROJECTIONS.set(0);
+        let (second, _) = draw_at(&d, 60, 14);
+        assert_eq!(first, second);
+        assert_eq!(
+            (
+                super::ADDRESS_BUILDS.get(),
+                super::ADDRESS_PROJECTIONS.get()
+            ),
+            (0, 3),
+            "logical records built and visited on the second draw"
+        );
     }
 
     /// A made-up product's releases, oldest first as a feed might send

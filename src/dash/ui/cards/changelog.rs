@@ -23,17 +23,17 @@ const NOTES: usize = 3;
 /// A rendered line in lines of at most `w` cells, broken between words, a
 /// bullet's text hanging under its first word. A word longer than a line
 /// is cut.
-fn wrap(l: Line<'static>, w: usize) -> Vec<Line<'static>> {
+fn wrap(l: Line<'static>, w: usize) -> Vec<(Line<'static>, Option<usize>)> {
     let cells: Vec<(char, Style)> = l.spans.iter().flat_map(|s| s.content.chars().map(move |c| (c, s.style))).collect();
     if cells.len() <= w {
-        return vec![l];
+        return vec![(l, None)];
     }
     let lead = cells.iter().take_while(|c| c.0 == ' ').count();
     let marker = cells[lead..].iter().take_while(|c| c.0 != ' ').count();
     let hang = if marker <= 3 { lead + marker + 1 } else { lead };
     let hang = if hang * 2 > w { 0 } else { hang };
     let pad = || vec![(' ', Style::default()); hang];
-    let mut out: Vec<Vec<(char, Style)>> = vec![];
+    let mut out = vec![];
     let mut line = vec![];
     let mut k = 0;
     while k < cells.len() {
@@ -46,23 +46,27 @@ fn wrap(l: Line<'static>, w: usize) -> Vec<Line<'static>> {
         }
         let word = &cells[k..end];
         if line.len() > hang && line.len() + word.len() > w {
-            out.push(std::mem::replace(&mut line, pad()));
+            out.push((std::mem::replace(&mut line, pad()), None));
             line.extend(word.iter().skip_while(|c| c.0 == ' '));
         } else {
             line.extend_from_slice(word);
         }
         while line.len() > w {
             let rest = line.split_off(w);
-            out.push(std::mem::replace(&mut line, pad()));
+            let continued = !line[w - 1].0.is_whitespace() && !rest[0].0.is_whitespace();
+            out.push((
+                std::mem::replace(&mut line, pad()),
+                continued.then_some(hang),
+            ));
             line.extend(rest);
         }
         k = end;
     }
     if line.len() > hang {
-        out.push(line);
+        out.push((line, None));
     }
     out.into_iter()
-        .map(|cs| {
+        .map(|(cs, continuation)| {
             let mut spans: Vec<Span<'static>> = vec![];
             for (c, st) in cs {
                 match spans.last_mut() {
@@ -70,7 +74,7 @@ fn wrap(l: Line<'static>, w: usize) -> Vec<Line<'static>> {
                     _ => spans.push(Span::styled(c.to_string(), st)),
                 }
             }
-            Line::from(spans)
+            (Line::from(spans), continuation)
         })
         .collect()
 }
@@ -81,6 +85,7 @@ struct Row {
     spans: Vec<Span<'static>>,
     entry: usize,
     head: bool,
+    continuation: Option<usize>,
 }
 
 impl Dash {
@@ -162,31 +167,72 @@ impl Dash {
                 let gap = w - spans.iter().map(Span::width).sum::<usize>() - width(&age);
                 spans.push(Span::styled(format!("{}{age}", " ".repeat(gap)), self.st(pal.muted)));
             }
-            out.push(Row { spans, entry: k, head: true });
+            out.push(Row {
+                spans,
+                entry: k,
+                head: true,
+                continuation: None,
+            });
             if x.version.is_some()
                 && let Some(t) = &x.title
             {
-                out.push(Row { spans: vec![Span::styled(super::super::charts::trunc(t, w), self.st(pal.text))], entry: k, head: false });
+                out.push(Row {
+                    spans: vec![Span::styled(
+                        super::super::charts::trunc(t, w),
+                        self.st(pal.text),
+                    )],
+                    entry: k,
+                    head: false,
+                    continuation: None,
+                });
             }
             if x.stage().is_some() || x.status.is_some() {
-                out.push(Row { spans: self.stages(x, w), entry: k, head: false });
+                out.push(Row {
+                    spans: self.stages(x, w),
+                    entry: k,
+                    head: false,
+                    continuation: None,
+                });
             }
             // Notes wrap; their blank lines are for the whole entry.
-            let lines: Vec<Line<'static>> = super::super::markdown::render(&x.body, pal, w as u16)
+            let lines: Vec<_> = super::super::markdown::render(&x.body, pal, w as u16)
                 .into_iter()
                 .filter(|l| l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty()))
                 .flat_map(|l| wrap(l, w))
                 .collect();
             let n = lines.len();
-            for l in lines.into_iter().take(if n > notes { notes.saturating_sub(1) } else { notes }) {
-                out.push(Row { spans: l.spans, entry: k, head: false });
+            let shown = if n > notes {
+                notes.saturating_sub(1)
+            } else {
+                notes
+            };
+            for (i, (line, continuation)) in lines.into_iter().take(shown).enumerate() {
+                out.push(Row {
+                    spans: line.spans,
+                    entry: k,
+                    head: false,
+                    continuation: continuation.filter(|_| i + 1 < shown),
+                });
             }
             if n > notes {
                 let more = n - notes.saturating_sub(1);
-                out.push(Row { spans: vec![Span::styled(format!("… {more} more {}", if more == 1 { "line" } else { "lines" }), self.st(pal.muted))], entry: k, head: false });
+                out.push(Row {
+                    spans: vec![Span::styled(
+                        format!("… {more} more {}", if more == 1 { "line" } else { "lines" }),
+                        self.st(pal.muted),
+                    )],
+                    entry: k,
+                    head: false,
+                    continuation: None,
+                });
             }
             if k + 1 < e.len() {
-                out.push(Row { spans: vec![], entry: k, head: false });
+                out.push(Row {
+                    spans: vec![],
+                    entry: k,
+                    head: false,
+                    continuation: None,
+                });
             }
         }
         out
@@ -217,7 +263,12 @@ impl Dash {
                 rows.pop();
             }
             if rest > 0 {
-                rows.push(Row { spans: vec![Span::styled(format!("+{rest} older"), self.st(pal.muted))], entry: e.len(), head: false });
+                rows.push(Row {
+                    spans: vec![Span::styled(format!("+{rest} older"), self.st(pal.muted))],
+                    entry: e.len(),
+                    head: false,
+                    continuation: None,
+                });
             }
         }
         // The rows from the selected entry's when it would end below.
@@ -245,6 +296,7 @@ impl Dash {
         let mut seen_new = 0;
         let buf = f.buffer_mut();
         let mut y = r.y;
+        let mut previous_wrap = None;
         for (dy, row) in rows.iter().enumerate().skip(top).take(h) {
             if dy - top >= reach {
                 break;
@@ -253,6 +305,7 @@ impl Dash {
             if row.entry < e.len() && fresh(&e[x]) {
                 seen_new += 1;
                 if seen_new > opened {
+                    previous_wrap = None;
                     continue;
                 }
             }
@@ -286,6 +339,16 @@ impl Dash {
                 line = line.patch_style(Style::default().add_modifier(Modifier::BOLD));
             }
             buf.set_line(r.x + 2, y, &line, r.width - 2);
+            if let Some((entry, indent)) = previous_wrap
+                && entry == row.entry
+            {
+                super::super::markdown::note_wrap(
+                    Hit::Panel(i),
+                    Rect::new(r.x + 2, y - 1, r.width - 2, 1),
+                    r.x + 2 + indent as u16,
+                );
+            }
+            previous_wrap = row.continuation.map(|indent| (row.entry, indent));
             if row.entry < e.len() {
                 self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, x));
             }

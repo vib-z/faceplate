@@ -9,7 +9,7 @@ use ratatui::{
     widgets::{Block, BorderType, Paragraph},
 };
 
-use super::links::find;
+use super::links::{SoftWrap, SoftWraps, find};
 use super::{Dash, Hit, Popup, markdown};
 
 /// The reader's text drawn at one width: every screen row, wrapped once,
@@ -21,12 +21,19 @@ pub struct Drawn {
     rows: Vec<Line<'static>>,
     notes: Vec<Vec<String>>,
     first_rows: Vec<usize>,
+    breaks: Vec<usize>,
 }
 
 impl Drawn {
     /// Renders and wraps `text` at width `w`, a source line at a time.
     fn new(text: &str, pal: &crate::theme::Palette, w: u16) -> Drawn {
-        let mut d = Drawn { width: w, rows: vec![], notes: vec![], first_rows: vec![0] };
+        let mut d = Drawn {
+            width: w,
+            rows: vec![],
+            notes: vec![],
+            first_rows: vec![0],
+            breaks: vec![],
+        };
         for (mut lines, mut noted) in markdown::render_by_line(text, pal, w) {
             // A line that fits is its own row, and draws its notes there.
             if lines.len() == 1 && lines[0].width() <= w as usize {
@@ -42,8 +49,9 @@ impl Drawn {
                 continue;
             }
             // Wrapped, or a table row's lines: the notes are found in them.
-            let wr = wrap(lines, w, false);
+            let (wr, breaks) = markdown::wrap(lines, w);
             let base = d.rows.len();
+            d.breaks.extend(breaks.iter().map(|&y| base + y));
             d.notes.extend(wr.rows.iter().map(|_| vec![]));
             d.rows.extend(wr.rows);
             if noted.is_empty() {
@@ -52,7 +60,18 @@ impl Drawn {
             }
             noted.sort();
             noted.dedup();
-            for l in find(&wr.buf, &noted, &[(wr.area, wr.area)]) {
+            let mut wraps = SoftWraps::new();
+            for y in breaks {
+                if let Ok(row) = wr.first.binary_search(&y)
+                    && wr.first.get(row + 1) == Some(&(y + 1))
+                {
+                    wraps.entry(row as u16).or_default().push(SoftWrap {
+                        before: Rect::new(0, row as u16, w, 1),
+                        next_x: 0,
+                    });
+                }
+            }
+            for l in find(&wr.buf, &noted, &[(wr.area, wr.area)], &wraps) {
                 let row = &mut d.notes[base + wr.first[l.area.y as usize]];
                 if !row.contains(&l.target) {
                     row.push(l.target);
@@ -164,6 +183,18 @@ impl Dash {
         let end = (top + view).min(all);
         for n in &d.notes[top..end] {
             markdown::note_again(n);
+        }
+        let first_break = d.breaks.partition_point(|&y| y < top);
+        for y in d.breaks[first_break..]
+            .iter()
+            .copied()
+            .take_while(|&y| y + 1 < end)
+        {
+            markdown::note_wrap(
+                Hit::Popup,
+                Rect::new(inner.x, inner.y + (y - top) as u16, inner.width, 1),
+                inner.x,
+            );
         }
         f.render_widget(Paragraph::new(d.rows[top..end].to_vec()), inner);
     }

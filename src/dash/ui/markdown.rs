@@ -13,12 +13,19 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
+    widgets::{Paragraph, Wrap},
 };
 
+use crate::dash::command;
 use crate::theme::Palette;
+
+use super::{Hit, links::SoftWrap};
+
+pub(super) const MAX_HIDDEN_ADDRESS: usize = 120;
 
 thread_local! {
     static NOTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+    static WRAPS: std::cell::RefCell<Vec<(Hit, SoftWrap)>> = const { std::cell::RefCell::new(vec![]) };
     static LABELS: std::cell::RefCell<Vec<(usize, super::links::Link)>> = const { std::cell::RefCell::new(vec![]) };
 }
 
@@ -30,6 +37,80 @@ pub fn take() -> Vec<String> {
 /// Label-only links painted in this frame, with their panel and screen rect.
 pub(super) fn take_labels() -> Vec<(usize, super::links::Link)> {
     LABELS.with(|labels| std::mem::take(&mut *labels.borrow_mut()))
+}
+
+/// Word continuations painted since the last call, in screen coordinates.
+pub(super) fn take_wraps() -> Vec<(Hit, SoftWrap)> {
+    WRAPS.with(|wraps| std::mem::take(&mut *wraps.borrow_mut()))
+}
+
+pub(super) fn note_wrap(owner: Hit, before: Rect, next_x: u16) {
+    WRAPS.with(|wraps| {
+        wraps
+            .borrow_mut()
+            .push((owner, SoftWrap { before, next_x }))
+    });
+}
+
+/// Wrap the logical Markdown lines and keep the row indices where a word
+/// continues onto the next row. Paragraph wraps each input line separately.
+pub(super) fn wrap(lines: Vec<Line<'static>>, width: u16) -> (a2ui_tui::wrap::Wrapped, Vec<usize>) {
+    let wrapped = a2ui_tui::wrap::wrap(lines.clone(), width, false);
+    let mut breaks = vec![];
+    let mut start = 0;
+    for line in lines {
+        if start >= wrapped.first.len() {
+            break;
+        }
+        let count = if line.width() <= usize::from(width) {
+            1
+        } else {
+            Paragraph::new(line.clone())
+                .wrap(Wrap { trim: false })
+                .line_count(width)
+        };
+        let from = wrapped.first[start];
+        start += count;
+        let end = wrapped
+            .first
+            .get(start)
+            .copied()
+            .unwrap_or(wrapped.rows.len());
+        if end - from > 1 {
+            word_breaks(&line, &wrapped.rows[from..end], from, &mut breaks);
+        }
+    }
+    (wrapped, breaks)
+}
+
+/// Paragraph can discard spaces at a wrap. Record a continuation only
+/// when both sides are adjacent in the input word, too.
+fn word_breaks(line: &Line<'_>, rows: &[Line<'_>], from: usize, breaks: &mut Vec<usize>) {
+    let mut source = line.styled_graphemes(Style::default()).peekable();
+    let mut previous_is_word = false;
+    for (i, row) in rows.iter().enumerate() {
+        let mut drawn = row.styled_graphemes(Style::default()).peekable();
+        if i > 0
+            && previous_is_word
+            && drawn.peek().is_some_and(|g| !g.is_whitespace())
+            && drawn.peek().map(|g| g.symbol) == source.peek().map(|g| g.symbol)
+        {
+            breaks.push(from + i - 1);
+        }
+        previous_is_word = false;
+        for g in drawn {
+            while source
+                .peek()
+                .is_some_and(|s| s.is_whitespace() && s.symbol != g.symbol)
+            {
+                source.next();
+            }
+            if source.next().is_none_or(|s| s.symbol != g.symbol) {
+                return;
+            }
+            previous_is_word = !g.is_whitespace();
+        }
+    }
 }
 
 /// The wrapper preserves styles when it splits or joins spans. Use that
@@ -106,7 +187,13 @@ pub fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
 
 /// Renders the spec's own prose with its eligible web addresses hidden.
 pub(super) fn render_labels(text: &str, pal: &Palette, width: u16, targets: &mut Vec<String>) -> Vec<Line<'static>> {
-    lines(text, pal, width, &mut vec![], Some(targets))
+    let mut rows = lines(text, pal, width, &mut vec![], Some(targets));
+    // The label-only decision sees the original text. Paint the same
+    // control-character sanitisation as the rest of the text panels.
+    for span in rows.iter_mut().flat_map(|row| &mut row.spans) {
+        span.content = crate::translate::strip(&span.content).into();
+    }
+    rows
 }
 
 /// `render` for a caller that keeps the lines and draws only some: for
@@ -674,12 +761,16 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                                     let named = url == w || url.ends_with(&format!("/{w}"));
                                     !named && super::links::is_md(w)
                                 })));
-                    let link = if other {
+                    let invisible = targets.is_some() && command::visible(&label) != label;
+                    let link = if other || invisible {
                         style(bold, em).remove_modifier(Modifier::UNDERLINED)
                     } else {
                         style(bold, em).fg(pal.accent).add_modifier(Modifier::UNDERLINED)
                     };
-                    if !other && !drawn.trim().is_empty() && super::links::is_web(&url)
+                    if !other
+                        && !invisible
+                        && !drawn.trim().is_empty()
+                        && can_hide_address(&url)
                         && let Some(targets) = targets.as_deref_mut()
                     {
                         let tag = label_tag(targets.len());
@@ -720,6 +811,17 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
     }
     flush(&mut buf, &mut out, style(bold, em));
     out
+}
+
+fn can_hide_address(url: &str) -> bool {
+    // is_web requires printable ASCII, so every escaped character
+    // occupies one cell. The authority ends before the path, query or fragment.
+    super::links::is_web(url)
+        && command::visible(url).chars().count() <= MAX_HIDDEN_ADDRESS
+        && url.split_once("://").is_some_and(|(_, rest)| {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            !authority.contains('@')
+        })
 }
 
 #[cfg(test)]

@@ -28,7 +28,9 @@ Clearing a row's highlight keeps that row as the target for its actions, just as
 
 Everything a server returns is treated as untrusted. MCP App HTML is never rendered or run. Control characters are stripped before drawing. Images are shown only from raster `data:` URLs, never from file paths. Result depth and size are capped (depth 6, 200 items per list, 4000 characters per string).
 
-Web links from data keep their addresses in sight so a label cannot hide where a click goes.
+Web links from data keep their addresses in sight so a label cannot hide where a click goes. Only a soft wrap inside one text area can join parts of a web address. An address drawn whole on one row keeps its destination.
+
+Only the spec's own text can show a web link as just its label. The label must contain no characters the display would escape, including controls and invisible characters. The escaped address must be at most 120 characters, with no `@` in the authority. A window must have at least three rows and room for 120 cells above the footer. Hover shows the whole escaped address on as many rows as it needs, starting from the bottom of the window or just above a footer status or error.
 
 An `a2ui` panel renders a server’s components inside its own titled box. Image components show descriptions and modal overlays stay out of the board’s chrome. A Markdown path drawn by the panel must lead inside the board’s folder. Details, every status line and every toast of a board show controls and invisible characters as escapes. Action questions label their source, and the reviewed values use quoted, escaped text.
 

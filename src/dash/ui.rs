@@ -277,6 +277,9 @@ pub fn action_gate(interactive: bool, print: bool, busy: bool) -> Result<(), &'s
 /// Frames (100 ms) a selection stays drawn after the last key or click.
 const SELECTION_HOLDS: u64 = 300;
 
+type TextRowsKey = (usize, u16, bool);
+type TextRowsMeasurement = (u64, usize);
+
 pub struct Dash {
     pub dash: Dashboard,
     pub palette: Palette,
@@ -311,7 +314,7 @@ pub struct Dash {
     tabs: RefCell<Vec<pages::Tab>>,
     /// Rows a text panel draws, by (panel, inner width, label-only links): the
     /// data revision measured and the most rows it has drawn there.
-    text_rows: RefCell<std::collections::HashMap<(usize, u16, bool), (u64, usize)>>,
+    text_rows: RefCell<std::collections::HashMap<TextRowsKey, TextRowsMeasurement>>,
     label_links: Cell<bool>,
     /// The last automatic split into pages and what it was made from.
     tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
@@ -1483,10 +1486,15 @@ impl Dash {
     }
 
     fn draw_with_links(&self, f: &mut Frame, label_links: bool) {
-        self.label_links.set(label_links);
+        let area = f.area();
+        let hover_cells = usize::from(area.width) * usize::from(area.height.saturating_sub(1));
+        // Keep room for the longest eligible address and a footer status.
+        self.label_links
+            .set(label_links && area.height >= 3 && hover_cells >= markdown::MAX_HIDDEN_ADDRESS);
         let tab = self.tab.get();
         markdown::take();
         markdown::take_labels();
+        markdown::take_wraps();
         self.draw_frame(f);
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
@@ -1495,6 +1503,7 @@ impl Dash {
         if self.counted_flashes() || self.tab.get() != tab {
             f.buffer_mut().reset();
             markdown::take_labels();
+            markdown::take_wraps();
             self.draw_frame(f);
         }
         self.frame_links(f.buffer_mut());
@@ -1648,20 +1657,34 @@ impl Dash {
     }
 
     fn draw_link_destination(&self, f: &mut Frame) {
-        let links = self.links.borrow();
-        let Some(link) = links.iter().find(|l| l.label_only && self.pointer.is_some_and(|p| l.area.contains(p))) else {
+        let Some(pointer) = self.pointer else {
+            return;
+        };
+        let mut links = self.links.borrow_mut();
+        let Some(link) = links
+            .iter()
+            .find(|l| l.label_only && l.area.contains(pointer))
+        else {
             return;
         };
         let area = f.area();
-        if area.height < 3 {
-            return;
-        }
-        let foot = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-        self.hits.borrow_mut().retain(|(r, _)| r.intersection(foot) != *r);
-        self.clear(f, foot);
+        let bottom = area.bottom() - u16::from(self.status.is_some());
         let address = super::command::visible(&link.target);
-        let text = Span::styled(format!(" {address}"), self.st(self.palette.muted));
-        f.render_widget(Paragraph::new(text), foot);
+        let text = Span::styled(address, self.st(self.palette.muted));
+        let rows = super::command::hard_wrap(Line::from(text), usize::from(area.width));
+        let height = rows.len() as u16;
+        let overlay = Rect::new(area.x, bottom - height, area.width, height);
+        // If the preview covers the hovered label, the painted cells
+        // under that pointer still open the address on display.
+        links.retain(|l| l.label_only && l.area.contains(pointer) || !overlay.intersects(l.area));
+        self.hits.borrow_mut().retain_mut(|(r, _)| {
+            if overlay.intersects(*r) {
+                r.height = overlay.y.saturating_sub(r.y);
+            }
+            !r.is_empty()
+        });
+        self.clear(f, overlay);
+        f.render_widget(Paragraph::new(rows), overlay);
     }
 
     fn draw_footer(&self, f: &mut Frame, r: Rect) {
@@ -2779,10 +2802,11 @@ impl Dash {
     }
 
     fn text_panel_lines(&self, i: usize, text: &str, width: u16, targets: &mut Vec<String>) -> Vec<Line<'static>> {
-        let text = crate::translate::clean(text);
         if self.hide_web_addresses(i) {
+            let text = crate::translate::truncate(text);
             markdown::render_labels(&text, &self.palette, width, targets)
         } else {
+            let text = crate::translate::clean(text);
             markdown::render(&text, &self.palette, width)
         }
     }
@@ -2790,16 +2814,31 @@ impl Dash {
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let mut targets = vec![];
         let lines = self.text_panel_lines(i, text, r.width, &mut targets);
-        let rows = reader::wrap(lines, r.width, false).rows;
-        let all = rows.len();
+        let (wrapped, breaks) = markdown::wrap(lines, r.width);
+        let all = wrapped.rows.len();
         // Rewrapped wider, an old offset can pass the end: keep the last lines.
         let scroll = self.panels[i].offset.min(all.saturating_sub(r.height as usize));
         self.wheel.lines.borrow_mut().insert(i, all);
         self.visible.borrow_mut()[i] = r.height as usize;
-        let mut shown: Vec<Line> = rows.into_iter().skip(scroll).take(r.height as usize).collect();
+        let mut shown: Vec<Line> = wrapped
+            .rows
+            .into_iter()
+            .skip(scroll)
+            .take(usize::from(r.height))
+            .collect();
         let painted = Rect::new(r.x, r.y, r.width, shown.len() as u16);
+        let visible = self.unveiled(i, painted).height as usize;
+        for y in breaks
+            .into_iter()
+            .filter(|&y| y >= scroll && y + 1 < scroll + visible)
+        {
+            markdown::note_wrap(
+                Hit::Panel(i),
+                Rect::new(r.x, r.y + (y - scroll) as u16, r.width, 1),
+                r.x,
+            );
+        }
         if !targets.is_empty() {
-            let visible = self.unveiled(i, painted).height as usize;
             for (y, row) in shown.iter_mut().enumerate() {
                 let note = (y < visible).then_some(i);
                 markdown::note_labels(row, note, r.x, r.y + y as u16, &targets);

@@ -11,7 +11,7 @@ use std::{collections::HashMap, num::NonZeroU16};
 
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
-    layout::Rect,
+    layout::{Position, Rect},
     style::Modifier,
     text::Span,
 };
@@ -84,6 +84,21 @@ fn fnv(h: u64, c: char) -> u64 {
 
 const FNV: u64 = 0xcbf29ce484222325;
 
+/// A drawn row that ends inside a word, and where that word resumes.
+#[derive(Clone, Copy)]
+pub(super) struct SoftWrap {
+    pub before: Rect,
+    pub next_x: u16,
+}
+
+pub(super) type SoftWraps = HashMap<u16, Vec<SoftWrap>>;
+
+/// Tests for overlap with the spans on this row only.
+fn overlaps(rows: &HashMap<u16, Vec<Rect>>, area: Rect) -> bool {
+    rows.get(&area.y)
+        .is_some_and(|row| row.iter().any(|r| r.intersects(area)))
+}
+
 /// Where each of `targets` is drawn in `buf`, and the underlined label
 /// drawn before a `label ‹target›`. A word on screen is hashed as it grows,
 /// never past the longest target word, and looked up by that hash; the text
@@ -95,18 +110,23 @@ const FNV: u64 = 0xcbf29ce484222325;
 /// `areas` are the frame's panels and popups in the order drawn, each as
 /// its rect and the rect of its text inside: a later one covers an earlier
 /// one. A link lies in one text area, and its label only in the address's.
-pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Link> {
+pub(super) fn find(
+    buf: &Buffer,
+    targets: &[String],
+    areas: &[(Rect, Rect)],
+    wraps: &SoftWraps,
+) -> Vec<Link> {
     if targets.is_empty() {
         return vec![];
     }
     let mut whole: HashMap<u64, Vec<Vec<char>>> = Default::default();
     let mut spaced: std::collections::HashMap<u64, usize> = Default::default();
     let mut longest = 0;
-    let mut longest_web = 0;
+    let mut web = vec![];
     let firsts: std::collections::HashSet<char> = targets.iter().filter_map(|t| t.chars().next()).collect();
     for t in targets {
         if is_web(t) {
-            longest_web = longest_web.max(t.len());
+            web.push(t.as_str());
         }
         let chars: Vec<char> = t.chars().collect();
         let k = chars.iter().position(|c| c.is_whitespace()).unwrap_or(chars.len());
@@ -117,6 +137,7 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
         }
         whole.entry(chars.iter().fold(FNV, |h, &c| fnv(h, c))).or_default().push(chars);
     }
+    web.sort_unstable();
     let a = buf.area;
     // Which text area owns each cell: none on a box, the header or footer.
     let mut owner: Vec<Option<usize>> = vec![None; a.area() as usize];
@@ -154,17 +175,21 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
             if !open[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
                 continue;
             }
-            if chars[s] == Some('h') && let Some(k) = own(s, y) {
-                let text = areas[k].1.intersection(a);
-                let start = a.left() + s as u16;
-                if y + 1 < text.bottom() && usize::from(text.right() - start) < longest_web
-                    && let Some((parts, target)) = wrapped_web(buf, text, start, y, longest_web, &whole, |x, y| {
-                        own(usize::from(x - a.left()), y) == Some(k)
-                    })
-                {
-                    here.push((s, parts, target));
-                    continue;
-                }
+            // A recorded break continues the same source word. At a
+            // hard break, only the one-row lookup below can match.
+            if chars[s] == Some('h')
+                && let Some(k) = own(s, y)
+                && let Some((parts, target)) = wrapped_web(
+                    buf,
+                    areas[k].1.intersection(a),
+                    Position::new(a.left() + s as u16, y),
+                    wraps,
+                    &web,
+                    |x, y| own(usize::from(x - a.left()), y) == Some(k),
+                )
+            {
+                here.push((s, parts, target));
+                continue;
             }
             let (mut h, mut e) = (FNV, s);
             while e < row.len().min(s + longest) {
@@ -189,66 +214,110 @@ pub fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Lin
         matches.extend(here);
     }
 
-    let addresses: Vec<Rect> = matches.iter().flat_map(|(_, parts, _)| parts.iter().copied()).collect();
+    let mut addresses = HashMap::<u16, Vec<Rect>>::new();
+    for area in matches.iter().flat_map(|(_, parts, _)| parts) {
+        addresses.entry(area.y).or_default().push(*area);
+    }
     let mut found = vec![];
     for (s, parts, target) in matches {
         let first = parts[0];
-        found.extend(parts.into_iter().map(|area| Link { target: target.clone(), area, label_only: false }));
-        if let Some(k) = own(s, first.y).filter(|_| s > 0 && buf[(first.x - 1, first.y)].symbol() == "‹") {
-            let labels = label(buf, &|x, y| own(x, y) == Some(k), areas[k].1.intersection(a), first.y, s - 1, s + first.width as usize);
-            found.extend(labels.into_iter().filter(|r| !addresses.iter().any(|l| l.intersects(*r)))
-                .map(|area| Link { target: target.clone(), area, label_only: false }));
+        found.extend(parts.into_iter().map(|area| Link {
+            target: target.clone(),
+            area,
+            label_only: false,
+        }));
+        if let Some(k) =
+            own(s, first.y).filter(|_| s > 0 && buf[(first.x - 1, first.y)].symbol() == "‹")
+        {
+            let labels = label(
+                buf,
+                &|x, y| own(x, y) == Some(k),
+                areas[k].1.intersection(a),
+                first.y,
+                s - 1,
+                s + first.width as usize,
+            );
+            found.extend(
+                labels
+                    .into_iter()
+                    .filter(|r| !overlaps(&addresses, *r))
+                    .map(|area| Link {
+                        target: target.clone(),
+                        area,
+                        label_only: false,
+                    }),
+            );
         }
     }
     found
 }
 
-/// Match an address that runs off the right edge of its text and resumes
-/// at the left edge of the next row. Every cell must belong to that text.
+/// Follow the layout's recorded breaks while the cells spell a target prefix.
 fn wrapped_web(
     buf: &Buffer,
     text: Rect,
-    start: u16,
-    y: u16,
-    max: usize,
-    targets: &HashMap<u64, Vec<Vec<char>>>,
+    mut start: Position,
+    wraps: &SoftWraps,
+    mut targets: &[&str],
     inside: impl Fn(u16, u16) -> bool,
 ) -> Option<(Vec<Rect>, String)> {
-    let mut chars = vec![];
+    let boundary = |pos: Position| {
+        wraps
+            .get(&pos.y)?
+            .iter()
+            .find(|wrap| wrap.before.contains(pos))
+    };
+    let mut edge = Some(boundary(start)?);
     let mut parts = vec![];
-    let mut hash = FNV;
     let mut matched = None;
-    'rows: for row in y..text.bottom() {
-        let left = if row == y { start } else { text.left() };
-        for x in left..text.right() {
-            if !inside(x, row) || chars.len() == max {
+    let mut len = 0;
+    'rows: loop {
+        let end = edge.map_or(text.right(), |wrap| wrap.before.right());
+        if end > text.right() || start.x >= end {
+            break;
+        }
+        for x in start.x..end {
+            if !inside(x, start.y) {
                 break 'rows;
             }
-            let [byte] = buf[(x, row)].symbol().as_bytes() else { break 'rows };
-            if !byte.is_ascii_graphic() {
+            let [byte] = buf[(x, start.y)].symbol().as_bytes() else {
                 break 'rows;
-            }
-            let c = char::from(*byte);
-            chars.push(c);
-            // Stop at the first mismatch in the scheme, even if it wraps.
-            if chars.len() <= 8 && !["http://", "https://"].iter().any(|scheme| {
-                scheme.chars().zip(&chars).all(|(a, b)| a == *b)
-            }) {
+            };
+            // All candidates share the prefix up to here, so their next
+            // bytes are sorted. A complete target sorts before extensions.
+            let next = |t: &str| t.as_bytes().get(len).copied();
+            let lo = targets.partition_point(|t| next(t) < Some(*byte));
+            let hi = targets.partition_point(|t| next(t) <= Some(*byte));
+            targets = &targets[lo..hi];
+            let Some(&first) = targets.first() else {
                 break 'rows;
-            }
-            hash = fnv(hash, c);
-            if row > y && targets.get(&hash).is_some_and(|ts| ts.contains(&chars))
-                && closes((x + 1..text.right()).take_while(|&x| inside(x, row)).map(|x| buf[(x, row)].symbol()))
-            {
-                let target: String = chars.iter().collect();
-                if is_web(&target) {
-                    let mut full = parts.clone();
-                    full.push(Rect::new(left, row, x + 1 - left, 1));
-                    matched = Some((full, target));
+            };
+            len += 1;
+            if !parts.is_empty() && first.len() == len {
+                let tail = (x + 1..end)
+                    .take_while(|&x| inside(x, start.y))
+                    .map(|x| buf[(x, start.y)].symbol());
+                let next = edge
+                    .filter(|wrap| text.contains(Position::new(wrap.next_x, start.y + 1)))
+                    .into_iter()
+                    .flat_map(|wrap| wrap.next_x..text.right())
+                    .take_while(|&x| inside(x, start.y + 1))
+                    .map(|x| buf[(x, start.y + 1)].symbol());
+                if !closes(tail.chain(next)) {
+                    continue;
                 }
+                let mut full = parts.clone();
+                full.push(Rect::new(start.x, start.y, x + 1 - start.x, 1));
+                matched = Some((full, first.to_string()));
             }
         }
-        parts.push(Rect::new(left, row, text.right() - left, 1));
+        let Some(wrap) = edge else { break };
+        parts.push(Rect::new(start.x, start.y, end - start.x, 1));
+        start = Position::new(wrap.next_x, start.y + 1);
+        if !text.contains(start) {
+            break;
+        }
+        edge = boundary(start);
     }
     matched
 }
@@ -381,7 +450,28 @@ impl Dash {
             .filter(|(_, h)| matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast))
             .map(|&(r, _)| (r, Rect { x: r.x + 1, width: r.width.saturating_sub(2), ..r }))
             .collect();
-        let mut links = find(buf, &targets, &areas);
+        let mut wraps = SoftWraps::new();
+        {
+            let hits = self.hits.borrow();
+            let top = |x, y| {
+                hits.iter()
+                    .rev()
+                    .find(|(r, h)| {
+                        matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast)
+                            && r.contains(Position::new(x, y))
+                    })
+                    .map(|(_, hit)| *hit)
+            };
+            for (owner, wrap) in markdown::take_wraps() {
+                let y = wrap.before.y;
+                if top(wrap.before.right() - 1, y) == Some(owner)
+                    && top(wrap.next_x, y + 1) == Some(owner)
+                {
+                    wraps.entry(y).or_default().push(wrap);
+                }
+            }
+        }
+        let mut links = find(buf, &targets, &areas, &wraps);
         // The reader's own title, in its top border, is no link.
         if matches!(self.popup, Some(Popup::Reader { .. })) {
             // The reader is the last popup drawn.
@@ -402,16 +492,26 @@ impl Dash {
         // The last box over a cell must still be the panel that painted it.
         {
             let hits = self.hits.borrow();
-            let labels: Vec<_> = markdown::take_labels().into_iter().filter_map(|(panel, link)| {
-                let top = hits.iter().rev()
-                    .find(|(r, h)| r.intersects(link.area) && matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast));
-                let visible = top.is_some_and(|(r, h)| {
-                    *h == Hit::Panel(panel) && r.intersection(link.area) == link.area
-                        && buf.area.intersection(link.area) == link.area
-                });
-                visible.then_some(link)
-            }).collect();
-            links.retain(|l| !labels.iter().any(|label| label.area.intersects(l.area)));
+            let mut occupied = HashMap::<u16, Vec<Rect>>::new();
+            let labels: Vec<_> = markdown::take_labels()
+                .into_iter()
+                .filter_map(|(panel, link)| {
+                    let top = hits.iter().rev().find(|(r, h)| {
+                        r.intersects(link.area)
+                            && matches!(h, Hit::Panel(_) | Hit::Popup | Hit::Toast)
+                    });
+                    let visible = top.is_some_and(|(r, h)| {
+                        *h == Hit::Panel(panel)
+                            && r.intersection(link.area) == link.area
+                            && buf.area.intersection(link.area) == link.area
+                    });
+                    if visible {
+                        occupied.entry(link.area.y).or_default().push(link.area);
+                    }
+                    visible.then_some(link)
+                })
+                .collect();
+            links.retain(|l| !overlaps(&occupied, l.area));
             links.extend(labels);
         }
         // The palette lists only what is on screen, not a text panel's
@@ -1866,13 +1966,39 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         }
     }
 
+    fn find(buf: &Buffer, targets: &[String], areas: &[(Rect, Rect)]) -> Vec<Link> {
+        super::find(buf, targets, areas, &SoftWraps::new())
+    }
+
+    fn find_wrapped(
+        buf: &Buffer,
+        targets: &[String],
+        areas: &[(Rect, Rect)],
+        left: u16,
+        rows: std::ops::Range<u16>,
+    ) -> Vec<Link> {
+        let width = areas[0].1.width;
+        let wraps = rows
+            .map(|y| {
+                (
+                    y,
+                    vec![SoftWrap {
+                        before: Rect::new(left, y, width, 1),
+                        next_x: left,
+                    }],
+                )
+            })
+            .collect();
+        super::find(buf, targets, areas, &wraps)
+    }
+
     const WRAPPED_WEB: &str = "https://x.test/a-long-address";
 
     #[test]
     fn wrapped_web_cells_and_label_share_the_full_osc8_target() {
         let mut b = buf(&["│Guide ‹https://x.│", "│test/a-long-addre│", "│ss›              │"]);
         underline(&mut b, 0, 1..6);
-        let links = find(&b, &strs(&[WRAPPED_WEB]), &boxed(&b));
+        let links = find_wrapped(&b, &strs(&[WRAPPED_WEB]), &boxed(&b), 1, 0..2);
         hyperlink(&mut b, &links);
         let mut ids = std::collections::HashSet::new();
         for (y, cells) in [(0, 1..6), (0, 8..18), (1, 1..18), (2, 1..3)] {
@@ -1902,7 +2028,7 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             if rows[1].ends_with("-tail") {
                 area.width = rows[0].len() as u16;
             }
-            let found = find(&b, &target, &[(area, area)]);
+            let found = find_wrapped(&b, &target, &[(area, area)], 0, 0..1);
             if rows[1] == "long-address" && !rows[0].ends_with(' ') {
                 assert_eq!(found.len(), 2, "exact continuation: {rows:?}");
             } else {
@@ -1918,19 +2044,184 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         let a = b.area;
         let top = Rect { height: 1, ..a };
         let bottom = Rect { y: 1, height: 1, ..a };
-        assert!(find(&b, &targets, &[(top, top), (bottom, bottom)]).is_empty());
+        assert!(find_wrapped(&b, &targets, &[(top, top), (bottom, bottom)], 0, 0..1).is_empty());
         for popup in [Rect::new(0, 1, 1, 1), Rect::new(16, 0, 1, 1)] {
-            assert!(find(&b, &targets, &[(a, a), (popup, popup)]).is_empty());
+            assert!(find_wrapped(&b, &targets, &[(a, a), (popup, popup)], 0, 0..1).is_empty());
         }
-        assert_eq!(find(&b, &targets, &whole(&b)).len(), 2, "one unobscured panel");
+        assert_eq!(
+            find_wrapped(&b, &targets, &whole(&b), 0, 0..1).len(),
+            2,
+            "one unobscured panel"
+        );
     }
 
     #[test]
     fn md_paths_still_need_one_row_when_web_addresses_wrap() {
-        let b = buf(&["https://x.test/a-", "long-address", "notes/long-files-", "name.md"]);
-        let found = find(&b, &strs(&[WRAPPED_WEB, "notes/long-files-name.md"]), &whole(&b));
+        let b = buf(&[
+            "https://x.test/a-",
+            "long-address",
+            "notes/long-files-",
+            "name.md",
+        ]);
+        let found = find_wrapped(
+            &b,
+            &strs(&[WRAPPED_WEB, "notes/long-files-name.md"]),
+            &whole(&b),
+            0,
+            0..3,
+        );
         assert!(found.iter().all(|l| !is_md(&l.target)));
         assert_eq!(found.len(), 2, "only the web address spans rows");
+    }
+
+    fn hard_break_keeps_its_own_address(separator: &str) {
+        let dir = scratch(&format!("hard-break-{}", separator.len()));
+        let address = format!("https://x.test/{}", "a".repeat(43));
+        let longer = format!("{address}/tail");
+        let d = text_board(&dir, &format!("{address}\n/tail{separator}<{longer}>"));
+        d.hold_still();
+        let (rows, mut b) = draw_at(&d, 60, 14);
+        let (x, y) = at(&rows, &address);
+        d.hyperlink(&mut b);
+        for col in x..x + 58 {
+            let cell = b[(col, y)].symbol();
+            assert!(cell.contains(&format!(";{address}\x1b\\")), "{cell:?}");
+        }
+        let tail = at(&rows, "/tail");
+        assert!(!b[tail].symbol().contains("\x1b]8"));
+        // The same board also draws the actual long address across a soft
+        // wrap. Its first row is identical to the stand-alone address.
+        let (long_x, long_y) = rows
+            .iter()
+            .enumerate()
+            .skip(y as usize + 1)
+            .find_map(|(row, line)| line.find(&address).map(|col| (col as u16, row as u16)))
+            .expect("long address is drawn below the short one");
+        assert!(
+            b[(long_x, long_y)]
+                .symbol()
+                .contains(&format!(";{longer}\x1b\\"))
+        );
+        assert!(
+            b[(long_x, long_y + 1)]
+                .symbol()
+                .contains(&format!(";{longer}\x1b\\"))
+        );
+    }
+
+    #[test]
+    fn hard_break_with_a_later_copy_of_the_longer_target() {
+        hard_break_keeps_its_own_address("\n\n");
+    }
+
+    #[test]
+    fn hard_break_without_a_blank_line() {
+        hard_break_keeps_its_own_address("\n");
+    }
+
+    #[test]
+    fn unrelated_web_prefixes_do_not_rescan_a_tall_buffer() {
+        let b = buf(&["https://x.test/aaaaa"; 1_000]);
+        assert_eq!(b.area, Rect::new(0, 0, 20, 1_000));
+        let target = [format!("https://x.test/{}", "b".repeat(19_985))];
+        let start = std::time::Instant::now();
+        assert!(find_wrapped(&b, &target, &whole(&b), 0, 0..999).is_empty());
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(250),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    fn invisible_label_shows_its_address(c: char) {
+        let dir = scratch(&format!("invisible-label-{}", u32::from(c)));
+        let target = "https://x.test/hidden";
+        let d = text_board(&dir, &format!("[Re{c}port]({target})"));
+        d.hold_still();
+        let (rows, mut b) = draw_at(&d, 60, 14);
+        let (x, y) = at(&rows, "Re");
+        d.hyperlink(&mut b);
+        assert!(
+            rows[y as usize].contains(&format!("‹{target}›")),
+            "{rows:?}"
+        );
+        for col in x..x + 6 {
+            assert!(!b[(col, y)].symbol().contains("\x1b]8"), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn bidi_control_in_a_label_keeps_the_address_visible() {
+        invisible_label_shows_its_address('\u{202e}');
+    }
+
+    #[test]
+    fn zero_width_character_in_a_label_keeps_the_address_visible() {
+        invisible_label_shows_its_address('\u{200b}');
+    }
+
+    fn address_is_drawn(target: &str) {
+        let dir = scratch(&format!("visible-address-{}", target.len()));
+        let d = text_board(&dir, &format!("[Account]({target})"));
+        d.hold_still();
+        let (rows, _) = draw_at(&d, 60, 14);
+        let screen: String = rows
+            .iter()
+            .flat_map(|row| row.chars().filter(|&c| c != ' '))
+            .collect();
+        assert!(screen.contains(&format!("‹{target}›")), "{rows:?}");
+        assert!(d.links.borrow().iter().all(|l| !l.label_only));
+    }
+
+    #[test]
+    fn authority_with_user_info_keeps_the_address_visible() {
+        address_is_drawn(
+            "https://accounts.example.testaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@other.test/path",
+        );
+    }
+
+    #[test]
+    fn an_address_of_121_characters_stays_visible() {
+        let target = format!("https://x.test/{}", "a".repeat(106));
+        assert_eq!(target.len(), 121);
+        address_is_drawn(&target);
+    }
+
+    fn hover_guide(d: &mut Dash, width: u16) {
+        d.hold_still();
+        let (rows, _) = draw_at(d, width, 14);
+        let (column, row) = at(&rows, "Guide");
+        let moved = crossterm::event::Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+        d.batch_with(&[moved], std::time::Instant::now(), &mut |_, _| true);
+    }
+
+    #[test]
+    fn long_hover_address_is_drawn_whole_at_40_columns() {
+        let dir = scratch("long-hover");
+        let target = format!("https://x.test/{}@tail", "a".repeat(100));
+        assert_eq!(target.len(), 120);
+        let mut d = text_board(&dir, &format!("[Guide]({target})"));
+        hover_guide(&mut d, 40);
+        let (rows, _) = draw_at(&d, 40, 14);
+        let address: String = rows[11..].iter().map(|row| row.trim()).collect();
+        assert_eq!(address, target);
+    }
+
+    #[test]
+    fn hover_leaves_an_existing_status_visible() {
+        let dir = scratch("hover-status");
+        let target = "https://x.test/guide";
+        let mut d = text_board(&dir, &format!("[Guide]({target})"));
+        d.status = Some(("missing.md was refused".into(), true));
+        hover_guide(&mut d, 60);
+        let (rows, _) = draw_at(&d, 60, 14);
+        assert!(rows[13].contains("missing.md was refused"), "{rows:?}");
+        assert!(rows[12].contains(target), "{rows:?}");
     }
 
     #[test]

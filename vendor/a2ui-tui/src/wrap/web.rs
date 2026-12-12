@@ -97,9 +97,12 @@ impl LogicalAddress {
 }
 
 fn has_web_prefix(target: &str) -> bool {
-    ["http://", "https://"]
-        .iter()
-        .any(|prefix| target.len() > prefix.len() && target.starts_with(prefix))
+    ["http://", "https://"].iter().any(|prefix| {
+        target.len() > prefix.len()
+            && target
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    })
 }
 
 pub fn is_web(target: &str) -> bool {

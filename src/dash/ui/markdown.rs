@@ -835,14 +835,15 @@ fn inline_links(
                     flush(&mut buf, &mut out, style(bold, em));
                     let label: String = chars[k + 1..m].iter().collect();
                     let url: String = chars[m + 2..e].iter().collect();
+                    let web = super::links::is_web(&url);
                     // An address with no label is drawn as itself, as `<…>`
                     // is, so no row above can pass for its label. The label
                     // is read as drawn, without its zero-width characters.
                     let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
-                    if drawn.is_empty() && (super::links::is_web(&url) || super::links::is_md(&url)) {
+                    if drawn.is_empty() && (web || super::links::is_md(&url)) {
                         note(&url);
                         let st = base.fg(pal.accent).add_modifier(Modifier::UNDERLINED);
-                        let st = if super::links::is_web(&url) {
+                        let st = if web {
                             st.underline_color(EXPLICIT_WEB)
                         } else {
                             st
@@ -857,17 +858,15 @@ fn inline_links(
                     // text. A `.md` word may name its own file from another
                     // folder. The label is searched as drawn.
                     let lower = drawn.to_lowercase();
-                    let other = !(super::links::is_web(&url) || super::links::is_md(&url))
-                        || (url != label
-                            && (lower.contains("http://")
-                                || lower.contains("https://")
-                                || drawn
-                                    .split_whitespace()
-                                    .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-                                    .any(|w| {
-                                        let named = url == w || url.ends_with(&format!("/{w}"));
-                                        !named && super::links::is_md(w)
-                                    })));
+                    let label_matches = url == label
+                        || (!lower.contains("http://")
+                            && !lower.contains("https://")
+                            && drawn
+                                .split_whitespace()
+                                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+                                .filter(|w| super::links::is_md(w))
+                                .all(|w| names_file(&url, w, web)));
+                    let other = !(web || super::links::is_md(&url)) || !label_matches;
                     let invisible =
                         !matches!(labels, Labels::Inline) && command::visible(&label) != label;
                     let link = if other || invisible {
@@ -894,7 +893,6 @@ fn inline_links(
                         continue;
                     }
                     note(&url);
-                    let web = super::links::is_web(&url);
                     let label_style = if web && url == label {
                         link.underline_color(EXPLICIT_WEB)
                     } else if other || invisible || !web {
@@ -944,14 +942,34 @@ fn inline_links(
     out
 }
 
+fn names_file(url: &str, word: &str, web: bool) -> bool {
+    if web {
+        url.split_once("://")
+            .and_then(|(_, rest)| rest.split(['?', '#']).next())
+            .and_then(|authority_and_path| authority_and_path.split_once('/'))
+            .and_then(|(_, path)| path.rsplit('/').next())
+            .is_some_and(|file| file.eq_ignore_ascii_case(word))
+    } else {
+        url == word || url.ends_with(&format!("/{word}"))
+    }
+}
+
 fn can_hide_address(url: &str) -> bool {
-    // is_web requires printable ASCII, so every escaped character
-    // occupies one cell. The authority ends before the path, query or fragment.
-    super::links::is_web(url)
-        && command::visible(url).chars().count() <= MAX_HIDDEN_ADDRESS
+    // is_web requires printable ASCII, so every byte occupies one cell.
+    url.len() <= MAX_HIDDEN_ADDRESS
+        && super::links::is_web(url)
         && url.split_once("://").is_some_and(|(_, rest)| {
             let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            !authority.contains('@')
+            let (host, port) = authority
+                .split_once(':')
+                .map_or((authority, None), |(host, port)| (host, Some(port)));
+            !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                && port.is_none_or(|port| {
+                    (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
+                })
         })
 }
 

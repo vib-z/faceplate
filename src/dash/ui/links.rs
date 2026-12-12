@@ -2414,6 +2414,41 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         address_is_drawn(
             "https://accounts.example.testaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@other.test/path",
         );
+        let dir = scratch("authority-shape");
+        let mut mismatches = Vec::new();
+        for (target, hides) in [
+            ("https:///account.test@example.com/runbook", false),
+            (r"https://a.test\@b.test/", false),
+            (r"https://a.test\b.test/", false),
+            ("https://a%40b.test/", false),
+            ("https://[::1]/", false),
+            ("https://:80/", false),
+            ("https://a.test:/", false),
+            ("https://a.test:123456/", false),
+            ("https://a.test:abc/", false),
+            ("https://a_b.test/", false),
+            ("HTTPS://example.com/ok", true),
+            ("hTtP://A-1.test", true),
+            ("https://a.test:1", true),
+            ("https://a.test:12345?q=@value", true),
+            ("https://a.test#fragment", true),
+        ] {
+            let d = text_board(&dir, &format!("[Account]({target})"));
+            d.hold_still();
+            let (rows, mut b) = draw_at(&d, 60, 14);
+            let inline = rows.join("\n").contains(&format!("‹{target}›"));
+            let pos = at(&rows, "Account");
+            d.hyperlink(&mut b);
+            let label_only = d.links.borrow().iter().any(|l| l.label_only);
+            let linked = b[pos].symbol().contains(&format!(";{target}\x1b\\"));
+            if (inline, label_only) != (!hides, hides) || (hides && !linked) {
+                mismatches.push((target, inline, label_only, linked, hides));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "(target, inline, label-only, linked label, should hide): {mismatches:#?}"
+        );
     }
 
     #[test]
@@ -2729,6 +2764,32 @@ source = "notes"
         assert!(
             !screen.contains("‹https://x.test/guide›"),
             "eligible label should hide its address"
+        );
+
+        let mut mismatches = Vec::new();
+        for (target, hides) in [
+            ("https://example.com/other.md#section/run.md", false),
+            ("https://example.com/other.md?x=/run.md", false),
+            ("https://example.com/docs/run.md#top", true),
+            ("https://example.com/docs/RUN.MD?x=1#top", true),
+            ("https://run.md", false),
+            ("https://example.com/docs/run.md/", false),
+        ] {
+            let d = text_board(&dir, &format!("[run.md]({target})"));
+            d.hold_still();
+            let (rows, mut b) = draw_at(&d, 60, 14);
+            let inline = rows.join("\n").contains(&format!("‹{target}›"));
+            let pos = at(&rows, "run.md");
+            d.hyperlink(&mut b);
+            let linked = b[pos].symbol().contains("\x1b]8");
+            let underlined = b[pos].modifier.contains(Modifier::UNDERLINED);
+            if (inline, linked, underlined) != (!hides, hides, hides) {
+                mismatches.push((target, inline, linked, underlined, hides));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "(target, inline, linked label, underlined label, should hide): {mismatches:#?}"
         );
     }
 

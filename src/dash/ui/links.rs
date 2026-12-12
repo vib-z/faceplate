@@ -2476,7 +2476,10 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
     fn hover_guide(d: &mut Dash, width: u16) {
         d.hold_still();
         let (rows, _) = draw_at(d, width, 14);
-        let (column, row) = at(&rows, "Guide");
+        hover_at(d, at(&rows, "Guide"));
+    }
+
+    fn hover_at(d: &mut Dash, (column, row): (u16, u16)) {
         let moved = crossterm::event::Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
             column,
@@ -2501,8 +2504,33 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             ),
             (
                 r"[Guide](https://example.com/a_\(b\))",
-                Some("https://example.com/a_(b)"),
-                true,
+                Some(r"https://example.com/a_\(b\)"),
+                false,
+            ),
+            (
+                "[Guide](https://example.com/search?a=1&amp;b=2)",
+                Some("https://example.com/search?a=1&amp;b=2"),
+                false,
+            ),
+            (
+                "[Guide](<https://example.com/a>)",
+                Some("https://example.com/a"),
+                false,
+            ),
+            (
+                r#"[Guide](https://example.com/a "title")"#,
+                Some(r#"https://example.com/a "title""#),
+                false,
+            ),
+            (
+                r#"[Guide](<https://example.com/a> "title")"#,
+                Some(r#"<https://example.com/a> "title""#),
+                false,
+            ),
+            (
+                "[Guide]( https://example.com/a )",
+                Some("https://example.com/a"),
+                false,
             ),
             (
                 "[Guide](<https://example.com/a b>)",
@@ -2512,6 +2540,11 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             ("[Guide](https://example.com/a_(b)", None, false),
             ("[Guide](<https://example.com/a)", None, false),
             ("[Guide](https://example.com/a", None, false),
+            (
+                "[Guide](https://example.com/a https://example.com/b",
+                None,
+                false,
+            ),
         ] {
             let mut d = if from_file {
                 std::fs::write(dir.join("notes.md"), source).unwrap();
@@ -2568,9 +2601,16 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
             } else {
                 rows[13].trim()
             };
+            let address_footer = (!hidden).then(|| {
+                hover_at(&mut d, (x + 7, y));
+                draw_at(&d, 60, 14).0[13].trim().to_owned()
+            });
             if drawn != expected_text
                 || linked != expected_links
                 || hovered[13].trim() != expected_footer
+                || address_footer
+                    .as_deref()
+                    .is_some_and(|footer| footer != expected_footer)
             {
                 failures.push((
                     source,
@@ -2584,12 +2624,13 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
                         .collect::<Vec<_>>(),
                     linked.len(),
                     hovered[13].trim().to_owned(),
+                    address_footer,
                 ));
             }
         }
         assert!(
             failures.is_empty(),
-            "(source, drawn, OSC 8 targets, linked cells, footer): {failures:#?}"
+            "(source, drawn, OSC 8 targets, linked cells, label footer, address footer): {failures:#?}"
         );
     }
 
@@ -2601,6 +2642,60 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
     #[tokio::test]
     async fn complete_markdown_destinations_in_file_text() {
         check_markdown_destinations(true).await;
+    }
+
+    fn check_team_plan_link(d: &mut Dash) {
+        let (rows, mut buf) = draw_at(d, 60, 14);
+        let filename = at(&rows, "Team Plan.md");
+        let y = filename.1;
+        d.hyperlink(&mut buf);
+        assert!((0..60).all(|x| !buf[(x, y)].symbol().contains("\x1b]8")));
+        hover_at(d, filename);
+        assert_eq!(draw_at(d, 60, 14).0[13], rows[13]);
+        let target = d.links.borrow().iter().find_map(|link| {
+            link.area
+                .contains(ratatui::layout::Position::new(filename.0, y))
+                .then(|| link.target.clone())
+        });
+        click(d, filename);
+        let (opened, _) = draw_at(d, 60, 14);
+        assert!(
+            matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "Team Plan.md"),
+            "row: {:?}, target: {target:?}, popup: {:?}",
+            rows[y as usize],
+            d.popup
+        );
+        assert_eq!(target.as_deref(), Some("Team Plan.md"));
+        assert!(
+            rows[y as usize].contains("Guide ‹Team Plan.md›"),
+            "{rows:?}"
+        );
+        assert!(opened.iter().any(|row| row.contains("Team plan body")));
+    }
+
+    #[test]
+    fn a_board_markdown_link_opens_a_path_with_spaces() {
+        let dir = scratch("markdown-space-board");
+        std::fs::write(dir.join("Team Plan.md"), "Team plan body").unwrap();
+        let mut d = spec_board(
+            &dir,
+            "title = \"Links\"\n[[panel]]\ntitle = \"Notes\"\nkind = \"text\"\ntext = '[Guide](Team Plan.md)'",
+            "",
+        );
+        check_team_plan_link(&mut d);
+    }
+
+    #[test]
+    fn a_reader_markdown_link_opens_a_path_with_spaces() {
+        let dir = scratch("markdown-space-reader");
+        std::fs::write(dir.join("Team Plan.md"), "Team plan body").unwrap();
+        std::fs::write(dir.join("Start.md"), "[Guide](Team Plan.md)").unwrap();
+        let mut d = text_board(&dir, "[Start](Start.md)");
+        d.hold_still();
+        let (rows, _) = draw_at(&d, 60, 14);
+        click(&mut d, at(&rows, "Start.md"));
+        assert!(matches!(&d.popup, Some(Popup::Reader { title, .. }) if title == "Start.md"));
+        check_team_plan_link(&mut d);
     }
 
     #[test]

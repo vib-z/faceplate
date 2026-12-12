@@ -847,32 +847,48 @@ fn inline_links(
             '[' => {
                 if let Some(m) = closes(k + 1, &[']', '(']) {
                     flush(&mut buf, &mut out, style(bold, em));
-                    let (url, end) = match link_destination(&chars[m + 2..]) {
-                        Ok((url, len)) => (url, m + 2 + len),
-                        Err(len) => {
-                            let end = m + 2 + len;
-                            let source: String = chars[k..end].iter().collect();
-                            out.push(Span::styled(
-                                source,
-                                style(bold, em).underline_color(UNLINKED),
-                            ));
-                            k = end;
-                            continue;
-                        }
+                    let Some((mut url, len)) = link_destination(&chars[m + 2..]) else {
+                        let source: String = chars[k..].iter().collect();
+                        out.push(Span::styled(
+                            source,
+                            style(bold, em).underline_color(UNLINKED),
+                        ));
+                        break;
                     };
+                    let end = m + 2 + len;
                     let label: String = chars[k + 1..m].iter().collect();
+                    let web_address = url.split_once("://").is_some_and(|(scheme, _)| {
+                        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+                    });
+                    let mut agrees = false;
+                    if web_address {
+                        let raw: String = chars[m + 2..end - 1].iter().collect();
+                        let source: String = chars[k..end].iter().collect();
+                        agrees = commonmark_link_matches(&source, &raw);
+                        let destination = raw.trim_ascii();
+                        let destination = destination
+                            .strip_prefix('<')
+                            .and_then(|s| s.strip_suffix('>'))
+                            .unwrap_or(destination);
+                        url = destination.to_owned();
+                    }
                     let web = super::links::is_web(&url);
+                    let unlinked_web = web_address && !(web && agrees);
                     // An address with no label is drawn as itself, as `<…>`
                     // is, so no row above can pass for its label. The label
                     // is read as drawn, without its zero-width characters.
                     let drawn: String = label.chars().filter(|c| Span::raw(c.to_string()).width() > 0).collect();
                     if drawn.is_empty() && (web || super::links::is_md(&url)) {
-                        note(&url);
-                        let st = base.fg(pal.accent).add_modifier(Modifier::UNDERLINED);
-                        let st = if web {
-                            st.underline_color(EXPLICIT_WEB)
+                        let st = if unlinked_web {
+                            base.fg(pal.muted).underline_color(UNLINKED)
                         } else {
-                            st
+                            note(&url);
+                            let st = base.fg(pal.accent).add_modifier(Modifier::UNDERLINED);
+                            if web {
+                                st.underline_color(EXPLICIT_WEB)
+                            } else {
+                                st
+                            }
                         };
                         out.push(Span::styled(url, st));
                         k = end;
@@ -895,15 +911,18 @@ fn inline_links(
                     let other = !(web || super::links::is_md(&url)) || !label_matches;
                     let invisible =
                         !matches!(labels, Labels::Inline) && command::visible(&label) != label;
-                    let link = if other || invisible {
+                    let link = if other || invisible || unlinked_web {
                         style(bold, em).remove_modifier(Modifier::UNDERLINED)
                     } else {
-                        style(bold, em).fg(pal.accent).add_modifier(Modifier::UNDERLINED)
+                        style(bold, em)
+                            .fg(pal.accent)
+                            .add_modifier(Modifier::UNDERLINED)
                     };
                     if !other
                         && !invisible
                         && !drawn.trim().is_empty()
                         && can_hide_address(&url)
+                        && agrees
                         && !matches!(labels, Labels::Inline)
                     {
                         let style = match labels {
@@ -918,8 +937,12 @@ fn inline_links(
                         k = end;
                         continue;
                     }
-                    note(&url);
-                    let label_style = if web && url == label {
+                    if !unlinked_web {
+                        note(&url);
+                    }
+                    let label_style = if unlinked_web {
+                        link.underline_color(UNLINKED)
+                    } else if web && url == label {
                         link.underline_color(EXPLICIT_WEB)
                     } else if other || invisible || !web {
                         link.underline_color(PLAIN_LABEL)
@@ -929,15 +952,12 @@ fn inline_links(
                     out.push(Span::styled(label.clone(), label_style));
                     if !url.is_empty() && url != label {
                         let st = base.fg(pal.muted);
-                        if web {
+                        if web && !unlinked_web {
                             out.push(Span::styled(" ‹", st));
                             out.push(Span::styled(url, st.underline_color(EXPLICIT_WEB)));
                             out.push(Span::styled("›", st));
                         } else {
-                            let st = if url.split_once("://").is_some_and(|(scheme, _)| {
-                                scheme.eq_ignore_ascii_case("http")
-                                    || scheme.eq_ignore_ascii_case("https")
-                            }) {
+                            let st = if unlinked_web {
                                 st.underline_color(UNLINKED)
                             } else {
                                 st
@@ -976,12 +996,11 @@ fn inline_links(
     out
 }
 
-/// Read the destination and the outer closing parenthesis. On failure,
-/// return the extent of the unfinished destination for literal drawing.
-fn link_destination(chars: &[char]) -> Result<(String, usize), usize> {
+/// Read through the outer closing parenthesis, or leave the line unfinished.
+fn link_destination(chars: &[char]) -> Option<(String, usize)> {
     let mut rest = chars.iter().copied().enumerate().peekable();
     while rest.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
-    let angle = rest.next_if(|(_, c)| *c == '<').is_some();
+    let mut angle = rest.next_if(|(_, c)| *c == '<').is_some();
     let mut depth = 0;
     let mut url = String::new();
     while let Some((i, c)) = rest.next() {
@@ -996,32 +1015,46 @@ fn link_destination(chars: &[char]) -> Result<(String, usize), usize> {
                 depth += 1;
                 url.push(c);
             }
-            ')' if !angle && depth == 0 => return Ok((url, i + 1)),
+            ')' if !angle && depth == 0 => {
+                url.truncate(url.trim_ascii_end().len());
+                return Some((url, i + 1));
+            }
             ')' if !angle => {
                 depth -= 1;
                 url.push(c);
             }
-            '<' if angle => return Err(chars.len()),
-            '>' if angle => break,
-            c if !angle && c.is_ascii_whitespace() => {
-                if depth != 0 {
-                    return Err(i);
-                }
-                // Allow space before the outer closing parenthesis.
+            '<' if angle => return None,
+            '>' if angle => {
+                angle = false;
                 while rest.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
-                return match rest.next() {
-                    Some((end, ')')) => Ok((url, end + 1)),
-                    _ => Err(i),
-                };
+                if let Some(&(end, ')')) = rest.peek() {
+                    return Some((url, end + 1));
+                }
+                url.push(c);
             }
             _ => url.push(c),
         }
     }
-    while rest.next_if(|(_, c)| c.is_ascii_whitespace()).is_some() {}
-    match rest.next() {
-        Some((end, ')')) => Ok((url, end + 1)),
-        _ => Err(chars.len()),
-    }
+    None
+}
+
+fn commonmark_link_matches(source: &str, raw: &str) -> bool {
+    use pulldown_cmark::{Event, LinkType, Parser, Tag};
+
+    let mut links =
+        Parser::new(source)
+            .into_offset_iter()
+            .filter_map(|(event, span)| match event {
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => Some((link_type, dest_url, span)),
+                _ => None,
+            });
+    matches!(links.next(), Some((LinkType::Inline, url, span))
+        if span == (0..source.len()) && url.as_ref() == raw)
+        && links.next().is_none()
 }
 
 fn names_file(url: &str, word: &str, web: bool) -> bool {

@@ -137,6 +137,8 @@ pub(super) fn find(
     }
     let index = |x: usize, y: u16| (y - a.y) as usize * a.width as usize + x;
     let own = |x: usize, y: u16| owner[index(x, y)];
+    let row_symbols = |y| (a.left()..a.right()).map(move |x| buf[(x, y)].symbol());
+    let mut starts_by_row = HashMap::new();
     let mut matches = vec![];
     let mut reserved = vec![false; owner.len()];
     for (area_owner, address) in recorded {
@@ -164,17 +166,23 @@ pub(super) fn find(
         }
         if valid
             && bytes.next().is_none()
-            && let Some(first) = address.parts.first()
+            && let Some((first, last)) = address.parts.first().zip(address.parts.last())
         {
-            matches.push((
-                usize::from(first.x - a.x),
-                address.parts.clone(),
-                Rc::<str>::from(address.target.as_str()),
-            ));
+            let start = usize::from(first.x - a.x);
+            let open = starts_by_row
+                .entry(first.y)
+                .or_insert_with(|| link_starts(&row_symbols(first.y).collect::<Vec<_>>()));
+            if open[start] && closes((last.right()..a.right()).map(|x| buf[(x, last.y)].symbol())) {
+                matches.push((
+                    start,
+                    address.parts.clone(),
+                    Rc::<str>::from(address.target.as_str()),
+                ));
+            }
         }
     }
     for y in (a.top()..a.bottom()).filter(|_| !targets.is_empty()) {
-        let row: Vec<&str> = (a.left()..a.right()).map(|x| buf[(x, y)].symbol()).collect();
+        let row: Vec<&str> = row_symbols(y).collect();
         let chars: Vec<Option<char>> = row
             .iter()
             .map(|s| {
@@ -194,7 +202,9 @@ pub(super) fn find(
                 }
             }
         };
-        let open = link_starts(&row);
+        let open = starts_by_row
+            .remove(&y)
+            .unwrap_or_else(|| link_starts(&row));
         for s in 0..row.len() {
             if reserved[index(s, y)] || !open[s] || !chars[s].is_some_and(|c| firsts.contains(&c)) {
                 continue;
@@ -1733,6 +1743,88 @@ G [the notes in notes.md](docs/notes.md)
         let mut dash = crate::dash::spec::Dashboard::parse(&spec).unwrap();
         dash.dir = dir.to_path_buf();
         Dash::new(dash, Palette::preset(Preset::Terminal), vec![])
+    }
+
+    #[test]
+    fn a_recorded_url_must_end_at_the_visible_word_boundary() {
+        let dir = scratch("recorded-word-end");
+        let d = text_board(&dir, "<https://x.test>.example");
+        d.hold_still();
+        let (rows, mut buf) = draw_at(&d, 60, 14);
+        let start = at(&rows, "https://x.test.example");
+        d.hyperlink(&mut buf);
+        assert_eq!(buf[start].symbol(), "h");
+    }
+
+    #[test]
+    fn a_wrapped_url_must_end_at_the_visible_word_boundary() {
+        let dir = scratch("wrapped-word-end");
+        let d = text_board(&dir, "<https://x.test/abcdefghijklmnopqrstuvwx>.example");
+        d.hold_still();
+        let (rows, mut buf) = draw_at(&d, 36, 14);
+        let first = at(&rows, "https://x.test/abcdefghijklmnopqrs");
+        let last = at(&rows, "tuvwx.example");
+        assert_eq!(last.1, first.1 + 1);
+        d.hyperlink(&mut buf);
+        assert!(
+            buf.content()
+                .iter()
+                .all(|cell| !cell.symbol().contains("\x1b]8")),
+            "{:?}",
+            buf[first].symbol()
+        );
+    }
+
+    #[test]
+    fn hover_leaves_the_filter_menu_and_its_options_intact() {
+        let dir = scratch("hover-filter-menu");
+        let target = format!("https://x.test/{}", "a".repeat(105));
+        let spec = format!(
+            r#"title = "P"
+[[filter]]
+id = "region"
+title = "Region"
+options = ["all", "north", "south"]
+[[source]]
+id = "data"
+file = "{{filter.region}}.json"
+[[panel]]
+title = "Text"
+kind = "text"
+text = "0123456789012345678901234 [Guide]({target})"
+"#
+        );
+        let mut d = spec_board(&dir, &spec, "[]");
+        d.hold_still();
+        press(&mut d, KeyCode::Char('f'));
+        let (before, _) = draw_at(&d, 40, 7);
+        let hits = d.hits.borrow().clone();
+        let guide = at(&before, "Guide");
+        assert_eq!(guide, (27, 2));
+        for (index, option) in ["all", "north", "south"].into_iter().enumerate() {
+            let (x, y) = at(&before, option);
+            assert_eq!(d.hit_at(x, y), Some(Hit::FilterOption(0, index)));
+        }
+        d.mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: guide.0,
+            row: guide.1,
+            modifiers: KeyModifiers::NONE,
+        });
+        let (after, mut buf) = draw_at(&d, 40, 7);
+        assert_eq!(after, before);
+        assert_eq!(*d.hits.borrow(), hits);
+        d.hyperlink(&mut buf);
+        for x in guide.0..guide.0 + 5 {
+            let cell = &buf[(x, guide.1)];
+            assert!(!cell.symbol().contains("\x1b]8"));
+            assert!(!cell.modifier.contains(Modifier::UNDERLINED));
+        }
+
+        press(&mut d, KeyCode::Esc);
+        let (_, mut buf) = draw_at(&d, 40, 7);
+        d.hyperlink(&mut buf);
+        assert!(buf[guide].symbol().contains(&target));
     }
 
     /// Review 4: a label with no address, at the end of a row, was taken for

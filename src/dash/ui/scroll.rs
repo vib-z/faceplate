@@ -440,15 +440,17 @@ impl Dash {
 
     /// The bar on whatever scrolled last, for about a second: a popup's
     /// when `popup`, else the board's or a panel's.
-    pub(super) fn draw_scrollbar(&self, f: &mut Frame, popup: bool) {
-        let Some((target, axis, at)) = self.wheel.last.get() else { return };
+    pub(super) fn draw_scrollbar(&self, f: &mut Frame, popup: bool) -> bool {
+        let Some((target, axis, at)) = self.wheel.last.get() else {
+            return false;
+        };
         if (target == Target::Popup) != popup {
-            return;
+            return false;
         }
         let tick = self.tick();
         let age = tick.frame.saturating_sub(at);
         if age >= SHOWN || self.print {
-            return;
+            return false;
         }
         self.moving();
         let rect_of = |h: Hit| self.hits.borrow().iter().rev().find(|(_, x)| *x == h).map(|(r, _)| *r);
@@ -461,23 +463,32 @@ impl Dash {
             }
             (Target::Popup, _) => {
                 // Inside the border, in the column the body leaves free.
-                let Some(r) = rect_of(Hit::Popup) else { return };
+                let Some(r) = rect_of(Hit::Popup) else {
+                    return false;
+                };
                 let bar = Rect::new(r.right().saturating_sub(2), r.y + 1, 1, r.height.saturating_sub(2));
                 (bar, self.wheel.popup.get(), ScrollbarOrientation::VerticalRight)
             }
             (Target::Panel(i), Axis::Rows) => {
-                let (Some(r), Some(e)) = (rect_of(Hit::Panel(i)), self.extent_of(i)) else { return };
+                let (Some(r), Some(e)) = (rect_of(Hit::Panel(i)), self.extent_of(i)) else {
+                    return false;
+                };
                 (inset(r), e, ScrollbarOrientation::VerticalRight)
             }
             (Target::Panel(i), Axis::Cols) => {
-                let (Some(r), Some((all, shown))) = (rect_of(Hit::Panel(i)), self.wheel.cols.borrow().get(&i).copied()) else { return };
+                let (Some(r), Some((all, shown))) = (
+                    rect_of(Hit::Panel(i)),
+                    self.wheel.cols.borrow().get(&i).copied(),
+                ) else {
+                    return false;
+                };
                 let bar = Rect::new(r.x + 1, r.bottom().saturating_sub(1), r.width.saturating_sub(2), 1);
                 (bar, (all, self.wheel.pan(i), shown), ScrollbarOrientation::HorizontalBottom)
             }
         };
         let bar = bar.intersection(f.area());
         if all <= view || bar.is_empty() {
-            return;
+            return false;
         }
         // The terminal's own colour, dimmed as it goes: chrome, never data.
         let mut thumb = Style::default();
@@ -493,6 +504,7 @@ impl Dash {
             .thumb_style(thumb);
         let mut state = ScrollbarState::new(all.saturating_sub(view)).position(top).viewport_content_length(view);
         f.render_stateful_widget(widget, bar, &mut state);
+        true
     }
 }
 

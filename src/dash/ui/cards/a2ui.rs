@@ -6,7 +6,11 @@
 //! `[[action]]` on its name is dim; pressing one only ever asks for the
 //! board's own action, behind its confirm.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+};
 
 use a2ui_tui::{
     components::button::record_buttons,
@@ -43,6 +47,7 @@ pub struct Drawn {
     /// Each button's checks pass: it can be pressed.
     pub enabled: Vec<bool>,
     addresses: Vec<Address>,
+    addresses_by_row: Vec<Vec<usize>>,
 }
 
 type Cache = Vec<((u16, bool), Vec<Value>, Rc<Drawn>)>;
@@ -85,6 +90,7 @@ fn lay_out(u: &Ui, width: u16, track_web: bool) -> Drawn {
             buttons: vec![],
             enabled: vec![],
             addresses: vec![],
+            addresses_by_row: vec![vec![]],
         };
     };
     let rows = s.height(width).unwrap_or(1).clamp(1, MAX_ROWS);
@@ -122,6 +128,7 @@ fn squeeze(
             buttons: vec![None; buttons.len()],
             enabled,
             addresses: vec![],
+            addresses_by_row: vec![vec![]],
         };
     }
     let mut out = Buffer::empty(Rect::new(0, 0, w, keep.len() as u16));
@@ -156,11 +163,20 @@ fn squeeze(
         });
         !address.parts.is_empty()
     });
+    let mut addresses_by_row = vec![vec![]; keep.len()];
+    for (index, address) in addresses.iter().enumerate() {
+        let first = usize::from(address.parts[0].y);
+        let last = usize::from(address.parts.last().unwrap().y);
+        for row in &mut addresses_by_row[first..=last] {
+            row.push(index);
+        }
+    }
     Drawn {
         buf: out,
         buttons,
         enabled,
         addresses,
+        addresses_by_row,
     }
 }
 
@@ -238,11 +254,16 @@ impl Dash {
         let rows = Rect::new(r.x, r.y, r.width, used);
         let shown = self.unveiled(i, rows);
         let view = Rect::new(0, top as u16, shown.width, shown.height);
-        let addresses: Vec<_> = d
-            .addresses
+        let visible_rows = top..top + usize::from(view.height);
+        let visible_addresses: BTreeSet<_> = d.addresses_by_row[visible_rows]
             .iter()
-            .filter_map(|address| {
-                let mut address = address.clone();
+            .flatten()
+            .copied()
+            .collect();
+        let addresses: Vec<_> = visible_addresses
+            .into_iter()
+            .filter_map(|index| {
+                let mut address = d.addresses[index].clone();
                 address.crop(view);
                 for part in &mut address.parts {
                     part.x = shown.x.saturating_add(part.x - view.x);

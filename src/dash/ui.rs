@@ -1497,16 +1497,24 @@ impl Dash {
         markdown::take();
         markdown::take_labels();
         markdown::take_web();
-        self.draw_frame(f);
+        let mut covered = self.draw_frame(f, true);
+        let redraw = |f: &mut Frame, allow_preview| {
+            f.buffer_mut().reset();
+            markdown::take_labels();
+            markdown::take_web();
+            self.draw_frame(f, allow_preview)
+        };
         // A panel whose values mostly changed at once flashed some of them
         // before its count was in, so the frame is drawn again without them.
         // So is one whose page in view changed under the wheel, so the rail
         // drawn before the board names it.
         if self.counted_flashes() || self.tab.get() != tab {
-            f.buffer_mut().reset();
-            markdown::take_labels();
-            markdown::take_web();
-            self.draw_frame(f);
+            covered = redraw(f, true);
+        }
+        // These overlays depend on geometry and hits from the board draw.
+        // The draw itself decides whether one is visible.
+        if covered {
+            redraw(f, false);
         }
         self.frame_links(f.buffer_mut());
         self.draw_link_destination(f);
@@ -1514,7 +1522,7 @@ impl Dash {
         self.label_preview.set(false);
     }
 
-    fn draw_frame(&self, f: &mut Frame) {
+    fn draw_frame(&self, f: &mut Frame, allow_preview: bool) -> bool {
         self.hits.borrow_mut().clear();
         self.drawn_rows.borrow_mut().clear();
         self.chrome_start();
@@ -1535,7 +1543,7 @@ impl Dash {
         .areas(area);
         let toasts = self.live_toasts(body);
         self.label_preview
-            .set(self.popup.is_none() && toasts.is_empty());
+            .set(allow_preview && self.popup.is_none() && toasts.is_empty());
         self.blocks_frame(body.width, body.height);
         self.draw_header(f, head);
         self.draw_body(f, body);
@@ -1544,10 +1552,10 @@ impl Dash {
         self.chrome_row(foot);
         self.draw_chrome(f);
         self.draw_toasts(f, body, &toasts);
-        self.draw_menu(f, area);
-        self.draw_rail_tip(f, area);
+        let menu = self.draw_menu(f, area);
+        let tip = self.draw_rail_tip(f, area);
         // Board and panel bars under a popup; a popup's own over it.
-        self.draw_scrollbar(f, false);
+        let scrollbar = self.draw_scrollbar(f, false);
         if let Some(p) = &self.popup {
             self.hit(area, Hit::Outside);
             match p {
@@ -1556,6 +1564,7 @@ impl Dash {
             }
             self.draw_scrollbar(f, true);
         }
+        self.label_links.get() && self.label_preview.get() && (menu || tip || scrollbar)
     }
 
     fn draw_header(&self, f: &mut Frame, r: Rect) {

@@ -145,9 +145,13 @@ impl Dash {
 
     /// The open filter's options, in a box under its chip: the value on
     /// show marked `●`, the one the keys are on reversed.
-    pub(in crate::dash::ui) fn draw_menu(&self, f: &mut Frame, area: Rect) {
-        let Some((fi, at)) = self.blocks.menu else { return };
-        let Some(filt) = self.dash.filters.list.get(fi) else { return };
+    pub(in crate::dash::ui) fn draw_menu(&self, f: &mut Frame, area: Rect) -> bool {
+        let Some((fi, at)) = self.blocks.menu else {
+            return false;
+        };
+        let Some(filt) = self.dash.filters.list.get(fi) else {
+            return false;
+        };
         let pal = &self.palette;
         let on = match self.hover {
             Some(Hit::FilterOption(h, k)) if h == fi => k,
@@ -160,7 +164,7 @@ impl Dash {
         let y = anchor.y + 1;
         let room = area.bottom().saturating_sub(y);
         if room < 3 {
-            return;
+            return false;
         }
         let rows = (filt.options.len() as u16).min(room - 2);
         let r = Rect::new(x, y, w, rows + 2);
@@ -185,6 +189,7 @@ impl Dash {
             f.render_widget(Paragraph::new(Line::from(vec![mark, text])), line_r);
             self.hit(line_r, Hit::FilterOption(fi, k));
         }
+        true
     }
 
     fn open_menu(&mut self, fi: usize) {

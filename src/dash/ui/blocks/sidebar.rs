@@ -297,15 +297,19 @@ impl Dash {
 
     /// Hovering a page in the rail: its title, panel count and problems,
     /// beside it.
-    pub(in crate::dash::ui) fn draw_rail_tip(&self, f: &mut Frame, area: Rect) {
-        let Some(Hit::Tab(k)) = self.hover else { return };
+    pub(in crate::dash::ui) fn draw_rail_tip(&self, f: &mut Frame, area: Rect) -> bool {
+        let Some(Hit::Tab(k)) = self.hover else {
+            return false;
+        };
         if !matches!(self.blocks.rail.borrow().form, Some(Rail::Full(_) | Rail::Glyphs)) {
-            return;
+            return false;
         }
         let Some(at) = self.hits.borrow().iter().find(|(_, h)| *h == Hit::Tab(k)).map(|(r, _)| *r) else {
-            return;
+            return false;
         };
-        let Some(tab) = self.spec_tabs().into_iter().nth(k) else { return };
+        let Some(tab) = self.spec_tabs().into_iter().nth(k) else {
+            return false;
+        };
         let n = tab.panels.iter().map(|&i| self.tab_panels(i).map_or(1, <[usize]>::len)).sum::<usize>();
         let t = self.trouble(&tab.panels);
         let plural = if n == 1 { "" } else { "s" };
@@ -313,9 +317,13 @@ impl Dash {
         let room = area.right().saturating_sub(x) as usize;
         let text = cut(&format!(" {} · {n} panel{plural} · {} ", tab.name, t.words()), room);
         let r = Rect::new(x, at.y, cells(&text), 1);
+        if r.is_empty() {
+            return false;
+        }
         self.clear(f, r);
         let color = if t.n() > 0 { self.palette.warn } else { self.palette.text };
         f.render_widget(Paragraph::new(Span::styled(text, self.st(color).add_modifier(Modifier::REVERSED))), r);
+        true
     }
 
     /// The page on show while the rail is away: the header keeps room for it.

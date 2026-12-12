@@ -21,6 +21,11 @@ use crate::dash::model::PanelData;
 /// Note lines an entry shows in the list.
 const NOTES: usize = 3;
 
+#[cfg(test)]
+thread_local! {
+    static ADDRESS_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A rendered line in lines of at most `w` cells, broken between words, a
 /// bullet's text hanging under its first word. A word longer than a line
 /// is cut.
@@ -306,6 +311,12 @@ impl Dash {
             Some(u) => (enter::grown(Some(u)) * h as f64).ceil() as usize,
             None => usize::MAX,
         };
+        // Notes are laid out in row order. Keep records that straddle
+        // either edge so their painted parts still reserve their cells.
+        let bottom = top + h.min(reach);
+        let first_visible = addresses.partition_point(|a| a.parts.last().unwrap().y < top);
+        let addresses = &addresses[first_visible..];
+        let addresses = &addresses[..addresses.partition_point(|a| a.parts[0].y < bottom)];
         let tick = self.tick();
         let since = self.since(i, tick);
         let before = self.changelog_before(i);
@@ -376,6 +387,8 @@ impl Dash {
             y += 1;
         }
         for address in addresses {
+            #[cfg(test)]
+            ADDRESS_PROJECTIONS.set(ADDRESS_PROJECTIONS.get() + 1);
             let projected = address.project(|part| {
                 let y = (*painted.get(part.y.checked_sub(top)?)?)?;
                 let remaining = usize::from(r.width - 2).checked_sub(part.x)?;
@@ -486,6 +499,25 @@ mod tests {
     use serde_json::{Value, json};
 
     const SPEC: &str = "[[panel]]\ntitle = \"Releases\"\nsource = \"s\"\nkind = \"changelog\"\n";
+
+    #[test]
+    fn a_changelog_projects_only_visible_address_records() {
+        use crate::dash::ui::links::tests::draw_at;
+
+        let data = (0..100)
+            .map(|i| json!({"title": "Entry", "body": format!("[Guide](https://x.test/{i:03})")}))
+            .collect::<Vec<_>>();
+        let d = fed(SPEC, json!(data), 100);
+        d.hold_still();
+        super::ADDRESS_PROJECTIONS.set(0);
+        let (rows, _) = draw_at(&d, 60, 14);
+        let visible = rows
+            .iter()
+            .filter(|row| row.contains("Guide ‹https://x.test/"))
+            .count();
+        assert_eq!(visible, 3, "{rows:?}");
+        assert_eq!(super::ADDRESS_PROJECTIONS.get(), visible);
+    }
 
     /// A made-up product's releases, oldest first as a feed might send
     /// them, and an incident at `incident`'s stage.

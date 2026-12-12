@@ -9,7 +9,7 @@ use ratatui::{
     widgets::{Block, BorderType, Paragraph},
 };
 
-use a2ui_tui::wrap::web::{Address, Layout};
+use a2ui_tui::wrap::web::{Layout, LogicalAddress};
 
 use super::links::find;
 use super::{Dash, Hit, Popup, markdown};
@@ -20,6 +20,7 @@ use super::{Dash, Hit, Popup, markdown};
 #[derive(Debug, PartialEq)]
 pub struct Drawn {
     width: u16,
+    track_web: bool,
     rows: Vec<Line<'static>>,
     notes: Vec<Vec<String>>,
     first_rows: Vec<usize>,
@@ -30,29 +31,37 @@ pub struct Drawn {
 struct LineAddresses {
     base: usize,
     end: usize,
-    addresses: Vec<Address>,
+    addresses: Vec<LogicalAddress>,
 }
 
 impl Drawn {
     /// Renders and wraps `text` at width `w`, a source line at a time.
-    fn new(text: &str, pal: &crate::theme::Palette, w: u16) -> Drawn {
+    fn new(text: &str, pal: &crate::theme::Palette, w: u16, track_web: bool) -> Drawn {
         let mut d = Drawn {
             width: w,
+            track_web,
             rows: vec![],
             notes: vec![],
             first_rows: vec![0],
             addresses: vec![],
         };
-        let mut layout = Layout::default();
+        let mut layout = if track_web {
+            Layout::default()
+        } else {
+            Layout::untracked()
+        };
         for (mut lines, mut noted) in markdown::render_by_line(text, pal, w, &mut layout) {
             // A table's delimiter row may draw nothing.
             if lines.is_empty() {
                 d.first_rows.push(d.rows.len());
                 continue;
             }
+            if !track_web {
+                noted.retain(|target| super::links::is_md(target));
+            }
             let base = d.rows.len();
             if lines.len() == 1 && lines[0].width() <= usize::from(w) {
-                d.add_addresses(base, layout.finish(&mut lines));
+                d.add_addresses(base, layout.finish_logical(&mut lines));
                 noted.dedup();
                 d.rows.extend(lines);
                 d.notes.push(noted);
@@ -77,16 +86,16 @@ impl Drawn {
         d
     }
 
-    fn add_addresses(&mut self, base: usize, addresses: Vec<Address>) {
+    fn add_addresses(&mut self, base: usize, addresses: Vec<LogicalAddress>) {
         if let Some(last) = addresses
             .iter()
             .filter_map(|a| a.parts.last())
-            .map(|part| part.bottom())
+            .map(|part| part.y + 1)
             .max()
         {
             self.addresses.push(LineAddresses {
                 base,
-                end: base + usize::from(last),
+                end: base + last,
                 addresses,
             });
         }
@@ -172,9 +181,9 @@ impl Dash {
         let w = inner.width;
         let cached = drawn.borrow().clone();
         let d = match cached {
-            Some(d) if d.width == w => d,
+            Some(d) if d.width == w && d.track_web != self.print => d,
             old => {
-                let d = std::rc::Rc::new(Drawn::new(text, pal, w));
+                let d = std::rc::Rc::new(Drawn::new(text, pal, w, !self.print));
                 // A new width keeps the same source line at the top, and
                 // about as far into it. Empty text has no line to keep.
                 if let Some(old) = old.filter(|_| !d.rows.is_empty()) {
@@ -200,9 +209,15 @@ impl Dash {
                 break;
             }
             let from = top.saturating_sub(group.base);
-            let at = (inner.x, inner.y + group.base.saturating_sub(top) as u16).into();
-            let view = Rect::new(0, from as u16, w, (end - group.base.max(top)) as u16);
-            for address in markdown::visible_web(&group.addresses, view, at) {
+            let y = inner
+                .y
+                .saturating_add(group.base.saturating_sub(top) as u16);
+            let view = Rect::new(inner.x, y, w, (end - group.base.max(top)) as u16);
+            for address in group
+                .addresses
+                .iter()
+                .filter_map(|address| address.visible(from, view))
+            {
                 markdown::note_web(Hit::Popup, address);
             }
         }
@@ -428,7 +443,11 @@ mod tests {
         let screen = rows.join("\n");
         let links = d.links.borrow();
         let drawn = |l: &super::super::links::Link| {
-            rows[l.area.y as usize].chars().skip(l.area.x as usize).take(l.area.width as usize).collect::<String>()
+            rows[l.area.y as usize]
+                .chars()
+                .skip(l.area.x as usize)
+                .take(l.area.width as usize)
+                .collect::<String>()
         };
         for l in links.iter() {
             assert!(
@@ -588,7 +607,7 @@ mod tests {
         let pal = Palette::preset(Preset::Terminal);
         for (n, t) in ["a日b本c", "a⚠️b", "क्षत्रिय नमस्ते"].into_iter().enumerate() {
             for w in 1..=12 {
-                let d = Drawn::new(t, &pal, w);
+                let d = Drawn::new(t, &pal, w, true);
                 assert!(d.rows.iter().all(|r| r.width() <= w as usize), "{t:?} at {w}: {:?}", d.rows);
             }
             let name = format!("t{n}.md");

@@ -388,6 +388,9 @@ impl Dash {
         let mut readable: Vec<(String, bool)> =
             noted.iter().filter(|t| is_md(t) && seen.insert(t.as_str())).map(|t| (t.clone(), false)).collect();
         let mut targets = noted;
+        if self.print {
+            targets.retain(|target| is_md(target));
+        }
         targets.sort();
         targets.dedup();
         // Each panel's text sits inside its box, drawn or not; a popup
@@ -415,7 +418,7 @@ impl Dash {
                 (
                     r,
                     Rect {
-                        x: r.x + 1,
+                        x: r.x.saturating_add(1),
                         width: r.width.saturating_sub(2),
                         ..r
                     },
@@ -792,9 +795,18 @@ columns = ["[].name", "[].path"]
         let mut d = board(&dir);
         let (rows, b) = draw(&d);
         let all = rows.join("\n");
-        assert!(all.contains("See the runbook and the plan ‹plan.md›."), "{all}");
-        assert!(all.contains("Also notes/later.md, and https://x.dev/bare here."), "{all}");
-        assert!(!all.contains('\x1b'), "a drawn frame holds no escape; only the terminal writer adds OSC 8");
+        assert!(
+            all.contains("See the runbook and the plan ‹plan.md›."),
+            "{all}"
+        );
+        assert!(
+            all.contains("Also notes/later.md, and https://x.dev/bare here."),
+            "{all}"
+        );
+        assert!(
+            !all.contains('\x1b'),
+            "a drawn frame holds no escape; only the terminal writer adds OSC 8"
+        );
         for word in ["plan.md›", "notes/later.md", "guide.md"] {
             let (x, y) = at(&rows, word);
             assert!(b[(x, y)].modifier.contains(Modifier::UNDERLINED), "{word}");
@@ -808,7 +820,11 @@ columns = ["[].name", "[].path"]
             .map(|l| l.target.to_string())
             .collect();
         webs.sort();
-        assert_eq!(webs, ["https://x.dev/bare", "https://x.dev/run"], "bare address and label-only link");
+        assert_eq!(
+            webs,
+            ["https://x.dev/bare", "https://x.dev/run"],
+            "bare address and label-only link"
+        );
         let readable: Vec<(String, bool)> = d.readable.borrow().clone();
         let readable: Vec<(&str, bool)> = readable.iter().map(|(p, o)| (p.as_str(), *o)).collect();
         assert_eq!(readable, [("plan.md", true), ("notes/later.md", true), ("guide.md", false)]);
@@ -2048,7 +2064,11 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
 
     #[test]
     fn wrapped_web_cells_and_label_share_the_full_osc8_target() {
-        let mut b = buf(&["│Guide ‹https://x.│", "│test/a-long-addre│", "│ss›              │"]);
+        let mut b = buf(&[
+            "│Guide ‹https://x.│",
+            "│test/a-long-addre│",
+            "│ss›              │",
+        ]);
         underline(&mut b, 0, 1..6);
         let links = find_wrapped(&b, &strs(&[WRAPPED_WEB]), &boxed(&b), (8, 0), 1, 17);
         hyperlink(&mut b, &links);
@@ -2056,9 +2076,14 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         for (y, cells) in [(0, 1..6), (0, 8..18), (1, 1..18), (2, 1..3)] {
             for x in cells {
                 let symbol = b[(x, y)].symbol();
-                let (id, rest) = symbol.strip_prefix("\x1b]8;id=").and_then(|s| s.split_once(';'))
+                let (id, rest) = symbol
+                    .strip_prefix("\x1b]8;id=")
+                    .and_then(|s| s.split_once(';'))
                     .unwrap_or_else(|| panic!("missing OSC 8 at ({x}, {y}): {symbol:?}"));
-                assert!(rest.starts_with(&format!("{WRAPPED_WEB}\x1b\\")), "{symbol:?}");
+                assert!(
+                    rest.starts_with(&format!("{WRAPPED_WEB}\x1b\\")),
+                    "{symbol:?}"
+                );
                 ids.insert(id);
             }
         }
@@ -2367,19 +2392,70 @@ Some words here, then [the plan](plan.md) and [more](more.md) to fill the rows.
         at(&before, "Last result line");
         at(&before, "Action finished");
         d.pointer = Some(Position::new(1, 2));
-        let (after, _) = draw_at(&d, 100, 8);
+        let (after, mut buf) = draw_at(&d, 100, 8);
         assert_eq!(after, before);
         assert_eq!(*d.hits.borrow(), hits);
+        d.hyperlink(&mut buf);
+        for x in 1..6 {
+            assert!(!buf[(x, 2)].symbol().contains("\x1b]8"));
+            assert!(!buf[(x, 2)].modifier.contains(Modifier::UNDERLINED));
+        }
+
+        d.popup = None;
+        let (_, mut buf) = draw_at(&d, 100, 8);
+        d.hyperlink(&mut buf);
+        assert!(buf[(1, 2)].symbol().contains(&target));
+    }
+
+    #[test]
+    fn hover_leaves_the_error_toast_and_its_hit_area_intact() {
+        let dir = scratch("hover-error-toast");
+        let target = format!("https://x.test/{}", "a".repeat(105));
+        let mut d = text_board(&dir, &format!("[Guide]({target})"));
+        d.hold_still();
+        d.toast(super::super::motion::State::Error, "Sync failed".into());
+        let (before, _) = draw_at(&d, 40, 5);
+        let toast = d
+            .hits
+            .borrow()
+            .iter()
+            .find(|(_, hit)| *hit == Hit::Toast)
+            .copied()
+            .unwrap();
+        assert_eq!(at(&before, "Guide"), (1, 2));
+        assert_eq!(at(&before, "✕ Sync failed  @ log").1, 3);
+        d.pointer = Some(Position::new(1, 2));
+        let (after, mut buf) = draw_at(&d, 40, 5);
+        assert_eq!(after, before);
+        assert!(d.hits.borrow().contains(&toast));
+        d.hyperlink(&mut buf);
+        for x in 1..6 {
+            assert!(!buf[(x, 2)].symbol().contains("\x1b]8"));
+            assert!(!buf[(x, 2)].modifier.contains(Modifier::UNDERLINED));
+        }
+
+        let mut clock = d.clock.get();
+        clock.pinned = Some(d.toasts[0].frame + 1000);
+        d.clock.set(clock);
+        d.pointer = None;
+        let (_, mut buf) = draw_at(&d, 40, 5);
+        d.hyperlink(&mut buf);
+        assert!(buf[(1, 2)].symbol().contains(&target));
     }
 
     #[test]
     fn only_sourceless_text_hides_the_address_and_links_its_label() {
         let dir = scratch("label-only");
         let text = "[Project guide](https://x.test/guide)";
-        let own = text_board(&dir, &format!("{text}[Project guide](https://x.test/other)"));
+        let own = text_board(
+            &dir,
+            &format!("{text}[Project guide](https://x.test/other)"),
+        );
         own.hold_still();
         let (rows, mut b) = draw_at(&own, 60, 14);
-        let data = spec_board(&dir, r#"
+        let data = spec_board(
+            &dir,
+            r#"
 title = "Links"
 [[source]]
 id = "notes"
@@ -2388,24 +2464,45 @@ file = "notes.md"
 title = "Text"
 kind = "text"
 source = "notes"
-"#, text);
-        assert!(draw_at(&data, 60, 14).0.join("\n").contains("Project guide ‹https://x.test/guide›"));
-        assert!(!rows.join("\n").contains('‹'), "own address must be hidden: {rows:?}");
-        assert!(b.content().iter().all(|cell| cell.underline_color == ratatui::style::Color::Reset));
+"#,
+            text,
+        );
+        assert!(
+            draw_at(&data, 60, 14)
+                .0
+                .join("\n")
+                .contains("Project guide ‹https://x.test/guide›")
+        );
+        assert!(
+            !rows.join("\n").contains('‹'),
+            "own address must be hidden: {rows:?}"
+        );
+        assert!(
+            b.content()
+                .iter()
+                .all(|cell| cell.underline_color == ratatui::style::Color::Reset)
+        );
         own.hyperlink(&mut b);
         let (start, y) = at(&rows, "Project guide");
         for x in start..start + 13 {
             assert!(b[(x, y)].symbol().contains(";https://x.test/guide\x1b\\"));
             assert_eq!(b[(x, y)].fg, own.palette.accent);
             assert!(b[(x, y)].modifier.contains(Modifier::UNDERLINED));
-            assert!(b[(x + 13, y)].symbol().contains(";https://x.test/other\x1b\\"));
+            assert!(
+                b[(x + 13, y)]
+                    .symbol()
+                    .contains(";https://x.test/other\x1b\\")
+            );
         }
     }
 
     #[test]
     fn spoofing_labels_stay_plain_when_other_labels_hide_their_addresses() {
         let dir = scratch("label-spoof");
-        let d = text_board(&dir, "[Friendly](https://x.test/guide)\n[See https://good.test](https://evil.test)\n[notes.md](https://evil.test)");
+        let d = text_board(
+            &dir,
+            "[Friendly](https://x.test/guide)\n[See https://good.test](https://evil.test)\n[notes.md](https://evil.test)",
+        );
         d.hold_still();
         let (rows, mut b) = draw_at(&d, 60, 14);
         d.hyperlink(&mut b);
@@ -2416,7 +2513,10 @@ source = "notes"
         }
         let screen = rows.join("\n");
         assert_eq!(screen.matches("‹https://evil.test›").count(), 2);
-        assert!(!screen.contains("‹https://x.test/guide›"), "eligible label should hide its address");
+        assert!(
+            !screen.contains("‹https://x.test/guide›"),
+            "eligible label should hide its address"
+        );
     }
 
     #[test]
@@ -2426,21 +2526,46 @@ source = "notes"
         d.hold_still();
         let (rows, _) = draw_at(&d, 60, 14);
         let (x, y) = at(&rows, "Project guide");
-        let moved = |column, row| crossterm::event::Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Moved, column, row, modifiers: KeyModifiers::NONE,
-        });
+        let moved = |column, row| {
+            crossterm::event::Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
         d.batch_with(&[moved(x, y)], std::time::Instant::now(), &mut |_, _| true);
-        assert!(draw_at(&d, 60, 14).0.last().unwrap().contains("https://x.test/guide"), "hover should show the destination in the footer");
+        assert!(
+            draw_at(&d, 60, 14)
+                .0
+                .last()
+                .unwrap()
+                .contains("https://x.test/guide"),
+            "hover should show the destination in the footer"
+        );
         // Exercise the footer's escaping even though an OSC 8 target is
         // currently restricted to printable ASCII.
         let mut terminal = Terminal::new(TestBackend::new(60, 14)).unwrap();
-        d.links.borrow_mut().iter_mut().find(|link| link.label_only).unwrap().target = "https://x.test/a\u{202e}b".into();
+        d.links
+            .borrow_mut()
+            .iter_mut()
+            .find(|link| link.label_only)
+            .unwrap()
+            .target = "https://x.test/a\u{202e}b".into();
         terminal.draw(|f| d.draw_link_destination(f)).unwrap();
-        let footer: String = (0..60).map(|x| terminal.backend().buffer()[(x, 13)].symbol()).collect();
+        let footer: String = (0..60)
+            .map(|x| terminal.backend().buffer()[(x, 13)].symbol())
+            .collect();
         assert!(footer.contains(r"https://x.test/a\u{202e}b"), "{footer}");
         assert!(!footer.contains('\u{202e}'), "{footer}");
         d.batch_with(&[moved(0, 0)], std::time::Instant::now(), &mut |_, _| true);
-        assert!(!draw_at(&d, 60, 14).0.last().unwrap().contains("https://x.test/guide"));
+        assert!(
+            !draw_at(&d, 60, 14)
+                .0
+                .last()
+                .unwrap()
+                .contains("https://x.test/guide")
+        );
     }
 
     #[test]
@@ -2449,8 +2574,17 @@ source = "notes"
         let d = text_board(&dir, "[Project guide](https://x.test/guide)");
         d.hold_still();
         let printed = crate::dash::print(&d, 60);
-        assert!(printed.contains("Project guide ‹https://x.test/guide›"), "{printed}");
-        assert!(!draw_at(&d, 60, 14).0.join("\n").contains("‹https://x.test/guide›"), "live label should hide its address");
+        assert!(
+            printed.contains("Project guide ‹https://x.test/guide›"),
+            "{printed}"
+        );
+        assert!(
+            !draw_at(&d, 60, 14)
+                .0
+                .join("\n")
+                .contains("‹https://x.test/guide›"),
+            "live label should hide its address"
+        );
     }
 
     #[test]

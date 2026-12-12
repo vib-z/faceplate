@@ -316,6 +316,7 @@ pub struct Dash {
     /// data revision measured and the most rows it has drawn there.
     text_rows: RefCell<std::collections::HashMap<TextRowsKey, TextRowsMeasurement>>,
     label_links: Cell<bool>,
+    label_preview: Cell<bool>,
     /// The last automatic split into pages and what it was made from.
     tabs_memo: RefCell<Option<(pages::TabsKey, Vec<pages::Tab>)>>,
     follow_focus: Cell<bool>,
@@ -402,6 +403,7 @@ impl Dash {
             tabs: RefCell::new(vec![]),
             text_rows: RefCell::new(Default::default()),
             label_links: Cell::new(false),
+            label_preview: Cell::new(false),
             tabs_memo: RefCell::new(None),
             follow_focus: Cell::new(false),
             more_below: Cell::new(false),
@@ -1509,6 +1511,7 @@ impl Dash {
         self.frame_links(f.buffer_mut());
         self.draw_link_destination(f);
         self.label_links.set(false);
+        self.label_preview.set(false);
     }
 
     fn draw_frame(&self, f: &mut Frame) {
@@ -1530,6 +1533,9 @@ impl Dash {
             Constraint::Length(u16::from(bars >= 2)),
         ])
         .areas(area);
+        let toasts = self.live_toasts(body);
+        self.label_preview
+            .set(self.popup.is_none() && toasts.is_empty());
         self.blocks_frame(body.width, body.height);
         self.draw_header(f, head);
         self.draw_body(f, body);
@@ -1537,7 +1543,7 @@ impl Dash {
         self.chrome_row(head);
         self.chrome_row(foot);
         self.draw_chrome(f);
-        self.draw_toasts(f, body);
+        self.draw_toasts(f, body, &toasts);
         self.draw_menu(f, area);
         self.draw_rail_tip(f, area);
         // Board and panel bars under a popup; a popup's own over it.
@@ -1657,9 +1663,6 @@ impl Dash {
     }
 
     fn draw_link_destination(&self, f: &mut Frame) {
-        if self.popup.is_some() {
-            return;
-        }
         let Some(pointer) = self.pointer else {
             return;
         };
@@ -1675,8 +1678,13 @@ impl Dash {
         let address = super::command::visible(&link.target);
         let text = Span::styled(address, self.st(self.palette.muted));
         let rows = super::command::hard_wrap(Line::from(text), usize::from(area.width));
-        let height = rows.len() as u16;
-        let overlay = Rect::new(area.x, bottom - height, area.width, height);
+        let Ok(height) = u16::try_from(rows.len()) else {
+            return;
+        };
+        let Some(y) = bottom.checked_sub(height) else {
+            return;
+        };
+        let overlay = Rect::new(area.x, y, area.width, height);
         // If the preview covers the hovered label, the painted cells
         // under that pointer still open the address on display.
         let covered_wraps: std::collections::HashSet<_> = links
@@ -2799,8 +2807,17 @@ impl Dash {
         }
         #[cfg(test)]
         TEXT_WRAPS.with(|n| n.set(n.get() + 1));
-        let lines = self.text_panel_lines(i, t, inner, &mut vec![], &mut Default::default());
-        let rows = reader::wrap(lines, inner, false).rows.len().max(seen.map_or(0, |s| s.1));
+        let lines = self.text_panel_lines(
+            i,
+            t,
+            inner,
+            &mut vec![],
+            &mut a2ui_tui::wrap::web::Layout::untracked(),
+        );
+        let rows = reader::wrap(lines, inner, false)
+            .rows
+            .len()
+            .max(seen.map_or(0, |s| s.1));
         // ponytail: forgets every width at once past a few per panel; a
         // resize after that measures each text once more.
         if memo.len() >= 8 * self.panels.len() {
@@ -2825,16 +2842,29 @@ impl Dash {
     ) -> Vec<Line<'static>> {
         if self.hide_web_addresses(i) {
             let text = crate::translate::truncate(text);
-            markdown::render_labels(&text, &self.palette, width, targets, layout)
+            let labels = if self.label_preview.get() {
+                markdown::Labels::Linked(targets)
+            } else {
+                markdown::Labels::Plain
+            };
+            markdown::render_labels(&text, &self.palette, width, labels, layout)
         } else {
             let text = crate::translate::clean(text);
             markdown::render_for_layout(&text, &self.palette, width, layout)
         }
     }
 
+    fn web_layout(&self) -> a2ui_tui::wrap::web::Layout {
+        if self.print {
+            a2ui_tui::wrap::web::Layout::untracked()
+        } else {
+            a2ui_tui::wrap::web::Layout::default()
+        }
+    }
+
     fn draw_text(&self, f: &mut Frame, i: usize, r: Rect, text: &str) {
         let mut targets = vec![];
-        let mut layout = a2ui_tui::wrap::web::Layout::default();
+        let mut layout = self.web_layout();
         let lines = self.text_panel_lines(i, text, r.width, &mut targets, &mut layout);
         let (wrapped, addresses) = markdown::wrap(lines, r.width, &layout);
         let all = wrapped.rows.len();
@@ -2849,15 +2879,18 @@ impl Dash {
             .take(usize::from(r.height))
             .collect();
         let painted = Rect::new(r.x, r.y, r.width, shown.len() as u16);
-        let visible = self.unveiled(i, painted).height as usize;
-        let view = Rect::new(0, scroll as u16, r.width, visible as u16);
-        for address in markdown::visible_web(&addresses, view, r.as_position()) {
+        let view = self.unveiled(i, painted);
+        for address in addresses
+            .iter()
+            .filter_map(|address| address.visible(scroll, view))
+        {
             markdown::note_web(Hit::Panel(i), address);
         }
         if !targets.is_empty() {
             for (y, row) in shown.iter_mut().enumerate() {
-                let note = (y < visible).then_some(i);
-                markdown::note_labels(row, note, r.x, r.y + y as u16, &targets);
+                let note = (y < usize::from(view.height)).then_some(i);
+                let row_area = Rect::new(r.x, r.y.saturating_add(y as u16), r.width, 1);
+                markdown::note_labels(row, note, row_area, &targets);
             }
         }
         f.render_widget(Paragraph::new(shown), r);

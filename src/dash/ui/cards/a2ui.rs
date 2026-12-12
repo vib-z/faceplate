@@ -45,7 +45,7 @@ pub struct Drawn {
     addresses: Vec<Address>,
 }
 
-type Cache = Vec<(u16, Vec<Value>, Rc<Drawn>)>;
+type Cache = Vec<((u16, bool), Vec<Value>, Rc<Drawn>)>;
 
 thread_local! {
     // ponytail: the last 16 layouts, compared by their messages; a board with
@@ -56,23 +56,29 @@ thread_local! {
 }
 
 /// The surface laid out `width` cells wide, from the cache when it has it.
-pub fn drawn(u: &Ui, width: u16) -> Rc<Drawn> {
+fn drawn(u: &Ui, width: u16, track_web: bool) -> Rc<Drawn> {
     let width = width.max(1);
-    if let Some(d) = CACHE.with(|c| c.borrow().iter().find(|(w, m, _)| *w == width && *m == u.messages).map(|x| x.2.clone())) {
+    let key = (width, track_web);
+    if let Some(d) = CACHE.with(|c| {
+        c.borrow()
+            .iter()
+            .find(|(k, m, _)| *k == key && *m == u.messages)
+            .map(|x| x.2.clone())
+    }) {
         return d;
     }
-    let d = Rc::new(lay_out(u, width));
+    let d = Rc::new(lay_out(u, width, track_web));
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() == 16 {
             c.remove(0);
         }
-        c.push((width, u.messages.clone(), d.clone()));
+        c.push((key, u.messages.clone(), d.clone()));
     });
     d
 }
 
-fn lay_out(u: &Ui, width: u16) -> Drawn {
+fn lay_out(u: &Ui, width: u16, track_web: bool) -> Drawn {
     let Ok(s) = crate::ui::Surface::new(&u.messages) else {
         return Drawn {
             buf: Buffer::empty(Rect::new(0, 0, width, 1)),
@@ -85,8 +91,12 @@ fn lay_out(u: &Ui, width: u16) -> Drawn {
     let area = Rect::new(0, 0, width, rows);
     // One render, which says where it drew each button.
     let mut t = Terminal::new(TestBackend::new(width, rows)).expect("test backend");
-    let ((_, drawn), addresses) =
-        web::record(|| record_buttons(|| t.draw(|f| s.draw(f, area, None)).map(|_| ())));
+    let mut draw = || record_buttons(|| t.draw(|f| s.draw(f, area, None)).map(|_| ()));
+    let ((_, drawn), addresses) = if track_web {
+        web::record(draw)
+    } else {
+        (draw(), vec![])
+    };
     let buf = t.backend().buffer().clone();
     let spot = |id: &str| drawn.iter().find(|d| d.id == id && !d.templated);
     let buttons = u.buttons.iter().map(|b| spot(&b.id).filter(|d| d.label_row < area.bottom()).map(|d| (d.area.intersection(area), d.label_row))).collect();
@@ -188,7 +198,12 @@ impl Dash {
     }
 
     pub(in crate::dash::ui) fn a2ui_height(u: &Ui) -> u16 {
-        (drawn(u, FLOW).buf.area.height + 2).clamp(4, 24)
+        drawn(u, FLOW, false)
+            .buf
+            .area
+            .height
+            .saturating_add(2)
+            .clamp(4, 24)
     }
 
     pub(in crate::dash::ui) fn draw_a2ui(&self, f: &mut Frame, i: usize, r: Rect, u: &Ui, hovered: Option<usize>) {
@@ -196,7 +211,7 @@ impl Dash {
             return;
         }
         let r = r.intersection(f.area());
-        let d = drawn(u, r.width);
+        let d = drawn(u, r.width, !self.print);
         WIDTH.with(|w| w.borrow_mut().insert(i, r.width));
         let (all, h) = (d.buf.area.height as usize, r.height as usize);
         self.wheel.lines.borrow_mut().insert(i, all);
@@ -223,8 +238,19 @@ impl Dash {
         let rows = Rect::new(r.x, r.y, r.width, used);
         let shown = self.unveiled(i, rows);
         let view = Rect::new(0, top as u16, shown.width, shown.height);
-        let addresses: Vec<_> =
-            markdown::visible_web(&d.addresses, view, shown.as_position()).collect();
+        let addresses: Vec<_> = d
+            .addresses
+            .iter()
+            .filter_map(|address| {
+                let mut address = address.clone();
+                address.crop(view);
+                for part in &mut address.parts {
+                    part.x = shown.x.saturating_add(part.x - view.x);
+                    part.y = shown.y.saturating_add(part.y - view.y);
+                }
+                (!address.parts.is_empty()).then_some(address)
+            })
+            .collect();
         markdown::note_buffer(f.buffer_mut(), shown, &addresses);
         for address in addresses {
             markdown::note_web(Hit::Panel(i), address);
@@ -303,7 +329,11 @@ impl Dash {
     pub(in crate::dash::ui) fn a2ui_pick(&mut self, i: usize, k: usize) {
         let Some(u) = self.a2ui(i) else { return };
         let width = WIDTH.with(|w| w.borrow().get(&i).copied()).unwrap_or(FLOW);
-        let at = drawn(u, width).buttons.get(k).copied().flatten();
+        let at = drawn(u, width, !self.print)
+            .buttons
+            .get(k)
+            .copied()
+            .flatten();
         let view = self.view(i);
         let ps = &mut self.panels[i];
         ps.selected = k;
@@ -351,7 +381,7 @@ impl Dash {
             .copied()
             .ok_or_else(none)?;
         let width = WIDTH.with(|w| w.borrow().get(&i).copied()).unwrap_or(FLOW);
-        let d = drawn(u, width);
+        let d = drawn(u, width, !self.print);
         if d.buttons.get(k).copied().flatten().is_none() {
             return Err(format!("the {name} button is not drawn (another tab of the panel?); nothing was sent"));
         }
@@ -878,7 +908,7 @@ mod tests {
         let d = fed(SPEC, c, 100);
         let u = ui(&d);
         assert!(u.messages[1].to_string().contains("\"minHeight\":100.0"), "clamped");
-        let drawn = super::drawn(&u, 200);
+        let drawn = super::drawn(&u, 200, true);
         assert!(drawn.buf.area.height <= super::MAX_ROWS);
         panel(&d, 200, 50);
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());

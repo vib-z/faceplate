@@ -32,6 +32,60 @@ impl Address {
     }
 }
 
+/// An address in text layout, before it is placed in a terminal buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogicalAddress {
+    pub target: String,
+    pub parts: Vec<LogicalPart>,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogicalPart {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+}
+
+impl LogicalAddress {
+    /// Place only the parts that reach the viewport.
+    pub fn project(&self, mut place: impl FnMut(&LogicalPart) -> Option<Rect>) -> Option<Address> {
+        let mut complete = self.complete;
+        let parts: Vec<_> = self
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let placed = place(part);
+                complete &= placed.is_some_and(|r| usize::from(r.width) == part.width);
+                placed
+            })
+            .collect();
+        (!parts.is_empty()).then(|| Address {
+            target: self.target.clone(),
+            parts,
+            complete,
+        })
+    }
+
+    pub fn visible(&self, top: usize, view: Rect) -> Option<Address> {
+        let bottom = top.saturating_add(usize::from(view.height));
+        if self.parts.last()?.y < top || self.parts[0].y >= bottom {
+            return None;
+        }
+        self.project(|part| {
+            if !(top..bottom).contains(&part.y) || part.x >= usize::from(view.width) {
+                return None;
+            }
+            Some(Rect::new(
+                view.x.saturating_add(part.x as u16),
+                view.y.saturating_add((part.y - top) as u16),
+                part.width.min(usize::from(view.width) - part.x) as u16,
+                1,
+            ))
+        })
+    }
+}
+
 fn has_web_prefix(target: &str) -> bool {
     ["http://", "https://"]
         .iter()
@@ -101,10 +155,24 @@ pub struct Layout {
     targets: Vec<String>,
     tags: HashMap<Color, (usize, Option<Color>)>,
     next: u32,
+    untracked: bool,
 }
 
 impl Layout {
+    pub fn untracked() -> Self {
+        Self {
+            untracked: true,
+            ..Self::default()
+        }
+    }
+
     pub fn tag(&mut self, lines: &mut [Line<'_>], classify: impl Fn(&mut Span<'_>) -> SpanKind) {
+        if self.untracked {
+            for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
+                classify(span);
+            }
+            return;
+        }
         let used: HashSet<_> = lines
             .iter()
             .flat_map(|l| l.spans.iter().map(|s| s.style).chain([l.style]))
@@ -202,14 +270,16 @@ impl Layout {
         }
     }
 
-    pub fn finish(&self, rows: &mut [Line<'_>]) -> Vec<Address> {
+    pub fn finish_logical(&self, rows: &mut [Line<'_>]) -> Vec<LogicalAddress> {
+        if self.tags.is_empty() {
+            return vec![];
+        }
         let mut by_tag = HashMap::new();
-        let mut addresses: Vec<Address> = vec![];
+        let mut addresses: Vec<LogicalAddress> = vec![];
         for (y, row) in rows.iter_mut().enumerate() {
-            let y = u16::try_from(y).ok().filter(|&row| row < u16::MAX);
-            let mut x = 0u16;
+            let mut x = 0;
             for span in &mut row.spans {
-                let width = u16::try_from(span.width()).unwrap_or(u16::MAX);
+                let width = span.width();
                 if let Some(&(index, old)) = span
                     .style
                     .underline_color
@@ -217,37 +287,31 @@ impl Layout {
                     .and_then(|tag| self.tags.get(tag))
                 {
                     span.style.underline_color = old;
-                    if width > 0
-                        && let Some(y) = y
-                    {
-                        let parts = by_tag.entry(index).or_insert_with(|| {
+                    if width > 0 {
+                        let at = *by_tag.entry(index).or_insert_with(|| {
                             let at = addresses.len();
-                            addresses.push(Address {
+                            addresses.push(LogicalAddress {
                                 target: self.targets[index].clone(),
                                 parts: vec![],
                                 complete: true,
                             });
                             at
                         });
-                        let parts = &mut addresses[*parts].parts;
+                        let parts = &mut addresses[at].parts;
                         match parts.last_mut() {
-                            Some(part) if part.y == y && part.right() == x => {
-                                part.width = part.width.saturating_add(width);
+                            Some(part) if part.y == y && part.x + part.width == x => {
+                                part.width += width;
                             }
-                            _ => parts.push(Rect::new(x, y, width, 1)),
+                            _ => parts.push(LogicalPart { x, y, width }),
                         }
                     }
                 }
-                x = x.saturating_add(width);
+                x += width;
             }
         }
         for address in &mut addresses {
-            address.complete = address
-                .parts
-                .iter()
-                .map(|p| usize::from(p.width))
-                .sum::<usize>()
-                == address.target.len();
+            address.complete =
+                address.parts.iter().map(|p| p.width).sum::<usize>() == address.target.len();
         }
         addresses
     }
@@ -274,16 +338,14 @@ pub(crate) fn wrap_text(mut lines: Vec<Line<'_>>, area: Rect) -> Vec<Line<'stati
     });
     let mut rows = super::wrap(lines, area.width, false).rows;
     if let Some(layout) = layout {
-        let mut addresses = layout.finish(&mut rows);
-        addresses.retain_mut(|address| {
-            address.crop(Rect::new(0, 0, area.width, area.height));
-            for part in &mut address.parts {
-                part.x += area.x;
-                part.y += area.y;
-            }
-            !address.parts.is_empty()
+        let addresses = layout.finish_logical(&mut rows);
+        DRAWN.with(|d| {
+            d.borrow_mut().as_mut().unwrap().extend(
+                addresses
+                    .iter()
+                    .filter_map(|address| address.visible(0, area)),
+            );
         });
-        DRAWN.with(|d| d.borrow_mut().as_mut().unwrap().extend(addresses));
     }
     rows
 }

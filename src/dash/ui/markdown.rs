@@ -10,7 +10,7 @@
 //! the frame finds them on screen, to make them clickable.
 
 use ratatui::{
-    layout::{Position, Rect},
+    layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
@@ -19,7 +19,7 @@ use crate::dash::command;
 use crate::theme::Palette;
 
 use super::Hit;
-use a2ui_tui::wrap::web::{Address, Layout, SpanKind, bare_word};
+use a2ui_tui::wrap::web::{Address, Layout, LogicalAddress, SpanKind, bare_word};
 
 pub(super) const MAX_HIDDEN_ADDRESS: usize = 120;
 
@@ -48,25 +48,6 @@ pub(super) fn note_web(owner: Hit, address: Address) {
     WEB.with(|web| web.borrow_mut().push((owner, address)));
 }
 
-pub(super) fn visible_web(
-    addresses: &[Address],
-    view: Rect,
-    at: Position,
-) -> impl Iterator<Item = Address> {
-    addresses.iter().filter_map(move |address| {
-        if address.parts.last().unwrap().y < view.top() || address.parts[0].y >= view.bottom() {
-            return None;
-        }
-        let mut address = address.clone();
-        address.crop(view);
-        for part in &mut address.parts {
-            part.x = at.x + (part.x - view.x);
-            part.y = at.y + (part.y - view.y);
-        }
-        (!address.parts.is_empty()).then_some(address)
-    })
-}
-
 // The parser uses these until the address layout assigns real scratch
 // tags. Indexed colours are distinct from the RGB tags used by both layouts.
 const EXPLICIT_WEB: Color = Color::Indexed(255);
@@ -91,9 +72,9 @@ pub(super) fn wrap(
     lines: Vec<Line<'static>>,
     width: u16,
     layout: &Layout,
-) -> (a2ui_tui::wrap::Wrapped, Vec<Address>) {
+) -> (a2ui_tui::wrap::Wrapped, Vec<LogicalAddress>) {
     let mut wrapped = a2ui_tui::wrap::wrap(lines, width, false);
-    let addresses = layout.finish(&mut wrapped.rows);
+    let addresses = layout.finish_logical(&mut wrapped.rows);
     (wrapped, addresses)
 }
 
@@ -108,19 +89,27 @@ fn label_tag(index: usize) -> Color {
 pub(super) fn note_labels(
     row: &mut Line<'_>,
     panel: Option<usize>,
-    mut x: u16,
-    y: u16,
+    row_area: Rect,
     targets: &[String],
 ) {
+    let mut x = 0;
     for span in &mut row.spans {
-        let width = span.width() as u16;
+        let width = span.width();
         if let Some(Color::Rgb(r, g, b)) = span.style.underline_color {
             span.style.underline_color = None;
             let index = u32::from_be_bytes([0, r, g, b]) as usize;
-            if width > 0 && let Some(panel) = panel {
+            if width > 0
+                && x + width <= usize::from(row_area.width)
+                && let Some(panel) = panel
+            {
                 let link = super::links::Link {
                     target: targets[index].as_str().into(),
-                    area: Rect::new(x, y, width, 1),
+                    area: Rect::new(
+                        row_area.x.saturating_add(x as u16),
+                        row_area.y,
+                        width as u16,
+                        1,
+                    ),
                     label_only: true,
                     wrap_start: None,
                 };
@@ -189,15 +178,21 @@ pub(super) fn render_for_layout(
     width: u16,
     layout: &mut Layout,
 ) -> Vec<Line<'static>> {
-    lines(text, pal, width, &mut vec![], None, layout)
+    lines(text, pal, width, &mut vec![], Labels::Inline, layout)
 }
 
 #[cfg(test)]
 fn render(text: &str, pal: &Palette, width: u16) -> Vec<Line<'static>> {
     let mut layout = Layout::default();
     let mut rows = render_for_layout(text, pal, width, &mut layout);
-    layout.finish(&mut rows);
+    layout.finish_logical(&mut rows);
     rows
+}
+
+pub(super) enum Labels<'a> {
+    Inline,
+    Plain,
+    Linked(&'a mut Vec<String>),
 }
 
 /// Renders the spec's own prose with its eligible web addresses hidden.
@@ -205,10 +200,10 @@ pub(super) fn render_labels(
     text: &str,
     pal: &Palette,
     width: u16,
-    targets: &mut Vec<String>,
+    labels: Labels<'_>,
     layout: &mut Layout,
 ) -> Vec<Line<'static>> {
-    let mut rows = lines(text, pal, width, &mut vec![], Some(targets), layout);
+    let mut rows = lines(text, pal, width, &mut vec![], labels, layout);
     // The label-only decision sees the original text. Paint the same
     // control-character sanitisation as the rest of the text panels.
     for span in rows.iter_mut().flat_map(|row| &mut row.spans) {
@@ -227,7 +222,7 @@ pub(super) fn render_by_line(
 ) -> Vec<(Vec<Line<'static>>, Vec<String>)> {
     let from = noted();
     let mut starts = vec![];
-    let out = lines(text, pal, width, &mut starts, None, layout);
+    let out = lines(text, pal, width, &mut starts, Labels::Inline, layout);
     let made = NOTED.with(|n| n.borrow_mut().split_off(from));
     let mut each: Vec<(Vec<Line<'static>>, Vec<String>)> = text.lines().map(|_| (vec![], vec![])).collect();
     let ends = starts.iter().skip(1).map(|s| s.1).chain([from + made.len()]);
@@ -255,10 +250,10 @@ fn lines(
     pal: &Palette,
     width: u16,
     starts: &mut Vec<(usize, usize)>,
-    mut targets: Option<&mut Vec<String>>,
+    mut labels: Labels<'_>,
     layout: &mut Layout,
 ) -> Vec<Line<'static>> {
-    let mut prose = |text: &str, style| inline_links(text, style, pal, targets.as_deref_mut());
+    let mut prose = |text: &str, style| inline_links(text, style, pal, &mut labels);
     let st = |c| Style::default().fg(c);
     let mut fence: Option<String> = None;
     let mut out = vec![];
@@ -327,7 +322,10 @@ fn lines(
         let body = st(pal.text);
         if let Some(q) = t.strip_prefix('>') {
             let mut l = vec![Span::raw(pad), Span::styled("▎ ", st(pal.muted))];
-            l.extend(prose(q.trim_start(), body.fg(pal.muted).add_modifier(Modifier::ITALIC)));
+            l.extend(prose(
+                q.trim_start(),
+                body.fg(pal.muted).add_modifier(Modifier::ITALIC),
+            ));
             out.push(Line::from(l));
             continue;
         }
@@ -697,10 +695,15 @@ fn bare(t: &str) -> String {
 
 /// Bold, italic, code, links and escapes within a line.
 fn inline(s: &str, base: Style, pal: &Palette) -> Vec<Span<'static>> {
-    inline_links(s, base, pal, None)
+    inline_links(s, base, pal, &mut Labels::Inline)
 }
 
-fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Vec<String>>) -> Vec<Span<'static>> {
+fn inline_links(
+    s: &str,
+    base: Style,
+    pal: &Palette,
+    labels: &mut Labels<'_>,
+) -> Vec<Span<'static>> {
     let chars: Vec<char> = s.chars().collect();
     let closes = |from: usize, pat: &[char]| -> Option<usize> {
         (from..chars.len().saturating_sub(pat.len() - 1)).find(|&k| chars[k..k + pat.len()] == *pat)
@@ -809,11 +812,15 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                         || (url != label
                             && (lower.contains("http://")
                                 || lower.contains("https://")
-                                || drawn.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).any(|w| {
-                                    let named = url == w || url.ends_with(&format!("/{w}"));
-                                    !named && super::links::is_md(w)
-                                })));
-                    let invisible = targets.is_some() && command::visible(&label) != label;
+                                || drawn
+                                    .split_whitespace()
+                                    .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+                                    .any(|w| {
+                                        let named = url == w || url.ends_with(&format!("/{w}"));
+                                        !named && super::links::is_md(w)
+                                    })));
+                    let invisible =
+                        !matches!(labels, Labels::Inline) && command::visible(&label) != label;
                     let link = if other || invisible {
                         style(bold, em).remove_modifier(Modifier::UNDERLINED)
                     } else {
@@ -823,11 +830,17 @@ fn inline_links(s: &str, base: Style, pal: &Palette, mut targets: Option<&mut Ve
                         && !invisible
                         && !drawn.trim().is_empty()
                         && can_hide_address(&url)
-                        && let Some(targets) = targets.as_deref_mut()
+                        && !matches!(labels, Labels::Inline)
                     {
-                        let tag = label_tag(targets.len());
-                        targets.push(url);
-                        out.push(Span::styled(label, link.underline_color(tag)));
+                        let style = match labels {
+                            Labels::Linked(targets) => {
+                                let tag = label_tag(targets.len());
+                                targets.push(url);
+                                link.underline_color(tag)
+                            }
+                            _ => style(bold, em).remove_modifier(Modifier::UNDERLINED),
+                        };
+                        out.push(Span::styled(label, style));
                         k = e + 1;
                         continue;
                     }

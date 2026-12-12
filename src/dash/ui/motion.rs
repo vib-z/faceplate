@@ -690,18 +690,20 @@ impl Dash {
     /// no panel's first line (its title row, or a one-line panel). A full
     /// board has no such rows: there the newest toast is one row at the
     /// bottom, with how many more are live.
-    pub(super) fn draw_toasts(&self, f: &mut Frame, area: Rect) {
-        let tick = self.tick();
+    pub(super) fn live_toasts(&self, area: Rect) -> Vec<&Toast> {
         if self.print || area.width < 12 || area.height < 3 {
-            return;
+            return vec![];
         }
-        let live: Vec<&Toast> = self
-            .toasts
+        let tick = self.tick();
+        self.toasts
             .iter()
             .rev()
             .filter(|t| tick.frame.saturating_sub(t.frame) < TOAST_FRAMES)
-            .take((area.height as usize - 2).min(3))
-            .collect();
+            .take((usize::from(area.height) - 2).min(3))
+            .collect()
+    }
+
+    pub(super) fn draw_toasts(&self, f: &mut Frame, area: Rect, live: &[&Toast]) {
         if live.is_empty() {
             return;
         }

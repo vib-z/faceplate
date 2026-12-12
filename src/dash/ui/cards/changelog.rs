@@ -2,7 +2,7 @@
 //! its title, its notes in Markdown (the first lines; Enter opens it all),
 //! and an incident's stages.
 
-use a2ui_tui::wrap::web::{Address, Layout};
+use a2ui_tui::wrap::web::{Layout, LogicalAddress};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -131,10 +131,12 @@ impl Dash {
     fn changelog_rows(
         &self,
         e: &[Entry],
-        w: usize,
+        inner_width: u16,
         notes: usize,
         color: Color,
-    ) -> (Vec<Row>, Vec<Address>) {
+        collect_web: bool,
+    ) -> (Vec<Row>, Vec<LogicalAddress>) {
+        let w = usize::from(inner_width);
         let pal = &self.palette;
         let now = self.wall();
         let mut out = vec![];
@@ -195,25 +197,38 @@ impl Dash {
                 });
             }
             // Notes wrap; their blank lines are for the whole entry.
-            let mut layout = Layout::default();
+            let mut layout = if collect_web {
+                Layout::default()
+            } else {
+                Layout::untracked()
+            };
             let mut lines: Vec<_> =
-                markdown::render_for_layout(&x.body, pal, w as u16, &mut layout)
+                markdown::render_for_layout(&x.body, pal, inner_width, &mut layout)
                     .into_iter()
                     .filter(|l| {
                         l.width() > 0 && !l.spans.iter().all(|s| s.content.trim().is_empty())
                     })
                     .flat_map(|l| wrap(l, w))
                     .collect();
-            let laid_out = layout.finish(&mut lines);
+            let laid_out = layout.finish_logical(&mut lines);
             let n = lines.len();
             let shown = if n > notes {
                 notes.saturating_sub(1)
             } else {
                 notes
             };
-            if let Ok(y) = u16::try_from(out.len()) {
-                let view = Rect::new(0, 0, w as u16, u16::try_from(shown).unwrap_or(u16::MAX));
-                addresses.extend(markdown::visible_web(&laid_out, view, (0, y).into()));
+            for mut address in laid_out {
+                address.parts.retain_mut(|part| {
+                    if part.y >= shown {
+                        address.complete = false;
+                        return false;
+                    }
+                    part.y += out.len();
+                    true
+                });
+                if !address.parts.is_empty() {
+                    addresses.push(address);
+                }
             }
             for line in lines.into_iter().take(shown) {
                 out.push(Row {
@@ -245,7 +260,12 @@ impl Dash {
     }
 
     pub(in crate::dash::ui) fn changelog_height(&self, e: &[Entry]) -> u16 {
-        (self.changelog_rows(e, 60, NOTES, Color::Reset).0.len() as u16 + 2).clamp(5, 24)
+        (self
+            .changelog_rows(e, 60, NOTES, Color::Reset, false)
+            .0
+            .len()
+            .saturating_add(2))
+        .clamp(5, 24) as u16
     }
 
     pub(in crate::dash::ui) fn draw_changelog(&self, f: &mut Frame, i: usize, r: Rect, e: &[Entry], color: Color, hovered: Option<usize>) {
@@ -256,7 +276,7 @@ impl Dash {
             return self.quiet(f, r, "no entries yet");
         }
         let notes = if self.print { usize::MAX } else { NOTES };
-        let (mut rows, addresses) = self.changelog_rows(e, w - 2, notes, color);
+        let (mut rows, addresses) = self.changelog_rows(e, r.width - 2, notes, color, !self.print);
         let sel = ps.selected.min(e.len() - 1);
         // Printed: the newest entries in full, then a count of the rest.
         if self.print && rows.len() > h {
@@ -301,7 +321,11 @@ impl Dash {
         let mut seen_new = 0;
         let buf = f.buffer_mut();
         let mut y = r.y;
-        let mut painted = vec![None; rows.len()];
+        let mut painted = if addresses.is_empty() {
+            vec![]
+        } else {
+            vec![None; h]
+        };
         for (dy, row) in rows.iter().enumerate().skip(top).take(h) {
             if dy - top >= reach {
                 break;
@@ -344,23 +368,28 @@ impl Dash {
             }
             buf.set_line(r.x + 2, y, &line, r.width - 2);
             if row.entry < e.len() {
-                painted[dy] = Some(y);
+                if let Some(painted_row) = painted.get_mut(dy - top) {
+                    *painted_row = Some(y);
+                }
                 self.hit(Rect::new(r.x, y, r.width, 1), Hit::Item(i, x));
             }
             y += 1;
         }
-        for mut address in addresses {
-            address.parts.retain_mut(|part| {
-                if let Some(&Some(y)) = painted.get(usize::from(part.y)) {
-                    part.x += r.x + 2;
-                    part.y = y;
-                    true
-                } else {
-                    address.complete = false;
-                    false
-                }
+        for address in addresses {
+            let projected = address.project(|part| {
+                let y = (*painted.get(part.y.checked_sub(top)?)?)?;
+                let remaining = usize::from(r.width - 2).checked_sub(part.x)?;
+                let width = part.width.min(remaining);
+                (width > 0).then(|| {
+                    Rect::new(
+                        r.x.saturating_add(2).saturating_add(part.x as u16),
+                        y,
+                        width as u16,
+                        1,
+                    )
+                })
             });
-            if !address.parts.is_empty() {
+            if let Some(address) = projected {
                 markdown::note_web(Hit::Panel(i), address);
             }
         }
@@ -586,6 +615,44 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_large_changelog_prints_without_overflow() {
+        let mut entries = vec![json!({"title": "Entry", "body": "x\n".repeat(660)}); 98];
+        entries.push(json!({"title": "Entry", "body": "x\n".repeat(656)}));
+        let last = json!({"title": "Entry", "body": "x\nhttps://x.test/a"});
+        entries.push(last.clone());
+
+        let spec = crate::dash::spec::Dashboard::parse(
+            r#"title = "Changelog"
+[[source]]
+id = "docs"
+file = "notes.json"
+[[panel]]
+title = "Entries"
+kind = "changelog"
+source = "docs"
+"#,
+        )
+        .unwrap();
+        let palette = crate::theme::Palette::preset(crate::theme::Preset::Terminal);
+        let mut board = Dash::new(spec, palette, vec![]);
+        feed(&mut board, Value::Array(entries));
+        board.print = true;
+        let printed = crate::dash::print(&board, 60);
+        assert!(printed.contains("+99 older"), "{printed}");
+
+        feed(&mut board, json!([last]));
+        let printed = crate::dash::print(&board, 60);
+        assert!(printed.contains("https://x.test/a"), "{printed}");
+
+        feed(
+            &mut board,
+            json!([{"title": "Entry", "body": "x\n[Guide](https://x.test/a)"}]),
+        );
+        let printed = crate::dash::print(&board, 60);
+        assert!(printed.contains("Guide ‹https://x.test/a›"), "{printed}");
     }
 
     #[test]

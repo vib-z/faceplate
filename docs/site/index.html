@@ -39,7 +39,9 @@
   <pre>brew install vib-z/tap/faceplate
 faceplate agents --demo</pre>
   <h2>Try the two-session inbox</h2>
-  <p>Release 0.1.3 shows all seven sessions. For the inbox, use Rust 1.90 or newer in a checkout with <code>--inbox</code> and <code>--redact</code>.</p>
+  <p>Run <code>faceplate agents --help</code>. If it lists both <code>--inbox</code> and <code>--redact</code>, use your installed copy.</p>
+  <pre>faceplate agents --demo --inbox</pre>
+  <p>If either flag is missing, as in the 0.1.3 release, build from the root of a checkout with both flags using Rust 1.90 or newer.</p>
   <pre>cargo build --locked
 ./target/debug/faceplate agents --demo --inbox</pre>
   <p>Claude Code needs you on billing-api. Codex is waiting on web-app. Add <code>--redact</code> to replace project names and session IDs with aliases. Reasons, tools, counts and timing remain visible.</p>

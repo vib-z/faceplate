@@ -16,9 +16,19 @@ faceplate --json agents --demo | jq '[.agents.sessions[] | select(.state == "wai
 
 For your own sessions, run `faceplate agents`. It reads local files without asking. Check the [privacy notes](#privacy) before sharing your screen.
 
+## Check your installed inbox
+
+Run `faceplate agents --help`. If it lists both `--inbox` and `--redact`, use your installed copy.
+
+```sh
+faceplate agents --demo --inbox
+```
+
+Press `q` to quit. For redacted JSON, run `faceplate --json agents --demo --inbox --redact`. In the examples below, use `faceplate` in place of `./target/debug/faceplate`.
+
 ## Inbox from source
 
-The inbox requires a checkout that includes `--inbox`. Release 0.1.3 does not include it. From the repository root, build once and use the binary you just built.
+The 0.1.3 release has no inbox. If `faceplate agents --help` lacks `--inbox` or `--redact`, use a checkout that includes both. From the repository root, build with Rust 1.90 or newer and run the resulting binary.
 
 ```sh
 cargo build --locked

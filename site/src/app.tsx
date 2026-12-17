@@ -182,7 +182,7 @@ export function App() {
           </div>
           <div class="preview">
             <Board />
-            <p class="small">This two-session view requires a source build. <a href="#why">Try the inbox</a></p>
+            <p class="small">This inbox shows two of the seven sessions. <a href="#why">Try it with your build</a></p>
           </div>
           <dl class="facts">
             <div><dt class="mono">{nk}</dt><dd>panel kinds</dd></div>
@@ -192,21 +192,26 @@ export function App() {
           </dl>
         </header>
 
-        <Pane id="why" title="inbox" meta="source builds only" lit={on === "why"}>
+        <Pane id="why" title="inbox" meta="offline demo" lit={on === "why"}>
           <h2>Try the two-session inbox.</h2>
-          <p class="lead2">Use Rust 1.90 or newer from the root of a <a href={REPO}>Faceplate checkout</a> with <code>--inbox</code> and <code>--redact</code>. Release 0.1.3 has neither flag.</p>
+          <p class="lead2">Press <kbd>q</kbd> to leave the demo. Run <code>faceplate agents --help</code> and look for both <code>--inbox</code> and <code>--redact</code>.</p>
           <div class="cols">
             <div>
-              <h3>Build and open the inbox</h3>
-              <Cmd lines={["cargo build --locked", INBOX]} />
-              <p>Check the prompt in <b>billing-api</b> first. The turn in <b>web-app</b> has ended. In your own sessions, Possible marks a guess. Review requests in the original session.</p>
+              <h3>Both flags listed</h3>
+              <p>Open the inbox with your installed copy.</p>
+              <div class="cmd"><pre><span class="cmd__l cmd__l--p">faceplate agents --demo --inbox</span></pre></div>
+              <p>Claude Code needs you on <b>billing-api</b>. Codex has finished its turn on <b>web-app</b>. Press <kbd>q</kbd> to quit, then try redacted JSON.</p>
+              <div class="cmd"><pre><span class="cmd__l cmd__l--p">faceplate --json agents --demo --inbox --redact</span></pre></div>
             </div>
             <div>
-              <h3>Hide names and IDs in JSON</h3>
+              <h3>Either flag missing</h3>
+              <p>The 0.1.3 release has neither flag. Use Rust 1.90 or newer at the root of a <a href={REPO}>Faceplate checkout</a> that includes both.</p>
+              <Cmd lines={["cargo build --locked", INBOX]} />
+              <p>Press <kbd>q</kbd>, then try the redacted JSON from this build.</p>
               <Cmd lines={["./target/debug/faceplate --json agents --demo --inbox --redact"]} />
-              <p>Press <kbd>q</kbd> to leave the board first. In <code>.agents.inbox[]</code>, project names and session IDs become aliases for this run. Tools, counts, priorities, reasons, signals and timing remain visible.</p>
             </div>
           </div>
+          <p class="lead2">In either demo, <code>--redact</code> replaces project names and session IDs with aliases for this run. Tools, counts, priorities, reasons, signals and timing remain visible in <code>.agents.inbox[]</code>.</p>
           <p class="lead2"><a href={INBOX_GUIDE}>Read the inbox guide</a> for local sessions, scan limits and redaction.</p>
         </Pane>
 

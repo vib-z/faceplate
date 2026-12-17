@@ -25,7 +25,9 @@ faceplate --json agents --demo | jq '[.agents.sessions[] | select(.state == "wai
 
 Run `faceplate agents` to read your own local sessions. A `?` marks a guess. A long build can look like a permission prompt. The full board can show prompts, paths and tool arguments. Check it before sharing.
 
-**Source builds only.** The 0.1.3 release has no inbox. After [building from a checkout](docs/AGENTS-BOARD.md#inbox-from-source), check `./target/debug/faceplate agents --help` for both flags before trying the redacted demo.
+**Try the inbox.** Run `faceplate agents --help`. If it lists both `--inbox` and `--redact`, open the two-session demo with `faceplate agents --demo --inbox`. Press `q` to quit, then run `faceplate --json agents --demo --inbox --redact` for redacted JSON.
+
+The 0.1.3 release has neither flag. If either is missing, [build from a checkout](docs/AGENTS-BOARD.md#inbox-from-source) and check `./target/debug/faceplate agents --help` for both flags before trying the redacted demo.
 
 ```sh
 ./target/debug/faceplate --json agents --demo --inbox --redact

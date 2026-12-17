@@ -1106,7 +1106,7 @@ pub struct Options {
     pub print: bool,
     /// With `print`: JSON for agents instead of the drawn text.
     pub json: bool,
-    /// With `json`: keep running and print a line each time panels change.
+    /// With `json`, print the full board and follow changes to panels, source errors and inbox coverage.
     pub follow: bool,
     pub width: u16,
     /// `--minimal`: minimal chrome, whatever the board says.
@@ -1321,8 +1321,6 @@ enum Freshness {
 }
 
 impl SourceState {
-    /// A manual retry takes the corner until it finishes. A background
-    /// fetch leaves the previous warning visible.
     fn health(&self, now: i64, every: Option<u64>, stale_after: u64) -> (Freshness, Option<u64>) {
         let age = self.now.as_ref().map(|f| now.abs_diff(f.at.min(now)));
         let state = if self.refreshing && !self.live {

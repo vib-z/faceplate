@@ -19,7 +19,6 @@ const SPEC: &str = include_str!("agents.toml");
 
 /// Sessions changed longer ago than this are left out (`--since` widens it).
 const SINCE: u64 = 24 * 3600;
-/// Default number of files to read, newest first.
 const CAP: usize = 40;
 const HEAD: u64 = 64 << 10;
 const TAIL: u64 = 256 << 10;
@@ -262,7 +261,6 @@ struct ReadErrors(std::cell::Cell<usize>);
 impl ReadErrors {
     fn observe<T>(&self, result: std::io::Result<T>) -> Option<T> {
         result.inspect_err(|e| {
-            // Optional roots may be absent and sessions can disappear mid-scan.
             if e.kind() != std::io::ErrorKind::NotFound {
                 self.0.set(self.0.get() + 1);
             }
@@ -280,8 +278,6 @@ struct Scan {
     read_errors: ReadErrors,
 }
 
-/// Session files changed since `cutoff`: `projects/*/*.jsonl` and
-/// `sessions/**/rollout-*.jsonl`, newest first, then by path.
 fn find(roots: &Roots, cutoff: SystemTime, limit: usize) -> Scan {
     let mut out = vec![];
     let read_errors = ReadErrors::default();

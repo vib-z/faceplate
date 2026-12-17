@@ -54,8 +54,8 @@ struct Cli {
     /// each source's fetch time) instead of the drawn text. Implies --print.
     #[arg(long, global = true)]
     json: bool,
-    /// With --json and `dash NAME` or `agents`: keep running and print one JSON line each
-    /// time panels change (after one line with every panel), until killed.
+    /// With --json and `dash NAME` or `agents`, print one full snapshot, then one line
+    /// per change to panels, source errors or inbox coverage. Stop with Ctrl+C.
     #[arg(long, global = true, requires = "json")]
     follow: bool,
     /// Width for --print.

@@ -333,7 +333,6 @@ impl Dash {
     }
 
     pub(super) fn inbox_title(&self, i: usize, room: usize) -> Option<String> {
-        // The filter bar already gives matches and the original total.
         if self.print || !self.stock_inbox(i) || self.has_filter(i) || self.charts.typing == Some(i) {
             return None;
         }

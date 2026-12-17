@@ -62,7 +62,6 @@ pub(super) fn reason(turn: &Turn, signal: &str, pane: Option<&Pane>, guess: bool
     }
 }
 
-// One seed across refresh threads. No registry of past sessions or aliases.
 static ALIASES: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
 pub(super) fn project(document: &Value, view: View, scan: Option<&Scan>) -> Value {

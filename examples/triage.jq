@@ -1,4 +1,3 @@
-# One summary per Faceplate snapshot or follow line. Never forward free text.
 def withheld($status):
   {status: $status, counts: null, first: null};
 

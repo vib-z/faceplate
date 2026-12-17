@@ -226,7 +226,6 @@ fn path(name: &str) -> Result<PathBuf> {
     if !views::valid_name(name) {
         bail!("dashboard name must be 1-64 letters, digits, - or _");
     }
-    // Mirror views::resolve without moving legacy folders or creating links.
     let config =
         PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config");
     let current = config.join("faceplate");

@@ -1,5 +1,5 @@
 //! `--json --follow`: a dashboard for an agent that waits on changes. One
-//! JSON line with every panel, then one line each time panels change.
+//! JSON line with every panel, then one per panel, error or inbox coverage change.
 //! Nothing is drawn.
 
 mod inbox;
@@ -23,7 +23,6 @@ struct Seen {
     coverage: Option<Value>,
 }
 
-/// Only the CLI owns stdout. Other writers keep their own stopping rule.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn stdout_connected() -> impl FnMut(usize) -> bool {
     use std::os::fd::{AsFd, AsRawFd};
@@ -132,7 +131,6 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
             .zip(&d.dash.panels)
             .map(|((ps, p), spec)| {
                 (
-                    // Compare the projected inbox below. The rendered table repeats age in its cells.
                     (inbox.is_none() || p["id"] != "inbox").then(|| ps.data.clone()),
                     p["error"].clone(),
                     p["source_error"].clone(),

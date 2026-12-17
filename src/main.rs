@@ -6,6 +6,7 @@ mod dash;
 mod fleet;
 mod mcp;
 mod motion;
+mod replay;
 mod rex;
 mod settings;
 mod theme;

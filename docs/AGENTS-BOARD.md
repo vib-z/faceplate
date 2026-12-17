@@ -86,12 +86,16 @@ Faceplate checks the file rules in this order. A matching Rex state can override
 
 | State | When |
 |---|---|
-| ▲ needs you | Codex recorded an approval request for a pending call, or a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`) is pending after more than 3 quiet seconds. |
+| ▲ needs you | Codex recorded an approval request for a pending call, or a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`, `request_user_input_async`) is pending after more than 3 quiet seconds. |
 | ○ idle | Quiet for more than 30 minutes. |
 | ◐ working | Quiet for 10 seconds or less. |
 | ▲ needs you? | A tool call has no result after more than 60 quiet seconds. It might be a permission prompt, and the board marks it with `?` (`guess` is true in `--json`). It does not apply when Claude Code runs with permissions bypassed, or to tools that run long on their own (`Task`, `Agent`, `Workflow`). |
 | ◐ working | A tool call is running, or your prompt or a tool result was the last thing written. |
 | ● waiting for you | The assistant replied, you interrupted the turn, or the reader could not identify the last turn. |
+
+An approval request takes priority over the newest pending question. Otherwise, if there is no question, Faceplate checks the newest pending tool. The board still shows the last tool called, even if an earlier call needs you. A result clears only the matching call. An interruption or an explicit turn end (Claude Code `end_turn`, Codex `task_complete`) clears all pending calls.
+
+“Question pending” means the reader saw a question call without a matching result. An async call can return before you reply. Once it returns, the call alone cannot tell Faceplate whether you answered, so it stops flagging that question.
 
 A long build can look like a permission prompt. Only that inferred need gets `guess: true`. Even with `guess: false`, missing or truncated events can leave the reader with an incomplete picture. Check the original session before deciding what to do.
 

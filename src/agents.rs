@@ -32,7 +32,7 @@ const ASK_QUIET: i64 = 3;
 /// A session quiet this long is idle.
 const IDLE: i64 = 30 * 60;
 /// Tools that ask the owner something, so a pending one is waiting on them.
-const ASKS: [&str; 3] = ["AskUserQuestion", "ExitPlanMode", "request_user_input"];
+const ASKS: [&str; 4] = ["AskUserQuestion", "ExitPlanMode", "request_user_input", "request_user_input_async"];
 /// Tools that run for a long time on their own: never read as a prompt.
 const LONG: [&str; 3] = ["Task", "Agent", "Workflow"];
 
@@ -391,6 +391,14 @@ impl State {
     }
 }
 
+fn pending_turn(pending: &[(String, String)], approval: bool, phase: Turn) -> Turn {
+    let question = pending.iter().rev().find(|(_, name)| ASKS.contains(&name.as_str()));
+    match question.or_else(|| pending.last()) {
+        Some((_, name)) => Turn::Tool { name: name.clone(), approval },
+        None => phase,
+    }
+}
+
 /// The state rules, in order. `quiet` is seconds since the file last changed.
 /// docs/AGENTS-BOARD.md states them; the tests below check each one.
 fn classify(turn: &Turn, quiet: i64, bypass: bool) -> State {
@@ -525,6 +533,10 @@ fn claude(ends: &Ends) -> Session {
                         _ => {}
                     }
                 }
+                if m["stop_reason"] == "end_turn" {
+                    pending.clear();
+                    phase = Turn::Replied;
+                }
             }
             "user" if r["isSidechain"] != true && r["isMeta"] != true => {
                 let c = &r["message"]["content"];
@@ -558,10 +570,7 @@ fn claude(ends: &Ends) -> Session {
     for call in &mut x.calls {
         call.error = results.get(&call.id).copied().unwrap_or(false);
     }
-    x.turn = Some(match pending.last() {
-        Some((_, name)) => Turn::Tool { name: name.clone(), approval: false },
-        None => phase,
-    });
+    x.turn = Some(pending_turn(&pending, false, phase));
     x.title = custom.or(ai).or(summary).map(|t| line(&t, 80)).filter(|t| !t.is_empty())
         .or_else(|| Some(x.first_prompt.clone()).filter(|t| !t.is_empty()))
         .or_else(|| last_prompt.as_deref().and_then(prompt))
@@ -643,10 +652,7 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
         }
     }
     let approval = asked.contains("") || pending.iter().any(|(id, _)| asked.contains(id));
-    x.turn = Some(match pending.last() {
-        Some((_, name)) => Turn::Tool { name: name.clone(), approval },
-        None => phase,
-    });
+    x.turn = Some(pending_turn(&pending, approval, phase));
     x.title = names.get(&x.id).map(|t| line(t, 80)).filter(|t| !t.is_empty()).unwrap_or_else(|| x.first_prompt.clone());
     x
 }
@@ -1284,6 +1290,70 @@ mod tests {
         assert!(panel("Recent tool calls")["error"].is_null(), "{out:#}");
         let text = dash::print(&d, 120);
         assert!(text.contains("● waiting for you") && text.contains("alpha"), "{text}");
+    }
+
+    #[test]
+    fn inbox_keeps_a_question_visible_while_another_call_runs() {
+        let f = Fixture::new("inbox-parallel");
+        let mut lines = vec![
+            prompt("alpha", "A sample task"),
+            tool("alpha", "ask", "AskUserQuestion"),
+            tool("alpha", "run", "Bash"),
+        ];
+        f.claude("alpha", &lines, 20);
+        let read = || collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox);
+        assert_eq!(read()["inbox"][0]["reason"], "Question pending");
+        lines.push(result("alpha", "ask"));
+        f.claude("alpha", &lines, 20);
+        assert_eq!(read()["inbox"], json!([]));
+    }
+
+    #[test]
+    fn claude_plan_review_survives_an_unrelated_result() {
+        let f = Fixture::new("claude-plan");
+        let base = [prompt("alpha", "Plan"), tool("alpha", "ask", "ExitPlanMode"), tool("alpha", "run", "Task")];
+        let read = |extra: &[Value]| {
+            f.claude("alpha", &[&base[..], extra].concat(), 90);
+            collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox)["inbox"].clone()
+        };
+        assert_eq!(read(&[])[0]["reason"], "Plan review requested");
+        assert_eq!(session(&f.doc(), "alpha")["last_tool"], "Task");
+        assert_eq!(read(&[result("alpha", "run")])[0]["reason"], "Plan review requested");
+        assert_eq!(read(&[result("alpha", "ask")]), json!([]));
+        assert_eq!(read(&[reply("alpha")])[0]["priority"], "waiting");
+        assert_eq!(read(&[prompt("alpha", "[Request interrupted by user]")])[0]["priority"], "waiting");
+    }
+
+    #[test]
+    fn codex_questions_and_approvals_follow_their_own_calls() {
+        let f = Fixture::new("codex-questions");
+        let call = |id: &str, name: &str| json!({"type": "response_item", "payload": {"type": "function_call", "call_id": id, "name": name}});
+        let out = |id: &str| json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": id, "output": "ok"}});
+        let event = |kind: &str| json!({"type": "event_msg", "payload": {"type": kind}});
+        let approval = json!({"type": "event_msg", "payload": {"type": "exec_approval_request", "call_id": "run"}});
+        for name in ["request_user_input", "request_user_input_async"] {
+            let base = [
+                json!({"type": "session_meta", "payload": {"id": "alpha", "cwd": "/work/alpha"}}),
+                event("task_started"), call("ask", name), call("run", "exec_command"),
+            ];
+            let read = |extra: &[Value]| {
+                f.codex("alpha", &[&base[..], extra].concat(), 20);
+                collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox)["inbox"].clone()
+            };
+            assert_eq!(read(&[])[0]["reason"], "Question pending");
+            let doc = f.doc();
+            let row = session(&doc, "alpha");
+            assert_eq!(row["state"], "needs you");
+            assert_eq!(row["guess"], false);
+            assert_eq!(row["last_tool"], "exec_command");
+            assert_eq!(read(&[out("ask")]), json!([]));
+            assert_eq!(read(std::slice::from_ref(&approval))[0]["reason"], "Approval requested");
+            assert_eq!(read(&[approval.clone(), out("run")])[0]["reason"], "Question pending");
+            assert_eq!(read(&[out("run"), out("ask")]), json!([]));
+            for end in ["turn_aborted", "task_complete"] {
+                assert_eq!(read(&[approval.clone(), event(end)])[0]["priority"], "waiting");
+            }
+        }
     }
 
     #[test]

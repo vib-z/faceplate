@@ -142,9 +142,9 @@ Faceplate checks the file rules in this order. A matching Rex state can override
 | ◐ working | A tool call is running, or your prompt or a tool result was the last thing written. |
 | ● waiting for you | The assistant replied, you interrupted the turn, or the reader could not identify the last turn. |
 
-Faceplate shows a pending question once its own record is more than 3 seconds old or the file has been quiet for more than 3 seconds. Updates from other tools do not restart the question clock. If the timestamp is missing, invalid or in the future, only file activity can establish the delay. A quiet file still qualifies when the clock catches up. The displayed age and `active_at` always use file activity.
+Faceplate checks pending questions from newest to oldest. It shows the reason for the first one whose timestamp is more than 3 seconds old. A newer question with a recent, missing, invalid or future timestamp cannot hide an older one that qualifies. After more than 3 seconds of file inactivity, all pending questions qualify and the newest one supplies the reason. The displayed age and `active_at` always use file activity.
 
-An approval request takes priority over the newest pending question. Otherwise, if there is no question, Faceplate checks the newest pending tool. The board still shows the last tool called, even if an earlier call needs you. A result clears only the matching call. An interruption or an explicit turn end (Claude Code `end_turn`, Codex `task_complete`) clears all pending calls.
+An approval request takes priority over every question. If no question qualifies, Faceplate checks the newest pending tool. The board still shows the last tool called, even if an earlier call needs you. A result clears only the matching call. An interruption or an explicit turn end (Claude Code `end_turn`, Codex `task_complete`) clears all pending calls.
 
 “Question pending” means the reader saw a question call without a matching result. An async call can return before you reply. Once it returns, the call alone cannot tell Faceplate whether you answered, so it stops flagging that question.
 

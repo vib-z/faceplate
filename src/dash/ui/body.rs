@@ -747,6 +747,73 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn help_reaches_local_keys_in_a_small_terminal() {
+        use crossterm::event::KeyCode;
+        let mut d = board();
+        d.focus = 12;
+        press(&mut d, KeyCode::Char('?'));
+        let first = screen(&d, 54, 14);
+        press(&mut d, KeyCode::PageDown);
+        let next = screen(&d, 54, 14);
+        assert_ne!(first, next, "Page Down must reveal hidden shortcuts");
+        press(&mut d, KeyCode::End);
+        let last = screen(&d, 54, 14);
+        assert!(last.contains("the selected row, every field"), "{last}");
+        press(&mut d, KeyCode::Home);
+        assert_eq!(screen(&d, 54, 14), first);
+        press(&mut d, KeyCode::Esc);
+        assert!(d.popup.is_none());
+        assert_eq!(d.focus, 12);
+    }
+
+    #[test]
+    fn help_clamps_after_resize_and_reopens_at_the_top() {
+        use crossterm::event::KeyCode::*;
+        let mut d = board();
+        d.focus = 12;
+        press(&mut d, Char('?'));
+        let first = screen(&d, 36, 13);
+        assert!(first.contains("scroll") && first.contains("Esc close"), "{first}");
+        for (down, up) in [(Down, Up), (Char('j'), Char('k')), (PageDown, PageUp)] {
+            press(&mut d, down);
+            assert_ne!(screen(&d, 36, 13), first);
+            press(&mut d, up);
+            assert_eq!(screen(&d, 36, 13), first);
+        }
+        press(&mut d, End);
+        let last = screen(&d, 54, 14);
+        assert!(last.contains("the selected row, every field"), "{last}");
+        for _ in 0..20 {
+            press(&mut d, Down);
+        }
+        assert_eq!(screen(&d, 54, 14), last);
+        press(&mut d, Up);
+        assert_ne!(screen(&d, 54, 14), last);
+        press(&mut d, Char('?'));
+        assert!(d.popup.is_none());
+        let closed = screen(&d, 36, 13);
+        mouse(&mut d, &closed, "? help");
+        assert_eq!(screen(&d, 36, 13), first);
+    }
+
+    #[test]
+    fn help_keeps_action_keys_in_the_list() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut d = super::super::tests::sample();
+        press(&mut d, KeyCode::Char('?'));
+        screen(&d, 54, 14);
+        press(&mut d, KeyCode::End);
+        let last = screen(&d, 54, 14);
+        assert!(last.contains("Actions (each asks first)"), "{last}");
+        for c in ['e', 'y', 'r', ':'] {
+            assert!(d.key(KeyEvent::from(KeyCode::Char(c))).is_none());
+            assert_eq!(screen(&d, 54, 14), last);
+        }
+        press(&mut d, KeyCode::Enter);
+        assert!(d.popup.is_none());
+    }
+
+    #[test]
     fn help_lists_every_key_and_the_focused_panels_own() {
         use crossterm::event::KeyCode;
         let mut d = board();

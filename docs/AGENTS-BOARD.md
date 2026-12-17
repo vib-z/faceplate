@@ -25,7 +25,9 @@ cargo build --locked
 ./target/debug/faceplate agents --demo --inbox
 ```
 
-The demo shows just `billing-api` and `web-app`. Press `q`, then read the same two rows with `jq`.
+The demo shows just `billing-api` and `web-app`. If the Reason column is hidden, select a row with ↑ or ↓ and press Enter or click **Enter details**. The inspector shows the reason and signal. Press Esc to return to the inbox.
+
+Press `q` to quit, then read the same two rows with `jq`.
 
 ```sh
 ./target/debug/faceplate --json agents --demo --inbox | jq '.agents.inbox | map({project, tool, priority, reason, signal, guess})'

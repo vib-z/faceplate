@@ -41,7 +41,9 @@ Use `--since` to widen the time window and `--limit` to read more files. The loc
 ./target/debug/faceplate agents --inbox --since 3d --limit 100
 ```
 
-When several inbox rows share a project name, the Project column shows labels such as `#1 shop` and `#2 shop`. Different folders can have the same name. Faceplate numbers each group by session ID and then tool, using aliases in redacted mode. Numbers can change when rows enter or leave. Use `tool` and `id` to track a session in JSON. The `display` field holds the screen label and `project` keeps the name or alias.
+When several inbox rows share a project name, the Project column adds a short mark before the name. Different folders can have the same name. A short ID such as `s-1` appears as `#co-s-1` for Codex or `#cl-s-1` for Claude Code. Longer IDs use a six-digit hexadecimal mark derived from the tool and ID. Redacted rows use the session alias. A suffix such as `.2` distinguishes matching marks. The last row for a project returns to the plain name or alias.
+
+In JSON, `display` holds the screen label and `project` keeps the name or alias. Track sessions by `tool` and `id` because collision suffixes can change when rows leave.
 
 The inbox sorts rows by priority, oldest activity first within each group.
 

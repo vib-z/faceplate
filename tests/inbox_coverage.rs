@@ -130,13 +130,17 @@ fn tied_sessions_have_distinct_project_labels_even_when_redacted() {
         if !args.is_empty() {
             assert!(!output.contains("shop") && !output.contains("019db30b"));
         }
+        let mut marks = std::collections::HashSet::new();
         for (n, item) in items.iter().enumerate() {
             if args.is_empty() {
                 assert_eq!(item["id"], id(n));
                 assert_eq!(item["project"], "shop");
             }
             let project = item["project"].as_str().unwrap();
-            assert_eq!(item["display"], format!("#{} {project}", n + 1));
+            let display = item["display"].as_str().unwrap();
+            let mark = display.strip_suffix(&format!(" {project}")).unwrap();
+            assert!(mark.starts_with('#') && mark.len() <= 11);
+            assert!(marks.insert(mark));
         }
         let text = run(
             &["--print", "--width", "36"],
@@ -146,8 +150,56 @@ fn tied_sessions_have_distinct_project_labels_even_when_redacted() {
             text.contains("7 scanned, 1 omitted") && text.contains("--limit"),
             "{text}"
         );
-        for n in 1..=7 {
-            assert!(text.contains(&format!("#{n} ")), "{text}");
+        let visible: std::collections::HashSet<_> = text
+            .lines()
+            .filter(|line| line.contains("Needs you"))
+            .map(|line| {
+                line.split_once('#')
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(visible.len(), 7, "{text}");
+        assert!(visible.iter().all(|mark| !mark.contains('…')), "{text}");
+        if args.is_empty() {
+            assert!(
+                visible
+                    .iter()
+                    .all(|mark| marks.contains(format!("#{mark}").as_str()))
+            );
+        } else {
+            assert!(!text.contains("shop") && !text.contains("019db30b"));
         }
     }
+}
+
+#[test]
+fn short_ids_are_readable_at_36_columns() {
+    let home = Home::new("short-marks");
+    let root = home.0.join("codex/sessions");
+    fs::create_dir_all(&root).unwrap();
+    for id in ["s-1", "s-1234"] {
+        let path = root.join(format!("rollout-{id}.jsonl"));
+        let session = json!({"type":"session_meta","payload":{"id":id,"cwd":"/example/shop"}});
+        let call = json!({"type":"response_item","payload":{"type":"function_call","call_id":"q","name":"request_user_input","arguments":"{}"}});
+        fs::write(&path, format!("{session}\n{call}\n")).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(15))
+            .unwrap();
+    }
+    let out = home
+        .faceplate()
+        .args(["--print", "--width", "36", "agents", "--inbox"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("#co-s-1 ") && text.contains("#co-s-1234 "),
+        "{text}"
+    );
 }

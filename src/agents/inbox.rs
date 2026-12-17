@@ -1,7 +1,8 @@
 use super::{Pane, Scan, State, Turn, View, line, s};
 use serde::Serialize;
 use serde_json::Value;
-use std::hash::{BuildHasher, RandomState};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
 use std::sync::LazyLock;
 
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,6 +26,21 @@ struct Item<'a> {
     signal: &'a str,
     guess: bool,
     active_at: i64,
+}
+
+impl Item<'_> {
+    fn mark(&self) -> String {
+        if !self.id.is_empty()
+            && self.id.len() <= 6
+            && self.id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            let tool = if self.tool == "Codex" { "co" } else { "cl" };
+            return format!("{tool}-{}", self.id);
+        }
+        let mut hash = DefaultHasher::new();
+        (self.tool, &self.id).hash(&mut hash);
+        format!("{:06x}", hash.finish() & 0xffffff)
+    }
 }
 
 pub(super) fn reason(turn: &Turn, signal: &str, pane: Option<&Pane>, guess: bool) -> &'static str {
@@ -101,15 +117,21 @@ pub(super) fn project(document: &Value, view: View, scan: Option<&Scan>) -> Valu
         (&a.priority, a.active_at, &a.id, a.tool, &a.project)
             .cmp(&(&b.priority, b.active_at, &b.id, b.tool, &b.project))
     });
-    // Number namesakes by projected identity, independent of priority and age.
-    let mut groups = std::collections::HashMap::new();
+    let mut groups = HashMap::new();
     for item in &mut items {
         groups.entry(item.project.clone()).or_insert_with(Vec::new).push(item);
     }
     for group in groups.values_mut().filter(|g| g.len() > 1) {
         group.sort_by(|a, b| (&a.id, a.tool).cmp(&(&b.id, b.tool)));
-        for (i, item) in group.iter_mut().enumerate() {
-            item.display = format!("#{} {}", i + 1, item.project);
+        let mut occurrences = HashMap::new();
+        for item in group {
+            let mut mark = item.mark();
+            let count = occurrences.entry(mark.clone()).or_insert(0);
+            *count += 1;
+            if *count > 1 {
+                mark.push_str(&format!(".{count}"));
+            }
+            item.display = format!("#{mark} {}", item.project);
         }
     }
 
@@ -139,6 +161,43 @@ pub(super) fn project(document: &Value, view: View, scan: Option<&Scan>) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn four_to_three_keeps_the_survivors_marks() {
+        let rows: Vec<_> = (0..4).map(|i| serde_json::json!({
+            "id": format!("019db30b-b130-7534-b2d2-{i:012}"),
+            "tool": "Codex", "project": "alpha", "state": State::NeedsYou.word(),
+        })).collect();
+        for view in [View::Inbox, View::RedactedInbox] {
+            let mut doc = serde_json::json!({"sessions": rows});
+            let before = project(&doc, view, None);
+            doc["sessions"].as_array_mut().unwrap().remove(0);
+            let after = project(&doc, view, None);
+            let survivors = after["inbox"].as_array().unwrap();
+            assert_eq!(survivors.len(), 3);
+            for row in survivors {
+                assert!(before["inbox"].as_array().unwrap().contains(row));
+                assert_ne!(row["display"], row["project"]);
+            }
+        }
+    }
+
+    #[test]
+    fn marks_distinguish_tools_and_collisions_without_changing_ids() {
+        let rows: Vec<_> = ["Codex", "Claude Code", "Codex"].map(|tool| serde_json::json!({
+            "id": "abc", "tool": tool, "project": "shop", "state": State::NeedsYou.word(),
+        })).into();
+        for view in [View::Inbox, View::RedactedInbox] {
+            let doc = project(&serde_json::json!({"sessions": rows}), view, None);
+            let items = doc["inbox"].as_array().unwrap();
+            let labels: std::collections::HashSet<_> = items.iter().map(|r| s(&r["display"])).collect();
+            assert_eq!(labels.len(), 3);
+            if view == View::Inbox {
+                assert!(items.iter().all(|r| r["id"] == "abc"));
+                assert!(labels.contains("#co-abc shop") && labels.contains("#cl-abc shop"));
+            }
+        }
+    }
 
     #[test]
     fn aliases_group_projects_and_survive_refresh_without_clipping_ids() {

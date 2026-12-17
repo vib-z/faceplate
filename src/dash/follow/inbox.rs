@@ -11,6 +11,7 @@ pub(super) fn snapshot(d: &Dash, view: &Value) -> Option<Vec<Value>> {
     for row in &mut rows {
         if let Some(fields) = row.as_object_mut() {
             fields.remove("age");
+            fields.remove("display");
         }
     }
     Some(rows)
@@ -105,6 +106,36 @@ mod tests {
             fetch(&mut d, json!([row]), "note");
             assert!(line(&d, &mut seen).is_none(), "age tick {age}");
         }
+    }
+
+    #[test]
+    fn display_alone_does_not_wake_a_supervisor() {
+        let mut d = board();
+        let mut seen = None;
+        let mut row = item("b");
+        fetch(&mut d, json!([row]), "note");
+        line(&d, &mut seen).unwrap();
+        row["display"] = json!("app");
+        fetch(&mut d, json!([row]), "note");
+        assert!(line(&d, &mut seen).is_none());
+    }
+
+    #[test]
+    fn losing_a_namesake_does_not_change_the_surviving_session() {
+        let mut d = board();
+        let mut seen = None;
+        let mut survivor = item("b");
+        survivor["display"] = json!("#co-b app");
+        fetch(&mut d, json!([item("a"), survivor]), "note");
+        line(&d, &mut seen).unwrap();
+        survivor["display"] = json!("app");
+        fetch(&mut d, json!([survivor]), "note");
+        let next = line(&d, &mut seen).unwrap();
+        assert_eq!(
+            next["inbox_changes"],
+            json!({"entered": [], "changed": [], "left": [{"tool": "Codex", "id": "a"}]})
+        );
+        assert_eq!(next["agents"]["inbox"][0]["display"], "app");
     }
 
     #[test]

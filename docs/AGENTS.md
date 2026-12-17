@@ -56,7 +56,7 @@ The first line is a `full` event. Every later `change` includes only changed pan
 Each change has three arrays under `.inbox_changes`. Match each reference by both `tool` and `id`.
 
 - `entered` lists items newly visible since the previous snapshot.
-- `changed` lists retained items whose fields changed, including `active_at`. A display `age` tick alone emits nothing.
+- `changed` lists retained items whose fields changed, including `active_at`. Changes to `age` or the project label in `display` alone emit nothing. If a session leaves and the remaining row loses its mark, only the departing session appears in `left`.
 - `left` means the pair disappeared from the shortlist. A session can resume work, fall outside the scan window or disappear from disk. This proves neither a reply nor completion.
 
 Order, note, error and recovery events can have three empty arrays. If either snapshot has a missing, blank or duplicate identity, `.inbox_changes.resync` is `true`. Replace your list from `.agents.inbox` and ignore the empty arrays.

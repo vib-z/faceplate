@@ -199,9 +199,9 @@ export function App() {
             <div>
               <h3>Both flags listed</h3>
               <p>Open the inbox with your installed copy.</p>
-              <div class="cmd"><pre><span class="cmd__l cmd__l--p">faceplate agents --demo --inbox</span></pre></div>
+              <Cmd lines={["faceplate agents --demo --inbox"]} />
               <p>Claude Code needs you on <b>billing-api</b>. Codex has finished its turn on <b>web-app</b>. Press <kbd>q</kbd> to quit, then try redacted JSON.</p>
-              <div class="cmd"><pre><span class="cmd__l cmd__l--p">faceplate --json agents --demo --inbox --redact</span></pre></div>
+              <Cmd lines={["faceplate --json agents --demo --inbox --redact"]} />
             </div>
             <div>
               <h3>Either flag missing</h3>

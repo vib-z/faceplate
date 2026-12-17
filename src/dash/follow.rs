@@ -20,6 +20,7 @@ struct Seen {
     panels: Vec<(Option<Result<PanelData, String>>, Value, Value, Value)>,
     errors: Vec<Value>,
     inbox: Option<Vec<Value>>,
+    coverage: Option<Value>,
 }
 
 /// Only the CLI owns stdout. Other writers keep their own stopping rule.
@@ -142,6 +143,7 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
             })
             .collect(),
         errors: view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
+        coverage: inbox.as_ref().and_then(|_| view["agents"].get("coverage")).cloned(),
         inbox,
     };
     let event = match seen.replace(now) {
@@ -155,7 +157,11 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
                 })
                 .map(|i| panels[i].clone())
                 .collect();
-            if changed.is_empty() && before.errors == after.errors && before.inbox == after.inbox {
+            if changed.is_empty()
+                && before.errors == after.errors
+                && before.inbox == after.inbox
+                && before.coverage == after.coverage
+            {
                 return None;
             }
             if let Some(rows) = &after.inbox {

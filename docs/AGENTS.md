@@ -63,6 +63,8 @@ Each change has three arrays under `.inbox_changes`. Match each reference by bot
 - `changed` lists retained items whose fields changed, including `active_at`. Changes to `age` or the project label in `display` alone emit nothing. If a session leaves and the remaining row loses its mark, only the departing session appears in `left`.
 - `left` means the pair disappeared from the shortlist. A session can resume work, fall outside the scan window or disappear from disk. This proves neither a reply nor completion.
 
+A change to `.agents.coverage` alone emits a line with the complete inbox, an empty `.panels` array and three empty change arrays. For example, a working session can fall outside `--since` and reduce `scanned` while the same question stays visible.
+
 Order, note, error and recovery events can have three empty arrays. If either snapshot has a missing, blank or duplicate identity, `.inbox_changes.resync` is `true`. Replace your list from `.agents.inbox` and ignore the empty arrays.
 
 ### A read-only instruction for a coding agent

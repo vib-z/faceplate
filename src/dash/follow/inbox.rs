@@ -81,7 +81,10 @@ mod tests {
     }
 
     fn fetch(d: &mut Dash, rows: Value, note: &str) {
-        let doc = json!({"inbox": rows, "note": note});
+        fetch_doc(d, json!({"inbox": rows, "note": note}));
+    }
+
+    fn fetch_doc(d: &mut Dash, doc: Value) {
         d.set_fetched(
             0,
             Fetched {
@@ -89,6 +92,30 @@ mod tests {
                 result: json!({"content": [{"type": "text", "text": doc.to_string()}]}),
             },
         );
+    }
+
+    #[test]
+    fn scanned_count_alone_updates_coverage_without_row_or_panel_changes() {
+        let mut d = board();
+        let mut seen = None;
+        let mut doc = json!({
+            "inbox": [item("a")], "note": "note",
+            "coverage": {"scanned": 2, "omitted": 0, "unknown": 0, "read_errors": 0}
+        });
+        fetch_doc(&mut d, doc.clone());
+        assert_eq!(line(&d, &mut seen).unwrap()["event"], "full");
+        doc["coverage"]["scanned"] = json!(1);
+        fetch_doc(&mut d, doc.clone());
+        let update = line(&d, &mut seen).expect("coverage changed");
+        assert_eq!(update["event"], "change");
+        assert_eq!(update["agents"], doc);
+        assert_eq!(update["panels"], json!([]));
+        assert_eq!(
+            update["inbox_changes"],
+            json!({"entered": [], "changed": [], "left": []})
+        );
+        fetch_doc(&mut d, doc);
+        assert!(line(&d, &mut seen).is_none());
     }
 
     #[test]

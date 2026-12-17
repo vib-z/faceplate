@@ -41,6 +41,19 @@ Drop `--demo` to check local sessions. Use `--since 3d` to widen the search. The
 
 Age measures time since the last activity. A pending prompt can be older than the most recent activity. An empty inbox can mean no sessions were found in the window or that none of those seen need attention. Read `.agents.note` to tell these cases apart. See [the JSON guide](AGENTS.md#read-the-inbox) for a read-only handoff.
 
+### Hide project names and session IDs
+
+Before sharing your screen or a JSON stream, add `--redact` to `--inbox`. Try it with the demo first.
+
+```sh
+./target/debug/faceplate agents --demo --inbox --redact
+./target/debug/faceplate --json --follow agents --demo --inbox --redact
+```
+
+Look for “Redacted inbox” on screen or `.agents.redacted` set to `true` in JSON. Sessions with the same project folder name share a project alias. Each session keeps its own ID alias across refreshes, including when it leaves the inbox. Restarting Faceplate changes the aliases.
+
+Redaction does not guarantee anonymity. Viewers can still see the number of sessions, which ones belong together, the agent tool, priority, reason, signal and activity times.
+
 ## What the full board shows
 
 - A headline row: how many sessions need you, are working, and wait for your reply, and the cost today.

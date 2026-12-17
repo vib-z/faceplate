@@ -470,18 +470,23 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
   "age": "just now",
   "live_every": 5,                   // the shortest live interval in seconds, or null
   "panels": [
-    { "id": null, "title": "Revenue", "kind": "kpi",
+    { "id": null, "title": "Revenue", "kind": "kpi", "source_id": "orders",
       "data": { "value": 1196.0, "text": "$1,196.00" },
       "previous": 997.0, "caption": null, "error": null },
-    { "id": "orders", "title": "Orders", "kind": "table",
+    { "id": "orders", "title": "Orders", "kind": "table", "source_id": "orders",
       "data": { "columns": ["id", "customer", "total"], "rows": [["A-1001", "Ana Lima", "$49.00"]] },
       "previous": null, "caption": null, "error": null }
   ],
   "sources": [
-    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "age": "just now", "refresh_every": 5, "error": null }
+    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "age": "just now",
+      "age_seconds": 0, "has_data": true, "freshness": "fresh", "refresh_every": 5, "error": null }
   ]
 }
 ```
+
+Each panel’s `source_id` names its source or is null for a panel without one. The source’s `age_seconds` counts whole seconds since its last successful fetch, with future timestamps counted as zero. Without a successful fetch, `has_data` is false and `age_seconds` is null.
+
+The terminal and JSON use the same freshness rules. A manual refresh shows `refreshing`. A background fetch keeps the previous warning visible. A fetch error takes precedence over age and gives `failed`, even if `has_data` is true and panels still show the last good values. Otherwise a source without data is `missing`. A successful result starts `fresh`, becomes `stale` at twice `refresh_every` and `very_stale` at five times that interval. Without a live interval, the thresholds are `stale_after` and five times `stale_after`. JSON samples these fields at output. Age changes alone, including crossing a threshold, never trigger a `--follow` event.
 
 `data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
 

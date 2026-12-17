@@ -152,6 +152,9 @@ enum Cmd {
         /// Show only requests, possible prompts and waiting turns, without logs.
         #[arg(long)]
         inbox: bool,
+        /// Replace inbox projects and session IDs with aliases for this run.
+        #[arg(long, requires = "inbox")]
+        redact: bool,
     },
     /// Every pane of this Rex session: state (OSC 7501), message, title and program.
     /// The agent board reads it: `exec = ["faceplate", "rex-status", "--json"]`.
@@ -322,10 +325,11 @@ fn run(cli: Cli) -> Result<()> {
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
         },
-        Cmd::Agents { since, demo, inbox } => agents::open(
+        Cmd::Agents { since, demo, inbox, redact } => agents::open(
             since.as_deref(),
             *demo,
             *inbox,
+            *redact,
             &dash::Options {
                 theme: cli.theme,
                 float: cli.float,

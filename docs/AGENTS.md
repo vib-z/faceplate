@@ -61,7 +61,11 @@ Once, as JSON:
 faceplate --json dash NAME
 ```
 
-Stale sources refresh first. The result has the title, when the data was fetched, and every panel's `id`, `title`, `kind`, `data`, `summary`, `caption`, `error` (what the panel shows) and `source_error` (its source's latest failure, even when the panel has an error of its own). Each source has its `fetched_at`, `age`, `refresh_every` and `error`.
+Stale sources refresh first. The result has the title, when the data was fetched, and every panel's `id`, `title`, `kind`, `data`, `summary`, `caption`, `error` (what the panel shows) and `source_error` (its source's latest failure, even when the panel has an error of its own). Match each panel’s `source_id` to `.sources[].id`. A panel without a source has `source_id: null`.
+
+Check the source’s `freshness` and `error` before using a value. A `failed` refresh can leave the last good data in place. `has_data` tells you whether the source has a result, even if a panel cannot display it. `age_seconds` counts from the last successful fetch (`fetched_at`) and is null without one. The source also includes a readable `age` and its `refresh_every` interval.
+
+Freshness is `fresh`, `stale`, `very_stale`, `refreshing` (manual), `failed` or `missing`. JSON samples age and freshness at output. Time alone never triggers a `--follow` event. If you need to act at an age limit, use `fetched_at` and your own clock.
 
 Read `summary` first. It is the panel in one line, the same line the panel draws when it folds: `$341.84 ▲ +14.7% vs last month`, `Outline 16 on show · Past performance 3 · Key personnel 2`. Every panel has one, numbers are printed, and states are a glyph plus a word, so it never leans on colour. `caption` is narrower. It is the text on the panel's bottom edge for one thing in it, such as the selected row, the chosen card or the range on show (`last 30 days · total 13,910 · ▲ +9.6% vs prior 30d`), and it is empty on most panels. Use `data` for exact values.
 

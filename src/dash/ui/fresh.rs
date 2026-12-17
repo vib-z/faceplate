@@ -5,6 +5,7 @@
 use ratatui::style::Color;
 
 use super::Dash;
+use crate::dash::Freshness;
 
 /// A panel's freshness tag: the words for a roomy title, a shorter form for
 /// a tight one (empty when there is nothing to warn about), its colour, and
@@ -29,63 +30,56 @@ pub(super) fn age(secs: u64) -> String {
 }
 
 impl Dash {
-    /// Stale from twice a live source's interval, bad from five times; a
-    /// source without one goes stale at the dashboard's `stale_after`.
     pub(super) fn freshness(&self, i: usize) -> Option<Fresh> {
         let s = self.dash.panels[i].source?;
-        let st = &self.sources[s];
+        let (state, secs) = self.sources[s].health(
+            crate::views::now(),
+            self.dash.sources[s].every,
+            self.dash.stale_after_secs,
+        );
         let pal = &self.palette;
-        if st.refreshing && !st.live {
-            let g = self.spinner();
-            return Some(Fresh {
-                long: format!("{g} refreshing"),
-                short: g,
-                color: pal.accent,
-                dim: false,
-            });
-        }
-        if st.error.is_some() {
-            return Some(Fresh {
+        Some(match state {
+            Freshness::Missing => return None,
+            Freshness::Refreshing => {
+                let g = self.spinner();
+                Fresh {
+                    long: format!("{g} refreshing"),
+                    short: g,
+                    color: pal.accent,
+                    dim: false,
+                }
+            }
+            Freshness::Failed => Fresh {
                 // With no data, the panel itself says why and that R retries.
-                long: if st.now.is_some() { "✕ failed · R retries" } else { "✕ failed" }.into(),
+                long: if secs.is_some() { "✕ failed · R retries" } else { "✕ failed" }.into(),
                 short: "✕ failed".into(),
                 color: pal.bad,
-                dim: st.now.is_some(),
-            });
-        }
-        let secs = (crate::views::now() - st.now.as_ref()?.at).max(0) as u64;
-        let base = self.dash.sources[s].every;
-        let (warn, bad) = match base {
-            Some(e) => (2 * e, 5 * e),
-            None => (self.dash.stale_after_secs, 5 * self.dash.stale_after_secs),
-        };
-        let a = age(secs);
-        // A stale age has its number, however young: "stale 4s".
-        let old = if secs < 60 {
-            format!("{secs}s")
-        } else {
-            a.clone()
-        };
-        Some(if secs >= bad {
-            Fresh {
-                long: format!("✕ stale {old}"),
-                short: "✕ stale".into(),
-                color: pal.bad,
-                dim: true,
+                dim: secs.is_some(),
+            },
+            Freshness::Stale | Freshness::VeryStale => {
+                let secs = secs?;
+                let old = if secs < 60 { format!("{secs}s") } else { age(secs) };
+                let (tag, color) = if state == Freshness::VeryStale {
+                    ("✕ stale", pal.bad)
+                } else {
+                    ("stale", pal.warn)
+                };
+                Fresh {
+                    long: format!("{tag} {old}"),
+                    short: tag.into(),
+                    color,
+                    dim: true,
+                }
             }
-        } else if secs >= warn {
-            Fresh {
-                long: format!("stale {old}"),
-                short: "stale".into(),
-                color: pal.warn,
-                dim: true,
-            }
-        } else {
-            Fresh {
-                long: if secs < 10 { a } else { format!("{a} ago") },
-                short: String::new(),
-                color: pal.muted,
-                dim: false,
+            Freshness::Fresh => {
+                let secs = secs?;
+                let a = age(secs);
+                Fresh {
+                    long: if secs < 10 { a } else { format!("{a} ago") },
+                    short: String::new(),
+                    color: pal.muted,
+                    dim: false,
+                }
             }
         })
     }
@@ -120,7 +114,7 @@ impl Dash {
     fn age_in_header(&self, i: usize) -> bool {
         let Some(s) = self.dash.panels[i].source else { return true };
         let mut used = self.dash.panels.iter().filter_map(|p| p.source);
-        let ago = |t: i64| crate::views::ago(crate::views::now() - t);
+        let ago = |t: i64| crate::views::ago(crate::views::now().saturating_sub(t));
         let mine = self.sources[s].now.as_ref().map(|f| ago(f.at));
         used.all(|o| o == s) || mine.is_some() && mine == self.oldest().map(ago)
     }
@@ -178,6 +172,51 @@ impl Dash {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freshness_changes_at_each_threshold() {
+        use crate::dash::ui::{Fetched, SourceState};
+        use Freshness::*;
+
+        let mut st = SourceState::default();
+        assert_eq!(st.health(0, None, 10), (Missing, None));
+        st.now = Some(Fetched { at: 0, result: serde_json::Value::Null });
+        for (every, warn) in [(Some(10), 20), (None, 10)] {
+            assert_eq!(st.health(warn - 1, every, 10).0, Fresh);
+            assert_eq!(st.health(warn, every, 10).0, Stale);
+            assert_eq!(st.health(49, every, 10).0, Stale);
+            assert_eq!(st.health(50, every, 10).0, VeryStale);
+        }
+        st.now.as_mut().unwrap().at = i64::MIN;
+        assert_eq!(st.health(i64::MAX, Some(u64::MAX), 10), (Fresh, Some(u64::MAX)));
+        assert_eq!(st.health(i64::MAX, None, u64::MAX).0, Stale);
+    }
+
+    #[test]
+    fn a_live_fetch_keeps_the_warning_and_a_manual_retry_shows_the_spinner() {
+        let mut d = crate::dash::ui::blocks::tests::fed(
+            r#"[[panel]]
+title = "Count"
+source = "s"
+kind = "kpi"
+value = "count"
+"#,
+            serde_json::json!({"count": 1}),
+            0,
+        );
+        d.sources[0].now.as_mut().unwrap().at = 0;
+        assert_eq!(d.freshness(0).unwrap().short, "✕ stale");
+        d.set_failed(0, "offline".into());
+        d.start_live(&[0]);
+        let failed = d.freshness(0).unwrap();
+        assert_eq!(failed.long, "✕ failed · R retries");
+        assert!(failed.dim);
+        d.set_failed(0, "offline".into());
+        d.start_refresh(&[0]);
+        let retry = d.freshness(0).unwrap();
+        assert!(retry.long.ends_with(" refreshing"));
+        assert!(!retry.dim);
+    }
 
     #[test]
     fn ages_step_by_ten_seconds_then_by_the_unit() {

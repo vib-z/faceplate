@@ -1,6 +1,8 @@
-use super::{Pane, State, Turn, s};
+use super::{Pane, State, Turn, View, line, s};
 use serde::Serialize;
 use serde_json::Value;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::LazyLock;
 
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -12,8 +14,8 @@ enum Priority {
 
 #[derive(Serialize)]
 struct Item<'a> {
-    id: &'a str,
-    project: &'a str,
+    id: String,
+    project: String,
     tool: &'a str,
     priority: Priority,
     label: &'static str,
@@ -43,7 +45,10 @@ pub(super) fn reason(turn: &Turn, signal: &str, pane: Option<&Pane>, guess: bool
     }
 }
 
-pub(super) fn project(document: &Value) -> Value {
+// One seed across refresh threads. No registry of past sessions or aliases.
+static ALIASES: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+
+pub(super) fn project(document: &Value, view: View) -> Value {
     let sessions = document["sessions"].as_array().unwrap();
     let mut items = Vec::new();
     for row in sessions {
@@ -66,10 +71,21 @@ pub(super) fn project(document: &Value) -> Value {
             ("demo", _) => "Sample turn ended",
             _ => s(&row["reason"]),
         };
+        let tool = s(&row["tool"]);
+        let id = s(&row["id"]);
+        let project = s(&row["project"]);
+        let (id, project) = if view == View::RedactedInbox {
+            (
+                format!("s-{:016x}", ALIASES.hash_one(("session", tool, id))),
+                format!("p-{:016x}", ALIASES.hash_one(("project", project))),
+            )
+        } else {
+            (line(id, 128), line(project, 64))
+        };
         items.push(Item {
-            id: s(&row["id"]),
-            project: s(&row["project"]),
-            tool: s(&row["tool"]),
+            id,
+            project,
+            tool,
             priority,
             label,
             age: s(&row["age"]),
@@ -80,8 +96,8 @@ pub(super) fn project(document: &Value) -> Value {
         });
     }
     items.sort_by(|a, b| {
-        (&a.priority, a.active_at, a.id, a.tool, a.project)
-            .cmp(&(&b.priority, b.active_at, b.id, b.tool, b.project))
+        (&a.priority, a.active_at, &a.id, a.tool, &a.project)
+            .cmp(&(&b.priority, b.active_at, &b.id, b.tool, &b.project))
     });
     let note = if sessions.is_empty() {
         "No sessions seen.\nTry --since 7d or --demo."
@@ -90,7 +106,11 @@ pub(super) fn project(document: &Value) -> Value {
     } else {
         "Possible is a guess.\nAgo is time since last activity."
     };
-    serde_json::json!({"inbox": items, "note": note})
+    let mut doc = serde_json::json!({"inbox": items, "note": note});
+    if view == View::RedactedInbox {
+        doc["redacted"] = Value::Bool(true);
+    }
+    doc
 }
 
 #[cfg(test)]
@@ -98,14 +118,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn aliases_group_projects_and_survive_refresh_without_clipping_ids() {
+        let mut demo = crate::agents::demo(1_800_000_000);
+        let prefix = "private".repeat(24);
+        for i in 0..2 {
+            let row = &mut demo["sessions"][i];
+            row["id"] = format!("{prefix}{i}").into();
+            row["project"] = "same".into();
+            row["tool"] = "Codex".into();
+        }
+        let first = project(&demo, View::RedactedInbox);
+        let items = &first["inbox"];
+        assert_eq!(items[0]["project"], items[1]["project"]);
+        assert_ne!(items[0]["id"], items[1]["id"]);
+        assert!(!first.to_string().contains("private"));
+        assert!(!first.to_string().contains("same"));
+        demo["sessions"].as_array_mut().unwrap().remove(0);
+        let refreshed = project(&demo, View::RedactedInbox);
+        assert_eq!(items[1], refreshed["inbox"][0]);
+    }
+
+    #[test]
     fn narrow_inbox_explains_the_guess_and_the_clock() {
-        use crate::agents::{View, stock_board};
+        use crate::agents::stock_board;
         use crate::dash::ui::{Dash, Fetched};
         use crate::theme::{Palette, Preset};
 
         let board = stock_board(None, true, View::Inbox).unwrap();
         let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
-        let doc = project(&crate::agents::demo(1_800_000_000));
+        let doc = project(&crate::agents::demo(1_800_000_000), View::Inbox);
         d.set_fetched(0, Fetched {
             at: crate::views::now(),
             result: serde_json::json!({"content": [{"type": "text", "text": doc.to_string()}]}),
@@ -120,7 +161,7 @@ mod tests {
     #[test]
     fn inbox_demo_explains_only_the_two_sessions_that_need_a_look() {
         let demo = crate::agents::demo(1_800_000_000);
-        let view = project(&demo);
+        let view = project(&demo, View::Inbox);
         let items = view["inbox"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["project"], "billing-api");

@@ -1587,7 +1587,7 @@ impl Dash {
         };
         let ago = self
             .oldest()
-            .map(|t| crate::views::ago(crate::views::now() - t));
+            .map(|t| crate::views::ago(crate::views::now().saturating_sub(t)));
         let label = if self.busy() && !self.action_running {
             "⟳ refreshing"
         } else {

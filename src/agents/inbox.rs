@@ -84,11 +84,11 @@ pub(super) fn project(document: &Value) -> Value {
             .cmp(&(&b.priority, b.active_at, b.id, b.tool, b.project))
     });
     let note = if sessions.is_empty() {
-        "No sessions seen. Try --since 7d or --demo."
+        "No sessions seen.\nTry --since 7d or --demo."
     } else if items.is_empty() {
-        "Nothing pending. Sessions are working or idle."
+        "Nothing pending.\nSessions are working or idle."
     } else {
-        "Ago shows time since last activity. Possible = guess."
+        "Possible is a guess.\nAgo is time since last activity."
     };
     serde_json::json!({"inbox": items, "note": note})
 }
@@ -96,6 +96,26 @@ pub(super) fn project(document: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_inbox_explains_the_guess_and_the_clock() {
+        use crate::agents::{View, stock_board};
+        use crate::dash::ui::{Dash, Fetched};
+        use crate::theme::{Palette, Preset};
+
+        let board = stock_board(None, true, View::Inbox).unwrap();
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        let doc = project(&crate::agents::demo(1_800_000_000));
+        d.set_fetched(0, Fetched {
+            at: crate::views::now(),
+            result: serde_json::json!({"content": [{"type": "text", "text": doc.to_string()}]}),
+        });
+        for width in [36, 40, 48, 54, 80] {
+            let text = crate::dash::print(&d, width);
+            assert!(text.contains("Possible") && text.contains("guess"), "{text}");
+            assert!(text.contains("last activity"), "{text}");
+        }
+    }
 
     #[test]
     fn inbox_demo_explains_only_the_two_sessions_that_need_a_look() {

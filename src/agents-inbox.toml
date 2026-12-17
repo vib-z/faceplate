@@ -28,4 +28,4 @@ source = "agents"
 kind = "text"
 value = "note"
 size = "full"
-height = 2
+height = 4

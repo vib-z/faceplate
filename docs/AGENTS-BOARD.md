@@ -135,12 +135,14 @@ Faceplate checks the file rules in this order. A matching Rex state can override
 
 | State | When |
 |---|---|
-| ▲ needs you | Codex recorded an approval request for a pending call, or a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`, `request_user_input_async`) is pending after more than 3 quiet seconds. |
+| ▲ needs you | Codex recorded an approval request for a pending call, or a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`, `request_user_input_async`) has been pending for more than 3 seconds. |
 | ○ idle | Quiet for more than 30 minutes. |
 | ◐ working | Quiet for 10 seconds or less. |
 | ▲ needs you? | A tool call has no result after more than 60 quiet seconds. It might be a permission prompt, and the board marks it with `?` (`guess` is true in `--json`). It does not apply when Claude Code runs with permissions bypassed, or to tools that run long on their own (`Task`, `Agent`, `Workflow`). |
 | ◐ working | A tool call is running, or your prompt or a tool result was the last thing written. |
 | ● waiting for you | The assistant replied, you interrupted the turn, or the reader could not identify the last turn. |
+
+Faceplate shows a pending question once its own record is more than 3 seconds old or the file has been quiet for more than 3 seconds. Updates from other tools do not restart the question clock. If the timestamp is missing, invalid or in the future, only file activity can establish the delay. A quiet file still qualifies when the clock catches up. The displayed age and `active_at` always use file activity.
 
 An approval request takes priority over the newest pending question. Otherwise, if there is no question, Faceplate checks the newest pending tool. The board still shows the last tool called, even if an earlier call needs you. A result clears only the matching call. An interruption or an explicit turn end (Claude Code `end_turn`, Codex `task_complete`) clears all pending calls.
 

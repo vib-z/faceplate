@@ -384,7 +384,7 @@ enum Turn {
     /// The owner (or a tool result) spoke last: the model is on it.
     Prompted,
     /// A tool call has no result yet.
-    Tool { name: String, approval: bool },
+    Tool { name: String, approval: bool, asked_at: Option<SystemTime> },
     /// The assistant replied and the turn ended.
     Replied,
     /// Nothing to go on.
@@ -430,19 +430,28 @@ impl State {
     }
 }
 
-fn pending_turn(pending: &[(String, String)], approval: bool, phase: Turn) -> Turn {
-    let question = pending.iter().rev().find(|(_, name)| ASKS.contains(&name.as_str()));
-    match question.or_else(|| pending.last()) {
-        Some((_, name)) => Turn::Tool { name: name.clone(), approval },
-        None => phase,
-    }
+fn pending_turn(calls: &[Call], pending: &[usize], approval: bool, phase: Turn) -> Turn {
+    let Some(&last) = pending.last() else { return phase };
+    let question = pending.iter().rev().map(|&i| &calls[i]).find(|call| ASKS.contains(&call.tool.as_str()));
+    let asked_at = question
+        .and_then(|call| call.at.parse::<jiff::Timestamp>().ok())
+        .and_then(|stamp| SystemTime::try_from(stamp).ok());
+    Turn::Tool { name: question.unwrap_or(&calls[last]).tool.clone(), approval, asked_at }
 }
 
 /// The state rules, in order. `quiet` is seconds since the file last changed.
 /// docs/AGENTS-BOARD.md states them; the tests below check each one.
-fn classify(turn: &Turn, quiet: i64, bypass: bool) -> State {
+fn classify(turn: &Turn, quiet: i64, bypass: bool, now: SystemTime) -> State {
     match turn {
-        Turn::Tool { name, approval } if *approval || (ASKS.contains(&name.as_str()) && quiet > ASK_QUIET) => State::NeedsYou,
+        Turn::Tool { approval: true, .. } => State::NeedsYou,
+        Turn::Tool { name, asked_at, .. } if ASKS.contains(&name.as_str()) => {
+            let age = asked_at.and_then(|at| now.duration_since(at).ok()).unwrap_or_default();
+            if quiet > ASK_QUIET || age > Duration::from_secs(ASK_QUIET as u64) {
+                State::NeedsYou
+            } else {
+                State::Working
+            }
+        }
         _ if quiet > IDLE => State::Idle,
         _ if quiet <= WORKING => State::Working,
         Turn::Tool { name, .. } if quiet > PROMPT_QUIET && !bypass && !LONG.contains(&name.as_str()) => State::NeedsYou,
@@ -526,7 +535,7 @@ fn claude(ends: &Ends) -> Session {
         }
     }
     let (mut custom, mut ai, mut summary, mut last_prompt) = (None, None, None, None);
-    let mut pending: Vec<(String, String)> = vec![];
+    let mut pending: Vec<usize> = vec![];
     let mut phase = Turn::Unknown;
     let mut results: HashMap<String, bool> = HashMap::new();
     for r in &ends.tail {
@@ -563,7 +572,7 @@ fn claude(ends: &Ends) -> Session {
                     match s(&b["type"]) {
                         "tool_use" => {
                             let name = s(&b["name"]).to_string();
-                            pending.push((s(&b["id"]).to_string(), name.clone()));
+                            pending.push(x.calls.len());
                             x.calls.push(Call { id: s(&b["id"]).into(), at: s(&r["timestamp"]).into(), tool: name.clone(), detail: detail(&b["input"]), error: false });
                             x.last_tool = name;
                             phase = Turn::Prompted;
@@ -584,7 +593,7 @@ fn claude(ends: &Ends) -> Session {
                     match s(&b["type"]) {
                         "tool_result" => {
                             let id = s(&b["tool_use_id"]);
-                            pending.retain(|(p, _)| p != id);
+                            pending.retain(|&i| x.calls[i].id != id);
                             results.insert(id.to_string(), b["is_error"] == true);
                             phase = Turn::Prompted;
                         }
@@ -609,7 +618,7 @@ fn claude(ends: &Ends) -> Session {
     for call in &mut x.calls {
         call.error = results.get(&call.id).copied().unwrap_or(false);
     }
-    x.turn = Some(pending_turn(&pending, false, phase));
+    x.turn = Some(pending_turn(&x.calls, &pending, false, phase));
     x.title = custom.or(ai).or(summary).map(|t| line(&t, 80)).filter(|t| !t.is_empty())
         .or_else(|| Some(x.first_prompt.clone()).filter(|t| !t.is_empty()))
         .or_else(|| last_prompt.as_deref().and_then(prompt))
@@ -641,7 +650,7 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
             x.first_prompt = t;
         }
     }
-    let mut pending: Vec<(String, String)> = vec![];
+    let mut pending: Vec<usize> = vec![];
     // The calls Codex asked the owner to approve, by call id ("" when the
     // request named none); a call's own result answers its request.
     let mut asked: std::collections::HashSet<String> = Default::default();
@@ -674,13 +683,13 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
                 let input = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_else(|| p["action"].clone());
                 let id = s(&p["call_id"]).to_string();
                 at.insert(id.clone(), x.calls.len());
-                x.calls.push(Call { id: id.clone(), at: s(&r["timestamp"]).into(), tool: name.clone(), detail: detail(&input), error: false });
-                pending.push((id, name.clone()));
+                pending.push(x.calls.len());
+                x.calls.push(Call { id, at: s(&r["timestamp"]).into(), tool: name.clone(), detail: detail(&input), error: false });
                 x.last_tool = name;
             }
             ("response_item", "function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
                 let id = s(&p["call_id"]);
-                pending.retain(|(c, _)| c != id);
+                pending.retain(|&i| x.calls[i].id != id);
                 asked.remove(id);
                 let out = p["output"].as_str().unwrap_or("");
                 if let Some(&k) = at.get(id) {
@@ -690,8 +699,8 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
             _ => {}
         }
     }
-    let approval = asked.contains("") || pending.iter().any(|(id, _)| asked.contains(id));
-    x.turn = Some(pending_turn(&pending, approval, phase));
+    let approval = asked.contains("") || pending.iter().any(|&i| asked.contains(&x.calls[i].id));
+    x.turn = Some(pending_turn(&x.calls, &pending, approval, phase));
     x.title = names.get(&x.id).map(|t| line(t, 80)).filter(|t| !t.is_empty()).unwrap_or_else(|| x.first_prompt.clone());
     x
 }
@@ -796,7 +805,7 @@ fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane
         };
         let quiet = now_s.saturating_sub(epoch(f.modified));
         let turn = x.turn.clone().unwrap_or(Turn::Unknown);
-        let from_file = classify(&turn, quiet, x.bypass);
+        let from_file = classify(&turn, quiet, x.bypass, now);
         // A pane running this tool in this folder: the newest session takes it.
         let pane = panes.and_then(|ps| {
             let k = ps.iter().enumerate().position(|(k, p)| !taken[k] && p.tool == f.tool && p.cwd == x.cwd && !x.cwd.is_empty())?;
@@ -813,7 +822,7 @@ fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane
         // From the file, "needs you" is certain only when the session asked:
         // a question to the owner or a recorded approval. A quiet tool call is
         // a guess, and says so.
-        let asked = matches!(&turn, Turn::Tool { name, approval } if *approval || ASKS.contains(&name.as_str()));
+        let asked = matches!(&turn, Turn::Tool { name, approval, .. } if *approval || ASKS.contains(&name.as_str()));
         let guess = state == State::NeedsYou && signal == "file" && !asked;
         let shown = if guess { format!("{}?", state.shown()) } else { state.shown() };
         let project = Path::new(&x.cwd)
@@ -1054,7 +1063,8 @@ mod tests {
 
     #[test]
     fn each_state_rule_holds() {
-        let pending = |name: &str| Turn::Tool { name: name.into(), approval: false };
+        let classify = |turn: &Turn, quiet, bypass| classify(turn, quiet, bypass, SystemTime::UNIX_EPOCH);
+        let pending = |name: &str| Turn::Tool { name: name.into(), approval: false, asked_at: None };
         // working: the file changed in the last 10 s, or a tool call is running.
         assert_eq!(classify(&Turn::Replied, 5, false), State::Working);
         assert_eq!(classify(&pending("Bash"), 30, false), State::Working);
@@ -1069,7 +1079,7 @@ mod tests {
         assert_eq!(classify(&pending("Task"), 120, false), State::Working);
         // A question to the owner, or a recorded approval request, needs them at once.
         assert_eq!(classify(&pending("AskUserQuestion"), 5, true), State::NeedsYou);
-        assert_eq!(classify(&Turn::Tool { name: "shell".into(), approval: true }, 1, false), State::NeedsYou);
+        assert_eq!(classify(&Turn::Tool { name: "shell".into(), approval: true, asked_at: None }, 1, false), State::NeedsYou);
         // idle: quiet for more than 30 minutes.
         assert_eq!(classify(&Turn::Replied, 3600, false), State::Idle);
         assert_eq!(classify(&pending("Bash"), 3600, false), State::Idle);
@@ -1374,6 +1384,68 @@ mod tests {
                 assert_eq!(doc["inbox"], json!([]));
                 assert_eq!(doc["coverage"]["unknown"], unknown);
             }
+        }
+    }
+
+    #[test]
+    fn only_the_open_question_supplies_its_timestamp() {
+        let f = Fixture::new("busy-question");
+        let now = SystemTime::try_from("2026-12-17T12:00:10Z".parse::<jiff::Timestamp>().unwrap()).unwrap();
+        let codex_call = |id: &str, name: &str| json!({
+            "type": "response_item", "timestamp": "2026-12-17T12:00:00Z",
+            "payload": {"type": "function_call", "call_id": id, "name": name}
+        });
+        let read = |stamp: Option<&str>, quiet: u64| {
+            let mut a = tool("a", "new", "AskUserQuestion");
+            let mut c = codex_call("new", "request_user_input");
+            for call in [&mut a, &mut c] {
+                if let Some(t) = stamp {
+                    call["timestamp"] = json!(t);
+                } else {
+                    call.as_object_mut().unwrap().remove("timestamp");
+                }
+            }
+            let claude = f.claude("a", &[
+                prompt("a", "Test"), tool("a", "old", "AskUserQuestion"), result("a", "old"),
+                a, tool("a", "parallel", "Bash"), json!({"type": "progress"}),
+            ], 0);
+            let codex = f.codex("c", &[
+                json!({"type": "session_meta", "payload": {"id": "c", "cwd": "/work/c"}}),
+                codex_call("old", "request_user_input"),
+                json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "old"}}),
+                c, codex_call("parallel", "exec_command"), json!({"type":"event_msg","payload":{"type":"token_count"}}),
+            ], 0);
+            for path in [claude, codex] {
+                std::fs::File::open(path).unwrap().set_modified(now - Duration::from_secs(quiet)).unwrap();
+            }
+            collect_view(&f.roots(), SINCE, now, None, View::Inbox, CAP)["inbox"].clone()
+        };
+        for stamp in [None, Some("invalid"), Some("2026-12-17T12:00:15Z"), Some("2026-12-17T12:00:07Z")] {
+            assert_eq!(read(stamp, 0), json!([]), "{stamp:?}");
+            assert_eq!(read(stamp, 4).as_array().unwrap().len(), 2, "{stamp:?}");
+        }
+        let rows = read(Some("2026-12-17T12:00:06.999Z"), 0);
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        for row in rows.as_array().unwrap() {
+            assert_eq!(row["reason"], "Question pending");
+            assert_eq!(row["active_at"], epoch(now));
+            assert_eq!(row["age"], "0s");
+            assert_eq!(row["guess"], false);
+        }
+        let panes = [("a", Tool::Claude), ("c", Tool::Codex)].map(|(id, tool)| Pane {
+            tool, cwd: format!("/work/{id}"), state: "working".into(),
+        });
+        assert_eq!(collect_view(&f.roots(), SINCE, now, Some(&panes), View::Inbox, CAP)["inbox"], json!([]));
+    }
+
+    #[test]
+    fn a_skewed_question_clock_catching_up_cannot_hide_a_quiet_question() {
+        let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let asked_at = modified + Duration::from_secs(5);
+        let turn = Turn::Tool { name: "AskUserQuestion".into(), approval: false, asked_at: Some(asked_at) };
+        for quiet in 4..=9 {
+            let now = modified + Duration::from_secs(quiet);
+            assert_eq!(classify(&turn, secs(quiet), false, now), State::NeedsYou, "{quiet}");
         }
     }
 

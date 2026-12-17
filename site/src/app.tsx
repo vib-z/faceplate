@@ -6,7 +6,7 @@ import {
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
 import { decode, wordmark } from "./motion";
-import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
+import { cellFit, Cmd, ic, Term, untag, untitle, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
 const INBOX_GUIDE = `${REPO}/blob/main/docs/AGENTS-BOARD.md#inbox-from-source`;
@@ -50,17 +50,21 @@ const RULES = [
   [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
 ] as const;
 
+const same = (h: string) => h;
+
 /** Both capture files, with every glyph fitted to its cell. `failed` when the kinds did not load. */
 function useCaptures() {
-  const [got, set] = useState<{ kinds: Kind[] | null; recipes: Recipe[] | null; failed?: boolean }>({ kinds: null, recipes: null });
+  const [got, set] = useState<{ kinds: Kind[] | null; recipes: Recipe[] | null; failed?: boolean; fit: (h: string) => string }>({ kinds: null, recipes: null, fit: same });
   useEffect(() => {
     const json = (url: string) => fetch(url).then((r) => r.json());
     Promise.all([json("kinds.json") as Promise<Kind[]>, (json("recipes.json") as Promise<Recipe[]>).catch(() => [])])
-      .then(async ([kinds, recipes]) => {
+      .then(async ([rawKinds, rawRecipes]) => {
+        const kinds = rawKinds.map((k) => ({ ...k, title: untitle(k.title), html: untag(k.html) }));
+        const recipes = rawRecipes.map((r) => ({ ...r, title: untitle(r.title), html: r.html && untag(r.html) }));
         const fit = await cellFit([...kinds, ...recipes].map((x) => x.html ?? ""));
-        set({ kinds: kinds.map((k) => ({ ...k, html: fit(k.html) })), recipes: recipes.map((r) => (r.html ? { ...r, html: fit(r.html) } : r)) });
+        set({ fit, kinds: kinds.map((k) => ({ ...k, html: fit(k.html) })), recipes: recipes.map((r) => (r.html ? { ...r, html: fit(r.html) } : r)) });
       })
-      .catch(() => set({ kinds: null, recipes: null, failed: true }));
+      .catch(() => set({ kinds: null, recipes: null, failed: true, fit: same }));
   }, []);
   return got;
 }
@@ -131,11 +135,10 @@ function Bar({ on }: { on: string }) {
 }
 
 /** A pane of the board: a thin rounded border with its title set into the top edge, as faceplate draws a panel. */
-function Pane({ id, title, meta, lit, cls = "", children }: { id?: string; title: string; meta?: string; lit?: boolean; cls?: string; children: preact.ComponentChildren }) {
+function Pane({ id, title, lit, cls = "", children }: { id?: string; title: string; lit?: boolean; cls?: string; children: preact.ComponentChildren }) {
   return (
     <section class={`pane ${cls}`} id={id} data-on={lit || undefined}>
       <span class="pane__t mono" aria-hidden="true">{title}</span>
-      {meta && <span class="pane__m mono" aria-hidden="true">{meta}</span>}
       {children}
     </section>
   );
@@ -154,7 +157,7 @@ function Wordmark() {
 }
 
 export function App() {
-  const { kinds, recipes, failed: kindsFailed } = useCaptures();
+  const { kinds, recipes, failed: kindsFailed, fit } = useCaptures();
   const on = useOn();
   const [playing, play] = useState(false);
   /** How many kinds, from kinds.json once it loads; the number before that is the same count, written down. */
@@ -172,7 +175,6 @@ export function App() {
               <p class="sub">See pending prompts and waiting turns across Claude Code and Codex in one terminal dashboard. Pick a session to inspect its JSON.</p>
             </div>
             <div class="hero__do">
-              <p class="small">The offline demo shows all seven sample sessions.</p>
               <Cmd lines={[DEMO]} primary />
               <div class="hero__links">
                 <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
@@ -180,9 +182,8 @@ export function App() {
               </div>
             </div>
           </div>
-          <div class="preview">
-            <Board />
-            <p class="small">This inbox shows two of the seven sessions. <a href="#why">Try it with your build</a></p>
+          <div class="hero__term">
+            <Term title="faceplate dash gallery"><Board fit={fit} /></Term>
           </div>
           <dl class="facts">
             <div><dt class="mono">{nk}</dt><dd>panel kinds</dd></div>
@@ -192,7 +193,7 @@ export function App() {
           </dl>
         </header>
 
-        <Pane id="why" title="inbox" meta="offline demo" lit={on === "why"}>
+        <Pane id="why" title="inbox" lit={on === "why"}>
           <h2>Try the two-session inbox.</h2>
           <p class="lead2">Press <kbd>q</kbd> to leave the demo. Run <code>faceplate agents --help</code> and look for both <code>--inbox</code> and <code>--redact</code>.</p>
           <div class="cols">
@@ -215,21 +216,21 @@ export function App() {
           <p class="lead2"><a href={INBOX_GUIDE}>Read the inbox guide</a> for local sessions, scan limits and redaction.</p>
         </Pane>
 
-        <Pane id="kinds" title="kinds" meta={`${nk} · simulated data`} lit={on === "kinds"}>
+        <Pane id="kinds" title="kinds" lit={on === "kinds"}>
           <h2>{nk} panel kinds. <span>Every capture below is real output.</span></h2>
-          <p class="lead2">One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme. All data is simulated.</p>
+          <p class="lead2">One board per kind, drawn by the binary at 60 columns and captured with its colours. They are your terminal's own 16 colours, so they follow this page's light or dark theme.</p>
           {kindsFailed
             ? <p class="empty">The captures did not load. Run <code>docs/site/build.sh</code>, then serve this folder.</p>
             : <Kinds kinds={kinds} />}
         </Pane>
 
-        <Pane id="recipes" title="recipes" meta={`33 · ${drawn} drawn here`} lit={on === "recipes"}>
+        <Pane id="recipes" title="recipes" lit={on === "recipes"}>
           <h2>33 recipes. <span>Whole boards to copy, one TOML file each.</span></h2>
-          <p class="lead2">{drawn} of them run on the gallery's simulated feeds, so they are drawn here at 120 columns. Pick one, then click it to see it larger.</p>
+          <p class="lead2">{drawn} of them are drawn here at 120 columns. Pick one, then click it to see it larger.</p>
           <Recipes recipes={recipes} />
         </Pane>
 
-        <Pane id="watch" title="watch" meta="recorded" lit={on === "watch"} cls="duo">
+        <Pane id="watch" title="watch" lit={on === "watch"} cls="duo">
           <div class="duo__say">
             <h2>Watch it run. <span>The gallery board, recorded in a terminal.</span></h2>
             <p>Type one command. The panels draw in cell by cell, then the numbers and charts update as their sources refresh.</p>
@@ -243,7 +244,7 @@ export function App() {
           </Term>
         </Pane>
 
-        <Pane id="agents" title="agents" meta="--json" lit={on === "agents"} cls="duo duo--flip">
+        <Pane id="agents" title="agents" lit={on === "agents"} cls="duo duo--flip">
           <Term title="a market recipe · --json --follow | jq">
             <img src="media/json.png" width="1200" height="760" loading="lazy" alt="A market board on the left. On the right, its --json --follow stream through jq: each change event carries a panels array of the panels that changed, printed one title and summary per line" />
           </Term>
@@ -255,7 +256,7 @@ export function App() {
           </div>
         </Pane>
 
-        <Pane id="safety" title="safety" meta="y/N" lit={on === "safety"}>
+        <Pane id="safety" title="safety" lit={on === "safety"}>
           <h2>Each kind of source has its own gate.</h2>
           <dl class="rules">
             {RULES.map(([Icon, rule, say]) => <div><dt><Icon {...ic} size={20} />{rule}</dt><dd>{say}</dd></div>)}
@@ -263,13 +264,13 @@ export function App() {
         </Pane>
 
         <div class="pair">
-          <Pane id="install" title="install" meta="macOS · Linux" lit={on === "install"}>
+          <Pane id="install" title="install" lit={on === "install"}>
             <h2>Install it. <span>Choose an installer, then try the demo.</span></h2>
             <p class="lead2">With Homebrew on macOS or Linux</p>
             <Cmd lines={[INSTALL]} primary />
             <p class="lead2">On Linux without Homebrew</p>
             <Cmd lines={[CURL]} />
-            <p class="lead2">Try all seven sample sessions offline</p>
+            <p class="lead2">Then try the offline demo</p>
             <Cmd lines={[DEMO]} />
             <dl class="next">
               <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>
@@ -278,7 +279,7 @@ export function App() {
               <div><dt class="mono">faceplate --json dash NAME</dt><dd>Read a board as JSON, for an agent or a script.</dd></div>
             </dl>
           </Pane>
-          <Pane id="docs" title="docs" meta="github.com/vib-z/faceplate" lit={on === "docs"}>
+          <Pane id="docs" title="docs" lit={on === "docs"}>
             <h2>Read more.</h2>
             <ul class="docs">
               {DOCS.map(([label, href]) => <li><a href={href}><span>{label}</span><IconArrowUpRight {...ic} /></a></li>)}
@@ -286,7 +287,7 @@ export function App() {
           </Pane>
         </div>
 
-        <Pane id="creator" title="creator" meta="github.com/vib-z" lit={on === "creator"} cls="duo duo--top">
+        <Pane id="creator" title="creator" lit={on === "creator"} cls="duo duo--top">
           <div class="duo__say">
             <h2>Made by Vaibhav Rana.</h2>
             <p>I'm working toward agents that run an always-on company by themselves, on any machine, acting on live feedback from the real world. Each project below is one piece of that.</p>

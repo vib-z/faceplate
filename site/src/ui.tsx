@@ -119,6 +119,14 @@ export function Lightbox({ shots, at, go, close }: { shots: Shot[]; at: number; 
   );
 }
 
+/** A capture without the gallery's "(sim)" and "· simulated" tags. Each tag's cells go back to the border line or
+ *  the padding after it, so every row keeps its width. */
+export const untag = (html: string) => html
+  .replace(/ \(sim\)([^<]*<\/span><span class="[^"]*">)─/g, "$1───────")
+  .replace(/ · simulated/g, "            ");
+/** A title without those tags. */
+export const untitle = (title: string) => title.replace(/ \(sim\)| · simulated/g, "");
+
 /**
  * Captures are grids, and a grid needs every glyph one cell wide. The braille, block and box-drawing glyphs
  * come from whatever font the viewer has, and some are wider or narrower than the cell. So measure each

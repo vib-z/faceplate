@@ -48,9 +48,8 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
       const t = e.target as HTMLElement;
       if (e.key !== "/" || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA)$/.test(t.tagName) || document.querySelector("dialog[open]")) return;
       e.preventDefault();
-      // on a phone the find line does not stick, so mid-gallery it is above the screen: bring the gallery's top back
-      const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar")) || 56;
-      const above = (input.current?.getBoundingClientRect().bottom ?? bar) < bar;
+      // on a phone only the tabs stick, so mid-gallery the find line is above them or under them: bring the gallery's top back
+      const above = !!input.current && !!tabs.current && input.current.getBoundingClientRect().top < tabs.current.getBoundingClientRect().bottom - 1;
       input.current?.focus({ preventScroll: true });
       input.current?.closest(".kt")?.scrollIntoView({ block: above ? "start" : "nearest", behavior: still() ? "auto" : "smooth" });
     };

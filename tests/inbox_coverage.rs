@@ -55,10 +55,13 @@ fn the_default_scan_warns_when_a_question_could_be_out_of_view() {
     );
     assert_eq!(
         read(&["--since", "25s"])["coverage"],
-        json!({"scanned":40,"omitted":0})
+        json!({"scanned":40,"omitted":0,"unknown":0})
     );
     let wider = read(&["--limit", "50"]);
-    assert_eq!(wider["coverage"], json!({"scanned":41,"omitted":0}));
+    assert_eq!(
+        wider["coverage"],
+        json!({"scanned":41,"omitted":0,"unknown":0})
+    );
     assert_eq!(read(&["--limit", "200"])["coverage"], wider["coverage"]);
     assert_eq!(wider["inbox"][0]["id"], "s-40");
     assert_eq!(wider["inbox"][0]["priority"], "needs_you");
@@ -202,4 +205,64 @@ fn short_ids_are_readable_at_36_columns() {
         text.contains("#co-s-1 ") && text.contains("#co-s-1234 "),
         "{text}"
     );
+}
+
+#[test]
+fn unknown_files_count_inside_the_limit_and_leave_complete_calls_intact() {
+    let home = Home::new("unknown-coverage");
+    let root = home.0.join("codex/sessions");
+    fs::create_dir_all(&root).unwrap();
+    let now = SystemTime::now();
+    for n in 0..201 {
+        let path = root.join(format!("rollout-{n}.jsonl"));
+        let content = if n == 1 {
+            let call = json!({"type":"response_item","payload":{"type":"function_call","call_id":"q","name":"request_user_input"}});
+            format!("{call}\n{{\"type\":")
+        } else {
+            "malformed\n".into()
+        };
+        fs::write(&path, content).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(30 + n))
+            .unwrap();
+    }
+    for limit in [1, 40, 200] {
+        let run = |args: &[&str]| {
+            let out = home
+                .faceplate()
+                .args(args)
+                .args([
+                    "agents",
+                    "--inbox",
+                    "--redact",
+                    "--limit",
+                    &limit.to_string(),
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let board: Value = serde_json::from_str(&run(&["--json"])).unwrap();
+        let doc = &board["agents"];
+        let known = usize::from(limit > 1);
+        assert_eq!(
+            doc["coverage"],
+            json!({"scanned":limit,"unknown":limit-known,"omitted":201-limit})
+        );
+        assert_eq!(doc["inbox"].as_array().unwrap().len(), known);
+        if known > 0 {
+            assert_eq!(doc["inbox"][0]["reason"], "Question pending");
+        }
+        let text = run(&["--print", "--width", "36"]);
+        for line in doc["note"].as_str().unwrap().lines() {
+            assert!(text.contains(line), "{text}");
+        }
+        assert!(
+            text.contains("unknown") && text.contains("omitted"),
+            "{text}"
+        );
+        assert!(!text.contains("rollout-"));
+    }
 }

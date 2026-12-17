@@ -146,8 +146,17 @@ pub(super) fn project(document: &Value, view: View, scan: Option<&Scan>) -> Valu
     if let Some(scan) = scan {
         let scanned = scan.files.len();
         let omitted = scan.omitted;
-        doc["coverage"] = serde_json::json!({ "scanned": scanned, "omitted": omitted });
-        if omitted > 0 {
+        let unknown = scanned - sessions.len();
+        doc["coverage"] = serde_json::json!({ "scanned": scanned, "omitted": omitted, "unknown": unknown });
+        if unknown > 0 {
+            let hint = match omitted {
+                0 => "Check again after new activity.".to_string(),
+                _ if scanned < 200 => format!("{omitted} omitted. Raise --limit."),
+                _ => format!("{omitted} omitted. At cap (200)."),
+            };
+            let turns = if unknown == 1 { "turn" } else { "turns" };
+            doc["note"] = format!("{scanned} scanned, {unknown} unknown {turns}.\n{hint}").into();
+        } else if omitted > 0 {
             let hint = if scanned < 200 { "Raise --limit (max 200)." } else { "At the 200-file limit." };
             doc["note"] = format!("{scanned} scanned, {omitted} omitted.\n{hint}").into();
         }

@@ -33,7 +33,9 @@ The demo shows just `billing-api` and `web-app`. Press `q`, then read the same t
 
 Drop `--demo` to check local sessions. By default the inbox reads the 40 newest files changed in the last 24 hours. Working and idle sessions count towards that limit even though they have no inbox row. An older question can fall outside the scan.
 
-Check Activity for an omission warning. In local inbox JSON, `.agents.coverage.scanned` counts files selected within `--since` and `.agents.coverage.omitted` counts files in that window skipped because of the limit. Neither count tells you how many requests are open.
+Check Activity for coverage warnings. In local inbox JSON, `.agents.coverage.scanned` counts files selected within `--since`. The `unknown` count is part of `scanned`. It counts files where neither the records read nor a matching Rex state identified the turn. The `omitted` count covers other files in the window skipped because of the limit.
+
+An empty file or a title alone can leave the turn unknown. This does not mean the file is corrupt. The full board can show an unknown turn as waiting. The inbox leaves it out until it has evidence. A partial last line does not erase earlier complete records.
 
 Use `--since` to widen the time window and `--limit` to read more files. The local inbox accepts limits from 1 to 200, including with `--redact`. If files are still omitted at 200, check the older sessions directly.
 
@@ -53,7 +55,7 @@ The inbox sorts rows by priority, oldest activity first within each group.
 | `possible` | A tool went quiet. Check whether it is still running before assuming it needs permission. |
 | `waiting` | Check the last turn. The agent may simply have finished. |
 
-Age measures time since the last activity. A pending prompt can be older than the most recent activity. An empty inbox can mean no sessions were found in the window or that none of those seen need attention. Read `.agents.note` to tell these cases apart. See [the JSON guide](AGENTS.md#read-the-inbox) for a read-only handoff.
+Age measures time since the last activity. A pending prompt can be older than the most recent activity. If the inbox is empty, read `.agents.note` for missing sessions, coverage warnings or confirmation that the scanned sessions are working or idle. See [the JSON guide](AGENTS.md#read-the-inbox) for a read-only handoff.
 
 ### Hide project names and session IDs
 

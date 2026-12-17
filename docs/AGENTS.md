@@ -32,7 +32,9 @@ Use the [source build](AGENTS-BOARD.md#inbox-from-source). Version 0.1.3 has no 
 ./target/debug/faceplate --json agents --demo --inbox | jq '.agents.inbox | map({project, tool, priority, reason, signal, guess}) | first // null'
 ```
 
-An empty array gives `null`. Check `.sources` for errors and read `.agents.note` before reporting that nothing is pending. For the whole shortlist, this extract keeps five fields per row and returns `[]` for an empty inbox.
+An empty array gives `null`. Check `.sources` for errors and read `.agents.note` before reporting that nothing is pending. For local inboxes, check `.agents.coverage` too. Of the `scanned` files, `unknown` counts those without enough file or Rex evidence to identify a turn. They have no inbox row. The `omitted` files fell outside the scan limit. Either count can leave work unseen. New records can resolve unknown turns on the next refresh.
+
+For the whole shortlist, this extract keeps five fields per row and returns `[]` for an empty inbox.
 
 ```sh
 ./target/debug/faceplate --json agents --demo --inbox | jq '.agents.inbox | map({project, tool, priority, signal, guess})'

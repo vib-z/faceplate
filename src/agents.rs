@@ -793,6 +793,9 @@ fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane
             Some(st) => (st, "rex"),
             None => (from_file, "file"),
         };
+        if view.is_inbox() && signal == "file" && turn == Turn::Unknown {
+            continue;
+        }
         // From the file, "needs you" is certain only when the session asked:
         // a question to the owner or a recorded approval. A quiet tool call is
         // a guess, and says so.
@@ -1316,6 +1319,48 @@ mod tests {
         assert!(panel("Recent tool calls")["error"].is_null(), "{out:#}");
         let text = dash::print(&d, 120);
         assert!(text.contains("● waiting for you") && text.contains("alpha"), "{text}");
+    }
+
+    #[test]
+    fn an_inconclusive_file_is_not_a_waiting_turn() {
+        let f = Fixture::new("no-turn");
+        f.codex("blank", &[], 110);
+        f.codex("info", &[json!({"type":"session_meta","payload":{"id":"info","cwd":"/work/info"}})], 110);
+        f.claude("title", &[json!({"type":"custom-title","sessionId":"title","customTitle":"work"})], 110);
+        let cut = f.claude("cut", &[], 110);
+        std::fs::write(&cut, b"{\"type\":").unwrap();
+        touch(&cut, 110);
+        for view in [View::Inbox, View::RedactedInbox] {
+            let doc = collect_view(&f.roots(), SINCE, SystemTime::now(), None, view, CAP);
+            assert_eq!(doc["inbox"], json!([]));
+            assert_eq!(doc["coverage"]["scanned"], 4);
+            assert_eq!(doc["coverage"]["unknown"], 4);
+            assert!(doc["note"].as_str().unwrap().contains('4'));
+        }
+    }
+
+    #[test]
+    fn a_recognised_rex_state_can_supply_missing_turn_evidence() {
+        let f = Fixture::new("unknown-rex");
+        f.codex("info", &[json!({"type":"session_meta","payload":{"id":"info","cwd":"/work/info"}})], 110);
+        assert_eq!(session(&f.doc(), "info")["state"], "waiting for you");
+        for view in [View::Inbox, View::RedactedInbox] {
+            let read = |state: &str| {
+                let pane = Pane { tool: Tool::Codex, cwd: "/work/info".into(), state: state.into() };
+                collect_view(&f.roots(), SINCE, SystemTime::now(), Some(&[pane]), view, CAP)
+            };
+            for (state, priority) in [("blocked", "needs_you"), ("done", "waiting")] {
+                let doc = read(state);
+                assert_eq!(doc["coverage"]["unknown"], 0);
+                assert_eq!(doc["inbox"][0]["signal"], "rex");
+                assert_eq!(doc["inbox"][0]["priority"], priority);
+            }
+            for (state, unknown) in [("working", 0), ("unrecognised", 1)] {
+                let doc = read(state);
+                assert_eq!(doc["inbox"], json!([]));
+                assert_eq!(doc["coverage"]["unknown"], unknown);
+            }
+        }
     }
 
     #[test]

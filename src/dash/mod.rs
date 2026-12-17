@@ -1154,7 +1154,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     images::prefetch(&d, false);
     if o.follow {
-        return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), |_| true);
+        return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), follow::stdout_connected());
     }
     let rt = tokio::runtime::Runtime::new()?;
     let (tx, rx) = channel::<Msg>();

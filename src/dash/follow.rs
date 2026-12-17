@@ -1,6 +1,6 @@
 //! `--json --follow`: a dashboard for an agent that waits on changes. One
-//! JSON line with every panel, then one line each time panels change, until
-//! killed. Nothing is drawn.
+//! JSON line with every panel, then one line each time panels change.
+//! Nothing is drawn.
 
 mod inbox;
 
@@ -20,6 +20,34 @@ struct Seen {
     panels: Vec<(Option<Result<PanelData, String>>, Value, Value, Value)>,
     errors: Vec<Value>,
     inbox: Option<Vec<Value>>,
+}
+
+/// Only the CLI owns stdout. Other writers keep their own stopping rule.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn stdout_connected() -> impl FnMut(usize) -> bool {
+    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::unix::fs::FileTypeExt;
+
+    let stdout = std::io::stdout();
+    let pipe = stdout.as_fd().try_clone_to_owned()
+        .and_then(|fd| std::fs::File::from(fd).metadata())
+        .is_ok_and(|meta| meta.file_type().is_fifo());
+    move |_| {
+        if !pipe {
+            return true;
+        }
+        // Darwin needs write interest to report a hangup. A full pipe can
+        // lack POLLOUT while the reader is still connected.
+        let mut fd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        // SAFETY: poll receives one live, writable pollfd and a zero timeout.
+        let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+        ready <= 0 || fd.revents & (libc::POLLERR | libc::POLLHUP) == 0
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) fn stdout_connected() -> impl FnMut(usize) -> bool {
+    |_| true
 }
 
 /// Follow `d`, writing lines to `out` while `more(change lines so far)`

@@ -57,13 +57,22 @@ export function Board({ fit }: { fit: (html: string) => string }) {
   const root = useRef<HTMLDivElement>(null);
   const fitted = useRef(fit);
   fitted.current = fit;
+  /** True while the entrance draws every frame, which picks up a new fit by itself. */
+  const entering = useRef(false);
+
+  // The fit arrives with the captures, at any time. After the entrance, repaint every panel at rest, the price as it stands.
+  useEffect(() => {
+    if (entering.current) return;
+    const pres = root.current!.querySelectorAll("pre");
+    grids.flat().forEach((g, i) => { pres[i]!.innerHTML = fit(markup(g)); });
+  }, [grids, fit]);
 
   useEffect(() => {
     const pres = [...root.current!.querySelectorAll("pre")];
     const flat = grids.flat();
     const paint = (i: number, at?: Parameters<typeof markup>[1]) => { pres[i]!.innerHTML = fitted.current(markup(flat[i]!, at)); };
-    flat.forEach((_, i) => paint(i)); // the fit may have arrived since the first draw
     if (still()) return;
+    entering.current = true;
 
     const kpi = flat[0]!, x0 = kpi[1]!.findIndex(([c], x) => x > 1 && c !== " ");
     let price = 176.83, from = price, to = price, t1 = 0, stopTick = () => {};
@@ -72,6 +81,7 @@ export function Board({ fit }: { fit: (html: string) => string }) {
       paint(0);
     };
     const tick = () => clock(16, (t) => {
+      if (still()) return false;
       if (document.hidden) return true;
       if (t >= t1) { from = price = to; to = Math.min(199, Math.max(150, to + (hash(Math.floor(t * 16), 7) - 0.48) * 1.9)); t1 = t + 2.6; }
       const u = 1 - (t1 - t) / 2.6, v = stepTo(from, to, u / 0.2);
@@ -85,13 +95,14 @@ export function Board({ fit }: { fit: (html: string) => string }) {
         const s = i * 0.09 + (y / g.length) * 0.3 + (x / 60) * 0.22 + hash(x, y, i) * 0.2;
         return t < s ? " " : t < s + span ? SHADES[Math.floor(hash(x, y, Math.floor(t * 16)) * 4)]! : ch;
       }));
-      if (t < done) return true;
+      if (t < done && !still()) return true;
+      entering.current = false;
       flat.forEach((_, i) => paint(i));
-      stopTick = tick();
+      if (!still()) stopTick = tick();
       return false;
     });
-    return () => { stopIn(); stopTick(); };
-  }, [grids, fit]);
+    return () => { stopIn(); stopTick(); entering.current = false; };
+  }, [grids]);
 
   return (
     <div class="board mono night" ref={root} role="img" aria-label="A faceplate board of six panels: a price in large digits, a line chart, a bar chart, a gauge, the agent fleet and an order book">

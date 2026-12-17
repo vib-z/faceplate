@@ -139,6 +139,9 @@ enum Cmd {
         /// With `check`: seed a source's cache with a result you already have, as ID=FILE.
         #[arg(long)]
         seed: Vec<String>,
+        /// Describe a dashboard spec without fetching any source or running a command.
+        #[arg(long, requires = "name", conflicts_with_all = ["target", "file", "replace", "seed", "follow"])]
+        inspect: bool,
     },
     /// Your Claude Code and Codex sessions on this machine: who is working, who
     /// waits for you, who needs you. Reads local session files and sends nothing.
@@ -218,6 +221,9 @@ fn mode(cli: &Cli) -> Mode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Cmd::Dash { name: Some(name), inspect: true, .. } = &cli.cmd {
+        return dash::inspect::show(name, cli.json);
+    }
     let print_only = match &cli.cmd {
         Cmd::Save { .. } => true,
         Cmd::RexStatus { .. } => true,
@@ -280,6 +286,7 @@ fn run(cli: Cli) -> Result<()> {
             file,
             replace,
             seed,
+            ..
         } => match (name.as_deref(), target) {
             (None, _) if mode == Mode::Print => dash::library::print(),
             (None, _) => dash::library::pick(&dash::Options {

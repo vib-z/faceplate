@@ -12,6 +12,7 @@ pub mod command;
 mod follow;
 pub mod gallery;
 pub mod images;
+pub mod inspect;
 pub mod layout;
 pub mod library;
 pub mod mapping;

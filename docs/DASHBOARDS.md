@@ -3,8 +3,9 @@
 A dashboard is one TOML file: the MCP tools to call, the panels to draw from their results, and the actions you may run. Put it in `~/.config/faceplate/dashboards/NAME.toml`, then:
 
 ```sh
+faceplate dash --inspect NAME # read the plan without fetching data (source build)
 faceplate dash NAME           # open it in a pane beside you
-faceplate dash check NAME     # validate, then dry-run every panel on the cached results
+faceplate dash check NAME     # test panels with data, including fresh local reads and approved commands
 faceplate dash check NAME --seed calendar=result.json   # dry-run on a result you already have
 faceplate dash save NAME FILE # check a spec, then keep it in the library (- reads stdin; --replace overwrites)
 faceplate dash gallery        # every panel kind on made-up data (docs/GALLERY.md); recipes/ has 33 ready dashboards
@@ -13,6 +14,14 @@ faceplate --json dash NAME    # for agents: every panel's data as JSON, stale so
 ```
 
 Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail are in [RECIPES.md](RECIPES.md).
+
+## Inspect an unfamiliar board
+
+From a source build, run `./target/debug/faceplate dash --inspect gallery/herdr.toml`. You can also pass a saved name, including `inspect`. Add `--json` before `dash` for the same [plan as JSON](AGENTS.md#inspect-before-opening).
+
+Inspection validates the TOML and lists sources, refresh intervals, panels and actions. It reads no source data, starts no commands or servers and leaves caches and saved boards alone. A board with no refresh timer can still fetch data when opened.
+
+Review the original file before running it. The plan shortens paths and URLs, omits arguments and leaves approvals unchecked. It cannot establish safety. In particular, `dash check` can read local files and run previously approved commands.
 
 ## The spec
 

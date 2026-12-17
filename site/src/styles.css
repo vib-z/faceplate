@@ -207,7 +207,7 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
 .kt__keys { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .count { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 14px 10px; }
-@media (pointer: coarse) { .kt__tabs button { min-height: 44px; } .kt__find input { font-size: 16px; } }
+@media (pointer: coarse) { .kt__tabs button { min-height: 44px; } .kt__find input { font-size: 16px; } .kt__find input::placeholder { font-size: 14px; } .kt__find kbd { display: none; } }
 /* a kind in minimal mode: no chrome until hover, focus or a tap asks for it */
 .card { --c: transparent; position: relative; border: 1px solid var(--c); border-bottom: 0; border-radius: 8px 8px 0 0; scroll-margin-top: 120px; }
 .card:hover, .card:focus-within, .card[data-on] { --c: var(--acc); }
@@ -365,9 +365,21 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
   .facts div:nth-child(n + 3) { border-top: 1px solid var(--line); margin-top: 14px; }
+  /* a phone: only the tab strip sticks under the bar (the head's box goes, so the find line scrolls away with the
+     section's top), the status line closes the section instead of pinning a lone counter to the foot of the
+     screen, and a card is as tall as its capture, since one column has no row to line up with */
+  .kt__head { display: contents; }
+  .kt__tabs { position: sticky; top: var(--bar); z-index: 2; padding: 14px 10px 10px; border-radius: 8px 8px 0 0; background: var(--bg); }
   .kt__keys { display: none; }
-  .kt__status { justify-content: flex-end; }
+  .kt__status { position: static; justify-content: flex-end; }
+  .scr[data-clip="fit"] { height: auto; }
+  .card__line { pointer-events: none; } /* a short capture is mostly under its line: let a click reach the capture */
   .lb__hint, .lb__tomlbar span:first-child { display: none; }
+}
+/* a phone's first tap shows a kind's line under its capture instead of over it, so the second tap lands on the capture */
+@media (max-width: 640px) and (hover: none) {
+  .card__line { position: static; display: none; padding: 8px 12px 0; background: none; }
+  .card[data-on] .card__line, .card:focus-within .card__line { display: block; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .cursor { animation: blink 1.1s steps(1) 3; }

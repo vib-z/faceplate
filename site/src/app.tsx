@@ -10,8 +10,9 @@ import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
 const INSTALL = "brew install vib-z/tap/faceplate";
+const DEMO = "faceplate agents --demo";
 const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
-const NAV = ["kinds", "recipes", "docs"] as const;
+const NAV = ["kinds", "recipes", "install", "docs"] as const;
 /** Every pane the page lights as it crosses the middle of the screen. Only NAV has a tab in the bar. */
 const PANES = ["top", "why", "kinds", "recipes", "watch", "agents", "safety", "install", "docs", "creator"];
 /** GitHub's own mark, used to link to the repository under GitHub's logo guidelines. */
@@ -44,19 +45,17 @@ const RULES = [
   [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
 ] as const;
 
-const same = (h: string) => h;
-
 /** Both capture files, with every glyph fitted to its cell. `failed` when the kinds did not load. */
 function useCaptures() {
-  const [got, set] = useState<{ kinds: Kind[] | null; recipes: Recipe[] | null; failed?: boolean; fit: (h: string) => string }>({ kinds: null, recipes: null, fit: same });
+  const [got, set] = useState<{ kinds: Kind[] | null; recipes: Recipe[] | null; failed?: boolean }>({ kinds: null, recipes: null });
   useEffect(() => {
     const json = (url: string) => fetch(url).then((r) => r.json());
     Promise.all([json("kinds.json") as Promise<Kind[]>, (json("recipes.json") as Promise<Recipe[]>).catch(() => [])])
       .then(async ([kinds, recipes]) => {
         const fit = await cellFit([...kinds, ...recipes].map((x) => x.html ?? ""));
-        set({ fit, kinds: kinds.map((k) => ({ ...k, html: fit(k.html) })), recipes: recipes.map((r) => (r.html ? { ...r, html: fit(r.html) } : r)) });
+        set({ kinds: kinds.map((k) => ({ ...k, html: fit(k.html) })), recipes: recipes.map((r) => (r.html ? { ...r, html: fit(r.html) } : r)) });
       })
-      .catch(() => set({ kinds: null, recipes: null, failed: true, fit: same }));
+      .catch(() => set({ kinds: null, recipes: null, failed: true }));
   }, []);
   return got;
 }
@@ -150,8 +149,9 @@ function Wordmark() {
 }
 
 export function App() {
-  const { kinds, recipes, failed: kindsFailed, fit } = useCaptures();
+  const { kinds, recipes, failed: kindsFailed } = useCaptures();
   const on = useOn();
+  const [playing, play] = useState(false);
   /** How many kinds, from kinds.json once it loads; the number before that is the same count, written down. */
   const nk = kinds?.length ?? 92;
   const drawn = recipes?.filter((r) => r.html).length ?? 15;
@@ -163,16 +163,20 @@ export function App() {
           <div class="hero__say">
             <div class="hero__name">
               <Name />
-              <p class="lede">The live board <span>you and your agents both work from.</span></p>
-              <p class="sub">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
+              <p class="lede">Which agent needs you?</p>
+              <p class="sub">See pending prompts and waiting turns across Claude Code and Codex in one terminal dashboard. Pick a session to inspect its JSON.</p>
             </div>
             <div class="hero__do">
-              <Cmd lines={[INSTALL]} primary />
-              <a class="go mono" href="#kinds">Browse the {nk} panel kinds <IconArrowDown {...ic} /></a>
+              <Cmd lines={[DEMO]} primary />
+              <div class="hero__links">
+                <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
+                <a href="#kinds">Browse {nk} panel kinds</a>
+              </div>
             </div>
           </div>
-          <div class="pane pane--board" data-on>
-            <Board fit={fit} />
+          <div class="preview">
+            <Board />
+            <p class="small">The demo runs offline. Add <code>--inbox</code> with a source build to see this shortlist.</p>
           </div>
           <dl class="facts">
             <div><dt class="mono">{nk}</dt><dd>panel kinds</dd></div>
@@ -182,11 +186,11 @@ export function App() {
           </dl>
         </header>
 
-        <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
-          <h2>One board, for you and your agents. <span>The same data, two readers.</span></h2>
+        <Pane id="why" title="why" meta="read-only inbox" lit={on === "why"}>
+          <h2>Review the prompt in its original session.</h2>
           <div class="cols">
-          <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
-          <p class="lead2">faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+            <p class="lead2">Faceplate reads local session files. A question or approval request comes first. A quiet tool might still be working, so the inbox marks that guess as Possible. Waiting turns come last.</p>
+            <p class="lead2">With a source build, add <code>--inbox</code> to the demo. Add <code>--json</code> to read the same shortlist at <code>.agents.inbox[]</code>. It leaves out transcripts and command arguments. Project names and session IDs can still identify your work.</p>
           </div>
         </Pane>
 
@@ -211,7 +215,10 @@ export function App() {
             <Cmd lines={["faceplate dash gallery"]} />
           </div>
           <Term title="faceplate dash gallery">
-            <img src="media/hero.gif" width="1200" height="760" loading="lazy" alt="The gallery board opening in a terminal: panels draw in, then numbers and charts update live" />
+            <button type="button" class="recording" onClick={() => play(!playing)}>
+              {playing && <img src="media/hero.gif" width="1200" height="760" alt="" />}
+              <span>{playing ? "Stop playback" : "▶ Play gallery recording"}</span>
+            </button>
           </Term>
         </Pane>
 
@@ -236,11 +243,13 @@ export function App() {
 
         <div class="pair">
           <Pane id="install" title="install" meta="macOS · Linux" lit={on === "install"}>
-            <h2>Install it. <span>One command, then open the gallery.</span></h2>
+            <h2>Install it. <span>Choose an installer, then try the demo.</span></h2>
+            <p class="lead2">With Homebrew on macOS or Linux</p>
             <Cmd lines={[INSTALL]} primary />
-            <p class="lead2">On Linux without Homebrew, the shell installer:</p>
+            <p class="lead2">On Linux without Homebrew</p>
             <Cmd lines={[CURL]} />
-            <Cmd lines={["faceplate dash gallery"]} />
+            <p class="lead2">Try sample sessions without reading your files</p>
+            <Cmd lines={[DEMO]} />
             <dl class="next">
               <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>
               <div><dt class="mono">faceplate dash check NAME</dt><dd>Check a board's TOML and list every problem at once.</dd></div>
@@ -277,7 +286,7 @@ export function App() {
         <div class="foot__row">
           <div>
             <p class="foot__name mono"><Mark size={20} />faceplate</p>
-            <p>The live board you and your agents both work from.</p>
+            <p>Terminal dashboards for you and your agents.</p>
           </div>
           <div class="foot__small">
             <p>MIT License. Copyright (c) 2026 vib-z.</p>

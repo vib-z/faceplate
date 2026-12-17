@@ -197,6 +197,24 @@ mod tests {
     }
 
     #[test]
+    fn a_long_change_cannot_hide_a_warning() {
+        let mut d = load("gallery/gallery.toml", 100, &["kpi · requests per second"]);
+        let s = d.dash.panels[0].source.unwrap();
+        d.dash.panels[0].warn = Some(4.0);
+        for n in [2, 4] {
+            let mut next = d.sources[s].now.clone().unwrap();
+            next.result["structuredContent"]["now"]["rps"] = json!(n);
+            d.set_fetched(s, next);
+        }
+        d.toasts.clear();
+        d.hold_still();
+        for width in [16, 34, 36, 37, 38, 48] {
+            let frame = screen(&d, width, 12);
+            assert!(frame.contains("warn"), "{width} {frame}");
+        }
+    }
+
+    #[test]
     fn a_kpi_with_lines_takes_their_tone_word_and_alarm() {
         let mut d = load("gallery/gallery.toml", 100, &["kpi · requests per second"]);
         let s = d.dash.panels[0].source.unwrap();

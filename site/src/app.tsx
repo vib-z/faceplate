@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   IconArrowDown, IconArrowUpRight, IconBrandGithub, IconBrandLinkedin, IconBrandX, IconFileOff, IconHandClick, IconLock, IconPlug,
-  IconAppWindow, IconStarFilled, IconTerminal2,
+  IconAppWindow, IconBrandProducthunt, IconPlayerPlay, IconStarFilled, IconTerminal2,
 } from "@tabler/icons-preact";
 import { Kinds, Recipes } from "./gallery";
 import { Board } from "./board";
+import { productHuntLaunch } from "./launch";
 import { decode, wordmark } from "./motion";
 import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 
+const LAUNCH = productHuntLaunch();
 const REPO = "https://github.com/vib-z/faceplate";
 const INBOX_GUIDE = `${REPO}/blob/main/docs/AGENTS-BOARD.md#inbox-from-source`;
 const INBOX = "./target/debug/faceplate agents --demo --inbox";
@@ -113,6 +115,37 @@ function Mark({ size, hero }: { size?: number; hero?: boolean }) {
   );
 }
 
+function Launch() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  if (!LAUNCH) return null;
+  const play = () => {
+    dialog.current?.showModal();
+    void video.current?.play().catch(() => video.current?.focus());
+  };
+  return (
+    <div class="launch">
+      <a class="launch__link" href={LAUNCH.href} aria-label={LAUNCH.label}>
+        <IconBrandProducthunt {...ic} size={28} />
+        <span><small class="mono">Launched on</small>Product Hunt</span>
+        <IconArrowUpRight {...ic} />
+      </a>
+      <button type="button" class="launch__play mono" onClick={play} aria-haspopup="dialog">
+        <IconPlayerPlay {...ic} />Demo · 15s
+      </button>
+      <dialog class="lb launch__demo" ref={dialog} aria-labelledby="inbox-title" onClose={() => video.current?.pause()}>
+        <header class="lb__head">
+          <h3 id="inbox-title">Agent inbox</h3>
+          <button type="button" class="btn" onClick={() => dialog.current?.close()}>Close <kbd>esc</kbd></button>
+        </header>
+        <video ref={video} controls playsInline muted preload="none" src="media/inbox.mp4" aria-describedby="inbox-summary" />
+        <p id="inbox-summary">The source build shows two sample sessions. Claude Code needs a reply in billing-api.
+          Codex has finished its turn in web-app. Open the original session to respond.</p>
+      </dialog>
+    </div>
+  );
+}
+
 /** The bar across the top, in the shape of faceplate's own header line: the mark and name, the tabs, then GitHub. */
 function Bar({ on }: { on: string }) {
   const stars = useStars();
@@ -167,6 +200,7 @@ export function App() {
         <header class="hero" id="top">
           <div class="hero__say">
             <div class="hero__name">
+              <Launch />
               <Name />
               <p class="lede">Which agent needs you?</p>
               <p class="sub">See pending prompts and waiting turns across Claude Code and Codex in one terminal dashboard. Pick a session to inspect its JSON.</p>
@@ -177,6 +211,7 @@ export function App() {
               <div class="hero__links">
                 <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
                 <a href="#kinds">Browse {nk} panel kinds</a>
+                <a href="rehearse.html">Find the bug in a sample checkout</a>
               </div>
             </div>
           </div>

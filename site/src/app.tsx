@@ -9,6 +9,8 @@ import { decode, wordmark } from "./motion";
 import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
+const INBOX_GUIDE = `${REPO}/blob/main/docs/AGENTS-BOARD.md#inbox-from-source`;
+const INBOX = "./target/debug/faceplate agents --demo --inbox";
 const INSTALL = "brew install vib-z/tap/faceplate";
 const DEMO = "faceplate agents --demo";
 const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
@@ -19,6 +21,7 @@ const PANES = ["top", "why", "kinds", "recipes", "watch", "agents", "safety", "i
 const GH = "M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.75 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.82 1.18 3.08 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.15v3.19c0 .31.21.68.79.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z";
 const DOCS = [
   ["Repository and README", REPO],
+  ["Inbox and redaction guide", INBOX_GUIDE],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
   ["For agents", `${REPO}/blob/main/docs/AGENTS.md`],
   ["The gallery", `${REPO}/blob/main/docs/GALLERY.md`],
@@ -38,8 +41,10 @@ const MORE = [
 
 const RULES = [
   [IconTerminal2, "Commands ask once.", <>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</>],
-  [IconPlug, "Connectors ask once per tool.", <>You confirm each connector and tool the first time.</>],
-  [IconLock, "MCP tools must be read-only.", <>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</>],
+  [IconPlug, "Local MCP servers ask separately.", <>Before a board starts a local MCP source, confirm the program path, arguments and folder separately from <code>exec</code>. Changes to those details require a new confirmation. Replacing the binary at the same path does not.</>],
+  [IconLock, "HTTP MCP sources can connect without asking.", <>For local and HTTP sources, a board calls only tools marked <code>readOnlyHint: true</code>. The server supplies this hint and can be wrong.</>],
+  [IconPlug, "Connector refreshes can cost money.", <>You confirm each claude.ai connector and tool pair once. Every refresh runs the local <code>claude -p</code> client and uses a Claude call.</>],
+  [IconTerminal2, "Local sessions can contain private data.", <><code>faceplate agents</code> reads session files without asking. A custom board needs confirmation for its spec path. The demo skips session files and Rex queries.</>],
   [IconFileOff, "Secret files are refused by name.", <>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</>],
   [IconAppWindow, "Server panels draw, never run.", <>An <code>a2ui</code> panel draws the UI a server's data describes, inside its own box. Its buttons run only the actions your board defines, and those still ask y/N.</>],
   [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
@@ -167,6 +172,7 @@ export function App() {
               <p class="sub">See pending prompts and waiting turns across Claude Code and Codex in one terminal dashboard. Pick a session to inspect its JSON.</p>
             </div>
             <div class="hero__do">
+              <p class="small">The offline demo shows all seven sample sessions.</p>
               <Cmd lines={[DEMO]} primary />
               <div class="hero__links">
                 <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
@@ -176,7 +182,7 @@ export function App() {
           </div>
           <div class="preview">
             <Board />
-            <p class="small">The demo runs offline. Add <code>--inbox</code> with a source build to see this shortlist.</p>
+            <p class="small">This two-session view requires a source build. <a href="#why">Try the inbox</a></p>
           </div>
           <dl class="facts">
             <div><dt class="mono">{nk}</dt><dd>panel kinds</dd></div>
@@ -186,12 +192,22 @@ export function App() {
           </dl>
         </header>
 
-        <Pane id="why" title="why" meta="read-only inbox" lit={on === "why"}>
-          <h2>Review the prompt in its original session.</h2>
+        <Pane id="why" title="inbox" meta="source builds only" lit={on === "why"}>
+          <h2>Try the two-session inbox.</h2>
+          <p class="lead2">Use Rust 1.90 or newer from the root of a <a href={REPO}>Faceplate checkout</a> with <code>--inbox</code> and <code>--redact</code>. Release 0.1.3 has neither flag.</p>
           <div class="cols">
-            <p class="lead2">Faceplate reads local session files. A question or approval request comes first. A quiet tool might still be working, so the inbox marks that guess as Possible. Waiting turns come last.</p>
-            <p class="lead2">With a source build, add <code>--inbox</code> to the demo. Add <code>--json</code> to read the same shortlist at <code>.agents.inbox[]</code>. It leaves out transcripts and command arguments. Project names and session IDs can still identify your work.</p>
+            <div>
+              <h3>Build and open the inbox</h3>
+              <Cmd lines={["cargo build --locked", INBOX]} />
+              <p>Check the prompt in <b>billing-api</b> first. The turn in <b>web-app</b> has ended. In your own sessions, Possible marks a guess. Review requests in the original session.</p>
+            </div>
+            <div>
+              <h3>Hide names and IDs in JSON</h3>
+              <Cmd lines={["./target/debug/faceplate --json agents --demo --inbox --redact"]} />
+              <p>Press <kbd>q</kbd> to leave the board first. In <code>.agents.inbox[]</code>, project names and session IDs become aliases for this run. Tools, counts, priorities, reasons, signals and timing remain visible.</p>
+            </div>
           </div>
+          <p class="lead2"><a href={INBOX_GUIDE}>Read the inbox guide</a> for local sessions, scan limits and redaction.</p>
         </Pane>
 
         <Pane id="kinds" title="kinds" meta={`${nk} · simulated data`} lit={on === "kinds"}>
@@ -248,7 +264,7 @@ export function App() {
             <Cmd lines={[INSTALL]} primary />
             <p class="lead2">On Linux without Homebrew</p>
             <Cmd lines={[CURL]} />
-            <p class="lead2">Try sample sessions without reading your files</p>
+            <p class="lead2">Try all seven sample sessions offline</p>
             <Cmd lines={[DEMO]} />
             <dl class="next">
               <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>

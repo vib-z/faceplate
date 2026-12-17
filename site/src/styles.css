@@ -373,7 +373,13 @@ h3.sub { font-size: 21px; letter-spacing: -0.015em; margin-top: 56px; }
   .kt__keys { display: none; }
   .kt__status { position: static; justify-content: flex-end; }
   .scr[data-clip="fit"] { height: auto; }
+  .card__line { pointer-events: none; } /* a short capture is mostly under its line: let a click reach the capture */
   .lb__hint, .lb__tomlbar span:first-child { display: none; }
+}
+/* a phone's first tap shows a kind's line under its capture instead of over it, so the second tap lands on the capture */
+@media (max-width: 640px) and (hover: none) {
+  .card__line { position: static; display: none; padding: 8px 12px 0; background: none; }
+  .card[data-on] .card__line, .card:focus-within .card__line { display: block; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .cursor { animation: blink 1.1s steps(1) 3; }

@@ -660,7 +660,7 @@ async fn run_command(c: &command::Command, name: &str) -> Result<Value> {
 /// lead inside `root`, the board's folder, links and all. Each refusal
 /// starts with `shown`, the path as written, and the reason, and ends with
 /// the full paths, so a narrow footer still shows why.
-fn read_file(path: &Path, shown: &str, root: Option<(&Path, &str)>, cap: u64, who: &str) -> Result<String> {
+pub(crate) fn read_file(path: &Path, shown: &str, root: Option<(&Path, &str)>, cap: u64, who: &str) -> Result<String> {
     read_real(&resolve(path, shown, root)?, shown, cap, who)
 }
 

@@ -75,6 +75,10 @@ The repo is a Claude Code plugin with one skill that teaches an agent to install
 
 The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, and that folder is all an install copies. Read the skill there first if you like.
 
+## Teach a board by pointing
+
+Point at a counter and say “call this Backlog and warn at twenty”. In the [Teach demo](docs/site/teach.html), GPT-6.3 Astra read a narrated recording. Faceplate matched the readings to three of 72 local fields and built a terminal board. Try `faceplate teach --demo` in a source build. [Run it against fresh data or teach your own board](docs/TEACH.md). You need aligned JSON samples and reviewed observations. The CLI does the matching locally.
+
 ## Replay a handoff
 
 In a source build with [Replay](docs/REPLAY.md), run `faceplate replay --demo`. At five seconds the speaker says nobody needs a reply. The terminal still shows a pending question. Step through the observations in a browser or read them as JSON. Replay accepts a local agent stream or reviewed observations from a clip. The sample uses GPT-6.3 Astra in Codex to read the recording.

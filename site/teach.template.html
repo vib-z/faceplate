@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Faceplate / Teach lab</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper:#f8f5ee; --ink:#1b1a17; --sub:#5e594f; --rule:#c6c0b0; --accent:#006d80;
+  --screen:#14141f; --white:#f1f3ff; --dim:#afb7d0; --line:#41445b; --cyan:#42d6e8; --amber:#ffcb77;
+  --mono:Menlo,Consolas,monospace;
+  --pad:clamp(14px,3vw,32px);
+}
+@media(prefers-color-scheme:dark){
+  :root {color-scheme:dark; --paper:#0c0d14; --ink:#eef0fc; --sub:#afb7d0; --rule:#41445b; --accent:var(--cyan)}
+}
+* {box-sizing:border-box; min-width:0}
+[hidden] {display:none!important}
+body {margin:0; background:var(--paper); color:var(--ink); font:16px/1.45 system-ui,sans-serif; overflow-wrap:anywhere}
+main {max-width:1080px; margin:auto; padding:0 clamp(10px,4vw,48px) 36px}
+h1,h2,p,blockquote,pre {margin:0}
+header,.row,.actions,.heading {display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:space-between}
+header {padding:20px 0; border-bottom:1px solid var(--rule); font:14px var(--mono)}
+header strong {font-size:19px; letter-spacing:-.05em}
+header strong::before {content:""; display:inline-block; width:.6em; height:.9em; background:var(--accent); margin-right:.4em; vertical-align:-.05em}
+code,.mono,pre {font-family:var(--mono)}
+header code,.fine {color:var(--sub); font-size:13px}
+.heading {padding:clamp(20px,4vw,38px) 0 20px; align-items:end}
+h1 {font-size:clamp(28px,4.4vw,44px); line-height:1.1; letter-spacing:-.045em; font-weight:650}
+.heading p {margin-top:8px; color:var(--sub); max-width:62ch}
+button,summary {font:600 13px/1.35 var(--mono); cursor:pointer; color:inherit}
+button {background:transparent; border:1px solid var(--rule); padding:10px 14px; border-radius:6px; min-height:44px}
+button:hover,summary:hover {border-color:currentColor}
+:focus-visible {outline:3px solid var(--accent); outline-offset:3px}
+.console {background:var(--screen); color:var(--white); padding:var(--pad); border:1px solid var(--line); border-radius:12px; --rule:var(--line); --accent:var(--cyan)}
+.cap {font:600 12px/1.5 var(--mono); text-transform:uppercase; letter-spacing:.09em; color:var(--dim)}
+#mode {color:var(--cyan)}
+#meters {display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:20px 0}
+.meter {position:relative; display:grid; align-content:start; gap:10px; padding:16px; text-align:left; font:14px/1.4 var(--mono); border-radius:8px; border:1px solid var(--line)}
+.meter[aria-pressed=true] {background:#192933; border-color:var(--cyan)}
+.meter[aria-pressed=true]::after {content:""; position:absolute; bottom:-7px; left:calc(50% - 6px); width:12px; height:12px; transform:rotate(45deg); background:#192933; border:solid var(--cyan); border-width:0 1px 1px 0}
+.name {font-weight:600}
+.reading {display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap}
+.value {font:bold clamp(28px,4vw,42px)/1.1 var(--mono); letter-spacing:-.06em}
+.trace {width:42%; height:40px; color:var(--cyan); flex:1 1 64px; max-width:140px}
+.note,.path {font:13px/1.5 var(--mono); color:var(--dim)}
+.path {color:var(--cyan)}
+.warning .value,.warning .note,.caution {color:var(--amber)}
+blockquote {font-size:clamp(17px,2.2vw,22px); font-weight:500; letter-spacing:-.02em; margin:4px 0 18px}
+#timeline {display:grid; grid-template-columns:minmax(65px,1.5fr) repeat(6,1fr); gap:4px; font:13px/1 var(--mono)}
+#timeline>* {display:grid; grid-template-rows:24px 1fr 1fr; align-items:center; row-gap:9px; padding:7px 0; text-align:center}
+#timeline .axis {text-align:left; color:var(--dim)}
+#timeline button {background:#1e1f30; font-weight:400; border-color:transparent}
+#timeline button:hover {border-color:var(--dim)}
+#timeline button[aria-current] {border-color:var(--cyan); background:#19323c}
+#timeline small {font-size:12px; color:var(--dim)}
+#timeline b {color:var(--cyan); font-size:16px}
+#timeline .ahead {background:transparent; border:1px dashed var(--line); color:var(--dim)}
+#timeline .ahead:hover {border-color:var(--cyan)}
+#finding {margin-top:18px; font-size:15px}
+.actions {border-top:1px solid var(--line); padding-top:18px; margin-top:20px}
+.primary {background:var(--cyan); border-color:transparent; color:#10151c}
+.primary:hover {background:#87effb}
+footer {padding:16px 0}
+details {border-top:1px solid var(--rule); margin-top:18px}
+summary {padding:16px 0; color:var(--accent)}
+pre {background:#0c0d14; color:var(--white); padding:16px; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; margin-top:12px}
+#lesson {display:grid; align-items:center; grid-template-columns:36% 1fr; gap:20px}
+video {width:100%; display:block; background:var(--screen); border-radius:6px; aspect-ratio:16/9}
+#lesson .fine {margin-top:6px; color:var(--dim)}
+#try input {width:100%; accent-color:var(--cyan); min-height:36px; cursor:pointer}
+@media(min-width:801px) and (max-height:850px){
+  header {padding:12px 0}
+  .heading {padding:18px 0 14px}
+  .console {padding:20px}
+  #meters {margin:12px 0}
+  #finding {margin-top:10px}
+  .actions {margin-top:12px; padding-top:12px}
+}
+@media(max-width:800px){
+  #lesson {grid-template-columns:1fr; gap:12px}
+  #clip {max-width:400px; margin:auto}
+}
+@media(max-width:690px){
+  header {padding:14px 0; gap:8px}
+  .heading {gap:14px}
+  #meters {grid-template-columns:1fr; margin:14px 0; gap:8px}
+  .meter {grid-template-columns:1.25fr 1fr; padding:10px; gap:4px 10px; align-items:center}
+  .reading {grid-column:2; grid-row:1/3; gap:5px}
+  .value {font-size:24px}
+  .trace {flex-basis:38px; height:30px}
+  .meter[aria-pressed=true]::after {display:none}
+  .meter[aria-pressed=true] {box-shadow:inset 3px 0 var(--cyan)}
+  .meter .path {grid-column:1/-1}
+  .note,.path,.cap,#timeline {font-size:12px}
+  #timeline {gap:2px}
+  #timeline b {font-size:14px}
+  .actions button {flex:auto; padding:10px 7px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header><strong>Faceplate / Teach</strong><code>faceplate teach --demo</code></header>
+  <div class="heading">
+    <div><h1 id="headline">Point at a number. Get a live board.</h1>
+    <p id="intro">GPT-6.3 Astra followed three moving counters in a narrated clip. Faceplate used their readings to find three fields among 72. Play the clip or step through the evidence.</p></div>
+    <button id="skip">Skip to live test ↗</button>
+  </div>
+  <section class="console" aria-labelledby="mode">
+    <div class="row cap"><h2 class="cap" id="mode">Pointed readings</h2><span id="counter"></span></div>
+    <div id="meters"></div>
+    <div id="lesson">
+      <div>
+        <video id="clip" controls playsinline muted preload="metadata" src="media/lesson.mp4" aria-label="Three indicated channels rearrange across six samples. Spoken requests are summarised alongside."></video>
+        <p class="fine">40s · Silent copy of the teaching clip</p>
+      </div>
+      <div>
+      <div class="cap" id="channel">Spoken request</div>
+      <blockquote id="speech"></blockquote>
+      <div id="timeline" role="group" aria-label="Scrub recorded samples"></div>
+      </div>
+    </div>
+    <div id="try" hidden>
+      <label id="trial" for="dial"></label>
+      <input id="dial" type="range" min="0" max="50" step="1">
+    </div>
+    <div id="finding" role="status"></div>
+    <div class="actions">
+      <button id="reset">Start over</button>
+      <button id="twin">Add a twin</button>
+      <button class="primary" id="next">Next sample →</button>
+    </div>
+  </section>
+  <details id="spec" hidden>
+    <summary>Inspect board TOML</summary>
+    <div class="row"><button id="copy">Copy TOML</button><span class="fine" role="status" id="feedback"></span></div>
+    <pre tabindex="0" id="output"></pre>
+  </details>
+  <footer class="fine">A controlled demo with a synthetic voice and a local job queue. The browser uses saved samples from a separate run and lets you change a value. The CLI creates a board that reads your own live.json. Review the paths before use.</footer>
+</main>
+<script type="application/json" id="data">__TEACH_DATA__</script>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const {samples, watch, future} = JSON.parse(get("data").textContent, (key, value, context) => {
+  if (typeof value !== "number") return value;
+  if (Number.isSafeInteger(value)) return BigInt(value);
+  if (context?.source) return BigInt(context.source);
+  throw new Error("This browser cannot read these sample integers exactly.");
+});
+
+function flatten(object, prefix = "", map = new Map()) {
+  for (const [key, value] of Object.entries(object)) {
+    const path = prefix + key;
+    if (typeof value === "object") flatten(value, path + ".", map);
+    else map.set(path, value);
+  }
+  return map;
+}
+const frames = samples.map(sample => flatten(sample));
+const tests = future.map(sample => flatten(sample));
+const fields = [...frames[0].keys()];
+const length = frames.length;
+
+function infer(limit, twin) {
+  const results = watch.map(({readings}) => {
+    const known = readings.slice(0, limit).flatMap((v,i) => v == null ? [] : [i]);
+    const matches = fields.filter(path => known.every(i => frames[i].get(path) === readings[i]));
+    // A synthetic duplicate follows its source through the entire recording.
+    const count = matches.length + Number(matches.includes(twin));
+    const moving = new Set(known.map(i => readings[i])).size >= 2;
+    const path = known.length >= 3 && moving && count === 1 ? matches[0] : null;
+    return {count, path, known:known.length, moving};
+  });
+  for (const result of results) {
+    result.shared = !!result.path && results.some(other => other !== result && other.path === result.path);
+  }
+  return {results, ready:results.every(r => r.path && !r.shared)};
+}
+
+function board({results, ready}) {
+  if (!ready) return "";
+  const quote = s => JSON.stringify(s).replace(/\x7f/g, "\\u007f");
+  return ['title = "Taught board"\nrefresh_every = "2s"', '[[source]]\nid = "live"\nfile = "live.json"',
+    ...watch.map(({title,warn}, i) => [
+      "[[panel]]", "title = " + quote(title), 'kind = "kpi"', 'source = "live"',
+      "value = " + quote(results[i].path), "warn = " + warn, 'size = "small"'
+    ].join("\n"))
+  ].join("\n\n") + "\n";
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function spark(values, total) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 120 40");
+  svg.setAttribute("class","trace");
+  svg.setAttribute("aria-hidden","true");
+  const known = values.filter(v => v != null);
+  const low = known.reduce((a,b) => a < b ? a : b, known[0] ?? 0n);
+  const span = Number(known.reduce((a,b) => a > b ? a : b, low) - low);
+  function draw(tag, attrs) {
+    const shape = document.createElementNS(svg.namespaceURI,tag);
+    for (const [k,v] of Object.entries(attrs)) shape.setAttribute(k,v);
+    svg.append(shape);
+  }
+  draw("line",{x1:4,x2:116,y1:20,y2:20,stroke:"#646982","stroke-dasharray":"2 4"});
+  let last;
+  values.forEach((value,i) => {
+    if (value == null) { last = null; return; }
+    const x = 4 + 112*i/(total-1), y = span ? 35-30*Number(value-low)/span : 20;
+    if (last) draw("line",{x1:last.x,y1:last.y,x2:x,y2:y,stroke:"currentColor","stroke-width":2});
+    draw("circle",{cx:x,cy:y,r:i === values.length-1 ? 4 : 2.5,fill:"currentColor"});
+    last = {x,y};
+  });
+  return svg;
+}
+
+let selected = 0, step = 1, live = 0, twin = null;
+const clip = get("clip");
+let trial = null;
+function cue() {
+  clip.pause?.();
+  if (!live) clip.currentTime = (step === 1 ? selected * 5 : (step + 1) * 5) + 0.2;
+}
+clip.ontimeupdate = clip.onseeked = () => {
+  if (live) return;
+  const seconds = Math.min(39, Math.floor(clip.currentTime));
+  const point = seconds < 15 ? Math.floor(seconds / 5) : selected;
+  const sample = Math.max(1, Math.floor(seconds / 5) - 1);
+  if (selected === point && step === sample) return;
+  selected = point;
+  step = sample;
+  render();
+};
+get("dial").oninput = () => {
+  trial = BigInt(get("dial").value);
+  render();
+};
+const opening = infer(1,null).results;
+const tied = opening.findIndex(r => r.count > 1);
+if (tied >= 0) selected = tied;
+const meters = watch.map((metric,i) => {
+  const button = element("button","meter","");
+  button.onclick = () => { selected = i; trial = null; cue(); render(); };
+  get("meters").append(button);
+  return button;
+});
+function column(parent, top, middle, bottom) {
+  parent.replaceChildren(element("small","",top),element("span","",middle),element("b","",bottom));
+}
+const axis = element("div","axis","");
+column(axis,"Sample","Reading","Matches");
+get("timeline").append(axis);
+const stops = frames.map((frame,i) => {
+  const button = element("button","","");
+  button.onclick = () => { step = i+1; cue(); render(); };
+  get("timeline").append(button);
+  return button;
+});
+
+function describe(r) {
+  if (!r.count) return "No field fits every known reading.";
+  if (r.shared) return "Two signals point to the same field. Each needs its own path.";
+  if (r.path) return "Matched " + r.path + ".";
+  const count = r.count === 1 ? "1 possible field." : r.count + " fields still match.";
+  if (r.known < 3) return count + " We need at least three readings.";
+  if (!r.moving) return count + " We need a change in value.";
+  return count + " The readings cannot separate them yet.";
+}
+
+function render() {
+  const state = infer(step,twin);
+  const {results,ready} = state;
+  const final = step === length;
+  const current = watch[selected];
+  const target = results[selected];
+  get("headline").textContent = live ? "Taught board" : "Point at a number. Get a live board.";
+  get("intro").textContent = live
+    ? "Four new batches. Same board. Pick a counter and drag its value across the warning level."
+    : "GPT-6.3 Astra followed three moving counters in a narrated clip. Faceplate used their readings to find three fields among 72. Play the clip or step through the evidence.";
+  get("mode").textContent = live ? "Live test / live.json" : "Pointed readings";
+  get("counter").textContent = live ? "Fresh sample " + live + " / " + tests.length : "Sample " + step + " / " + length;
+  get("skip").hidden = !!live || final;
+  get("lesson").hidden = !!live;
+  get("try").hidden = !live;
+  if (live) {
+    const original = tests[live-1].get(target.path);
+    get("dial").value = String(trial ?? original);
+    get("trial").textContent = "Try another value for " + target.path + " · recorded " + original +
+      (trial == null ? "" : " · simulated " + trial);
+  }
+  meters.forEach((meter,i) => {
+    const {title,readings,warn} = watch[i];
+    const r = results[i];
+    const values = live ? tests.slice(0,live).map(frame => frame.get(r.path)) : readings.slice(0,step);
+    if (live && selected === i && trial != null) values[values.length-1] = trial;
+    const value = values.at(-1);
+    const warning = value != null && value >= warn;
+    meter.className = "meter" + (warning ? " warning" : "");
+    meter.setAttribute("aria-pressed",String(i === selected));
+    const reading = element("span","reading","");
+    reading.append(element("span","value",value ?? "?"),spark(values,live ? tests.length : length));
+    meter.replaceChildren(element("span","name",title),reading,
+      element("span","note",(warning ? "WARNING" : "Warn") + " ≥ " + warn),
+      element("span","path",r.shared ? "Shared field" : r.path || r.count + (r.count === 1 ? " candidate" : " candidates")));
+  });
+  get("channel").textContent = "Spoken request · channel " + ["06","07","02"][selected];
+  get("speech").textContent = current.title + " · warn at " + current.warn + " or above.";
+  stops.forEach((button,i) => {
+    const seen = i < step;
+    const value = current.readings[i] ?? "?";
+    const matches = seen ? infer(i+1,twin).results[selected].count : "";
+    column(button,String(i+1).padStart(2,"0"),seen ? value : "·",seen ? matches : "·");
+    button.className = seen ? "" : "ahead";
+    if (i+1 === step) button.setAttribute("aria-current","step");
+    else button.removeAttribute("aria-current");
+    button.setAttribute("aria-label","Sample " + (i+1) + (seen ? ", reading " + value + ", matches " + matches : ""));
+  });
+  const finding = get("finding");
+  finding.className = !ready && final ? "caution" : "";
+  if (live) {
+    const value = trial ?? tests[live-1].get(target.path);
+    finding.textContent = current.title + " reads " + value + " from " + target.path +
+      (value >= current.warn ? ". Warning at " : ". Below warning at ") + current.warn + ".";
+  } else {
+    finding.textContent = (twin ? "Twin of " + twin + " added. " : "") + describe(target) +
+      (final && !ready ? " Board blocked until all three paths are unique and supported." :
+       ready ? " All three paths match. " + (final ? "Try them on fresh data." : "Keep checking the recording.") : "");
+  }
+  get("twin").hidden = !!live || (!twin && !(final && ready));
+  get("twin").textContent = twin ? "Remove twin" : "Add a twin";
+  get("reset").textContent = live ? "Back to recording" : "Start over";
+  get("next").textContent = live ? (live === tests.length ? "Replay fresh samples" : "Next fresh sample →")
+    : !final ? "Next sample →" : ready ? "Run live test →" : twin ? "Restore board" : "Review samples";
+  const show = final && ready;
+  get("spec").hidden = !show;
+  if (!show) get("spec").open = false;
+  get("output").textContent = show ? board(state) : "";
+  get("feedback").textContent = "";
+}
+function runTest() {
+  step = length;
+  const state = infer(step,twin);
+  if (state.ready) live = 1;
+  else selected = state.results.findIndex(r => !r.path || r.shared);
+}
+get("skip").onclick = () => { runTest(); cue(); render(); get("next").focus(); };
+get("next").onclick = () => {
+  if (live) live = live % tests.length + 1;
+  else if (step < length) step++;
+  else if (twin) twin = null;
+  else if (infer(step,null).ready) runTest();
+  else step = 1;
+  trial = null;
+  cue();
+  render();
+};
+get("reset").onclick = () => {
+  if (live) live = 0;
+  else { step = 1; selected = Math.max(0,tied); twin = null; }
+  trial = null;
+  cue();
+  render();
+};
+get("twin").onclick = () => {
+  twin = twin ? null : infer(step,null).results[selected].path;
+  cue();
+  render();
+  if (get("twin").hidden) get("next").focus();
+};
+get("copy").onclick = async () => {
+  const text = get("output").textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    get("feedback").textContent = "TOML copied.";
+  } catch {
+    get("feedback").textContent = "Clipboard unavailable. Select the TOML below to copy it.";
+  }
+};
+render();
+</script>
+</body>
+</html>

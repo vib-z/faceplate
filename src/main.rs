@@ -81,6 +81,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Turn a demonstration and local JSON samples into a live dashboard.
+    Teach(teach::Args),
     /// Find the moment a handoff needs checking. Reads agent JSON lines on stdin.
     Replay(replay::Args),
     /// Show an MCP tool result (a CallToolResult, or just its content) from FILE or stdin.
@@ -225,6 +227,9 @@ fn mode(cli: &Cli) -> Mode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Cmd::Teach(args) = &cli.cmd {
+        return teach::run(args, cli.json, cli.follow);
+    }
     if let Cmd::Replay(args) = &cli.cmd {
         return replay::run(args, cli.json, cli.follow);
     }
@@ -248,7 +253,7 @@ fn run(cli: Cli) -> Result<()> {
     }
     let palette = theme::Palette::resolve(cli.theme, &[&theme::user_config()?], cli.float)?;
     match &cli.cmd {
-        Cmd::Replay(_) => unreachable!(),
+        Cmd::Teach(_) | Cmd::Replay(_) => unreachable!(),
         Cmd::Render { file, title } => render(&cli, mode, palette, file.as_deref(), title.clone()),
         Cmd::Connect {
             url,

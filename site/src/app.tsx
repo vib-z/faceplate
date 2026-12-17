@@ -206,8 +206,8 @@ export function App() {
               <p class="sub">See pending prompts and waiting turns across Claude Code and Codex in one terminal dashboard. Pick a session to inspect its JSON.</p>
             </div>
             <div class="hero__do">
-              <a class="replay-link" href="replay.html">
-                <IconPlayerPlay {...ic} />Replay a missed request in a sample handoff
+              <a class="teach-link" href="teach.html">
+                <IconPlayerPlay {...ic} />Teach a dashboard by pointing at your screen
               </a>
               <p class="small">The offline demo shows all seven sample sessions.</p>
               <Cmd lines={[DEMO]} primary />

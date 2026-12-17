@@ -2308,10 +2308,16 @@ impl Dash {
         // Big digits that fill the box go without the change line.
         if !big || usize::from(r.height) > rows.len() {
             // The change line comes once the digits have rolled in or over.
-            let mut change = if self.rolling(i) || self.entrance(i).is_some() { Line::from("") } else { self.change_line(i, to_number(v), r.width) };
+            // Reserve the alarm word before adding optional change details.
+            let room = r.width.saturating_sub(alarm.map_or(0, |(_, word, _)| word.len() as u16 + 2));
+            let mut change = if self.rolling(i) || self.entrance(i).is_some() { Line::from("") } else { self.change_line(i, to_number(v), room) };
             if let Some((c, word, m)) = alarm {
+                if change.width() > usize::from(room) {
+                    change.spans.clear();
+                }
+                let gap = if change.width() == 0 { "" } else { "  " };
                 change.spans.push(Span::styled(
-                    format!("  {word}"),
+                    format!("{gap}{word}"),
                     self.st(c).add_modifier(m),
                 ));
             }

@@ -121,6 +121,18 @@ main { display: grid; gap: var(--gap); }
 .hero { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 5fr); align-items: center; align-content: center; gap: clamp(36px, 4vw, 64px) clamp(28px, 3.4vw, 56px);  padding-block: clamp(20px, 2.6vw, 40px) clamp(8px, 1vw, 16px); scroll-margin-top: var(--bar); }
 .hero__say { display: flex; flex-direction: column; gap: clamp(26px, 3vw, 40px); }
 .hero__name { container-type: inline-size; display: grid; gap: 18px; }
+.replay-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  width: fit-content;
+  color: var(--acc);
+  font-weight: 600;
+  text-underline-offset: 4px;
+}
+.replay-link .ic { flex: none; }
+.replay-link:hover { text-decoration: underline; }
 .launch { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
 .launch__link, .launch__play { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; border-radius: 6px; }
 .launch__link { padding: 5px 10px; border: 1px solid var(--line2); background: var(--up); text-decoration: none; font-size: 15px; font-weight: 500; line-height: 1.15; }

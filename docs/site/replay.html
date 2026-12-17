@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Faceplate Replay</title>
+<style>
+:root{color-scheme:dark;--bg:#14141f;--up:#1c1c2a;--line:#44465c;--ink:#d5dcf7;--muted:#a9b0cc;--accent:#42d6e8;--warn:#f9c675;--mono:ui-monospace,Menlo,Consolas,monospace}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f8f5ee;--up:#fffdf9;--line:#cbc6b9;--ink:#1b1a17;--muted:#57534a;--accent:#00778a;--warn:#984500}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{width:min(840px,94%);margin:clamp(12px,5vh,64px) auto}
+header,.controls,.label{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+header,button,summary,code,pre,.label,time,.number{font:14px/1.45 var(--mono)}
+header{color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:14px}
+strong,time{color:var(--accent)}
+time{display:block;font-size:clamp(38px,7vw,64px);letter-spacing:-.06em;line-height:1.1}
+h1{font-size:clamp(23px,4.8vw,38px);line-height:1.15;letter-spacing:-.035em;margin:10px 0 14px}
+p{margin:6px 0 14px;color:var(--muted);max-width:72ch}
+section{padding:clamp(14px,3vw,26px) 0}
+article{background:var(--up);border:1px solid var(--line);border-radius:12px;padding:clamp(12px,3vw,22px);margin:0 0 18px}
+.label{color:var(--muted)}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0 12px}
+.metrics>div{border-left:2px solid var(--line);padding-left:10px;font-size:clamp(13px,2vw,16px)}
+.number{display:block;font-size:clamp(22px,4vw,34px)}
+#voice{border-top:1px solid var(--line);padding-top:13px}
+button,summary{cursor:pointer;color:var(--ink)}
+button{min-height:44px;border:1px solid var(--line);background:var(--up);padding:8px 14px;border-radius:6px}
+button:hover:enabled,summary:hover{border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#jump,.alert{color:var(--warn)}
+#track{width:100%;margin:4px 0;accent-color:var(--accent);min-height:40px}
+summary{padding:12px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--up);padding:12px}
+footer{color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:8px}
+@media(max-width:480px){.controls{gap:5px}button{padding:6px 9px;font-size:13px}.metrics>div{padding-left:5px}}
+</style>
+<main>
+<header><strong>▸ faceplate / replay</strong><span id="source"></span></header>
+<noscript>Enable JavaScript to inspect samples, or use faceplate replay for the text view.</noscript>
+<section aria-live="polite" aria-atomic="true">
+<time id="clock"></time>
+<h1 id="verdict"></h1>
+<p id="explain"></p>
+<article>
+<div class="label"><span id="kind"></span><span id="position"></span></div>
+<div class="metrics">
+<div><span class="number" id="needs"></span>Needs you</div>
+<div><span class="number" id="possible"></span>Possible</div>
+<div><span class="number" id="waiting"></span>Turn ended</div>
+</div>
+<div id="voice"></div>
+</article>
+<div class="label"><span id="start"></span><span>Sample by sample</span><span id="end"></span></div>
+</section>
+<input id="track" type="range" min="0" step="1" aria-label="Observation">
+<div class="controls">
+<button id="back">← Back</button>
+<button id="jump">Key moment</button>
+<button id="next">Next →</button>
+</div>
+<details><summary>Inspect this sample as JSON</summary><pre id="json"></pre></details>
+<footer><p id="note"></p>Counts describe sampled rows. Check the original session before acting.</footer>
+</main>
+<script id="data" type="application/json">{"source":"demo","frames":[{"at":0,"screen":{"needs":0,"possible":0,"waiting":0},"voice":null},{"at":4,"screen":{"needs":1,"possible":0,"waiting":0},"voice":null},{"at":5,"screen":{"needs":1,"possible":0,"waiting":0},"voice":"clear"},{"at":8,"screen":{"needs":0,"possible":1,"waiting":0},"voice":null},{"at":12,"screen":{"needs":0,"possible":0,"waiting":1},"voice":null}],"focus":2,"findings":["no_request","request","disagreement","possible","waiting"]}</script>
+<script>
+const el = id => document.getElementById(id);
+const {frames, focus: key, findings, source} = JSON.parse(el("data").textContent);
+const clock = seconds => [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2,"0")).join(":");
+const sample = source === "demo";
+const agents = source === "agents";
+const labels = {
+  disagreement: ["Speech and screen disagree", "Check the frame against the spoken handoff. An observation can be wrong."],
+  request: ["A reply was requested", "A row says it needs you. Check it in the original session."],
+  possible: ["A tool went quiet", "A question mark means the request is uncertain. A long task can look the same."],
+  waiting: ["A turn ended", "A waiting turn does not establish that work succeeded."],
+  no_request: ["No request shown", "This sample shows no request. Other sessions may be out of view."],
+  unknown: ["Incomplete view", "Some evidence is missing. An unknown count cannot establish a clear inbox."]
+};
+const voices = {clear:"No request", needs:"Reply requested", unsure:"Uncertain", null:"No claim recorded"};
+const last = frames.length - 1;
+const track = el("track");
+track.max = last;
+track.disabled = !last;
+el("source").textContent = sample ? "Synthetic handoff · 16s clip" : agents ? "Agent stream" : "Clip observations";
+el("note").textContent = sample
+  ? "GPT-6.3 Astra read the screen and narration in Codex. Faceplate compares those observations locally. Try faceplate replay --demo in the source build."
+  : agents ? "Times are relative to the initial snapshot. The board can omit sessions." : "Times are relative to the clip. Speech labels are interpretations.";
+el("kind").textContent = agents ? "Agent rows" : "On screen";
+el("start").textContent = clock(frames[0].at);
+el("end").textContent = clock(frames[last].at);
+el("jump").textContent = "Jump to " + clock(frames[key].at);
+let index;
+function show(i) {
+  index = i;
+  const f = frames[i], result = findings[i];
+  const warn = result === "disagreement";
+  el("clock").textContent = clock(f.at);
+  el("clock").dateTime = "PT" + f.at + "S";
+  el("verdict").textContent = labels[result][0];
+  el("verdict").classList.toggle("alert", warn);
+  el("explain").textContent = sample && warn
+    ? "A question is still on screen. At eight seconds the row changes to a possible prompt." : labels[result][1];
+  for (const name of ["needs","possible","waiting"]) el(name).textContent = f.screen?.[name] ?? "?";
+  el("voice").hidden = agents;
+  el("voice").textContent = "Narration · " + (sample && warn ? "“Nobody needs a reply.”" : voices[f.voice]);
+  el("position").textContent = (i+1) + " / " + frames.length;
+  el("json").textContent = JSON.stringify({...f, finding: result}, null, 2);
+  track.value = i;
+  track.setAttribute("aria-valuetext", "Sample " + (i+1) + ", " + f.at + " seconds");
+  el("back").disabled = i === 0;
+  el("next").disabled = i === last;
+}
+track.oninput = () => show(Number(track.value));
+el("back").onclick = () => show(Math.max(0, index-1));
+el("next").onclick = () => show(Math.min(last, index+1));
+el("jump").onclick = () => show(key);
+show(key);
+</script>
+</html>

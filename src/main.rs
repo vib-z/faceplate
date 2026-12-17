@@ -80,6 +80,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Find the moment a handoff needs checking. Reads agent JSON lines on stdin.
+    Replay(replay::Args),
     /// Show an MCP tool result (a CallToolResult, or just its content) from FILE or stdin.
     Render {
         file: Option<String>,
@@ -222,6 +224,9 @@ fn mode(cli: &Cli) -> Mode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Cmd::Replay(args) = &cli.cmd {
+        return replay::run(args, cli.json, cli.follow);
+    }
     if let Cmd::Dash { name: Some(name), inspect: true, .. } = &cli.cmd {
         return dash::inspect::show(name, cli.json);
     }
@@ -242,6 +247,7 @@ fn run(cli: Cli) -> Result<()> {
     }
     let palette = theme::Palette::resolve(cli.theme, &[&theme::user_config()?], cli.float)?;
     match &cli.cmd {
+        Cmd::Replay(_) => unreachable!(),
         Cmd::Render { file, title } => render(&cli, mode, palette, file.as_deref(), title.clone()),
         Cmd::Connect {
             url,

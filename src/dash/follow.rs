@@ -13,11 +13,19 @@ use std::io::Write;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+#[derive(PartialEq)]
+struct SeenPanel {
+    data: Option<Result<PanelData, String>>,
+    error: Value,
+    source_error: Value,
+    group_data_or_status: Value,
+}
+
 /// What the agent last saw: each panel's data, error, source error and
 /// picture status, and each source's error (a source with no panel can fail
 /// too).
 struct Seen {
-    panels: Vec<(Option<Result<PanelData, String>>, Value, Value, Value)>,
+    panels: Vec<SeenPanel>,
     errors: Vec<Value>,
     inbox: Option<Vec<Value>>,
     coverage: Option<Value>,
@@ -129,15 +137,11 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
             .iter()
             .zip(&panels)
             .zip(&d.dash.panels)
-            .map(|((ps, p), spec)| {
-                (
-                    (inbox.is_none() || p["id"] != "inbox").then(|| ps.data.clone()),
-                    p["error"].clone(),
-                    p["source_error"].clone(),
-                    // A tab group's data is its tabs' counts, read from the
-                    // panels it holds: that is what changes.
-                    if spec.blocks.group.is_some() { p["data"].clone() } else { p["data"]["status"].clone() },
-                )
+            .map(|((ps, p), spec)| SeenPanel {
+                data: (inbox.is_none() || p["id"] != "inbox").then(|| ps.data.clone()),
+                error: p["error"].clone(),
+                source_error: p["source_error"].clone(),
+                group_data_or_status: if spec.blocks.group.is_some() { p["data"].clone() } else { p["data"]["status"].clone() },
             })
             .collect(),
         errors: view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),

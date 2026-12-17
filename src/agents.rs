@@ -150,7 +150,7 @@ fn stock_name(view: View, demo: bool) -> &'static str {
 pub fn stock(board: &Dashboard) -> bool {
     let [source] = board.sources.as_slice() else { return false };
     let dash::spec::Fetch::Agents(r) = &source.fetch else { return false };
-    r.view != View::Custom && board.spec == PathBuf::from(format!("<built in>/{}.toml", stock_name(r.view, r.demo)))
+    r.view != View::Custom && board.spec == Path::new(&format!("<built in>/{}.toml", stock_name(r.view, r.demo)))
 }
 
 /// `faceplate agents`: the board built into the binary.

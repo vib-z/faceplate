@@ -25,7 +25,13 @@ faceplate --json agents --demo | jq '[.agents.sessions[] | select(.state == "wai
 
 Run `faceplate agents` to read your own local sessions. A `?` marks a guess. A long build can look like a permission prompt. The full board can show prompts, paths and tool arguments. Check it before sharing.
 
-**Source builds only.** Version 0.1.3 has no `--inbox`. From a [checkout with inbox support](docs/AGENTS-BOARD.md#inbox-from-source), run `./target/debug/faceplate agents --demo --inbox` after `cargo build --locked`. See [how to read the shortlist as JSON](docs/AGENTS.md#read-the-inbox).
+**Source builds only.** The 0.1.3 release has no inbox. After [building from a checkout](docs/AGENTS-BOARD.md#inbox-from-source), check `./target/debug/faceplate agents --help` for both flags before trying the redacted demo.
+
+```sh
+./target/debug/faceplate --json agents --demo --inbox --redact
+```
+
+Read the first [inbox item](docs/AGENTS.md#read-the-inbox) for its reason and signal. Redaction replaces projects and session IDs with aliases for this run. Tool names, counts, reasons and timing remain visible.
 
 ## Install
 
@@ -65,7 +71,7 @@ The repo is a Claude Code plugin with one skill that teaches an agent to install
 /plugin install faceplate@faceplate
 ```
 
-The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, about 20 KB, and that folder is all an install copies. Read the skill there first if you like.
+The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, and that folder is all an install copies. Read the skill there first if you like.
 
 ## What it is
 
@@ -139,7 +145,7 @@ faceplate is step one. You write one board in TOML. faceplate draws it for you i
    ```
 
    ```sh
-   faceplate dash check board.toml   # validate, and dry-run every panel
+   faceplate dash check board.toml   # can run previously confirmed local commands
    faceplate dash board.toml
    ```
 
@@ -196,12 +202,17 @@ Each panel carries a `summary`: the panel in one line, with numbers printed. Pan
 Each kind of source has its own gate:
 
 - `exec` sources ask you y/N once, on a prompt that shows the exact program, arguments and folder, and ask again if the command changes. A program or argument named like a writer (`rm`, `delete`, `send_*`) is refused when the board loads. That is a check on names, not a sandbox: a program you confirm runs with your permissions.
-- Connector sources ask once per connector and tool.
-- Direct MCP sources (`command` or `url`) start or connect to the server and call a tool only if the server marks it `readOnlyHint: true`. Any other tool is declined without asking.
-- File sources refuse a file whose name looks like it holds a secret (`token`, `password`, `.env`). That is a filename check, not a scan of the contents.
-- `--json`, `--print`, `--follow` and `dash check` never ask. They skip `exec` sources, MCP servers a board starts and connector tools you have not confirmed. An HTTP MCP server (`url`) starts no local process, so they still read it.
+- A local MCP server (`command`) needs its own confirmation before a dashboard starts it. Faceplate remembers the program path, arguments and folder separately from `exec`. Approval covers the path even if the executable is later replaced.
+- An HTTP MCP source (`url`) can connect without asking. For either transport, a dashboard source calls a tool only if the server declares `readOnlyHint: true`. The server supplies that hint and can be wrong.
+- Connector sources ask once per connector and tool. Refreshes run `claude -p` and can cost money.
+- File sources reject names that suggest secrets (`token`, `password`, `.env`). The check covers filenames only.
+- A custom board with `builtin = "agents"` needs confirmation for its spec path. The built-in `faceplate agents` reads sessions without asking. Its demo skips session files and Rex status queries.
+- Dashboard reads with `--json`, `--print` or `--follow` never prompt. Refreshes skip unconfirmed sources but can start approved programs, read files and contact HTTP servers.
+- `dash check` never prompts. It reads unseeded file sources and can run previously confirmed commands and previously confirmed custom session readers. It uses cached or seeded results for MCP and connector tools without contacting them. A seed replaces only the named source.
 - Actions run only when you pick one on purpose, with its key, a click or the command palette, and then answer y/N. Never during a refresh, never in `--print` or `--json`.
 - Server content is untrusted: App HTML is never run and control characters are stripped.
+
+For a static read on source builds, check `./target/debug/faceplate dash --help` for `--inspect` first. Where implemented, `./target/debug/faceplate dash --inspect NAME` describes the spec without fetching sources or verifying approvals. If unavailable, read the TOML directly.
 
 ![The read-only check before a board runs its commands](docs/media/confirm.png)
 

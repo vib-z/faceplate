@@ -1750,8 +1750,7 @@ impl Dash {
         // Hints: going back from a zoom, or the folded panels, then the table's.
         let mut hints: Vec<(&str, u8, Option<Hit>)> = vec![];
         if self.interactive && !self.print && self.popup.is_none() && self.charts.typing.is_none()
-            && self.dash.panels.get(self.focus).and_then(|p| p.id.as_deref()) == Some("inbox")
-            && crate::agents::stock(&self.dash) && self.len(self.focus) > 0
+            && self.stock_inbox(self.focus) && self.len(self.focus) > 0
         {
             hints.push(("Enter details", 3, Some(Hit::Press(KeyCode::Enter))));
         }
@@ -2006,13 +2005,15 @@ impl Dash {
         // Ratatui draws the marks over the title, a cell apart, so the title
         // is cut to the room they leave: corners, marks, gaps and its spaces.
         let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
-        // A title that repeats the board's is never drawn: it says nothing new.
+        let room = (r.width as usize).saturating_sub(taken + 4);
         let title = if same_words(&p.title, &self.dash.title) {
             String::new()
+        } else if let Some(title) = self.inbox_title(i, room) {
+            title
         } else {
-            display(&Value::String(p.title.clone()), &NumFmt::default())
+            let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+            if marks.is_empty() { title } else { charts::trunc(&title, room) }
         };
-        let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ => None,

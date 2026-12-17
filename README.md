@@ -1,19 +1,31 @@
 # <img src="docs/media/logo/faceplate-mark.svg" width="36" height="36" alt=""> faceplate
 
-Lost track of which of your coding agents is working, stuck or waiting on you? faceplate shows you, with no setup.
+Faceplate shows your Claude Code and Codex sessions in one terminal dashboard. See who needs an answer, who is still working and who has finished a turn. A supervising agent can read the same board as JSON. Add live data from MCP tools, commands and files with [one TOML file](docs/DASHBOARDS.md).
 
-Then put any live data beside them, from MCP tools, commands and files, on one board your agents read back as JSON and act on, within the limits you set. It is the live board you and your agents both work from.
-
-<img src="docs/media/agents.gif" width="640" alt="faceplate agents: one session needs you, one waits for your reply, five are working, with today's cost and the latest tool calls (made-up sessions from --demo)">
+On macOS, install with Homebrew. For Linux or Cargo, see [Install](#install).
 
 ```sh
 brew install vib-z/tap/faceplate
+faceplate agents --demo
 ```
 
+The demo runs offline with seven made-up sessions. It needs no account and reads no session files. In **Sessions**, Claude Code on `billing-api` needs you. Codex on `web-app` is **waiting for you**. The other five are working.
+
+<img src="docs/media/agents.gif" width="640" alt="faceplate agents: one session needs you, one waits for your reply, five are working, with today's cost and the latest tool calls (made-up sessions from --demo)">
+
+Press `q` to quit. With `jq`, pick out the waiting turn from the same demo.
+
 ```sh
-faceplate agents         # your own coding agents, zero config
-faceplate dash gallery   # every panel kind on made-up data
+faceplate --json agents --demo | jq '[.agents.sessions[] | select(.state == "waiting for you") | {project, tool, state}]'
 ```
+
+```json
+[{"project":"web-app","tool":"Codex","state":"waiting for you"}]
+```
+
+Run `faceplate agents` to read your own local sessions. A `?` marks a guess. A long build can look like a permission prompt. The full board can show prompts, paths and tool arguments. Check it before sharing.
+
+**Source builds only.** Version 0.1.3 has no `--inbox`. From a [checkout with inbox support](docs/AGENTS-BOARD.md#inbox-from-source), run `./target/debug/faceplate agents --demo --inbox` after `cargo build --locked`. See [how to read the shortlist as JSON](docs/AGENTS.md#read-the-inbox).
 
 ## Install
 
@@ -35,7 +47,7 @@ Or build it with cargo, Rust 1.90 or newer:
 cargo install --git https://github.com/vib-z/faceplate --locked
 ```
 
-Each installs one binary, `faceplate`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
+Each installs one binary, `faceplate`. Start with `faceplate agents --demo`. The gallery ships inside the binary. The recipes read files from the repo, so clone it to run them:
 
 ```sh
 git clone https://github.com/vib-z/faceplate
@@ -67,7 +79,7 @@ It runs on macOS and Linux. In an interactive terminal it draws live; outside Re
 
 The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture of what is happening, one they can both check and rely on before they act.
 
-faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.
+faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. Reading a board grants no permission to act. You choose and confirm each dashboard action.
 
 ## Try it in 30 seconds
 
@@ -77,7 +89,7 @@ faceplate is step one. You write one board in TOML. faceplate draws it for you i
    faceplate dash gallery
    ```
 
-2. A recipe. Recipes live in the repo and run a small simulator with Python 3, so clone it first. faceplate shows you the exact command and asks y/N; press `y`:
+2. A recipe. Recipes live in the repo and run a small simulator with Python 3, so clone it first. Review the exact command and folder before deciding whether to confirm:
 
    ```sh
    git clone https://github.com/vib-z/faceplate && cd faceplate
@@ -153,7 +165,7 @@ hc run --bg --name board faceplate --inline dash herdr.toml
 hc attach board
 ```
 
-The first open asks whether `hc ls --json` only reads; press `y`.
+On first open, check the command and folder before confirming `hc ls --json`.
 
 A market board with an order book, depth and a trade tape (`recipes/trading-desk.toml`):
 
@@ -232,6 +244,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - [docs/DASHBOARDS.md](docs/DASHBOARDS.md): the dashboard spec, every kind's fields, sources, actions, layout and motion
 - [docs/GALLERY.md](docs/GALLERY.md): every kind drawn at three sizes
 - [docs/RECIPES.md](docs/RECIPES.md): the 33 recipes, and checked sources for Vercel, PostHog, Linear, Gmail, Google Calendar and more
+- [The agents board](docs/AGENTS-BOARD.md) explains session states, guesses and privacy.
 - [docs/AGENTS.md](docs/AGENTS.md): reading boards from an agent
 - [DESIGN.md](DESIGN.md): data flow, the A2UI mapping for tool results, and the safety rules
 - [boards/](boards/README.md): boards people shared, and how to share yours

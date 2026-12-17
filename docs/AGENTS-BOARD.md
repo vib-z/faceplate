@@ -1,16 +1,47 @@
 # The agents board
 
-```sh
-faceplate agents
-```
+[Install Faceplate](../README.md#install), then try the offline demo. You need no account or dashboard file.
 
-It shows the Claude Code and Codex sessions on this machine: which are working, which wait for your reply, and which look stuck on a prompt. It needs no spec file and asks no questions. Sessions that need you sort to the top.
+```sh
+faceplate agents --demo
+```
 
 ![faceplate agents --demo](media/agents.gif)
 
-The recording is `faceplate agents --demo`, made-up sessions that move. It reads no session file.
+In this recording, Claude Code on `billing-api` needs attention. Codex on `web-app` is waiting for your next turn. Press `q` to quit the board. To see the waiting sessions as JSON, use `jq`.
 
-## What it shows
+```sh
+faceplate --json agents --demo | jq '[.agents.sessions[] | select(.state == "waiting for you") | {project, tool, state}]'
+```
+
+For your own sessions, run `faceplate agents`. It reads local files without asking. Check the [privacy notes](#privacy) before sharing your screen.
+
+## Inbox from source
+
+The inbox requires a checkout that includes `--inbox`. Release 0.1.3 does not include it. From the repository root, build once and use the binary you just built.
+
+```sh
+cargo build --locked
+./target/debug/faceplate agents --demo --inbox
+```
+
+The demo shows just `billing-api` and `web-app`. Press `q`, then read the same two rows with `jq`.
+
+```sh
+./target/debug/faceplate --json agents --demo --inbox | jq '.agents.inbox | map({project, tool, priority, reason, signal, guess})'
+```
+
+Drop `--demo` to check local sessions. Use `--since 3d` to widen the search. The inbox skips working and idle sessions and sorts the rest by priority, oldest activity first within each group.
+
+| Priority | What to check |
+|---|---|
+| `needs_you` | Look for a pending question, a recorded approval request or a Rex pane reporting blocked or error. |
+| `possible` | A tool went quiet. Check whether it is still running before assuming it needs permission. |
+| `waiting` | Check the last turn. The agent may simply have finished. |
+
+Age measures time since the last activity. A pending prompt can be older than the most recent activity. An empty inbox can mean no sessions were found in the window or that none of those seen need attention. Read `.agents.note` to tell these cases apart. See [the JSON guide](AGENTS.md#read-the-inbox) for a read-only handoff.
+
+## What the full board shows
 
 - A headline row: how many sessions need you, are working, and wait for your reply, and the cost today.
 - A table of sessions: state, project (the folder name), how long since the session last changed, a short title, the agent (Claude Code or Codex), the last tool it called, its git branch, its model and the context it used.
@@ -25,7 +56,7 @@ Cost today adds up the cost Claude Code records for each session on the board th
 
 - `--since 3d` shows sessions changed in the last 3 days. The default is 24 hours.
 - `--demo` draws the board on made-up data, for screenshots and recordings.
-- `faceplate --json agents` prints the board as JSON for agents. Beside the usual `panels` and `sources`, `agents` holds every session (`tool`, `project`, `cwd`, `branch`, `model`, `state`, `guess`, `signal`, `age`, `active_at`, `last_tool`, `context_tokens`, `cost_usd`, `title`), a `summary` with the counts, and the recent `calls`.
+- `faceplate --json agents` prints the board as JSON for agents. Beside the usual `panels` and `sources`, `agents` holds every session in `.agents.sessions` (`id`, `tool`, `project`, `cwd`, `branch`, `model`, `state`, `guess`, `signal`, `age`, `active_at`, `last_tool`, `context_tokens`, `cost_usd`, `title`), a `summary` with the counts, and the recent `calls`.
 - `faceplate --print agents` draws it once as text. `--follow` works as for any board.
 
 The board refreshes every 2 seconds. A board of your own can use the same source:
@@ -45,30 +76,32 @@ refresh_every = "2s"
 - Claude Code: `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/*.jsonl`.
 - Codex: `${CODEX_HOME:-~/.codex}/sessions/**/rollout-*.jsonl`, and `session_index.jsonl` beside it for session names.
 
-It reads regular files and skips links, pipes and devices. Files changed within `--since` count, newest ahead, at most 40. From each file it reads the opening 64 KB (for the opening prompt) and the last 256 KB (for everything else), however large the file is. A line that is not JSON, or that the window cuts, is skipped.
+It reads regular files and skips links, pipes and devices. Files changed within `--since` count, newest ahead, at most 40. From each file it reads the opening 64 KiB (for the opening prompt) and the last 256 KiB (for everything else), however large the file is. A line that is not JSON, or that the window cuts, is skipped.
 
 On the Mac it was built on, with 2,791 Claude Code session files (13 GB with their subagent files) and 3,209 Codex files, one read of the 40 newest sessions took 92 to 175 ms in a release build, with a 24 hour or a 30 day window. Inside Rex, the opening read waits about 1.2 s for Rex's pane states (never more than 1.5 s); later reads use the latest answer while Rex is asked again in the background.
 
 ## States
 
-Each rule is checked in this order. "Quiet" is the time since the session file last changed.
+Faceplate checks the file rules in this order. A matching Rex state can override them. "Quiet" is the time since the session file last changed.
 
 | State | When |
 |---|---|
-| ▲ needs you | A tool call has no result and it asks you something (`AskUserQuestion`, `ExitPlanMode`, Codex's `request_user_input`) or Codex recorded an approval request. |
+| ▲ needs you | Codex recorded an approval request for a pending call, or a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`) is pending after more than 3 quiet seconds. |
 | ○ idle | Quiet for more than 30 minutes. |
 | ◐ working | Quiet for 10 seconds or less. |
-| ▲ needs you? | A tool call has had no result for more than 60 seconds. That is likely a permission prompt, so it is a guess, and the board marks it with `?` (`guess` is true in `--json`). It does not apply when Claude Code runs with permissions bypassed, or to tools that run long on their own (`Task`, `Agent`, `Workflow`). |
+| ▲ needs you? | A tool call has no result after more than 60 quiet seconds. It might be a permission prompt, and the board marks it with `?` (`guess` is true in `--json`). It does not apply when Claude Code runs with permissions bypassed, or to tools that run long on their own (`Task`, `Agent`, `Workflow`). |
 | ◐ working | A tool call is running, or your prompt or a tool result was the last thing written. |
-| ● waiting for you | The assistant replied and the turn ended, or you interrupted it. |
+| ● waiting for you | The assistant replied, you interrupted the turn, or the reader could not identify the last turn. |
 
-The file alone cannot tell a permission prompt from a command that runs for minutes, such as a long build, hence the `?`. Rex can: a state from Rex, or an explicit question or approval request, is a plain `needs you`.
+A long build can look like a permission prompt. Only that inferred need gets `guess: true`. Even with `guess: false`, missing or truncated events can leave the reader with an incomplete picture. Check the original session before deciding what to do.
 
 ### Inside Rex
 
 When it runs in a Rex terminal, the board also asks Rex for each pane's state, as `faceplate rex-status --json` gives it (OSC 7501). A pane running Claude Code or Codex in the same folder as a session is matched to the newest such session. For a matched session Rex's word wins: `working` is working, `blocked` or `error` is needs you, `idle` or `done` is waiting for you (idle after 30 quiet minutes). The `signal` field in `--json` says which one decided: `rex` or `file`. Asking Rex runs the `rex` command, at most every 5 seconds, in the background, and stops it after 1.5 seconds.
 
 ## Privacy
+
+The full board and JSON can reveal opening prompts, working directories and tool arguments. The inbox omits titles, working directories, branches, transcripts, tool calls and search paths. Project names and session IDs can still identify work. Neither view can send a reply or grant approval.
 
 - It reads local files, in the folders above and nowhere else.
 - It sends nothing anywhere and opens no network connection.

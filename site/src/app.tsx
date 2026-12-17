@@ -211,6 +211,7 @@ export function App() {
               <div class="hero__links">
                 <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
                 <a href="#kinds">Browse {nk} panel kinds</a>
+                <a href="rehearse.html">Find the bug in a sample checkout</a>
               </div>
             </div>
           </div>

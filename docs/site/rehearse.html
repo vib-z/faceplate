@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Faceplate Rehearsal</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f4ec;color:#1a2d2a;margin:0 auto;padding:clamp(16px,4vw,52px);max-width:1140px;font:16px/1.45 system-ui;overflow-wrap:anywhere}
+header,.row,button{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #c8c9bf;padding-bottom:14px;flex-wrap:wrap}
+header,small,h2,code{font:600 13px/1.5 ui-monospace,monospace}
+header b:before{content:"";display:inline-block;background:#14604e;width:14px;height:14px;vertical-align:-2px;margin-right:8px;box-shadow:inset 0 0 0 3px #14604e,inset 0 0 0 5px #f6f4ec}
+h1{margin:26px 0 8px;font-size:clamp(34px,4.8vw,58px);line-height:1.05;letter-spacing:-.05em}
+h2{margin:0;text-transform:uppercase;letter-spacing:.07em}
+p{max-width:77ch;margin:8px 0 18px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.38fr);gap:16px;margin:24px 0 18px}
+section,article{border-radius:14px;padding:clamp(16px,2.3vw,26px)}
+section{background:#fffefa;border:1px solid #d5d6cd}
+article{background:#15262a;color:#f8faf4;display:flex;flex-direction:column;gap:15px}
+article small{color:#b2cfc9}
+article[data-state=match] strong{color:#92eac9}
+article[data-state=different] strong{color:#ffbf7f}
+article strong{display:block;font-size:clamp(24px,2.6vw,34px);letter-spacing:-.03em;line-height:1.15}
+article .row{align-items:start;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-block:1px solid #3c5255;padding:16px 0}
+#reason{margin:auto 0 0}
+button{color:inherit;text-align:left;font:inherit;cursor:pointer;background:transparent;border:1px solid #cdd2ca;border-radius:8px;min-height:48px;padding:10px 12px;width:100%}
+button:hover{background:#f1f5ec;border-color:#536d67}
+button:focus-visible{outline:3px solid #2356ad;outline-offset:3px}
+button[aria-pressed=true]{border-color:#14604e;background:#edf6ef;box-shadow:0 0 0 1px #14604e}
+button span{min-width:0}
+button small{display:block;color:#495e57}
+#switches button{margin-top:12px;font-weight:600}
+#switches button:after{content:"Off";font-size:14px;border:1px solid #b1bdb4;border-radius:16px;padding:4px 10px}
+#switches button[aria-pressed=true]:after{content:"On";background:#14604e;color:white;border-color:#14604e}
+#sets{font-weight:650;font-size:19px;white-space:pre-line}
+#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:14px 0}
+#grid b{font-size:14px;color:#17604d}
+#grid [data-state=different] b{color:#974012}
+#grid [data-state=unknown] b,#grid [data-state=unstable] b{color:#6c536c}
+footer{margin-top:20px;color:#495e57;font-size:14px}
+code{white-space:pre-wrap}
+@media(max-width:720px){main,#grid{grid-template-columns:minmax(0,1fr)}.row{flex-wrap:wrap}article .row{grid-template-columns:minmax(0,1fr)}#grid button{font-size:14px}}
+</style>
+<header><b>FACEPLATE / REHEARSAL</b><span id="source"></span></header>
+<h1>Which changes break the check?</h1>
+<p id="intro">Switch changes on or off to compare recorded outcomes. No code runs from the branches in this report.</p>
+<noscript>Enable JavaScript for the interactive report or run faceplate rehearse in a terminal.</noscript>
+<main>
+  <section><h2>Choose changes</h2><div id="switches"></div></section>
+  <article aria-live="polite" aria-atomic="true">
+    <h2 id="state"></h2>
+    <div class="row"><div><small id="want">Expected</small><strong id="expected"></strong></div>
+    <div><small id="got">Observed</small><strong id="observed"></strong></div></div>
+    <div id="reason"></div>
+  </article>
+</main>
+<section>
+  <h2 id="verdict"></h2>
+  <p id="sets"></p>
+  <div class="row"><h2>All combinations</h2><small id="counts"></small></div>
+  <div id="grid"></div>
+  <small id="guide">Select a row to inspect it. Each verdict needs at least two complete, consistent readings.</small>
+</section>
+<footer><div id="footnote"></div><code id="ids"></code></footer>
+<script>
+const report = {"changes":["background-save","quick-confirm","compact-view"],"commits":["0d90fe242d567e5548a73714268fffc4a1ff8ca4","4b1f492d9c58a2812d4f95c5fb628060883d7764","cd4db84bab21d69c70344667123c40f73917c82b","c43dc330eff8d009050ba3e3d54660e78e631aa4"],"expected":"Fern Park","cases":[{"mask":0,"attempts":2,"state":"match","observed":"Fern Park","issues":[]},{"mask":1,"attempts":2,"state":"match","observed":"Fern Park","issues":[]},{"mask":2,"attempts":2,"state":"match","observed":"Fern Park","issues":[]},{"mask":3,"attempts":2,"state":"different","observed":"North Pier","issues":[]},{"mask":4,"attempts":2,"state":"match","observed":"Fern Park","issues":[]},{"mask":5,"attempts":2,"state":"match","observed":"Fern Park","issues":[]},{"mask":6,"attempts":2,"state":"match","observed":"Fern Park","issues":[]},{"mask":7,"attempts":2,"state":"different","observed":"North Pier","issues":[]}],"minimal":[3],"demo":true};
+const {changes, cases, minimal, demo} = report;
+const byId = id => document.getElementById(id);
+const write = (id, text) => { byId(id).textContent = text; };
+const names = mask => changes.filter((_, i) => mask & (1 << i)).join(' + ') || 'Base';
+const labels = {match:'Match', different:'Different', unstable:'Unstable', unknown:'Unknown'};
+const attempts = row => row.attempts + (row.attempts === 1 ? ' attempt' : ' attempts');
+let selected = demo ? cases.length - 1 : minimal[0] ?? cases.find(c => c.state !== 'match')?.mask ?? 0;
+write('source', demo ? 'RECORDED SAMPLE' : 'LOCAL REPORT');
+if (demo) {
+  document.querySelector('h1').textContent = 'Three checks passed. Wrong locker.';
+  write('intro', 'You changed pickup from North Pier to Fern Park. Each change passed on its own. Switch one off to see which receipt you would get.');
+  write('want', 'Selected locker');
+  write('got', 'Booked locker');
+  write('footnote', 'Sample checkout recorded on a controlled clock. Switching changes reads the saved results. No real orders were placed.');
+}
+write('counts', cases.length + ' combinations · ' + cases.reduce((n,c) => n + c.attempts, 0) + ' attempts');
+if (minimal.length) {
+  write('verdict', 'Minimal failing sets');
+  write('sets', minimal.map(names).join('\n'));
+  write('guide', 'Each set failed consistently. The base and every smaller subset of that set matched. Select a row to inspect it.');
+} else {
+  write('verdict', 'Finding');
+  write('sets', cases[0].state !== 'match' ? 'Check the base before attributing a difference.' :
+    cases.every(c => c.state === 'match') ? 'Every combination matched.' : 'Insufficient evidence to isolate the difference.');
+}
+if (report.commits.length) {
+  write('ids', report.commits.map((id,i) => (i ? changes[i-1] : 'Base') + '  ' + id).join('\n'));
+}
+function button(parent, name, hint, action) {
+  const el = document.createElement('button');
+  const text = document.createElement('span');
+  const note = document.createElement('small');
+  text.textContent = name;
+  note.textContent = hint;
+  text.append(note);
+  el.append(text);
+  el.addEventListener('click', action);
+  byId(parent).append(el);
+  return el;
+}
+const switches = changes.map((name,i) => {
+  const bit = 1 << i;
+  return button('switches', name, 'Alone · ' + labels[cases[bit].state], () => select(selected ^ bit));
+});
+const grid = cases.map(row => {
+  const el = button('grid', names(row.mask), attempts(row), () => select(row.mask));
+  el.dataset.state = row.state;
+  const label = document.createElement('b');
+  label.textContent = labels[row.state];
+  el.append(label);
+  return el;
+});
+function select(mask) {
+  selected = mask;
+  switches.forEach((el,i) => el.setAttribute('aria-pressed', String(Boolean(mask & (1 << i)))));
+  grid.forEach((el,i) => el.setAttribute('aria-pressed', String(mask === i)));
+  const row = cases[mask];
+  document.querySelector('article').dataset.state = row.state;
+  write('state', labels[row.state] + ' · ' + attempts(row));
+  write('expected', report.expected ?? 'Missing');
+  write('observed', row.observed ?? 'Unresolved');
+  let reason = names(mask);
+  if (demo) {
+    const save = mask & 1 ? 1100 : 90;
+    const book = mask & 2 ? 350 : 1500;
+    reason = book < save
+      ? 'Booked at ' + book + ' ms. The new locker was saved ' + (save - book) + ' ms too late.'
+      : 'Saved at ' + save + ' ms. Booking followed at ' + book + ' ms, after the new locker was stored.';
+  } else if (row.state === 'unknown') {
+    reason += ' · Missing or incomplete readings';
+  } else if (row.state === 'unstable') {
+    reason += ' · The readings disagree';
+  }
+  if (row.issues.length) reason += ' · ' + [...new Set(row.issues)].join(', ');
+  write('reason', reason);
+}
+select(selected);
+</script>
+</html>

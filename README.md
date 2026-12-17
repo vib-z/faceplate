@@ -35,6 +35,8 @@ The 0.1.3 release has neither flag. If either is missing, [build from a checkout
 
 Read the first [inbox item](docs/AGENTS.md#read-the-inbox) for its reason and signal. Redaction replaces projects and session IDs with aliases for this run. Tool names, counts, reasons and timing remain visible.
 
+**Test changes together.** Three branches pass on their own. Combine two and a pickup order goes to the wrong locker. [Rehearsal](docs/REHEARSE.md) compares repeated checks to find the smallest failing sets. From a checkout containing this command, run `cargo run --locked -- rehearse --demo`. Add `--html` and redirect to a file for an interactive, offline report.
+
 ## Install
 
 On macOS, with Homebrew:

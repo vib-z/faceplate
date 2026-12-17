@@ -6,6 +6,7 @@ mod dash;
 mod fleet;
 mod mcp;
 mod motion;
+mod rehearse;
 mod rex;
 mod settings;
 mod theme;
@@ -79,6 +80,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Find which combinations of local changes break a repeated check.
+    Rehearse(rehearse::Args),
     /// Show an MCP tool result (a CallToolResult, or just its content) from FILE or stdin.
     Render {
         file: Option<String>,
@@ -221,6 +224,9 @@ fn mode(cli: &Cli) -> Mode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Cmd::Rehearse(args) = &cli.cmd {
+        return rehearse::run(args, cli.json, cli.follow);
+    }
     if let Cmd::Dash { name: Some(name), inspect: true, .. } = &cli.cmd {
         return dash::inspect::show(name, cli.json);
     }
@@ -241,6 +247,7 @@ fn run(cli: Cli) -> Result<()> {
     }
     let palette = theme::Palette::resolve(cli.theme, &[&theme::user_config()?], cli.float)?;
     match &cli.cmd {
+        Cmd::Rehearse(_) => unreachable!(),
         Cmd::Render { file, title } => render(&cli, mode, palette, file.as_deref(), title.clone()),
         Cmd::Connect {
             url,

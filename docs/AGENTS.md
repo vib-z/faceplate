@@ -26,13 +26,15 @@ The result contains one Codex turn on `web-app`. Claude Code on `billing-api` ha
 
 ## Read the inbox
 
-Use the [source build](AGENTS-BOARD.md#inbox-from-source). Version 0.1.3 has no `--inbox`. From the checkout, take the first item in board order with `jq`.
+Use the [source build](AGENTS-BOARD.md#inbox-from-source). Version 0.1.3 has no `--inbox`. From the checkout, summarise one redacted snapshot with [triage.jq](../examples/triage.jq). Add `--follow` after `--json` for one summary per event.
 
 ```sh
-./target/debug/faceplate --json agents --demo --inbox | jq '.agents.inbox | map({project, tool, priority, reason, signal, guess}) | first // null'
+./target/debug/faceplate --json agents --demo --inbox --redact | jq -c --unbuffered -f examples/triage.jq
 ```
 
-An empty array gives `null`. Check `.sources` for errors and read `.agents.note` before reporting that nothing is pending. For local inboxes, check `.agents.coverage` too. Of the `scanned` files, `unknown` counts those without enough file or Rex evidence to identify a turn. They have no inbox row. The `omitted` files fell outside the scan limit. Either count can leave work unseen. New records can resolve unknown turns on the next refresh.
+Expect `demo`, one `needs_you` and one `waiting`. For local reads omit `--demo`. Check `status` before `counts` or `first`. Only a fresh, usable redacted inbox supplies rows. Missing coverage or nonzero `unknown`, `omitted` or `read_errors` gives `partial`. `read_errors` counts observed I/O failures. One directory error can hide many files. Report visible rows with that caveat.
+
+`no_sessions` means no files seen in the window. `empty` means files were scanned with no pending rows. Silence means no result. Check both pipeline exit codes.
 
 For the whole shortlist, this extract keeps five fields per row and returns `[]` for an empty inbox.
 
@@ -65,7 +67,7 @@ Order, note, error and recovery events can have three empty arrays. If either sn
 
 ### A read-only instruction for a coding agent
 
-> Read the demo inbox once. Report the first project, its reason and the signal behind it. Label guesses explicitly. If empty, report what the board says. If the read fails, report the error. Do not open other sessions, send replies, press keys or approve anything.
+> Summarise the redacted demo once. Report status, counts and the first tool, reason and signal if available. Label guesses and incomplete reads. Omit raw errors. Do not open other sessions, send replies, press keys or approve anything.
 
 ## Read a dashboard
 

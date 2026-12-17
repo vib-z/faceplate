@@ -37,6 +37,8 @@ Drop `--demo` to check local sessions. By default the inbox reads the 40 newest 
 
 Check Activity for coverage warnings. In local inbox JSON, `.agents.coverage.scanned` counts files selected within `--since`. The `unknown` count is part of `scanned`. It counts files where neither the records read nor a matching Rex state identified the turn. The `omitted` count covers other files in the window skipped because of the limit.
 
+`read_errors` counts observed I/O failures during discovery and reading. One directory failure can hide many files. A selected file can also count as unknown. Missing optional session roots are normal. Treat missing coverage fields or any nonzero `unknown`, `omitted` or `read_errors` as a partial scan, even when fresh. Keep the visible rows.
+
 An empty file or a title alone can leave the turn unknown. This does not mean the file is corrupt. The full board can show an unknown turn as waiting. The inbox leaves it out until it has evidence. A partial last line does not erase earlier complete records.
 
 Use `--since` to widen the time window and `--limit` to read more files. The local inbox accepts limits from 1 to 200, including with `--redact`. If files are still omitted at 200, check the older sessions directly.
@@ -71,6 +73,12 @@ Before sharing your screen or a JSON stream, add `--redact` to `--inbox`. Try it
 Look for “Redacted inbox” on screen or `.agents.redacted` set to `true` in JSON. Sessions with the same project folder name share a project alias. Each session keeps its own ID alias across refreshes, including when it leaves the inbox. Restarting Faceplate changes the aliases.
 
 Redaction does not guarantee anonymity. Viewers can still see the number of sessions, which ones belong together, the agent tool, priority, reason, signal and activity times.
+
+For a compact [read-only summary](AGENTS.md#read-the-inbox), run this from the checkout. Omit `--follow` for a snapshot. No output means no result, so never infer an empty inbox from silence.
+
+```sh
+./target/debug/faceplate --json --follow agents --demo --inbox --redact | jq -c --unbuffered -f examples/triage.jq
+```
 
 ## What the full board shows
 

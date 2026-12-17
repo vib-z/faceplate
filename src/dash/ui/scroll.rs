@@ -410,7 +410,7 @@ impl Dash {
                 let max = if rows > 0 { rows.saturating_sub(view) } else { lines.len().saturating_sub(1) };
                 (scroll, max, view)
             }
-            Some(Popup::Reader { scroll, .. }) => (scroll.get_mut(), rows.saturating_sub(view), view),
+            Some(Popup::Reader { scroll, .. } | Popup::Help { scroll }) => (scroll.get_mut(), rows.saturating_sub(view), view),
             Some(Popup::Confirm { scroll, review, .. } | Popup::ReadOnly { scroll, review, .. }) => {
                 let r = review.get();
                 (scroll, r.rows.saturating_sub(r.page), r.page)
@@ -789,6 +789,30 @@ mod board_tests {
         assert_eq!(d.page.get(), 0, "nothing behind a popup moves");
     }
 
+    #[test]
+    fn help_wheel_stops_at_the_edges_and_leaves_the_board_alone() {
+        let mut d = long();
+        d.batch(&[key('j')]);
+        let before = screen(&d, W, H);
+        d.batch(&[key('?')]);
+        let first = screen(&d, 54, 14);
+        let at = on_popup(&d);
+        d.batch(&down(at, 1));
+        let next = screen(&d, 54, 14);
+        assert_ne!(first, next);
+        let (_, top, view) = d.wheel.popup.get();
+        assert_eq!(top as i64, step(1, view));
+        d.batch(&ticks(MouseEventKind::ScrollUp, at, 30));
+        screen(&d, 54, 14);
+        assert_eq!(d.wheel.popup.get().1, 0);
+        d.batch(&[Event::Key(KeyEvent::from(KeyCode::End))]);
+        let last = screen(&d, 54, 14);
+        d.batch(&down(at, 30));
+        assert_eq!(screen(&d, 54, 14), last);
+        d.batch(&[key('?')]);
+        assert_eq!(screen(&d, W, H), before);
+    }
+
     fn on_popup(d: &Dash) -> (u16, u16) {
         (0..H)
             .flat_map(|y| (0..W).map(move |x| (x, y)))
@@ -907,7 +931,7 @@ mod board_tests {
         let help = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).find(|&(x, y)| d.hit_at(x, y) == Some(Hit::Help)).unwrap();
         d.batch_at(&[click(help)], t + Duration::from_millis(20));
         screen(&d, W, H);
-        assert!(matches!(d.popup, Some(Popup::Help)));
+        assert!(matches!(d.popup, Some(Popup::Help { .. })));
         d.batch_at(&down((W / 2, H / 2), 1), t + Duration::from_millis(40));
         assert_eq!(d.panels[0].offset, before);
     }

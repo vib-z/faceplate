@@ -1,19 +1,39 @@
 # <img src="docs/media/logo/faceplate-mark.svg" width="36" height="36" alt=""> faceplate
 
-Lost track of which of your coding agents is working, stuck or waiting on you? faceplate shows you, with no setup.
+Faceplate shows your Claude Code and Codex sessions in one terminal dashboard. See who needs an answer, who is still working and who has finished a turn. A supervising agent can read the same board as JSON. Add live data from MCP tools, commands and files with [one TOML file](docs/DASHBOARDS.md).
 
-Then put any live data beside them, from MCP tools, commands and files, on one board your agents read back as JSON and act on, within the limits you set. It is the live board you and your agents both work from.
-
-<img src="docs/media/agents.gif" width="640" alt="faceplate agents: one session needs you, one waits for your reply, five are working, with today's cost and the latest tool calls (made-up sessions from --demo)">
+On macOS, install with Homebrew. For Linux or Cargo, see [Install](#install).
 
 ```sh
 brew install vib-z/tap/faceplate
+faceplate agents --demo
 ```
 
+The demo runs offline with seven made-up sessions. It needs no account and reads no session files. In **Sessions**, Claude Code on `billing-api` needs you. Codex on `web-app` is **waiting for you**. The other five are working.
+
+<img src="docs/media/agents.gif" width="640" alt="faceplate agents: one session needs you, one waits for your reply, five are working, with today's cost and the latest tool calls (made-up sessions from --demo)">
+
+Press `q` to quit. With `jq`, pick out the waiting turn from the same demo.
+
 ```sh
-faceplate agents         # your own coding agents, zero config
-faceplate dash gallery   # every panel kind on made-up data
+faceplate --json agents --demo | jq '[.agents.sessions[] | select(.state == "waiting for you") | {project, tool, state}]'
 ```
+
+```json
+[{"project":"web-app","tool":"Codex","state":"waiting for you"}]
+```
+
+Run `faceplate agents` to read your own local sessions. A `?` marks a guess. A long build can look like a permission prompt. The full board can show prompts, paths and tool arguments. Check it before sharing.
+
+**Try the inbox.** Run `faceplate agents --help`. If it lists both `--inbox` and `--redact`, open the two-session demo with `faceplate agents --demo --inbox`. Press `q` to quit, then run `faceplate --json agents --demo --inbox --redact` for redacted JSON.
+
+The 0.1.3 release has neither flag. If either is missing, [build from a checkout](docs/AGENTS-BOARD.md#inbox-from-source) and check `./target/debug/faceplate agents --help` for both flags before trying the redacted demo.
+
+```sh
+./target/debug/faceplate --json agents --demo --inbox --redact
+```
+
+Read the first [inbox item](docs/AGENTS.md#read-the-inbox) for its reason and signal. Redaction replaces projects and session IDs with aliases for this run. Tool names, counts, reasons and timing remain visible.
 
 ## Install
 
@@ -35,7 +55,7 @@ Or build it with cargo, Rust 1.90 or newer:
 cargo install --git https://github.com/vib-z/faceplate --locked
 ```
 
-Each installs one binary, `faceplate`. The gallery ships inside it. The recipes read files from the repo, so clone it to run them:
+Each installs one binary, `faceplate`. Start with `faceplate agents --demo`. The gallery ships inside the binary. The recipes read files from the repo, so clone it to run them:
 
 ```sh
 git clone https://github.com/vib-z/faceplate
@@ -53,7 +73,7 @@ The repo is a Claude Code plugin with one skill that teaches an agent to install
 /plugin install faceplate@faceplate
 ```
 
-The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, about 20 KB, and that folder is all an install copies. Read the skill there first if you like.
+The plugin is the [plugins/faceplate/](plugins/faceplate/skills/faceplate/SKILL.md) folder, and that folder is all an install copies. Read the skill there first if you like.
 
 ## What it is
 
@@ -67,7 +87,7 @@ It runs on macOS and Linux. In an interactive terminal it draws live; outside Re
 
 The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture of what is happening, one they can both check and rely on before they act.
 
-faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.
+faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. Reading a board grants no permission to act. You choose and confirm each dashboard action.
 
 ## Try it in 30 seconds
 
@@ -77,7 +97,7 @@ faceplate is step one. You write one board in TOML. faceplate draws it for you i
    faceplate dash gallery
    ```
 
-2. A recipe. Recipes live in the repo and run a small simulator with Python 3, so clone it first. faceplate shows you the exact command and asks y/N; press `y`:
+2. A recipe. Recipes live in the repo and run a small simulator with Python 3, so clone it first. Review the exact command and folder before deciding whether to confirm:
 
    ```sh
    git clone https://github.com/vib-z/faceplate && cd faceplate
@@ -127,7 +147,7 @@ faceplate is step one. You write one board in TOML. faceplate draws it for you i
    ```
 
    ```sh
-   faceplate dash check board.toml   # validate, and dry-run every panel
+   faceplate dash check board.toml   # can run previously confirmed local commands
    faceplate dash board.toml
    ```
 
@@ -153,7 +173,7 @@ hc run --bg --name board faceplate --inline dash herdr.toml
 hc attach board
 ```
 
-The first open asks whether `hc ls --json` only reads; press `y`.
+On first open, check the command and folder before confirming `hc ls --json`.
 
 A market board with an order book, depth and a trade tape (`recipes/trading-desk.toml`):
 
@@ -184,12 +204,17 @@ Each panel carries a `summary`: the panel in one line, with numbers printed. Pan
 Each kind of source has its own gate:
 
 - `exec` sources ask you y/N once, on a prompt that shows the exact program, arguments and folder, and ask again if the command changes. A program or argument named like a writer (`rm`, `delete`, `send_*`) is refused when the board loads. That is a check on names, not a sandbox: a program you confirm runs with your permissions.
-- Connector sources ask once per connector and tool.
-- Direct MCP sources (`command` or `url`) start or connect to the server and call a tool only if the server marks it `readOnlyHint: true`. Any other tool is declined without asking.
-- File sources refuse a file whose name looks like it holds a secret (`token`, `password`, `.env`). That is a filename check, not a scan of the contents.
-- `--json`, `--print`, `--follow` and `dash check` never ask. They skip `exec` sources, MCP servers a board starts and connector tools you have not confirmed. An HTTP MCP server (`url`) starts no local process, so they still read it.
+- A local MCP server (`command`) needs its own confirmation before a dashboard starts it. Faceplate remembers the program path, arguments and folder separately from `exec`. Approval covers the path even if the executable is later replaced.
+- An HTTP MCP source (`url`) can connect without asking. For either transport, a dashboard source calls a tool only if the server declares `readOnlyHint: true`. The server supplies that hint and can be wrong.
+- Connector sources ask once per connector and tool. Refreshes run `claude -p` and can cost money.
+- File sources reject names that suggest secrets (`token`, `password`, `.env`). The check covers filenames only.
+- A custom board with `builtin = "agents"` needs confirmation for its spec path. The built-in `faceplate agents` reads sessions without asking. Its demo skips session files and Rex status queries.
+- Dashboard reads with `--json`, `--print` or `--follow` never prompt. Refreshes skip unconfirmed sources but can start approved programs, read files and contact HTTP servers.
+- `dash check` never prompts. It reads unseeded file sources and can run previously confirmed commands and previously confirmed custom session readers. It uses cached or seeded results for MCP and connector tools without contacting them. A seed replaces only the named source.
 - Actions run only when you pick one on purpose, with its key, a click or the command palette, and then answer y/N. Never during a refresh, never in `--print` or `--json`.
 - Server content is untrusted: App HTML is never run and control characters are stripped.
+
+For a static read on source builds, check `./target/debug/faceplate dash --help` for `--inspect` first. Where implemented, `./target/debug/faceplate dash --inspect NAME` describes the spec without fetching sources or verifying approvals. If unavailable, read the TOML directly.
 
 ![The read-only check before a board runs its commands](docs/media/confirm.png)
 
@@ -232,6 +257,7 @@ faceplate was called rex-mcp-view: on first run a `~/.config/rex-mcp-view` or `~
 - [docs/DASHBOARDS.md](docs/DASHBOARDS.md): the dashboard spec, every kind's fields, sources, actions, layout and motion
 - [docs/GALLERY.md](docs/GALLERY.md): every kind drawn at three sizes
 - [docs/RECIPES.md](docs/RECIPES.md): the 33 recipes, and checked sources for Vercel, PostHog, Linear, Gmail, Google Calendar and more
+- [The agents board](docs/AGENTS-BOARD.md) explains session states, guesses and privacy.
 - [docs/AGENTS.md](docs/AGENTS.md): reading boards from an agent
 - [DESIGN.md](DESIGN.md): data flow, the A2UI mapping for tool results, and the safety rules
 - [boards/](boards/README.md): boards people shared, and how to share yours

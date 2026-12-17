@@ -3,19 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>faceplate: the live board you and your agents both work from</title>
-<meta name="description" content="The live board you and your agents both work from: terminal dashboards in TOML, fed by MCP tools, commands and files. 92 panel kinds and 33 recipes, shown as the binary draws them.">
+<title>Faceplate | Terminal dashboards for Claude Code and Codex</title>
+<meta name="description" content="Find pending prompts and waiting turns across Claude Code and Codex. Explore a sample agent inbox, compare terminal and JSON views and try the offline demo.">
+<link rel="canonical" href="https://vib-z.github.io/faceplate/">
+<meta property="og:url" content="https://vib-z.github.io/faceplate/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="faceplate: the live board you and your agents both work from">
-<meta property="og:description" content="Terminal dashboards in TOML, fed by MCP tools, commands and files. You watch the board; your agents read the same board as JSON.">
-<meta property="og:image" content="https://vib-z.github.io/faceplate/social.png">
+<meta property="og:title" content="Faceplate | Terminal dashboards for Claude Code and Codex">
+<meta property="og:description" content="See which Claude Code and Codex sessions need attention. Explore the sample inbox in terminal and JSON views, then try the offline demo.">
+<meta property="og:image" content="https://vib-z.github.io/faceplate/agent-inbox.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="faceplate's mark and name over a live trading board drawn in the terminal">
+<meta property="og:image:alt" content="Faceplate logo and a sample inbox showing Claude Code on billing-api needing attention and Codex on web-app waiting.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://vib-z.github.io/faceplate/social.png">
-<meta name="twitter:title" content="faceplate: the live board you and your agents both work from">
-<meta name="twitter:description" content="Terminal dashboards in TOML, fed by MCP tools, commands and files. You watch the board; your agents read the same board as JSON.">
+<meta name="twitter:image" content="https://vib-z.github.io/faceplate/agent-inbox.png">
+<meta name="twitter:image:alt" content="Faceplate logo and a sample inbox showing Claude Code on billing-api needing attention and Codex on web-app waiting.">
+<meta name="twitter:title" content="Faceplate | Terminal dashboards for Claude Code and Codex">
+<meta name="twitter:description" content="See which Claude Code and Codex sessions need attention. Explore the sample inbox in terminal and JSON views, then try the offline demo.">
 <link rel="icon" href="favicon.svg?v=2" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png?v=2" type="image/png" sizes="32x32">
 <link rel="icon" href="favicon-16.png?v=2" type="image/png" sizes="16x16">
@@ -26,6 +29,26 @@
 </head>
 <body>
 <div id="app"></div>
+<main class="fallback">
+  <h1 class="mono">faceplate</h1>
+  <p>See which Claude Code and Codex sessions need attention in one terminal dashboard.</p>
+  <h2>Try the offline demo</h2>
+  <p>Install with Homebrew on macOS, then open seven sample sessions. Press <kbd>q</kbd> to quit.</p>
+  <pre>brew install vib-z/tap/faceplate
+faceplate agents --demo</pre>
+  <h2>Try the two-session inbox</h2>
+  <p>Run <code>faceplate agents --help</code>. If it lists both <code>--inbox</code> and <code>--redact</code>, use your installed copy.</p>
+  <pre>faceplate agents --demo --inbox</pre>
+  <p>If either flag is missing, as in the 0.1.3 release, build from the root of a checkout with both flags using Rust 1.90 or newer.</p>
+  <pre>cargo build --locked
+./target/debug/faceplate agents --demo --inbox</pre>
+  <p>Claude Code needs you on billing-api. Codex is waiting on web-app. Add <code>--redact</code> to replace project names and session IDs with aliases. Reasons, tools, counts and timing remain visible.</p>
+  <nav aria-label="Faceplate resources">
+    <a href="https://github.com/vib-z/faceplate">GitHub repository</a>
+    <a href="https://github.com/vib-z/faceplate/blob/main/docs/AGENTS-BOARD.md#inbox-from-source">Inbox guide</a>
+    <a href="https://github.com/vib-z/faceplate#install">Other install options</a>
+  </nav>
+</main>
 <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

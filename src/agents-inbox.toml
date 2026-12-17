@@ -1,0 +1,31 @@
+title = "Agent inbox"
+stale_after = "2s"
+
+[[source]]
+id = "agents"
+builtin = "agents"
+refresh_every = "2s"
+
+[[panel]]
+id = "inbox"
+title = "Inbox"
+source = "agents"
+kind = "table"
+size = "full"
+key = "id"
+columns = [
+  { path = "inbox[].label", title = "Priority" },
+  { path = "inbox[].display", title = "Project" },
+  { path = "inbox[].reason", title = "Reason" },
+  { path = "inbox[].age", title = "Ago", priority = 2 },
+  { path = "inbox[].tool", title = "Agent", priority = 3 },
+  { path = "inbox[].signal", title = "Signal", priority = 4 },
+]
+
+[[panel]]
+title = "Activity"
+source = "agents"
+kind = "text"
+value = "note"
+size = "full"
+height = 4

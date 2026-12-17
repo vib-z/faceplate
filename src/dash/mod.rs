@@ -12,6 +12,7 @@ pub mod command;
 mod follow;
 pub mod gallery;
 pub mod images;
+pub mod inspect;
 pub mod layout;
 pub mod library;
 pub mod mapping;
@@ -1105,7 +1106,7 @@ pub struct Options {
     pub print: bool,
     /// With `print`: JSON for agents instead of the drawn text.
     pub json: bool,
-    /// With `json`: keep running and print a line each time panels change.
+    /// With `json`, print the full board and follow changes to panels, source errors and inbox coverage.
     pub follow: bool,
     pub width: u16,
     /// `--minimal`: minimal chrome, whatever the board says.
@@ -1153,7 +1154,7 @@ pub fn open_board(name: &str, dash: Dashboard, o: &Options) -> Result<()> {
     d.interactive = !o.print && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     images::prefetch(&d, false);
     if o.follow {
-        return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), |_| true);
+        return follow::run(&mut d, Some(&name), &mut std::io::stdout().lock(), follow::stdout_connected());
     }
     let rt = tokio::runtime::Runtime::new()?;
     let (tx, rx) = channel::<Msg>();
@@ -1308,10 +1309,47 @@ fn handle_events(
     Ok(true)
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Freshness {
+    Fresh,
+    Stale,
+    VeryStale,
+    Refreshing,
+    Failed,
+    Missing,
+}
+
+impl SourceState {
+    fn health(&self, now: i64, every: Option<u64>, stale_after: u64) -> (Freshness, Option<u64>) {
+        let age = self.now.as_ref().map(|f| now.abs_diff(f.at.min(now)));
+        let state = if self.refreshing && !self.live {
+            Freshness::Refreshing
+        } else if self.error.is_some() {
+            Freshness::Failed
+        } else if let Some(secs) = age {
+            let secs = u128::from(secs);
+            let base = u128::from(every.unwrap_or(stale_after));
+            let warn = if every.is_some() { 2 * base } else { base };
+            if secs >= 5 * base {
+                Freshness::VeryStale
+            } else if secs >= warn {
+                Freshness::Stale
+            } else {
+                Freshness::Fresh
+            }
+        } else {
+            Freshness::Missing
+        };
+        (state, age)
+    }
+}
+
 /// The dashboard for agents: every panel's data as values, its summary (the
 /// line it draws when folded), its caption and error, and when each source
 /// was fetched.
 pub fn json_view(d: &Dash) -> Value {
+    let now = views::now();
     let panels: Vec<Value> = d
         .dash
         .panels
@@ -1351,6 +1389,7 @@ pub fn json_view(d: &Dash) -> Value {
                 "summary": d.panel_summary(i),
                 "caption": d.caption_text(i),
                 "error": error,
+                "source_id": p.source.map(|s| &d.dash.sources[s].id),
                 "source_error": source_error,
             });
             d.blocks_json(i, &mut o);
@@ -1363,11 +1402,15 @@ pub fn json_view(d: &Dash) -> Value {
         .iter()
         .zip(&d.sources)
         .map(|(s, st)| {
+            let (freshness, age_seconds) = st.health(now, s.every, d.dash.stale_after_secs);
             json!({
                 "id": s.id,
                 "from": s.fetch.describe(),
                 "fetched_at": st.now.as_ref().map(|f| f.at),
-                "age": st.now.as_ref().map(|f| views::ago(views::now() - f.at)),
+                "age": st.now.as_ref().map(|f| views::ago(now.saturating_sub(f.at))),
+                "age_seconds": age_seconds,
+                "has_data": st.now.is_some(),
+                "freshness": freshness,
                 "refresh_every": s.every,
                 "error": st.error,
             })
@@ -1382,7 +1425,7 @@ pub fn json_view(d: &Dash) -> Value {
     let mut out = json!({
         "title": d.dash.title,
         "updated": d.oldest(),
-        "age": d.oldest().map(|t| views::ago(views::now() - t)),
+        "age": d.oldest().map(|t| views::ago(now.saturating_sub(t))),
         "live_every": d.live_every(),
         "panels": panels,
         "sources": sources,
@@ -2694,6 +2737,58 @@ kind = "text"
             .block_on(fetch_local(&dash.sources[0], &dash.dir))
             .unwrap();
         assert_eq!(mapping::data_root(&result)["n"], 3);
+    }
+
+    #[test]
+    fn json_view_distinguishes_missing_data_from_a_failed_refresh() {
+        let (_, board) = load(fixtures().join("dash_local.toml").to_str().unwrap()).unwrap();
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        d.set_fetched(0, Fetched {
+            at: views::now(),
+            result: fetch(Fetch::File("local/orders.json".into())).unwrap(),
+        });
+        d.set_failed(0, "offline".into());
+        let v = json_view(&d);
+        assert_eq!(v["sources"][0]["freshness"], "failed");
+        assert_eq!(v["sources"][0]["has_data"], true);
+        assert_eq!(v["panels"][0]["source_id"], d.dash.sources[0].id);
+        assert_eq!(v["panels"][0]["data"]["value"], 4);
+        assert_eq!(v["sources"][1]["freshness"], "missing");
+        assert_eq!(v["sources"][1]["has_data"], false);
+        assert_eq!(v["sources"][1]["age_seconds"], Value::Null);
+    }
+
+    #[test]
+    fn json_view_tracks_retries_and_source_free_panels() {
+        let board = Dashboard::parse(r#"
+title = "Health"
+[[source]]
+id = "s"
+file = "sample.json"
+[[panel]]
+title = "Note"
+kind = "text"
+text = "Static"
+"#).unwrap();
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        d.set_failed(0, "offline".into());
+        let v = json_view(&d);
+        assert_eq!(v["panels"][0].get("source_id"), Some(&Value::Null));
+        assert_eq!(v["sources"][0]["freshness"], "failed");
+        assert_eq!(v["sources"][0]["has_data"], false);
+        assert_eq!(v["sources"][0].get("age_seconds"), Some(&Value::Null));
+        d.start_live(&[0]);
+        assert_eq!(json_view(&d)["sources"][0]["freshness"], "failed");
+        d.set_failed(0, "offline".into());
+        d.start_refresh(&[0]);
+        let v = json_view(&d);
+        assert_eq!(v["sources"][0]["freshness"], "refreshing");
+        assert_eq!(v["sources"][0]["error"], "offline");
+        d.set_fetched(0, Fetched { at: i64::MAX, result: json!({}) });
+        let v = json_view(&d);
+        assert_eq!(v["sources"][0]["freshness"], "fresh");
+        assert_eq!(v["sources"][0]["age_seconds"], 0);
+        assert_eq!(v["sources"][0]["error"], Value::Null);
     }
 
     #[test]

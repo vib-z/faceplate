@@ -513,7 +513,7 @@ mod tests {
     fn a_popup_holds_it() {
         let mut d = hover_board(100);
         d.key(KeyEvent::from(KeyCode::Char('?')));
-        assert_eq!(d.popup, Some(super::super::Popup::Help));
+        assert!(matches!(d.popup, Some(super::super::Popup::Help { .. })));
         at(&d, 10_000);
         assert_eq!(d.chrome_show(), Show::Full);
     }
@@ -572,7 +572,7 @@ mod tests {
         at(&d, 110);
         assert_eq!(d.chrome_show(), Show::Hidden);
         d.key(KeyEvent::from(KeyCode::Char('?')));
-        assert_eq!(d.popup, Some(super::super::Popup::Help));
+        assert!(matches!(d.popup, Some(super::super::Popup::Help { .. })));
     }
 
     #[test]

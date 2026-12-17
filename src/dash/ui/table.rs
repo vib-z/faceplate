@@ -327,6 +327,26 @@ pub(super) fn arrange(all: &mut HashMap<usize, Arrange>, i: usize, p: &Panel, da
 }
 
 impl Dash {
+    pub(super) fn stock_inbox(&self, i: usize) -> bool {
+        self.dash.panels.get(i).and_then(|p| p.id.as_deref()) == Some("inbox")
+            && crate::agents::stock(&self.dash)
+    }
+
+    pub(super) fn inbox_title(&self, i: usize, room: usize) -> Option<String> {
+        if self.print || !self.stock_inbox(i) || self.has_filter(i) || self.charts.typing == Some(i) {
+            return None;
+        }
+        let Ok(PanelData::Table { rows, .. }) = &self.panels[i].data else { return None };
+        let short = format!("{} · {} total", self.dash.panels[i].title, rows.len());
+        if Span::raw(&short).width() > room {
+            return None;
+        }
+        let needs = rows.iter().filter(|row| row["priority"] == "needs_you").count();
+        let verb = if needs == 1 { "needs" } else { "need" };
+        let full = format!("{short} · {needs} {verb} you");
+        Some(if Span::raw(&full).width() <= room { full } else { short })
+    }
+
     /// Evaluate one panel again after its sort or filter changed, keeping the
     /// selected row selected when it is still shown.
     pub(super) fn rearrange(&mut self, i: usize) {
@@ -954,6 +974,41 @@ columns = [
 
     fn press(d: &mut Dash, code: KeyCode) -> Option<Effect> {
         d.key(KeyEvent { code, modifiers: KeyModifiers::NONE, kind: KeyEventKind::Press, state: KeyEventState::NONE })
+    }
+
+    #[test]
+    fn inbox_title_counts_all_priorities_before_scrolling() {
+        let mut board = crate::agents::board(None, true).unwrap();
+        let inbox = Dashboard::parse(include_str!("../../agents-inbox.toml")).unwrap();
+        board.panels = inbox.panels;
+        let mut d = Dash::new(board, Palette::preset(Preset::Terminal), vec![]);
+        let data = serde_json::json!({"coverage": {"scanned": 9}, "inbox": [
+            {"id":"a", "display":"alpha", "priority":"waiting", "label":"Waiting"},
+            {"id":"b", "display":"bravo", "priority":"possible"},
+            {"id":"c", "display":"charlie", "priority":"needs_you"}
+        ]});
+        let result = serde_json::json!({"content": [{"type": "text", "text": data.to_string()}]});
+        d.set_fetched(0, Fetched { at: crate::views::now(), result });
+        d.hold_still();
+        let (_, s) = draw(&d, 36, 4);
+        assert!(s.starts_with("╭ Inbox · 3 total · 1 needs you "), "{s}");
+        assert!(!s.contains("charlie"));
+        let (_, s) = draw(&d, 24, 6);
+        assert!(s.starts_with("╭ Inbox · 3 total ─"), "{s}");
+        d.dash.panels[0].title = "Redacted inbox".into();
+        assert!(draw(&d, 36, 6).1.starts_with("╭ Redacted inbox · 3 total ─"));
+        for code in [KeyCode::Char('/'), KeyCode::Char('b'), KeyCode::Enter] {
+            press(&mut d, code);
+        }
+        let (_, s) = draw(&d, 54, 8);
+        assert!(s.contains("1 of 3") && !s.contains("total"), "{s}");
+        press(&mut d, KeyCode::Esc);
+        assert!(draw(&d, 54, 8).1.contains("3 total · 1 needs you"));
+        d.print = true;
+        assert!(!draw(&d, 54, 8).1.contains("total"));
+        d.print = false;
+        d.dash.spec = "custom.toml".into();
+        assert!(!draw(&d, 54, 8).1.contains("total"));
     }
 
     fn first_cells(d: &Dash) -> Vec<String> {

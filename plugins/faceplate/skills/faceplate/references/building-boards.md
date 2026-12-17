@@ -32,11 +32,12 @@ Paths read into the source's result: `a.b` is a field, `rows[].x` is a field of 
 
 - `file = "data.json"`: read, never written. Relative paths are from the spec's folder, and for a saved board that is the library folder, so `dash save` breaks them unless the data sits there too. Write paths in full for a board you will save. A file whose name looks like it holds a secret is refused; that is a filename check only.
 - `exec = ["program", "arg"]`: run with no shell, no stdin and a 20 second limit, from the spec's folder. It must only read. It runs only after the user's y/N for that exact program, arguments and folder. A program or argument named like a writer is refused, but that is a name check, not a sandbox.
-- `command = ["server", "args"]` and `tool = "name"`: a local MCP server over stdio. `url = "http://..."` with `tool` for streamable HTTP. No prompt: the tool is called only if the server marks it `readOnlyHint: true`, and declined otherwise.
-- `connector = "Name"` and `tool = "name"`: a claude.ai connector, called through one `claude -p` run limited to that tool. The user confirms each connector and tool once. Each refresh costs a Claude call, so keep `stale_after` long.
-- `args = { ... }` passes arguments to a tool. `refresh_every = "2s"` makes a file or exec source live; others refresh when `stale_after` passes.
+- `command = ["server", "args"]` with `tool = "name"` starts a local MCP server over stdio only after the owner confirms the resolved program, arguments and folder. An `exec` approval cannot authorise a server. `url = "http://..."` with `tool` connects over HTTP without a startup prompt. Either source calls only tools marked `readOnlyHint: true` by the server. Verify that you trust the server before connecting.
+- `connector = "Name"` with `tool = "name"` uses the local `claude -p` client. The user confirms each connector and tool once. Refreshes can cost money.
+- `builtin = "agents"` reads local Claude Code and Codex sessions after confirmation for the board's spec path. The reader accepts `since` and `refresh_every`. Session data stays out of the dashboard cache.
+- `args = { ... }` supplies tool arguments. Set `refresh_every` on a source or as a board default for periodic reads. Connector intervals have a five-minute minimum. Without an interval, check `stale_after` before assuming data is current.
 
-To learn a tool's result shape before writing panels, call it once and save the result, or browse it with `faceplate connect -- SERVER ARGS`.
+Prefer a synthetic result when designing panels. An explicit `faceplate connect -- SERVER ARGS` starts that program without the board's startup prompt.
 
 ## Panel kinds, by the question they answer
 
@@ -60,9 +61,13 @@ To learn a tool's result shape before writing panels, call it once and save the 
 
 ## Check before you hand it over
 
+For a static review, check `faceplate dash --help` first. On source builds implementing `--inspect`, use `faceplate dash --inspect board.toml` to read declarations without loading sources. This cannot establish approval or successful execution. If unsupported, review the TOML directly.
+
+Run these only when the user has authorised the source reads. `dash check` reads unseeded files and can run confirmed commands and custom session readers. It skips unconfirmed reads and uses cached or seeded data for MCP and connector tools. A seed replaces just that source for the check. Look for missing results even on exit code zero. A seeded pass verifies the mapping against the sample only. The print commands can refresh sources, including HTTP tools.
+
 ```sh
 faceplate dash check board.toml                       # every panel must say ok
-faceplate dash check board.toml --seed prs=prs.json   # stand in for a source you cannot call here
+faceplate dash check board.toml --seed stats=stats.json   # stand in for a source you cannot call here
 faceplate --print --width 60 dash board.toml          # see it narrow
 faceplate --print --width 160 dash board.toml         # and wide
 ```

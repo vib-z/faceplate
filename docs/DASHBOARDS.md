@@ -3,8 +3,9 @@
 A dashboard is one TOML file: the MCP tools to call, the panels to draw from their results, and the actions you may run. Put it in `~/.config/faceplate/dashboards/NAME.toml`, then:
 
 ```sh
+faceplate dash --inspect NAME # read the plan without fetching data (source build)
 faceplate dash NAME           # open it in a pane beside you
-faceplate dash check NAME     # validate, then dry-run every panel on the cached results
+faceplate dash check NAME     # test panels with data, including fresh local reads and approved commands
 faceplate dash check NAME --seed calendar=result.json   # dry-run on a result you already have
 faceplate dash save NAME FILE # check a spec, then keep it in the library (- reads stdin; --replace overwrites)
 faceplate dash gallery        # every panel kind on made-up data (docs/GALLERY.md); recipes/ has 33 ready dashboards
@@ -13,6 +14,14 @@ faceplate --json dash NAME    # for agents: every panel's data as JSON, stale so
 ```
 
 Ready sources for Vercel, PostHog, Wispr Flow, Google Calendar, Linear and Gmail are in [RECIPES.md](RECIPES.md).
+
+## Inspect an unfamiliar board
+
+From a source build, run `./target/debug/faceplate dash --inspect gallery/herdr.toml`. You can also pass a saved name, including `inspect`. Add `--json` before `dash` for the same [plan as JSON](AGENTS.md#inspect-before-opening).
+
+Inspection validates the TOML and lists sources, refresh intervals, panels and actions. It reads no source data, starts no commands or servers and leaves caches and saved boards alone. A board with no refresh timer can still fetch data when opened.
+
+Review the original file before running it. The plan shortens paths and URLs, omits arguments and leaves approvals unchecked. It cannot establish safety. In particular, `dash check` can read local files and run previously approved commands.
 
 ## The spec
 
@@ -470,18 +479,23 @@ Prints the dashboard as JSON after refreshing stale sources, the way `--print` p
   "age": "just now",
   "live_every": 5,                   // the shortest live interval in seconds, or null
   "panels": [
-    { "id": null, "title": "Revenue", "kind": "kpi",
+    { "id": null, "title": "Revenue", "kind": "kpi", "source_id": "orders",
       "data": { "value": 1196.0, "text": "$1,196.00" },
       "previous": 997.0, "caption": null, "error": null },
-    { "id": "orders", "title": "Orders", "kind": "table",
+    { "id": "orders", "title": "Orders", "kind": "table", "source_id": "orders",
       "data": { "columns": ["id", "customer", "total"], "rows": [["A-1001", "Ana Lima", "$49.00"]] },
       "previous": null, "caption": null, "error": null }
   ],
   "sources": [
-    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "age": "just now", "refresh_every": 5, "error": null }
+    { "id": "orders", "from": "file data/orders.json", "fetched_at": 1796524909, "age": "just now",
+      "age_seconds": 0, "has_data": true, "freshness": "fresh", "refresh_every": 5, "error": null }
   ]
 }
 ```
+
+Each panel’s `source_id` names its source or is null for a panel without one. The source’s `age_seconds` counts whole seconds since its last successful fetch, with future timestamps counted as zero. Without a successful fetch, `has_data` is false and `age_seconds` is null.
+
+The terminal and JSON use the same freshness rules. A manual refresh shows `refreshing`. A background fetch keeps the previous warning visible. A fetch error takes precedence over age and gives `failed`, even if `has_data` is true and panels still show the last good values. Otherwise a source without data is `missing`. A successful result starts `fresh`, becomes `stale` at twice `refresh_every` and `very_stale` at five times that interval. Without a live interval, the thresholds are `stale_after` and five times `stale_after`. JSON samples these fields at output. Age changes alone, including crossing a threshold, never trigger a `--follow` event.
 
 `data` by kind: kpi `{value, text}`, gauge `{value, max, text}`, bar, line, sparkline and pie `{points: [{label, value, text, rows}]}`, table `{columns, rows}`, list `{items: [{label, detail}]}`, text `{text}`. `value` is the number to compute with; `text` is what a person sees. `previous` is a KPI's or gauge's number in the last different result. `error` is the panel's error, or `refresh failed: ...` when it still shows older data. `data` is null when there is nothing to show.
 
@@ -2283,5 +2297,7 @@ At 120x30:
 Motion: in, the panels come in reading order, each with its own entrance, two frames apart (the last ones together after 16 frames) · update: none of its own, a resize is immediate · attention: none · rest, the grid. Reduced motion and `--print` show the rest frame.
 
 ## Keys and mouse
+
+Press `?` to open help. Scroll with ↑ and ↓, `k` and `j`, PgUp and PgDn or the mouse wheel. Home returns to the top. End jumps to the bottom, where you can find panel shortcuts and board actions when available. Press `?` or Esc to return to the board, then `q` to quit.
 
 Tab and Shift-Tab move between panels, and on into the next page when a dashboard has pages; `1` to `9` open a page. `z` zooms the focused panel (or double-click its title) and `m` opens a folded panel. `:` or Ctrl-P opens the command palette: type part of a name to find a panel, an action or a key, then Enter runs it (a folded panel opens zoomed). Each match shows the key that does the same thing. Arrows select a bar, point or row, and the panel's bottom edge shows its exact value. Enter (or a double-click) opens the inspector: every field of the selected row as `key  value` lines. A long value wraps under its value column; a list of numbers shows its shape and range (`▁▂▄▆█ 20 values · 23.03–25.26`) above every number; a list of objects shows one item a row (`• symbol ACME · last 176.83`). From 100 columns it is a drawer over the right half, so the panels stay in sight; narrower, it takes the width. `[` and `]` move to the previous and next row, `c` copies the row (title first, then `key: value` lines) to the clipboard, a click on a `.md` path in it opens the reader, and Esc closes it. `r` (or the ⟳ button) refreshes everything, `R` the focused panel's source. Action keys and buttons sit in the footer, `/` filters the focused panel, `@` opens the message and toast log, `?` lists every key, and `q` quits. Hovering shows a value. Click a bar, point or row to select it. A second single click clears the highlight and hover caption and keeps the row for the next arrow key. Move the pointer to show the hover caption again. If a refresh replaces every row, click a row to pick it, even if it is already lit. A click away from the rows, including a panel title or a number in the strip, also clears the highlight. The wheel scrolls the table or list under the pointer without moving the selection. A notch moves a short view one row and a long one, or the board, three; a fast swipe goes a little further, never more than a third of the view at once. One swipe stays on what it started on, even as the board moves under a still pointer, until the wheel rests for 150 ms or a key is pressed; when that panel reaches its end the swipe stops there, and the next one scrolls the board. Shift with the wheel, or a sideways swipe, moves a table too wide for its columns one column at a time. Whatever scrolls shows a thin bar on its edge for about a second. On a chart with several series, a legend click or 1 to 9 hides or shows one (on a dashboard without pages). On a heatmap or calendar, left and right move across the grid. On a table, `s` or a header click sorts. A click on a `.md` path opens the reader, and so does `read <path>` in the palette (`:`), which lists the `.md` paths drawn on screen when it opens; in the reader ↑ ↓ PgUp PgDn Home End and the wheel scroll, and Esc goes back. Esc backs out: it closes a popup, clears a filter or leaves zoom, and never quits; only `q` (or Ctrl-C) quits.

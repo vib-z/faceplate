@@ -54,8 +54,8 @@ struct Cli {
     /// each source's fetch time) instead of the drawn text. Implies --print.
     #[arg(long, global = true)]
     json: bool,
-    /// With --json and `dash NAME`: keep running and print one JSON line each
-    /// time panels change (after one line with every panel), until killed.
+    /// With --json and `dash NAME` or `agents`, print one full snapshot, then one line
+    /// per change to panels, source errors or inbox coverage. Stop with Ctrl+C.
     #[arg(long, global = true, requires = "json")]
     follow: bool,
     /// Width for --print.
@@ -139,6 +139,9 @@ enum Cmd {
         /// With `check`: seed a source's cache with a result you already have, as ID=FILE.
         #[arg(long)]
         seed: Vec<String>,
+        /// Describe a dashboard spec without fetching any source or running a command.
+        #[arg(long, requires = "name", conflicts_with_all = ["target", "file", "replace", "seed", "follow"])]
+        inspect: bool,
     },
     /// Your Claude Code and Codex sessions on this machine: who is working, who
     /// waits for you, who needs you. Reads local session files and sends nothing.
@@ -149,6 +152,15 @@ enum Cmd {
         /// Made-up sessions that move, for screenshots. Reads no session file.
         #[arg(long)]
         demo: bool,
+        /// Show only requests, possible prompts and waiting turns, without logs.
+        #[arg(long)]
+        inbox: bool,
+        /// Local inbox only. Scan the newest N files within --since (1 to 200, default 40).
+        #[arg(long, requires = "inbox", conflicts_with = "demo", value_parser = clap::value_parser!(u16).range(1..=200))]
+        limit: Option<u16>,
+        /// Replace inbox projects and session IDs with aliases for this run.
+        #[arg(long, requires = "inbox")]
+        redact: bool,
     },
     /// Every pane of this Rex session: state (OSC 7501), message, title and program.
     /// The agent board reads it: `exec = ["faceplate", "rex-status", "--json"]`.
@@ -209,6 +221,9 @@ fn mode(cli: &Cli) -> Mode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Cmd::Dash { name: Some(name), inspect: true, .. } = &cli.cmd {
+        return dash::inspect::show(name, cli.json);
+    }
     let print_only = match &cli.cmd {
         Cmd::Save { .. } => true,
         Cmd::RexStatus { .. } => true,
@@ -271,6 +286,7 @@ fn run(cli: Cli) -> Result<()> {
             file,
             replace,
             seed,
+            ..
         } => match (name.as_deref(), target) {
             (None, _) if mode == Mode::Print => dash::library::print(),
             (None, _) => dash::library::pick(&dash::Options {
@@ -319,9 +335,12 @@ fn run(cli: Cli) -> Result<()> {
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
         },
-        Cmd::Agents { since, demo } => agents::open(
+        Cmd::Agents { since, demo, inbox, redact, limit } => agents::open(
             since.as_deref(),
             *demo,
+            *inbox,
+            *redact,
+            *limit,
             &dash::Options {
                 theme: cli.theme,
                 float: cli.float,

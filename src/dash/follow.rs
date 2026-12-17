@@ -1,6 +1,8 @@
 //! `--json --follow`: a dashboard for an agent that waits on changes. One
-//! JSON line with every panel, then one line each time panels change, until
-//! killed. Nothing is drawn.
+//! JSON line with every panel, then one per panel, error or inbox coverage change.
+//! Nothing is drawn.
+
+mod inbox;
 
 use super::model::PanelData;
 use super::ui::Dash;
@@ -11,13 +13,50 @@ use std::io::Write;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+#[derive(PartialEq)]
+struct SeenPanel {
+    data: Option<Result<PanelData, String>>,
+    error: Value,
+    source_error: Value,
+    group_data_or_status: Value,
+}
+
 /// What the agent last saw: each panel's data, error, source error and
 /// picture status, and each source's error (a source with no panel can fail
 /// too).
-type Seen = (
-    Vec<(Result<PanelData, String>, Value, Value, Value)>,
-    Vec<Value>,
-);
+struct Seen {
+    panels: Vec<SeenPanel>,
+    errors: Vec<Value>,
+    inbox: Option<Vec<Value>>,
+    coverage: Option<Value>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn stdout_connected() -> impl FnMut(usize) -> bool {
+    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::unix::fs::FileTypeExt;
+
+    let stdout = std::io::stdout();
+    let pipe = stdout.as_fd().try_clone_to_owned()
+        .and_then(|fd| std::fs::File::from(fd).metadata())
+        .is_ok_and(|meta| meta.file_type().is_fifo());
+    move |_| {
+        if !pipe {
+            return true;
+        }
+        // Darwin needs write interest to report a hangup. A full pipe can
+        // lack POLLOUT while the reader is still connected.
+        let mut fd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        // SAFETY: poll receives one live, writable pollfd and a zero timeout.
+        let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+        ready <= 0 || fd.revents & (libc::POLLERR | libc::POLLHUP) == 0
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) fn stdout_connected() -> impl FnMut(usize) -> bool {
+    |_| true
+}
 
 /// Follow `d`, writing lines to `out` while `more(change lines so far)`
 /// holds. `cache` names the dashboard whose cache each fetch updates.
@@ -92,34 +131,43 @@ fn emit(out: &mut dyn Write, v: &Value) -> Result<bool> {
 fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
     let mut view = json_view(d);
     let panels = view["panels"].as_array().cloned().unwrap_or_default();
-    let now: Seen = (
-        d.panels
+    let inbox = inbox::snapshot(d, &view);
+    let now = Seen {
+        panels: d.panels
             .iter()
             .zip(&panels)
             .zip(&d.dash.panels)
-            .map(|((ps, p), spec)| {
-                (
-                    ps.data.clone(),
-                    p["error"].clone(),
-                    p["source_error"].clone(),
-                    // A tab group's data is its tabs' counts, read from the
-                    // panels it holds: that is what changes.
-                    if spec.blocks.group.is_some() { p["data"].clone() } else { p["data"]["status"].clone() },
-                )
+            .map(|((ps, p), spec)| SeenPanel {
+                data: (inbox.is_none() || p["id"] != "inbox").then(|| ps.data.clone()),
+                error: p["error"].clone(),
+                source_error: p["source_error"].clone(),
+                group_data_or_status: if spec.blocks.group.is_some() { p["data"].clone() } else { p["data"]["status"].clone() },
             })
             .collect(),
-        view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
-    );
+        errors: view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
+        coverage: inbox.as_ref().and_then(|_| view["agents"].get("coverage")).cloned(),
+        inbox,
+    };
     let event = match seen.replace(now) {
         None => "full",
         Some(before) => {
             let after = seen.as_ref()?;
-            let changed: Vec<Value> = (0..after.0.len())
-                .filter(|&i| before.0.get(i) != after.0.get(i))
+            let changed: Vec<Value> = (0..after.panels.len())
+                .filter(|&i| {
+                    before.panels.get(i) != after.panels.get(i)
+                        || (panels[i]["id"] == "inbox" && before.inbox != after.inbox)
+                })
                 .map(|i| panels[i].clone())
                 .collect();
-            if changed.is_empty() && before.1 == after.1 {
+            if changed.is_empty()
+                && before.errors == after.errors
+                && before.inbox == after.inbox
+                && before.coverage == after.coverage
+            {
                 return None;
+            }
+            if let Some(rows) = &after.inbox {
+                view["inbox_changes"] = inbox::changes(before.inbox.as_deref(), rows);
             }
             view["panels"] = Value::Array(changed);
             "change"

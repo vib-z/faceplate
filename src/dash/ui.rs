@@ -169,7 +169,7 @@ pub enum Popup {
         error: bool,
         scroll: usize,
     },
-    Help,
+    Help { scroll: Cell<usize> },
     /// A `.md` file read when it opened, drawn like a zoomed panel.
     Reader {
         title: String,
@@ -904,6 +904,11 @@ impl Dash {
         Some(Effect::Refresh(self.all_sources()))
     }
 
+    fn open_help(&mut self) {
+        self.wheel.popup.set((0, 0, 0));
+        self.popup = Some(Popup::Help { scroll: Cell::new(0) });
+    }
+
     fn popup_key(&mut self, code: KeyCode) -> Option<Effect> {
         if let Some(Popup::Detail { panel: Some(i), .. }) = self.popup
             && let Some(effect) = self.inspector_key(i, code)
@@ -988,12 +993,25 @@ impl Dash {
                 }
                 None
             }
-            Popup::Help => {
+            Popup::Help { scroll } => {
                 if matches!(
                     code,
                     KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter | KeyCode::Char('?')
                 ) {
                     self.popup = None;
+                } else {
+                    let (rows, _, page) = self.wheel.popup.get();
+                    let max = rows.saturating_sub(page);
+                    let top = scroll.get();
+                    scroll.set(match code {
+                        KeyCode::Down | KeyCode::Char('j') => (top + 1).min(max),
+                        KeyCode::Up | KeyCode::Char('k') => top.saturating_sub(1),
+                        KeyCode::PageDown | KeyCode::Char(' ') => (top + page).min(max),
+                        KeyCode::PageUp => top.saturating_sub(page),
+                        KeyCode::Home => 0,
+                        KeyCode::End => max,
+                        _ => top,
+                    });
                 }
                 None
             }
@@ -1051,7 +1069,7 @@ impl Dash {
         self.chrome_key();
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && k.code == KeyCode::Char('p')
-            && matches!(self.popup, None | Some(Popup::Help))
+            && matches!(self.popup, None | Some(Popup::Help { .. }))
         {
             self.open_commands();
             return None;
@@ -1135,7 +1153,7 @@ impl Dash {
                     self.open_detail(self.focus);
                 }
             }
-            KeyCode::Char('?') => self.popup = Some(Popup::Help),
+            KeyCode::Char('?') => self.open_help(),
             KeyCode::Char('@') => self.open_toasts(),
             KeyCode::Char('r') => return self.refresh_all(),
             KeyCode::Char('R') => {
@@ -1294,7 +1312,7 @@ impl Dash {
             }
             Hit::Refresh => return self.refresh_all(),
             Hit::Action(a) => self.request_action(a),
-            Hit::Help => self.popup = Some(Popup::Help),
+            Hit::Help => self.open_help(),
             Hit::Series(i, s) => {
                 self.set_focus(i);
                 self.toggle_series(i, s);
@@ -1587,7 +1605,7 @@ impl Dash {
         };
         let ago = self
             .oldest()
-            .map(|t| crate::views::ago(crate::views::now() - t));
+            .map(|t| crate::views::ago(crate::views::now().saturating_sub(t)));
         let label = if self.busy() && !self.action_running {
             "⟳ refreshing"
         } else {
@@ -1731,6 +1749,11 @@ impl Dash {
         let p = &self.palette;
         // Hints: going back from a zoom, or the folded panels, then the table's.
         let mut hints: Vec<(&str, u8, Option<Hit>)> = vec![];
+        if self.interactive && !self.print && self.popup.is_none() && self.charts.typing.is_none()
+            && self.stock_inbox(self.focus) && self.len(self.focus) > 0
+        {
+            hints.push(("Enter details", 3, Some(Hit::Press(KeyCode::Enter))));
+        }
         if self.zoom {
             hints.push(("Esc back", 0, Some(Hit::Press(KeyCode::Esc))));
         } else if !self.hidden().is_empty() && !self.dash.actions.iter().any(|a| a.key == 'm') {
@@ -1982,13 +2005,15 @@ impl Dash {
         // Ratatui draws the marks over the title, a cell apart, so the title
         // is cut to the room they leave: corners, marks, gaps and its spaces.
         let taken: usize = marks.iter().map(|(t, _)| t.chars().count() + 3).sum::<usize>().saturating_sub(1);
-        // A title that repeats the board's is never drawn: it says nothing new.
+        let room = (r.width as usize).saturating_sub(taken + 4);
         let title = if same_words(&p.title, &self.dash.title) {
             String::new()
+        } else if let Some(title) = self.inbox_title(i, room) {
+            title
         } else {
-            display(&Value::String(p.title.clone()), &NumFmt::default())
+            let title = display(&Value::String(p.title.clone()), &NumFmt::default());
+            if marks.is_empty() { title } else { charts::trunc(&title, room) }
         };
-        let title = if marks.is_empty() { title } else { charts::trunc(&title, (r.width as usize).saturating_sub(taken + 4)) };
         let hovered = match self.hover {
             Some(Hit::Item(h, j)) if h == i => Some(j),
             _ => None,
@@ -2975,13 +3000,18 @@ impl Dash {
                 vec![],
                 *scroll,
             ),
-            Popup::Help => {
+            Popup::Help { scroll } => {
                 // A description wraps under its own column, not back under
                 // the keys.
-                let room = (area.width.saturating_sub(2).min(90) as usize).saturating_sub(4 + 20);
+                let width = area.width.saturating_sub(2).min(90).saturating_sub(4) as usize;
                 let row = |k: &str, what: &str| -> Vec<Line<'static>> {
-                    let parts = if room >= 12 { states::wrap(what, room) } else { vec![what.to_string()] };
-                    parts
+                    if width < 20 + 29 {
+                        let mut lines = vec![Line::from(Span::styled(k.to_owned(), self.st(pal.accent)))];
+                        lines.extend(states::wrap(what, width.max(1)).into_iter()
+                            .map(|part| Line::from(Span::styled(part, self.st(pal.text)))));
+                        return lines;
+                    }
+                    states::wrap(what, width - 20)
                         .into_iter()
                         .enumerate()
                         .map(|(n, part)| {
@@ -3017,7 +3047,7 @@ impl Dash {
                         l.extend(row(&a.key.to_string(), &a.label));
                     }
                 }
-                ("keys".into(), pal.accent, l, vec![], 0)
+                ("keys".into(), pal.accent, l, vec![], scroll.get())
             }
             Popup::Input {
                 action,
@@ -3276,6 +3306,9 @@ impl Dash {
         let max_scroll = rows.saturating_sub(body_h as usize);
         let top = scroll.min(max_scroll);
         self.wheel.popup.set((rows, top, body_h as usize));
+        if let Popup::Help { scroll } = popup {
+            scroll.set(top);
+        }
         // A confirm answers y only once every row of it has been on screen.
         let waiting = match popup {
             Popup::Confirm { review, .. } | Popup::ReadOnly { review, .. } => {
@@ -3328,6 +3361,17 @@ impl Dash {
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             )))
             .title(Line::from(Span::styled(" ✕ ", self.st(pal.muted))).right_aligned());
+        let block = if matches!(popup, Popup::Help { .. }) {
+            let hint = match (max_scroll, w) {
+                (0, _) => " Esc close ",
+                (_, 44..) => " ↑↓ scroll · PgUp/PgDn · Esc close ",
+                (_, 26..) => " ↑↓ scroll · Esc close ",
+                _ => " ↑↓ Esc ",
+            };
+            block.title_bottom(Span::styled(hint, self.st(pal.muted)))
+        } else {
+            block
+        };
         let inner = block.inner(r);
         f.render_widget(block, r);
         self.hit(r, Hit::Popup);

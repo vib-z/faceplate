@@ -9,15 +9,19 @@ import { decode, wordmark } from "./motion";
 import { cellFit, Cmd, ic, Term, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
+const INBOX_GUIDE = `${REPO}/blob/main/docs/AGENTS-BOARD.md#inbox-from-source`;
+const INBOX = "./target/debug/faceplate agents --demo --inbox";
 const INSTALL = "brew install vib-z/tap/faceplate";
+const DEMO = "faceplate agents --demo";
 const CURL = `curl --proto '=https' --tlsv1.2 -LsSf ${REPO}/releases/latest/download/faceplate-installer.sh | sh`;
-const NAV = ["kinds", "recipes", "docs"] as const;
+const NAV = ["kinds", "recipes", "install", "docs"] as const;
 /** Every pane the page lights as it crosses the middle of the screen. Only NAV has a tab in the bar. */
 const PANES = ["top", "why", "kinds", "recipes", "watch", "agents", "safety", "install", "docs", "creator"];
 /** GitHub's own mark, used to link to the repository under GitHub's logo guidelines. */
 const GH = "M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.75 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.82 1.18 3.08 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.15v3.19c0 .31.21.68.79.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z";
 const DOCS = [
   ["Repository and README", REPO],
+  ["Inbox and redaction guide", INBOX_GUIDE],
   ["Dashboards: the spec", `${REPO}/blob/main/docs/DASHBOARDS.md`],
   ["For agents", `${REPO}/blob/main/docs/AGENTS.md`],
   ["The gallery", `${REPO}/blob/main/docs/GALLERY.md`],
@@ -37,26 +41,26 @@ const MORE = [
 
 const RULES = [
   [IconTerminal2, "Commands ask once.", <>An <code>exec</code> source shows the exact program, arguments and folder and waits for your y/N, and asks again if the command changes. Writer names like <code>rm</code> are refused, but that is a name check, not a sandbox.</>],
-  [IconPlug, "Connectors ask once per tool.", <>You confirm each connector and tool the first time.</>],
-  [IconLock, "MCP tools must be read-only.", <>A direct MCP source calls a tool only if the server marks it <code>readOnlyHint</code>, and declines any other without asking.</>],
+  [IconPlug, "Local MCP servers ask separately.", <>Before a board starts a local MCP source, confirm the program path, arguments and folder separately from <code>exec</code>. Changes to those details require a new confirmation. Replacing the binary at the same path does not.</>],
+  [IconLock, "HTTP MCP sources can connect without asking.", <>For local and HTTP sources, a board calls only tools marked <code>readOnlyHint: true</code>. The server supplies this hint and can be wrong.</>],
+  [IconPlug, "Connector refreshes can cost money.", <>You confirm each claude.ai connector and tool pair once. Every refresh runs the local <code>claude -p</code> client and uses a Claude call.</>],
+  [IconTerminal2, "Local sessions can contain private data.", <><code>faceplate agents</code> reads session files without asking. A custom board needs confirmation for its spec path. The demo skips session files and Rex queries.</>],
   [IconFileOff, "Secret files are refused by name.", <>A file whose name looks like a secret, such as <code>.env</code> or <code>token</code>, is not read. That is a filename check, not a scan.</>],
   [IconAppWindow, "Server panels draw, never run.", <>An <code>a2ui</code> panel draws the UI a server's data describes, inside its own box. Its buttons run only the actions your board defines, and those still ask y/N.</>],
   [IconHandClick, "Actions need you.", <>They run only when you pick one with its key, a click or the command palette, and then answer y/N. Never during a refresh, and never in <code>--print</code> or <code>--json</code>.</>],
 ] as const;
 
-const same = (h: string) => h;
-
 /** Both capture files, with every glyph fitted to its cell. `failed` when the kinds did not load. */
 function useCaptures() {
-  const [got, set] = useState<{ kinds: Kind[] | null; recipes: Recipe[] | null; failed?: boolean; fit: (h: string) => string }>({ kinds: null, recipes: null, fit: same });
+  const [got, set] = useState<{ kinds: Kind[] | null; recipes: Recipe[] | null; failed?: boolean }>({ kinds: null, recipes: null });
   useEffect(() => {
     const json = (url: string) => fetch(url).then((r) => r.json());
     Promise.all([json("kinds.json") as Promise<Kind[]>, (json("recipes.json") as Promise<Recipe[]>).catch(() => [])])
       .then(async ([kinds, recipes]) => {
         const fit = await cellFit([...kinds, ...recipes].map((x) => x.html ?? ""));
-        set({ fit, kinds: kinds.map((k) => ({ ...k, html: fit(k.html) })), recipes: recipes.map((r) => (r.html ? { ...r, html: fit(r.html) } : r)) });
+        set({ kinds: kinds.map((k) => ({ ...k, html: fit(k.html) })), recipes: recipes.map((r) => (r.html ? { ...r, html: fit(r.html) } : r)) });
       })
-      .catch(() => set({ kinds: null, recipes: null, failed: true, fit: same }));
+      .catch(() => set({ kinds: null, recipes: null, failed: true }));
   }, []);
   return got;
 }
@@ -150,8 +154,9 @@ function Wordmark() {
 }
 
 export function App() {
-  const { kinds, recipes, failed: kindsFailed, fit } = useCaptures();
+  const { kinds, recipes, failed: kindsFailed } = useCaptures();
   const on = useOn();
+  const [playing, play] = useState(false);
   /** How many kinds, from kinds.json once it loads; the number before that is the same count, written down. */
   const nk = kinds?.length ?? 92;
   const drawn = recipes?.filter((r) => r.html).length ?? 15;
@@ -163,16 +168,21 @@ export function App() {
           <div class="hero__say">
             <div class="hero__name">
               <Name />
-              <p class="lede">The live board <span>you and your agents both work from.</span></p>
-              <p class="sub">Running several coding agents at once? Give them one board to share with you. Write it in TOML, feed it from MCP tools, commands and files, and watch it live while your agents read the same board as JSON.</p>
+              <p class="lede">Which agent needs you?</p>
+              <p class="sub">See pending prompts and waiting turns across Claude Code and Codex in one terminal dashboard. Pick a session to inspect its JSON.</p>
             </div>
             <div class="hero__do">
-              <Cmd lines={[INSTALL]} primary />
-              <a class="go mono" href="#kinds">Browse the {nk} panel kinds <IconArrowDown {...ic} /></a>
+              <p class="small">The offline demo shows all seven sample sessions.</p>
+              <Cmd lines={[DEMO]} primary />
+              <div class="hero__links">
+                <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
+                <a href="#kinds">Browse {nk} panel kinds</a>
+              </div>
             </div>
           </div>
-          <div class="pane pane--board" data-on>
-            <Board fit={fit} />
+          <div class="preview">
+            <Board />
+            <p class="small">This inbox shows two of the seven sessions. <a href="#why">Try it with your build</a></p>
           </div>
           <dl class="facts">
             <div><dt class="mono">{nk}</dt><dd>panel kinds</dd></div>
@@ -182,12 +192,27 @@ export function App() {
           </dl>
         </header>
 
-        <Pane id="why" title="why" meta="where this goes" lit={on === "why"}>
-          <h2>One board, for you and your agents. <span>The same data, two readers.</span></h2>
+        <Pane id="why" title="inbox" meta="offline demo" lit={on === "why"}>
+          <h2>Try the two-session inbox.</h2>
+          <p class="lead2">Press <kbd>q</kbd> to leave the demo. Run <code>faceplate agents --help</code> and look for both <code>--inbox</code> and <code>--redact</code>.</p>
           <div class="cols">
-          <p class="lead2">The goal is agents that run a company by themselves: always on, on any machine and any OS, acting on live feedback from the real world. For that, people and agents need the same live picture, one they can both check and rely on before they act.</p>
-          <p class="lead2">faceplate is step one. You write one board in TOML. faceplate draws it for you in the terminal, and your agents read the same panel data as JSON, once or as a stream of changes. An agent can write a board, read it back and act on what it shows, within the limits you set.</p>
+            <div>
+              <h3>Both flags listed</h3>
+              <p>Open the inbox with your installed copy.</p>
+              <Cmd lines={["faceplate agents --demo --inbox"]} />
+              <p>Claude Code needs you on <b>billing-api</b>. Codex has finished its turn on <b>web-app</b>. Press <kbd>q</kbd> to quit, then try redacted JSON.</p>
+              <Cmd lines={["faceplate --json agents --demo --inbox --redact"]} />
+            </div>
+            <div>
+              <h3>Either flag missing</h3>
+              <p>The 0.1.3 release has neither flag. Use Rust 1.90 or newer at the root of a <a href={REPO}>Faceplate checkout</a> that includes both.</p>
+              <Cmd lines={["cargo build --locked", INBOX]} />
+              <p>Press <kbd>q</kbd>, then try the redacted JSON from this build.</p>
+              <Cmd lines={["./target/debug/faceplate --json agents --demo --inbox --redact"]} />
+            </div>
           </div>
+          <p class="lead2">In either demo, <code>--redact</code> replaces project names and session IDs with aliases for this run. Tools, counts, priorities, reasons, signals and timing remain visible in <code>.agents.inbox[]</code>.</p>
+          <p class="lead2"><a href={INBOX_GUIDE}>Read the inbox guide</a> for local sessions, scan limits and redaction.</p>
         </Pane>
 
         <Pane id="kinds" title="kinds" meta={`${nk} · simulated data`} lit={on === "kinds"}>
@@ -211,7 +236,10 @@ export function App() {
             <Cmd lines={["faceplate dash gallery"]} />
           </div>
           <Term title="faceplate dash gallery">
-            <img src="media/hero.gif" width="1200" height="760" loading="lazy" alt="The gallery board opening in a terminal: panels draw in, then numbers and charts update live" />
+            <button type="button" class="recording" onClick={() => play(!playing)}>
+              {playing && <img src="media/hero.gif" width="1200" height="760" alt="" />}
+              <span>{playing ? "Stop playback" : "▶ Play gallery recording"}</span>
+            </button>
           </Term>
         </Pane>
 
@@ -236,11 +264,13 @@ export function App() {
 
         <div class="pair">
           <Pane id="install" title="install" meta="macOS · Linux" lit={on === "install"}>
-            <h2>Install it. <span>One command, then open the gallery.</span></h2>
+            <h2>Install it. <span>Choose an installer, then try the demo.</span></h2>
+            <p class="lead2">With Homebrew on macOS or Linux</p>
             <Cmd lines={[INSTALL]} primary />
-            <p class="lead2">On Linux without Homebrew, the shell installer:</p>
+            <p class="lead2">On Linux without Homebrew</p>
             <Cmd lines={[CURL]} />
-            <Cmd lines={["faceplate dash gallery"]} />
+            <p class="lead2">Try all seven sample sessions offline</p>
+            <Cmd lines={[DEMO]} />
             <dl class="next">
               <div><dt class="mono">faceplate dash NAME</dt><dd>Open your own board. It reads <span class="mono">~/.config/faceplate/dashboards/NAME.toml</span>.</dd></div>
               <div><dt class="mono">faceplate dash check NAME</dt><dd>Check a board's TOML and list every problem at once.</dd></div>
@@ -277,7 +307,7 @@ export function App() {
         <div class="foot__row">
           <div>
             <p class="foot__name mono"><Mark size={20} />faceplate</p>
-            <p>The live board you and your agents both work from.</p>
+            <p>Terminal dashboards for you and your agents.</p>
           </div>
           <div class="foot__small">
             <p>MIT License. Copyright (c) 2026 vib-z.</p>

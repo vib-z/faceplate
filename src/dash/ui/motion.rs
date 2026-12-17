@@ -2090,7 +2090,7 @@ pub(super) mod tests {
         assert_eq!(fmt_left(42.0 * 60.0), "42m left");
         assert_eq!(fmt_left(2.0 * 3600.0 + 600.0), "2h 10m left");
         assert_eq!(fmt_left(-180.0), "overdue 3m");
-        assert_eq!(took(3.14), "3.1s");
+        assert_eq!(took(3.12), "3.1s");
         assert_eq!(took(125.0), "2m");
         assert_eq!((ago(2.0), ago(32.0), ago(200.0)), ("just now".into(), "32s ago".into(), "3m ago".into()));
     }

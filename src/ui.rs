@@ -25,6 +25,14 @@ use crate::dash::command::{Review, hard_wrap, quoted};
 use crate::dash::ui::scroll;
 use crate::{rex, theme::Palette, translate::SURFACE};
 
+fn format_boundary(text: &str, limit: usize) -> usize {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
 // The catalog also gets calls parsed inside formatString and arguments
 // resolved from paths. Bound precision again after that resolution.
 fn bounded_catalog() -> Catalog {
@@ -83,7 +91,7 @@ fn bounded_catalog() -> Catalog {
                 return Ok(Value::String("…".into()));
             }
             DEPTH.set(DEPTH.get() + 1);
-            input = &input[..input.floor_char_boundary(16_000)];
+            input = &input[..format_boundary(input, 16_000)];
             let outer = LEFT.get().is_none();
             if outer {
                 LEFT.set(Some(128));
@@ -130,11 +138,11 @@ fn bounded_catalog() -> Catalog {
                 // a bounded output so repeated bindings cannot multiply it.
                 let args = HashMap::from([("value".into(), Value::String(input[..end].into()))]);
                 if let Value::String(part) = self.0.execute(&args, context)? {
-                    out.push_str(&part[..part.floor_char_boundary(part.len().min(16_000 - out.len()))]);
+                    out.push_str(&part[..format_boundary(&part, 16_000 - out.len())]);
                 }
                 input = &input[end..];
             }
-            out.truncate(out.floor_char_boundary(16_000));
+            out.truncate(format_boundary(&out, 16_000));
             Ok(Value::String(out))
         }
     }
@@ -732,6 +740,15 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn format_budget_keeps_only_complete_characters() {
+        let text = "aé界🐘";
+        for (limit, end) in [0, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 10].into_iter().enumerate() {
+            assert_eq!(format_boundary(text, limit), end);
+        }
+        assert_eq!(format_boundary("", 16_000), 0);
     }
 
     #[test]

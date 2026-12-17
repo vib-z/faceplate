@@ -55,12 +55,12 @@ fn the_default_scan_warns_when_a_question_could_be_out_of_view() {
     );
     assert_eq!(
         read(&["--since", "25s"])["coverage"],
-        json!({"scanned":40,"omitted":0,"unknown":0})
+        json!({"scanned":40,"omitted":0,"unknown":0,"read_errors":0})
     );
     let wider = read(&["--limit", "50"]);
     assert_eq!(
         wider["coverage"],
-        json!({"scanned":41,"omitted":0,"unknown":0})
+        json!({"scanned":41,"omitted":0,"unknown":0,"read_errors":0})
     );
     assert_eq!(read(&["--limit", "200"])["coverage"], wider["coverage"]);
     assert_eq!(wider["inbox"][0]["id"], "s-40");
@@ -249,7 +249,7 @@ fn unknown_files_count_inside_the_limit_and_leave_complete_calls_intact() {
         let known = usize::from(limit > 1);
         assert_eq!(
             doc["coverage"],
-            json!({"scanned":limit,"unknown":limit-known,"omitted":201-limit})
+            json!({"scanned":limit,"unknown":limit-known,"omitted":201-limit,"read_errors":0})
         );
         assert_eq!(doc["inbox"].as_array().unwrap().len(), known);
         if known > 0 {
@@ -264,5 +264,68 @@ fn unknown_files_count_inside_the_limit_and_leave_complete_calls_intact() {
             "{text}"
         );
         assert!(!text.contains("rollout-"));
+    }
+}
+
+#[test]
+fn a_bad_session_root_warns_without_hiding_usable_rows() {
+    let home = Home::new("bad-root");
+    let run = |args: &[&str]| {
+        let out = home
+            .faceplate()
+            .args(args)
+            .args(["agents", "--inbox", "--redact", "--limit", "2"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        for secret in [
+            "bad-root",
+            "private-team",
+            "private-id",
+            "Not a directory",
+            "rollout-",
+        ] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        text
+    };
+    let read = || serde_json::from_str::<Value>(&run(&["--json"])).unwrap()["agents"].clone();
+    fs::create_dir_all(home.0.join("claude")).unwrap();
+    fs::write(home.0.join("claude/projects"), "not a directory").unwrap();
+    let bad = read();
+    assert_eq!(bad["coverage"]["read_errors"], 1);
+    assert!(bad["note"].as_str().unwrap().contains("incomplete"));
+    let root = home.0.join("codex/sessions");
+    fs::create_dir_all(&root).unwrap();
+    let session =
+        json!({"type":"session_meta","payload":{"id":"private-id","cwd":"/private-team"}});
+    let call = json!({"type":"response_item","payload":{"type":"function_call","call_id":"q","name":"request_user_input"}});
+    let now = SystemTime::now();
+    for (n, content) in [
+        format!("{session}\n{call}\n"),
+        String::new(),
+        "partial".into(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = root.join(format!("rollout-{n}.jsonl"));
+        fs::write(&path, content).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(20 + n as u64))
+            .unwrap();
+    }
+    std::os::unix::fs::symlink(root.join("missing"), root.join("rollout-link.jsonl")).unwrap();
+    let partial = read();
+    assert_eq!(
+        partial["coverage"],
+        json!({"scanned":2,"omitted":1,"unknown":1,"read_errors":1})
+    );
+    assert_eq!(partial["inbox"][0]["reason"], "Question pending");
+    let text = run(&["--print", "--width", "36"]);
+    for expected in ["incomplete", "1 read error", "1 unknown", "1 omitted"] {
+        assert!(text.contains(expected), "{text}");
     }
 }

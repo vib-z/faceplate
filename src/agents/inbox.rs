@@ -147,8 +147,14 @@ pub(super) fn project(document: &Value, view: View, scan: Option<&Scan>) -> Valu
         let scanned = scan.files.len();
         let omitted = scan.omitted;
         let unknown = scanned - sessions.len();
-        doc["coverage"] = serde_json::json!({ "scanned": scanned, "omitted": omitted, "unknown": unknown });
-        if unknown > 0 {
+        let read_errors = scan.read_errors.0.get();
+        doc["coverage"] = serde_json::json!({
+            "scanned": scanned, "omitted": omitted, "unknown": unknown, "read_errors": read_errors
+        });
+        if read_errors > 0 {
+            let errors = if read_errors == 1 { "error" } else { "errors" };
+            doc["note"] = format!("Scan incomplete. {read_errors} read {errors}\n{unknown} unknown, {omitted} omitted.").into();
+        } else if unknown > 0 {
             let hint = match omitted {
                 0 => "Check again after new activity.".to_string(),
                 _ if scanned < 200 => format!("{omitted} omitted. Raise --limit."),

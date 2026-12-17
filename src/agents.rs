@@ -256,30 +256,51 @@ fn regular(path: &Path) -> Option<std::fs::Metadata> {
     std::fs::symlink_metadata(path).ok().filter(|m| m.file_type().is_file())
 }
 
-fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+#[derive(Default)]
+struct ReadErrors(std::cell::Cell<usize>);
+
+impl ReadErrors {
+    fn observe<T>(&self, result: std::io::Result<T>) -> Option<T> {
+        result.inspect_err(|e| {
+            // Optional roots may be absent and sessions can disappear mid-scan.
+            if e.kind() != std::io::ErrorKind::NotFound {
+                self.0.set(self.0.get() + 1);
+            }
+        }).ok()
+    }
+
+    fn entries(&self, dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+        self.observe(std::fs::read_dir(dir)).into_iter().flatten().filter_map(|e| self.observe(e))
+    }
 }
 
 struct Scan {
     files: Vec<Found>,
     omitted: usize,
+    read_errors: ReadErrors,
 }
 
 /// Session files changed since `cutoff`: `projects/*/*.jsonl` and
 /// `sessions/**/rollout-*.jsonl`, newest first, then by path.
 fn find(roots: &Roots, cutoff: SystemTime, limit: usize) -> Scan {
     let mut out = vec![];
-    let mut keep = |tool, path: PathBuf| {
-        if let Some(m) = regular(&path)
-            && let Ok(modified) = m.modified()
+    let read_errors = ReadErrors::default();
+    let mut keep = |tool, entry: std::fs::DirEntry| {
+        if let Some(m) = read_errors.observe(entry.metadata())
+            && m.is_file()
+            && let Some(modified) = read_errors.observe(m.modified())
             && modified >= cutoff
         {
-            out.push(Found { tool, path, modified, size: m.len() });
+            out.push(Found { tool, path: entry.path(), modified, size: m.len() });
         }
     };
-    for project in entries(&roots.claude).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())) {
-        for f in entries(&project) {
-            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    for project in read_errors.entries(&roots.claude) {
+        if !read_errors.observe(project.metadata()).is_some_and(|m| m.is_dir()) {
+            continue;
+        }
+        for f in read_errors.entries(&project.path()) {
+            let name = f.file_name();
+            let name = name.to_str().unwrap_or("");
             // Older Claude Code wrote each subagent beside its session as agent-*.jsonl.
             if name.ends_with(".jsonl") && !name.starts_with("agent-") {
                 keep(Tool::Claude, f);
@@ -292,16 +313,15 @@ fn find(roots: &Roots, cutoff: SystemTime, limit: usize) -> Scan {
     let codex = roots.codex.join("sessions");
     let mut stack = vec![(codex, 0)];
     while let Some((dir, depth)) = stack.pop() {
-        for p in entries(&dir) {
-            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-            if m.is_dir() {
-                if depth < 3 {
-                    stack.push((p, depth + 1));
-                }
-            } else {
-                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        for entry in read_errors.entries(&dir) {
+            let Some(kind) = read_errors.observe(entry.file_type()) else { continue };
+            if kind.is_dir() && depth < 3 {
+                stack.push((entry.path(), depth + 1));
+            } else if kind.is_file() {
+                let name = entry.file_name();
+                let name = name.to_str().unwrap_or("");
                 if name.starts_with("rollout-") && name.ends_with(".jsonl") {
-                    keep(Tool::Codex, p);
+                    keep(Tool::Codex, entry);
                 }
             }
         }
@@ -309,7 +329,7 @@ fn find(roots: &Roots, cutoff: SystemTime, limit: usize) -> Scan {
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
     let omitted = out.len().saturating_sub(limit);
     out.truncate(limit);
-    Scan { files: out, omitted }
+    Scan { files: out, omitted, read_errors }
 }
 
 // ---------------------------------------------------------------------------
@@ -319,36 +339,34 @@ fn find(roots: &Roots, cutoff: SystemTime, limit: usize) -> Scan {
 /// The complete JSON lines in the first `HEAD` and the last `TAIL` bytes. A
 /// small file is read once and both are all of it. A line that does not
 /// parse, or is cut by the window, is skipped.
+#[derive(Default)]
 struct Ends {
     head: Vec<Value>,
     tail: Vec<Value>,
 }
 
-fn read_ends(path: &Path, size: u64) -> Ends {
-    let read = || -> std::io::Result<Ends> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
-        if !f.metadata()?.file_type().is_file() {
-            return Ok(Ends { head: vec![], tail: vec![] });
-        }
-        if size <= HEAD + TAIL {
-            let mut all = vec![];
-            f.take(HEAD + TAIL).read_to_end(&mut all)?;
-            let lines = parse(&all, false);
-            return Ok(Ends { head: lines.clone(), tail: lines });
-        }
-        let mut head = vec![];
-        (&mut f).take(HEAD).read_to_end(&mut head)?;
-        let cut = head.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        f.seek(SeekFrom::Start(size - TAIL))?;
-        let mut tail = vec![];
-        f.take(TAIL).read_to_end(&mut tail)?;
-        Ok(Ends { head: parse(&head[..cut], false), tail: parse(&tail, true) })
-    };
-    read().unwrap_or(Ends { head: vec![], tail: vec![] })
+fn read_ends(path: &Path, size: u64) -> std::io::Result<Ends> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !f.metadata()?.file_type().is_file() {
+        return Ok(Ends { head: vec![], tail: vec![] });
+    }
+    if size <= HEAD + TAIL {
+        let mut all = vec![];
+        f.take(HEAD + TAIL).read_to_end(&mut all)?;
+        let lines = parse(&all, false);
+        return Ok(Ends { head: lines.clone(), tail: lines });
+    }
+    let mut head = vec![];
+    (&mut f).take(HEAD).read_to_end(&mut head)?;
+    let cut = head.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    f.seek(SeekFrom::Start(size - TAIL))?;
+    let mut tail = vec![];
+    f.take(TAIL).read_to_end(&mut tail)?;
+    Ok(Ends { head: parse(&head[..cut], false), tail: parse(&tail, true) })
 }
 
 fn parse(bytes: &[u8], skip_first: bool) -> Vec<Value> {
@@ -686,7 +704,7 @@ fn codex(ends: &Ends, names: &HashMap<String, String>) -> Session {
 fn codex_names(codex: &Path) -> HashMap<String, String> {
     let path = codex.join("session_index.jsonl");
     let Some(m) = regular(&path) else { return HashMap::new() };
-    read_ends(&path, m.len())
+    read_ends(&path, m.len()).unwrap_or_default()
         .tail
         .into_iter()
         .filter_map(|r| Some((r["id"].as_str()?.to_string(), r["thread_name"].as_str()?.to_string())))
@@ -775,7 +793,7 @@ fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane
     let mut cost_today = 0.0;
     let scan = find(roots, cutoff, limit);
     for f in &scan.files {
-        let ends = read_ends(&f.path, f.size);
+        let ends = scan.read_errors.observe(read_ends(&f.path, f.size)).unwrap_or_default();
         let x = match f.tool {
             Tool::Claude => claude(&ends),
             Tool::Codex => codex(&ends, &names),

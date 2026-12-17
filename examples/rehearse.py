@@ -50,6 +50,7 @@ def materialise(files, root):
     request = b"".join(files[name][0] + b"\n" for name in names)
     result = git("cat-file", "--batch", data=request)
     pos = 0
+    created = set()
     for name in names:
         oid, mode, size = files[name]
         header = oid + b" blob " + str(size).encode() + b"\n"
@@ -57,7 +58,14 @@ def materialise(files, root):
             raise ValueError("unexpected blob in snapshot")
         pos += len(header)
         target = root / name
-        target.parent.mkdir(parents=True, exist_ok=True)
+        # Reuse exactly spelled directories only. Let mkdir reject aliases on
+        # case-insensitive or Unicode-normalising filesystems.
+        parent = root
+        for part in name.split("/")[:-1]:
+            parent = parent / part
+            if parent not in created:
+                parent.mkdir()
+                created.add(parent)
         # 'xb' also refuses to overwrite a different name on case-folding volumes.
         with target.open("xb") as output:
             output.write(result[pos:pos + size])
@@ -85,11 +93,13 @@ def probe(files, command):
                     if child.wait(timeout=30):
                         return {"issue": "probe"}
                 except sp.TimeoutExpired:
+                    return {"issue": "timeout"}
+                finally:
+                    # The leader can exit while its helpers are still running.
                     try:
                         os.killpg(child.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-                    return {"issue": "timeout"}
             out.seek(0)
             data = out.read(4097)
         try:

@@ -49,7 +49,7 @@ JSON
 
 [examples/rehearse.py](../examples/rehearse.py) collects readings from small, trusted Git branches on macOS or Linux with Python 3.9+ and Git. **This runs the command you give it as your user, once per attempt. Temporary directories provide no security isolation.** It inherits your environment, filesystem access and network. Use a disposable environment free of secrets. Review the command and all code, dependencies and Git configuration beforehand. Never point it at untrusted changes, live accounts, real orders or a test with external side effects.
 
-In your sample repository root, use two to four local branches based on the exact base tip. For example, if the base contains a local `check.mjs` and you have Node installed, try this in Bash or Zsh with the paths adjusted for your checkout.
+In your sample repository root, use two to four local branches. The helper checks that the chosen base commit is an ancestor of each branch tip. Each label covers **every file difference** from that base, including any changes inherited through merges or stacked branches. Inspect each diff before attributing a result to a specific edit. If the base contains a local `check.mjs` and you have Node installed, try this in Bash or Zsh with the paths adjusted for your checkout.
 
 ```sh
 set -o pipefail
@@ -57,6 +57,6 @@ python3 -I /path/to/faceplate/examples/rehearse.py main save confirm layout -- n
 /path/to/faceplate/target/debug/faceplate rehearse < trial.json
 ```
 
-Run a fixed, non-interactive check. It should exit zero and print one JSON object like `{"expected":"Fern","observed":"North"}` even when the values differ. A nonzero exit means the check itself failed. The helper accepts up to 4 KiB of output and waits up to 30 seconds per attempt. It runs each supported combination twice in a fresh directory, up to 32 invocations. Keep probes small and avoid background processes. Missing tools or invalid branch inputs can stop the batch.
+Run a fixed, non-interactive check. It should exit zero and print one JSON object like `{"expected":"Fern","observed":"North"}` even when the values differ. A nonzero exit means the check itself failed. The helper accepts up to 4 KiB of output and waits up to 30 seconds per attempt. It runs each supported combination twice in a fresh directory, up to 32 invocations. Keep probes small and avoid background processes. The helper stops remaining processes in the probe's process group after each attempt. A detached process can escape that cleanup. Missing tools or invalid branch inputs can stop the batch.
 
 The helper reads committed blobs at fixed local IDs, ignoring uncommitted changes. Use fully local repositories with regular tracked files (at most 4,096 files and 32 MiB per source tree). No symlinks, submodules, checkout filters, untracked dependencies or Git metadata are copied into the snapshot. Edits to the same path mark the combination unavailable, even if Git could merge the lines. This is a file overlay with no merging, conflict resolution or build setup. Keep the check independent of the changes you test. For more complex projects, collect readings in your existing isolated test system instead.

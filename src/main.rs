@@ -9,6 +9,7 @@ mod motion;
 mod replay;
 mod rex;
 mod settings;
+mod teach;
 mod theme;
 mod translate;
 mod ui;

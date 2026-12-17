@@ -150,7 +150,9 @@ A long build can look like a permission prompt. Only that inferred need gets `gu
 
 ### Inside Rex
 
-When it runs in a Rex terminal, the board also asks Rex for each pane's state, as `faceplate rex-status --json` gives it (OSC 7501). A pane running Claude Code or Codex in the same folder as a session is matched to the newest such session. For a matched session Rex's word wins: `working` is working, `blocked` or `error` is needs you, `idle` or `done` is waiting for you (idle after 30 quiet minutes). The `signal` field in `--json` says which one decided: `rex` or `file`. Asking Rex runs the `rex` command, at most every 5 seconds, in the background, and stops it after 1.5 seconds.
+Inside Rex, Faceplate matches a Claude Code or Codex pane to the newest session for that tool in the same folder. A recognised program status (OSC 7501) takes priority over file evidence. `working` means working, `blocked` or `error` means needs you, and `idle` or `done` means waiting for you (idle after 30 quiet minutes). The JSON `signal` field shows whether `rex` or `file` decided the state.
+
+If the status is missing, unrecognised, malformed or late, the board uses the session file. The standalone `faceplate rex-status --json` command can infer `working` from a foreground agent alone. That inference cannot hide a pending question on the board. Faceplate asks Rex in the background at most once every 5 seconds and gives the lookup 1.5 seconds.
 
 ## Privacy
 

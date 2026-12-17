@@ -168,9 +168,15 @@ pub fn collect(others: bool) -> Result<Value> {
     Ok(collect_by("rex", others, Instant::now() + Duration::from_secs(30))?.0)
 }
 
-/// `collect` with every `rex` call stopped at `until`, and each pane's
-/// foreground folder by block id. The folders are for matching agent
-/// sessions only: they stay out of the document, so no cache keeps them.
+fn agent_cwd([status, _, process]: &[Value; 3]) -> Option<&str> {
+    match status["records"][0]["state"].as_str()? {
+        "working" | "blocked" | "error" | "idle" | "done" => process["foreground"]["cwd"].as_str(),
+        _ => None,
+    }
+}
+
+/// Only panes with a reported state can override file evidence. Their
+/// folders stay out of the status document and its cache.
 pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<(Value, HashMap<String, String>)> {
     let blocks = rex(prog, &["block", "ls", "--json"], until)?;
     let windows = rex(prog, &["window", "ls", "--json"], until)?;
@@ -191,7 +197,7 @@ pub fn collect_by(prog: &str, others: bool, until: Instant) -> Result<(Value, Ha
     let cwds = ids
         .iter()
         .zip(&probes)
-        .filter_map(|(id, [_, _, process])| Some((id.clone(), process["foreground"]["cwd"].as_str()?.to_string())))
+        .filter_map(|(id, probe)| Some((id.clone(), agent_cwd(probe)?.to_string())))
         .collect();
     Ok((assemble(&blocks, &windows, &probes, me.as_deref(), others, &at), cwds))
 }
@@ -275,6 +281,24 @@ mod tests {
             assert_eq!(READERS.load(std::sync::atomic::Ordering::SeqCst), 0, "round {round}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn foreground_alone_cannot_override_a_session() {
+        let blocks = json!({"blocks": [{"block_id": "a"}]});
+        let process = json!({"foreground": {"argv0": "codex", "cwd": "/private/project"}});
+        for status in [Value::Null, json!({"records": []}), json!({"records": [{}]}), json!({"records": [{"state": 1}]})] {
+            let probe = [status, Value::Null, process.clone()];
+            let doc = assemble(&blocks, &Value::Null, std::slice::from_ref(&probe), None, false, "now");
+            assert_eq!(doc["blocks"][0]["state"], "working");
+            assert!(!doc.to_string().contains("/private/project"));
+            assert_eq!(agent_cwd(&probe), None);
+        }
+        for state in ["working", "blocked", "error", "idle", "done", "unknown", ""] {
+            let probe = [json!({"records": [{"state": state}]}), Value::Null, process.clone()];
+            let expected = if state == "unknown" || state.is_empty() { None } else { Some("/private/project") };
+            assert_eq!(agent_cwd(&probe), expected, "{state}");
+        }
     }
 
     #[test]

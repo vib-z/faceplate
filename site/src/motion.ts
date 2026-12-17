@@ -10,6 +10,8 @@ export const hash = (a: number, b: number, c = 0) => {
   h = (h ^ (h >>> 13)) * 1274126177;
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
+/** From -> to in `steps`, eased: cell-motion's stepTo, for numbers that roll. */
+export const stepTo = (from: number, to: number, u: number, steps = 8) => from + (to - from) * (Math.round(ease(Math.min(1, Math.max(0, u))) * steps) / steps);
 export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Run `draw(t)` at `fps` until it returns false. Returns a stop function. */

@@ -106,7 +106,6 @@ export function Kinds({ kinds }: { kinds: Kind[] | null }) {
     <>
       <div class="kt inset" ref={term}>
         <span class="inset__t mono" aria-hidden="true">faceplate dash gallery</span>
-        <span class="inset__m mono" aria-hidden="true">{kinds?.length ?? 92} kinds</span>
         <div class="kt__head">
         <div class="kt__tabs mono" role="tablist" aria-label="Groups of panel kinds" ref={tabs} onKeyDown={move}>
           {groups.map((x, i) => (
@@ -177,7 +176,6 @@ export function Recipes({ recipes }: { recipes: Recipe[] | null }) {
           <div class="pick__view" role="tabpanel" id="recipe-view" aria-labelledby={`r-${r.name}`}>
             <div class="inset">
               <span class="inset__t mono" aria-hidden="true">{r.file}</span>
-              <span class="inset__m mono" aria-hidden="true">{r.panels} panels</span>
               <button type="button" class="card__scr" onClick={() => setBig(sel)} aria-label={`Show ${r.title} larger`}>
                 <Screen html={r.html!} cols={120} />
               </button>
@@ -187,7 +185,7 @@ export function Recipes({ recipes }: { recipes: Recipe[] | null }) {
         )}
       </div>
       <h3 class="sub">For your own accounts <span class="mono">{need.length}</span></h3>
-      <p class="lead2">These read connectors or tools you sign into, so there is no simulated data to draw them with here.</p>
+      <p class="lead2">These read connectors or tools you sign into, so they are not drawn here.</p>
       <ul class="needs">
         {need.map((n) => (
           <li>

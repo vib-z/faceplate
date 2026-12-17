@@ -35,7 +35,19 @@ An empty array gives `null`. Check `.sources` for errors and read `.agents.note`
 
 Each item also has `id`, `reason` and `active_at`. The timestamp records last activity in Unix seconds. The display fields are `label` and `age`. Project names and IDs can identify work. For local sessions, `signal` indicates a file or Rex. A `possible` item has `guess: true`. A quiet tool could still be running. Even a `waiting` turn may need no reply. See [state rules](AGENTS-BOARD.md#states).
 
-For a stream, run `./target/debug/faceplate --json --follow agents --demo --inbox`. Read `.agents.inbox` as the current list on each `full` or `change` event. Only changed panels appear after the first line. Stop with Ctrl+C.
+### Follow the inbox
+
+Run `./target/debug/faceplate --json --follow agents --inbox` for local sessions. Add `--demo` for samples. Stop with Ctrl+C.
+
+The first line is a `full` event. Every later `change` includes only changed panels and still carries the complete ordered list in `.agents.inbox`. Check `.sources[].error` before acting on the list. A failed refresh can leave the previous rows on screen.
+
+Each change has three arrays under `.inbox_changes`. Match each reference by both `tool` and `id`.
+
+- `entered` lists items newly visible since the previous snapshot.
+- `changed` lists retained items whose fields changed, including `active_at`. A display `age` tick alone emits nothing.
+- `left` means the pair disappeared from the shortlist. A session can resume work, fall outside the scan window or disappear from disk. This proves neither a reply nor completion.
+
+Order, note, error and recovery events can have three empty arrays. If either snapshot has a missing, blank or duplicate identity, `.inbox_changes.resync` is `true`. Replace your list from `.agents.inbox` and ignore the empty arrays.
 
 ### A read-only instruction for a coding agent
 

@@ -2,6 +2,8 @@
 //! JSON line with every panel, then one line each time panels change, until
 //! killed. Nothing is drawn.
 
+mod inbox;
+
 use super::model::PanelData;
 use super::ui::Dash;
 use super::{Msg, apply, images, json_view, launch, start_refresh, save_cache, unconfirmed};
@@ -14,10 +16,11 @@ use std::time::{Duration, Instant};
 /// What the agent last saw: each panel's data, error, source error and
 /// picture status, and each source's error (a source with no panel can fail
 /// too).
-type Seen = (
-    Vec<(Result<PanelData, String>, Value, Value, Value)>,
-    Vec<Value>,
-);
+struct Seen {
+    panels: Vec<(Option<Result<PanelData, String>>, Value, Value, Value)>,
+    errors: Vec<Value>,
+    inbox: Option<Vec<Value>>,
+}
 
 /// Follow `d`, writing lines to `out` while `more(change lines so far)`
 /// holds. `cache` names the dashboard whose cache each fetch updates.
@@ -92,14 +95,16 @@ fn emit(out: &mut dyn Write, v: &Value) -> Result<bool> {
 fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
     let mut view = json_view(d);
     let panels = view["panels"].as_array().cloned().unwrap_or_default();
-    let now: Seen = (
-        d.panels
+    let inbox = inbox::snapshot(d, &view);
+    let now = Seen {
+        panels: d.panels
             .iter()
             .zip(&panels)
             .zip(&d.dash.panels)
             .map(|((ps, p), spec)| {
                 (
-                    ps.data.clone(),
+                    // Compare the projected inbox below. The rendered table repeats age in its cells.
+                    (inbox.is_none() || p["id"] != "inbox").then(|| ps.data.clone()),
                     p["error"].clone(),
                     p["source_error"].clone(),
                     // A tab group's data is its tabs' counts, read from the
@@ -108,18 +113,25 @@ fn line(d: &Dash, seen: &mut Option<Seen>) -> Option<Value> {
                 )
             })
             .collect(),
-        view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
-    );
+        errors: view["sources"].as_array().into_iter().flatten().map(|s| s["error"].clone()).collect(),
+        inbox,
+    };
     let event = match seen.replace(now) {
         None => "full",
         Some(before) => {
             let after = seen.as_ref()?;
-            let changed: Vec<Value> = (0..after.0.len())
-                .filter(|&i| before.0.get(i) != after.0.get(i))
+            let changed: Vec<Value> = (0..after.panels.len())
+                .filter(|&i| {
+                    before.panels.get(i) != after.panels.get(i)
+                        || (panels[i]["id"] == "inbox" && before.inbox != after.inbox)
+                })
                 .map(|i| panels[i].clone())
                 .collect();
-            if changed.is_empty() && before.1 == after.1 {
+            if changed.is_empty() && before.errors == after.errors && before.inbox == after.inbox {
                 return None;
+            }
+            if let Some(rows) = &after.inbox {
+                view["inbox_changes"] = inbox::changes(before.inbox.as_deref(), rows);
             }
             view["panels"] = Value::Array(changed);
             "change"

@@ -31,7 +31,19 @@ The demo shows just `billing-api` and `web-app`. Press `q`, then read the same t
 ./target/debug/faceplate --json agents --demo --inbox | jq '.agents.inbox | map({project, tool, priority, reason, signal, guess})'
 ```
 
-Drop `--demo` to check local sessions. Use `--since 3d` to widen the search. The inbox skips working and idle sessions and sorts the rest by priority, oldest activity first within each group.
+Drop `--demo` to check local sessions. By default the inbox reads the 40 newest files changed in the last 24 hours. Working and idle sessions count towards that limit even though they have no inbox row. An older question can fall outside the scan.
+
+Check Activity for an omission warning. In local inbox JSON, `.agents.coverage.scanned` counts files selected within `--since` and `.agents.coverage.omitted` counts files in that window skipped because of the limit. Neither count tells you how many requests are open.
+
+Use `--since` to widen the time window and `--limit` to read more files. The local inbox accepts limits from 1 to 200, including with `--redact`. If files are still omitted at 200, check the older sessions directly.
+
+```sh
+./target/debug/faceplate agents --inbox --since 3d --limit 100
+```
+
+When several inbox rows share a project name, the Project column shows labels such as `#1 shop` and `#2 shop`. Different folders can have the same name. Faceplate numbers each group by session ID and then tool, using aliases in redacted mode. Numbers can change when rows enter or leave. Use `tool` and `id` to track a session in JSON. The `display` field holds the screen label and `project` keeps the name or alias.
+
+The inbox sorts rows by priority, oldest activity first within each group.
 
 | Priority | What to check |
 |---|---|
@@ -89,7 +101,7 @@ refresh_every = "2s"
 - Claude Code: `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/*.jsonl`.
 - Codex: `${CODEX_HOME:-~/.codex}/sessions/**/rollout-*.jsonl`, and `session_index.jsonl` beside it for session names.
 
-It reads regular files and skips links, pipes and devices. Files changed within `--since` count, newest ahead, at most 40. From each file it reads the opening 64 KiB (for the opening prompt) and the last 256 KiB (for everything else), however large the file is. A line that is not JSON, or that the window cuts, is skipped.
+It reads regular files and skips links, pipes and devices. It selects the newest files within `--since`, breaking ties by path. The cap is 40 unless you set `--limit` on the local inbox. From each file it reads the opening 64 KiB (for the opening prompt) and the last 256 KiB (for everything else), however large the file is. A line that is not JSON, or that the window cuts, is skipped.
 
 On the Mac it was built on, with 2,791 Claude Code session files (13 GB with their subagent files) and 3,209 Codex files, one read of the 40 newest sessions took 92 to 175 ms in a release build, with a 24 hour or a 30 day window. Inside Rex, the opening read waits about 1.2 s for Rex's pane states (never more than 1.5 s); later reads use the latest answer while Rex is asked again in the background.
 

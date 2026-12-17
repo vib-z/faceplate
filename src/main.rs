@@ -152,6 +152,9 @@ enum Cmd {
         /// Show only requests, possible prompts and waiting turns, without logs.
         #[arg(long)]
         inbox: bool,
+        /// Local inbox only. Scan the newest N files within --since (1 to 200, default 40).
+        #[arg(long, requires = "inbox", conflicts_with = "demo", value_parser = clap::value_parser!(u16).range(1..=200))]
+        limit: Option<u16>,
         /// Replace inbox projects and session IDs with aliases for this run.
         #[arg(long, requires = "inbox")]
         redact: bool,
@@ -325,11 +328,12 @@ fn run(cli: Cli) -> Result<()> {
             ),
             (Some(_), Some(_)) => bail!("dash NAME, dash check NAME, or dash save NAME FILE"),
         },
-        Cmd::Agents { since, demo, inbox, redact } => agents::open(
+        Cmd::Agents { since, demo, inbox, redact, limit } => agents::open(
             since.as_deref(),
             *demo,
             *inbox,
             *redact,
+            *limit,
             &dash::Options {
                 theme: cli.theme,
                 float: cli.float,

@@ -19,7 +19,7 @@ const SPEC: &str = include_str!("agents.toml");
 
 /// Sessions changed longer ago than this are left out (`--since` widens it).
 const SINCE: u64 = 24 * 3600;
-/// The most sessions on the board, newest first.
+/// Default number of files to read, newest first.
 const CAP: usize = 40;
 const HEAD: u64 = 64 << 10;
 const TAIL: u64 = 256 << 10;
@@ -41,6 +41,7 @@ const LONG: [&str; 3] = ["Task", "Agent", "Workflow"];
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reader {
     since: u64,
+    limit: usize,
     demo: bool,
     view: View,
 }
@@ -61,7 +62,7 @@ impl View {
 
 impl Reader {
     pub fn new(since: Option<u64>) -> Reader {
-        Reader { since: since.unwrap_or(SINCE), demo: false, view: View::Custom }
+        Reader { since: since.unwrap_or(SINCE), limit: CAP, demo: false, view: View::Custom }
     }
 
     pub fn describe(&self) -> String {
@@ -78,12 +79,12 @@ impl Reader {
     fn doc(&self, roots: impl FnOnce() -> Roots) -> Value {
         if self.demo {
             let doc = demo(crate::views::now());
-            return if self.view.is_inbox() { inbox::project(&doc, self.view) } else { doc };
+            return if self.view.is_inbox() { inbox::project(&doc, self.view, None) } else { doc };
         }
         let start = Instant::now();
         let roots = roots();
         let panes = if in_rex() { rex_panes() } else { None };
-        let mut doc = collect_view(&roots, self.since, SystemTime::now(), panes.as_deref(), self.view);
+        let mut doc = collect_view(&roots, self.since, SystemTime::now(), panes.as_deref(), self.view, self.limit);
         if self.view.is_inbox() {
             return doc;
         }
@@ -154,7 +155,7 @@ pub fn stock(board: &Dashboard) -> bool {
 }
 
 /// `faceplate agents`: the board built into the binary.
-pub fn open(since: Option<&str>, demo: bool, inbox: bool, redact: bool, o: &dash::Options) -> Result<()> {
+pub fn open(since: Option<&str>, demo: bool, inbox: bool, redact: bool, limit: Option<u16>, o: &dash::Options) -> Result<()> {
     let since = since.map(crate::views::parse_duration).transpose()?;
     let view = if redact {
         View::RedactedInbox
@@ -163,16 +164,16 @@ pub fn open(since: Option<&str>, demo: bool, inbox: bool, redact: bool, o: &dash
     } else {
         View::Sessions
     };
-    dash::open_board(stock_name(view, demo), stock_board(since, demo, view)?, o)
+    dash::open_board(stock_name(view, demo), stock_board(since, demo, view, limit.map_or(CAP, usize::from))?, o)
 }
 
 /// The board built into the binary, ready to open.
 #[cfg(test)]
 pub(crate) fn board(since: Option<u64>, demo: bool) -> Result<Dashboard> {
-    stock_board(since, demo, View::Sessions)
+    stock_board(since, demo, View::Sessions, CAP)
 }
 
-fn stock_board(since: Option<u64>, demo: bool, view: View) -> Result<Dashboard> {
+fn stock_board(since: Option<u64>, demo: bool, view: View, limit: usize) -> Result<Dashboard> {
     let mut board = Dashboard::parse(if view.is_inbox() { include_str!("agents-inbox.toml") } else { SPEC })?;
     if view == View::RedactedInbox {
         board.title = "Redacted agent inbox".into();
@@ -181,6 +182,7 @@ fn stock_board(since: Option<u64>, demo: bool, view: View) -> Result<Dashboard> 
     for s in &mut board.sources {
         if let dash::spec::Fetch::Agents(r) = &mut s.fetch {
             r.since = since.unwrap_or(r.since);
+            r.limit = limit;
             r.demo = demo;
             r.view = view;
         }
@@ -258,9 +260,14 @@ fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
 }
 
-/// Every session file changed since `cutoff`: `projects/*/*.jsonl` and
-/// `sessions/**/rollout-*.jsonl`, newest first, at most `CAP`.
-fn find(roots: &Roots, cutoff: SystemTime) -> Vec<Found> {
+struct Scan {
+    files: Vec<Found>,
+    omitted: usize,
+}
+
+/// Session files changed since `cutoff`: `projects/*/*.jsonl` and
+/// `sessions/**/rollout-*.jsonl`, newest first, then by path.
+fn find(roots: &Roots, cutoff: SystemTime, limit: usize) -> Scan {
     let mut out = vec![];
     let mut keep = |tool, path: PathBuf| {
         if let Some(m) = regular(&path)
@@ -299,9 +306,10 @@ fn find(roots: &Roots, cutoff: SystemTime) -> Vec<Found> {
             }
         }
     }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
-    out.truncate(CAP);
-    out
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    let omitted = out.len().saturating_sub(limit);
+    out.truncate(limit);
+    Scan { files: out, omitted }
 }
 
 // ---------------------------------------------------------------------------
@@ -753,10 +761,10 @@ fn midnight(now: i64) -> i64 {
 
 #[cfg(test)]
 fn collect(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]>) -> Value {
-    collect_view(roots, since, now, panes, View::Sessions)
+    collect_view(roots, since, now, panes, View::Sessions, CAP)
 }
 
-fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]>, view: View) -> Value {
+fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane]>, view: View, limit: usize) -> Value {
     // A window longer than the clock has run reaches back to 1970.
     let cutoff = now.checked_sub(Duration::from_secs(since)).unwrap_or(SystemTime::UNIX_EPOCH);
     let names = if view.is_inbox() { HashMap::new() } else { codex_names(&roots.codex) };
@@ -765,7 +773,8 @@ fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane
     let mut calls: Vec<(String, Value)> = vec![];
     let (now_s, today) = (epoch(now), midnight(epoch(now)));
     let mut cost_today = 0.0;
-    for f in find(roots, cutoff) {
+    let scan = find(roots, cutoff, limit);
+    for f in &scan.files {
         let ends = read_ends(&f.path, f.size);
         let x = match f.tool {
             Tool::Claude => claude(&ends),
@@ -842,7 +851,7 @@ fn collect_view(roots: &Roots, since: u64, now: SystemTime, panes: Option<&[Pane
         }));
     }
     if view.is_inbox() {
-        return inbox::project(&json!({"sessions": rows}), view);
+        return inbox::project(&json!({"sessions": rows}), view, Some(&scan));
     }
     rows.sort_by_key(|r| (r["rank"].as_u64(), -r["active_at"].as_i64().unwrap_or(0)));
     calls.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1318,7 +1327,7 @@ mod tests {
             tool("alpha", "run", "Bash"),
         ];
         f.claude("alpha", &lines, 20);
-        let read = || collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox);
+        let read = || collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox, CAP);
         assert_eq!(read()["inbox"][0]["reason"], "Question pending");
         lines.push(result("alpha", "ask"));
         f.claude("alpha", &lines, 20);
@@ -1331,7 +1340,7 @@ mod tests {
         let base = [prompt("alpha", "Plan"), tool("alpha", "ask", "ExitPlanMode"), tool("alpha", "run", "Task")];
         let read = |extra: &[Value]| {
             f.claude("alpha", &[&base[..], extra].concat(), 90);
-            collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox)["inbox"].clone()
+            collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox, CAP)["inbox"].clone()
         };
         assert_eq!(read(&[])[0]["reason"], "Plan review requested");
         assert_eq!(session(&f.doc(), "alpha")["last_tool"], "Task");
@@ -1355,7 +1364,7 @@ mod tests {
             ];
             let read = |extra: &[Value]| {
                 f.codex("alpha", &[&base[..], extra].concat(), 20);
-                collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox)["inbox"].clone()
+                collect_view(&f.roots(), SINCE, SystemTime::now(), None, View::Inbox, CAP)["inbox"].clone()
             };
             assert_eq!(read(&[])[0]["reason"], "Question pending");
             let doc = f.doc();
@@ -1376,13 +1385,13 @@ mod tests {
     #[test]
     fn inbox_access_requires_the_embedded_reader() {
         for demo in [false, true] {
-            let board = stock_board(None, demo, View::Inbox).unwrap();
+            let board = stock_board(None, demo, View::Inbox, CAP).unwrap();
             assert!(stock(&board));
             let mut copy = Dashboard::parse(include_str!("agents-inbox.toml")).unwrap();
             copy.spec = board.spec;
             assert!(!stock(&copy));
         }
-        let reader = Reader { since: SINCE, demo: true, view: View::Inbox };
+        let reader = Reader { since: SINCE, limit: CAP, demo: true, view: View::Inbox };
         assert_eq!(reader.doc(|| panic!("demo read HOME"))["inbox"].as_array().unwrap().len(), 2);
     }
 
@@ -1396,7 +1405,7 @@ mod tests {
             f.claude(id, &[prompt(id, "private"), reply(id)], age);
         }
         let pane = Pane { tool: Tool::Claude, cwd: "/work/rex".into(), state: "error".into() };
-        let doc = collect_view(&f.roots(), SINCE, SystemTime::now(), Some(&[pane]), View::Inbox);
+        let doc = collect_view(&f.roots(), SINCE, SystemTime::now(), Some(&[pane]), View::Inbox, CAP);
         let rows = doc["inbox"].as_array().unwrap();
         assert_eq!(rows.iter().map(|r| s(&r["id"])).collect::<Vec<_>>(), ["plan", "rex", "ask", "guess", "waiting"]);
         assert_eq!(rows[1]["reason"], "Rex reports error");
@@ -1410,7 +1419,7 @@ mod tests {
 
     #[test]
     fn demo_never_reads_home() {
-        let r = Reader { since: SINCE, demo: true, view: View::Sessions };
+        let r = Reader { since: SINCE, limit: CAP, demo: true, view: View::Sessions };
         let doc = r.doc(|| panic!("--demo asked for the session folders"));
         assert_eq!(doc["sessions"].as_array().unwrap().len(), 7);
         assert_eq!(doc["looked_in"], json!([]));

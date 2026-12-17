@@ -1,0 +1,153 @@
+#[path = "support/home.rs"]
+mod home;
+
+use home::Home;
+use serde_json::{Value, json};
+use std::fs;
+use std::time::{Duration, SystemTime};
+
+#[test]
+fn the_default_scan_warns_when_a_question_could_be_out_of_view() {
+    let home = Home::new("coverage");
+    let root = home.0.join("codex/sessions");
+    fs::create_dir_all(&root).unwrap();
+    let now = SystemTime::now();
+    for n in 0..41 {
+        let path = root.join(format!("rollout-{n}.jsonl"));
+        let question = n == 40;
+        let name = if question {
+            "request_user_input"
+        } else {
+            "exec_command"
+        };
+        let session =
+            json!({"type":"session_meta","payload":{"id":format!("s-{n}"),"cwd":"/example/shop"}});
+        let call = json!({"type":"response_item","payload":{"type":"function_call","call_id":"q","name":name,"arguments":"{}"}});
+        fs::write(&path, format!("{session}\n{call}\n")).unwrap();
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(if question { 32 } else { 2 }))
+            .unwrap();
+    }
+
+    let read = |options: &[&str]| {
+        let out = home
+            .faceplate()
+            .args(["--json", "agents", "--inbox"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["agents"].clone()
+    };
+    let limited = read(&[]);
+    assert_eq!(limited["coverage"]["scanned"], 40);
+    assert_eq!(limited["coverage"]["omitted"], 1);
+    assert!(
+        !limited["note"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing pending")
+    );
+    assert_eq!(
+        read(&["--since", "25s"])["coverage"],
+        json!({"scanned":40,"omitted":0})
+    );
+    let wider = read(&["--limit", "50"]);
+    assert_eq!(wider["coverage"], json!({"scanned":41,"omitted":0}));
+    assert_eq!(read(&["--limit", "200"])["coverage"], wider["coverage"]);
+    assert_eq!(wider["inbox"][0]["id"], "s-40");
+    assert_eq!(wider["inbox"][0]["priority"], "needs_you");
+}
+
+#[test]
+fn limit_only_accepts_one_to_two_hundred_for_local_inboxes() {
+    let home = Home::new("limit");
+    for args in [
+        &["--limit", "5"][..],
+        &["--inbox", "--demo", "--limit", "5"],
+        &["--inbox", "--limit", "0"],
+        &["--inbox", "--limit", "201"],
+        &["--inbox", "--limit", "abc"],
+    ] {
+        let out = home.faceplate().arg("agents").args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--limit"));
+    }
+    for args in [&["--demo", "--inbox"][..], &[]] {
+        let out = home
+            .faceplate()
+            .args(["--json", "agents"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let board: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(board["agents"].get("coverage").is_none());
+    }
+}
+
+#[test]
+fn tied_sessions_have_distinct_project_labels_even_when_redacted() {
+    let home = Home::new("namesakes");
+    let root = home.0.join("codex/sessions");
+    fs::create_dir_all(&root).unwrap();
+    let modified = SystemTime::now() - Duration::from_secs(15);
+    let id = |n| format!("019db30b-b130-7534-b2d2-{n:012}");
+    for n in (0..8).rev() {
+        let path = root.join(format!("rollout-{n}.jsonl"));
+        let session = json!({"type":"session_meta","payload":{"id":id(n),"cwd":"/example/shop"}});
+        let call = json!({"type":"response_item","payload":{"type":"function_call","call_id":"q","name":"request_user_input","arguments":"{}"}});
+        fs::write(&path, format!("{session}\n{call}\n")).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+    let run = |mode: &[&str], options: &[&str]| {
+        let out = home
+            .faceplate()
+            .args(mode)
+            .args(["agents", "--inbox"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let single: Value = serde_json::from_str(&run(&["--json"], &["--limit", "1"])).unwrap();
+    assert_eq!(single["agents"]["inbox"][0]["id"], id(0));
+    assert_eq!(single["agents"]["inbox"][0]["display"], "shop");
+    for args in [&[][..], &["--redact"]] {
+        let output = run(&["--json"], args);
+        let board: Value = serde_json::from_str(&output).unwrap();
+        let items = board["agents"]["inbox"].as_array().unwrap();
+        assert_eq!(items.len(), 8);
+        if !args.is_empty() {
+            assert!(!output.contains("shop") && !output.contains("019db30b"));
+        }
+        for (n, item) in items.iter().enumerate() {
+            if args.is_empty() {
+                assert_eq!(item["id"], id(n));
+                assert_eq!(item["project"], "shop");
+            }
+            let project = item["project"].as_str().unwrap();
+            assert_eq!(item["display"], format!("#{} {project}", n + 1));
+        }
+        let text = run(
+            &["--print", "--width", "36"],
+            &[args, &["--limit", "7"]].concat(),
+        );
+        assert!(
+            text.contains("7 scanned, 1 omitted") && text.contains("--limit"),
+            "{text}"
+        );
+        for n in 1..=7 {
+            assert!(text.contains(&format!("#{n} ")), "{text}");
+        }
+    }
+}

@@ -9,6 +9,7 @@ import { decode, wordmark } from "./motion";
 import { cellFit, Cmd, ic, Term, untag, untitle, type Kind, type Recipe } from "./ui";
 
 const REPO = "https://github.com/vib-z/faceplate";
+const LAUNCH_BADGE = "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1367952";
 const INBOX_GUIDE = `${REPO}/blob/main/docs/AGENTS-BOARD.md#inbox-from-source`;
 const INBOX = "./target/debug/faceplate agents --demo --inbox";
 const INSTALL = "brew install vib-z/tap/faceplate";
@@ -180,6 +181,12 @@ export function App() {
                 <a class="go mono" href="#install">Install Faceplate <IconArrowDown {...ic} /></a>
                 <a href="#kinds">Browse {nk} panel kinds</a>
               </div>
+              <a href="https://www.producthunt.com/products/faceplate?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-faceplate" target="_blank" rel="noopener noreferrer">
+                <picture>
+                  <source media="(prefers-color-scheme: dark)" srcSet={`${LAUNCH_BADGE}&theme=dark`} />
+                  <img src={`${LAUNCH_BADGE}&theme=light`} width="250" height="54" alt="Faceplate on Product Hunt" />
+                </picture>
+              </a>
             </div>
           </div>
           <div class="hero__term">

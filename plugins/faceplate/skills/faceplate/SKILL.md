@@ -1,6 +1,6 @@
 ---
 name: faceplate
-description: Build, check and read faceplate boards, live terminal dashboards that a person and their agents both work from. A board is one TOML file of sources (MCP tools, files, read-only commands) and panels (92 kinds), and every board can be read as JSON. Use when the user asks for a terminal dashboard, a live view, a board of their coding agents, a chart or table that refreshes in the terminal, or wants an agent to read a dashboard's data; also to install faceplate, open its gallery or check a board.
+description: Build, inspect or read faceplate TOML dashboards. Use for terminal charts, live boards, agent triage, installation, the gallery or checking a board.
 ---
 
 # faceplate
@@ -24,7 +24,7 @@ On macOS give the brew line, not the curl line: the shell installer skips its ch
 
 The recipes and community boards read files from the repo, so clone `https://github.com/vib-z/faceplate` to use them.
 
-This skill ships in the faceplate Claude Code plugin. To add it to another Claude Code, the user types these two commands inside Claude Code, in this order:
+Install the Claude Code plugin with these commands. In Claude Code 2.1.353, skills delivered over MCP cannot register local hooks or run inline shell expansions. Run CLI checks locally with permission.
 
 ```text
 /plugin marketplace add vib-z/faceplate
@@ -34,14 +34,14 @@ This skill ships in the faceplate Claude Code plugin. To add it to another Claud
 ## Start from something that exists
 
 - Start with `faceplate --json agents --demo`. Find Codex on `web-app` waiting for a reply in `.agents.sessions`. The demo skips session files and Rex status queries. For the terminal view use `faceplate agents --demo`.
-- Check `faceplate agents --help` on the binary you will run. Only if both flags appear, try `faceplate --json agents --demo --inbox --redact`. The 0.1.3 release lacks both flags. See [read-only triage](references/reading-boards.md#triage-an-inbox).
+- Check `faceplate agents --help` on the binary you will run. Only if both flags appear, try `faceplate --json agents --demo --inbox --redact`. See [read-only triage](references/reading-boards.md#triage-an-inbox).
 - Remove `--demo` only when the user wants local sessions read. The full board can expose prompts, paths and tool arguments. Never silently replace a requested redacted view with the full board.
 - `faceplate dash gallery`: every panel kind on made-up data. `docs/GALLERY.md` has each kind's snippet.
-- `recipes/` (33 boards) and `boards/` (community boards). `docs/RECIPES.md` lists each recipe and the source it was checked against.
+- `recipes/` and `boards/` (community boards). `docs/RECIPES.md` lists each recipe and the source it was checked against.
 
 ## Write a board
 
-1. Copy the nearest recipe or board. Never start from a blank file.
+1. Copy the nearest recipe or board. Use its structure as a starting point.
 2. Point its sources at real data. Each source is one of: `file = "data.json"`, `exec = ["program", "arg"]` (no shell, no stdin, 20 s limit; it must only read), `command = [...]` or `url = "..."` with a `tool` (an MCP server), or `connector` with a `tool` (a claude.ai connector). `refresh_every = "2s"` makes a source live.
 3. Pick each panel's kind by the question it answers. The catalogue is in [references/building-boards.md](references/building-boards.md).
 4. Review the TOML first. On source builds, check `faceplate dash --help` for `--inspect`. Where implemented, `faceplate dash --inspect NAME` reads declarations only. If missing or unavailable, read the file directly. Use [runtime checks](references/building-boards.md#check-before-you-hand-it-over) only when the sources are in scope.
@@ -50,6 +50,8 @@ This skill ships in the faceplate Claude Code plugin. To add it to another Claud
 The full spec is `docs/DASHBOARDS.md` in the repo.
 
 ## Read a board as an agent
+
+Get permission to refresh the sources first, including for JSON and text output.
 
 ```sh
 faceplate --json dash NAME              # every panel's data, summary and errors, once

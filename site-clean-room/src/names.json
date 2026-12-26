@@ -2,7 +2,7 @@
   ["Your day", [
     ["my-day", "My day", "Your next meetings, tasks and mail, with a clock.", 150],
     ["inbox-zero", "Inbox", "Mail you have not read, and who sent it.", 150],
-    ["meetings", "Meetings", "Your next seven days, and who is coming.", 126.7],
+    ["meetings", "Meetings", "Your next seven days, and how many people come.", 126.7],
     ["triage", "To-do list", "What you have to do, and what is urgent.", 126],
     ["voice", "Voice notes", "Your latest voice notes, and your meetings each day.", 101],
     ["week-review", "Week in review", "What got done, your meetings and your visitors.", 76.2]
@@ -10,7 +10,7 @@
   ["Your money", [
     ["dashboard-01", "Business numbers", "Money in, new customers, and how fast you grow.", 63],
     ["sales", "Sales", "Your deals, and what to do next.", 150],
-    ["revenue", "Deals", "The biggest deals, and the ones that close soon.", 150],
+    ["revenue", "Deals", "Your biggest deal, and the ones that close soon.", 150],
     ["markets", "Share price", "One price as a chart, and six to watch.", 98.7],
     ["market-board", "Market board", "Six prices, and which went up or down.", 83.5],
     ["trading-desk", "Trading desk", "The offers to buy and sell one share.", 90.2],
@@ -21,7 +21,7 @@
     ["product", "Who signs up", "How many people look, sign up and pay.", 90],
     ["product-analytics", "Who comes back", "How many people return, week after week.", 70.2],
     ["content", "Blog posts", "Posts you are writing, and the most read ones.", 111.7],
-    ["ads", "Ads", "What your ads cost, and how many people click.", 150],
+    ["ads", "Ads", "What your ads cost, and the clicks they get.", 150],
     ["ads-creative", "Ads side by side", "Each ad, what it cost, and how it did.", 74.5],
     ["launch", "Launch day", "A countdown, and how many people came and paid.", 107]
   ], 87.5],

@@ -2,10 +2,10 @@
 // a colour (0 black, 1 white, 2 cyan) and a height.
 export const N = 64;
 
-// 3 x 5 letters, one number per row.
+// Letters 5 high and 3 wide, one number per row. The V needs 5 across, or it reads as a U.
 const glyphs = {
   S: [7, 4, 7, 1, 7], A: [7, 5, 7, 5, 5], L: [4, 4, 4, 4, 7], E: [7, 4, 6, 4, 7], P: [7, 5, 7, 4, 4], R: [6, 5, 6, 5, 5],
-  I: [7, 2, 2, 2, 7], C: [7, 4, 4, 4, 7], V: [5, 5, 5, 5, 2], T: [7, 2, 2, 2, 2], O: [7, 5, 5, 5, 7], 9: [7, 5, 7, 1, 7], 6: [7, 4, 7, 5, 7],
+  I: [7, 2, 2, 2, 7], C: [7, 4, 4, 4, 7], V: [17, 27, 10, 14, 4], T: [7, 2, 2, 2, 2], O: [7, 5, 5, 5, 7], 9: [7, 5, 7, 1, 7], 6: [7, 4, 7, 5, 7],
 };
 
 function sheet() {
@@ -14,8 +14,9 @@ function sheet() {
   const block = (x, y, w, h, colour, height) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put(x + i, y + j, colour, height); };
   const word = (text, x, y, colour, size = 1) => {
     for (const ch of text) {
-      glyphs[ch].forEach((row, j) => { for (let i = 0; i < 3; i++) if (row & (4 >> i)) block(x + i * size, y + j * size, size, size, colour); });
-      x += 3 * size + Math.max(1, size - 1) * (size > 1 ? 2 : 1);
+      const rows = glyphs[ch], wide = 32 - Math.clz32(Math.max(...rows));
+      rows.forEach((row, j) => { for (let i = 0; i < wide; i++) if (row >> (wide - 1 - i) & 1) block(x + i * size, y + j * size, size, size, colour); });
+      x += wide * size + Math.max(1, size - 1) * (size > 1 ? 2 : 1);
     }
   };
   return { data, block, word };
@@ -35,7 +36,7 @@ own.word('SALES', 8, 12, 1);
 own.word('PRICE', 35, 12, 2);
 [33, 32, 30, 31, 32, 30, 28, 27, 28, 29, 27, 25, 24, 25, 24, 22, 21, 22, 21, 20, 20, 20].forEach((y, i) => own.block(34 + i, y, 1, 3, 2, 1));
 own.word('96', 8, 41, 1, 2);
-own.word('VISITORS', 25, 46, 1);
+own.word('VISITORS', 24, 46, 1);
 
 export const layers = [logo.data, own.data];
 

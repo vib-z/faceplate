@@ -26,7 +26,9 @@ npx playwright install chromium webkit
 npm run check
 ```
 
-This tests the built page: the words, the commands to copy, the layout at nine sizes, the keyboard, access, speed and frame rate. Speed and frame rate are measured on your computer, so stop other heavy work first. To run only some checks, name them: `npm run check -- words layout`.
+This tests the built page: the words, the commands to copy, the layout at 14 window sizes, the moment a job jumps to the top at 19, the keyboard, access, speed and frame rate. It also checks that a phone's camera covers no words when the phone is held sideways. Speed and frame rate are measured on your computer, so stop other heavy work first.
+
+To run only some checks, name them: `npm run check -- words layout`. To test other window sizes, add them: `npm run check -- layout jump 900x700`.
 
 ## Change it
 

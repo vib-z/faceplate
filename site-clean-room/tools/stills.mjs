@@ -1,10 +1,10 @@
 // Makes the pictures of the still edition, and the share picture, from the live scene.
-// Run it from site-clean-room/ while `npm run preview` is up: node tools/stills.mjs http://127.0.0.1:4720/ [share: only the share picture]
+// Run it from site-clean-room/ while `npm run preview` is up: node tools/stills.mjs http://127.0.0.1:4720/ [only one: share, or a shape such as side]
 import { chromium } from 'playwright';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
-const url = process.argv[2], out = 'src/stills/', list = JSON.parse(fs.readFileSync('src/stills.json', 'utf8'));
+const [url, only] = process.argv.slice(2), out = 'src/stills/', list = JSON.parse(fs.readFileSync('src/stills.json', 'utf8'));
 fs.mkdirSync(out, { recursive: true });
 const shots = { flight: { hero: 0, miss: .2, rise: .47, needs: .65, works: .75, waits: .85, idle: .95 }, flight2: { looks: .16, own: .56, reads: .85 } };
 const signs = ['needs', 'works', 'waits', 'idle'];
@@ -15,7 +15,7 @@ const open = async (width, height, deviceScaleFactor) => {
   if (!await p.evaluate(() => document.documentElement.classList.contains('live'))) throw new Error('no WebGL here');
   return p;
 };
-const go = (p, act, at) => p.evaluate(([act, at]) => { const el = document.getElementById(act), r = el.getBoundingClientRect(); scrollTo(0, r.top + scrollY + at * (r.height - el.querySelector('.stage').offsetHeight)); }, [act, at]);
+const go = (p, act, at) => p.evaluate(([act, at]) => { const el = document.getElementById(act), r = el.getBoundingClientRect(); scrollTo(0, 2 * Math.round((r.top + scrollY + at * (r.height - el.querySelector('.stage').offsetHeight)) / 2)); }, [act, at]); // whole dots at every scale used here, so no hairline shows at the foot
 const packing = [], pack = promisify(execFile);
 // On wide screens the picture lies over the words' column, so there its sky becomes see-through.
 const webp = (png, file, sky) => {
@@ -25,8 +25,8 @@ const webp = (png, file, sky) => {
 };
 const size = (px, k) => px.map(v => Math.round(v * k));
 
-const wide = ['wide', 'square', 'short'];
-if (process.argv[3] !== 'share') await Promise.all([['tall', 390, 844, 2.5], ['small', 390, 664, 2.5], ['tablet', 768, 1024, 1.5], ['square', 1024, 768, 1.5], ['wide', 1440, 900, 1.5], ['short', 1280, 640, 1.5]].map(async ([kind, w, h, k]) => {
+const wide = ['wide', 'square', 'short', 'side'];
+await Promise.all([['tall', 390, 844, 2.5], ['small', 390, 664, 2.5], ['tablet', 768, 1024, 1.5], ['square', 1024, 768, 1.5], ['wide', 1440, 900, 1.5], ['short', 1280, 640, 1.5], ['side', 844, 390, 2.5]].filter(([kind]) => !only || kind === only).map(async ([kind, w, h, k]) => {
   const p = await open(w, h, k);
   for (const [act, parts] of Object.entries(shots)) for (const [name, at] of Object.entries(parts)) {
     if (kind !== 'tall' && signs.includes(name)) continue;
@@ -36,7 +36,10 @@ if (process.argv[3] !== 'share') await Promise.all([['tall', 390, 844, 2.5], ['s
     const hide = await p.addStyleTag({ content: '.bar, .say { visibility: hidden !important }' });
     let clip = { x: 0, y: top, width: w, height: h - top };
     if (signs.includes(name)) clip = { x: 15, y: 402, width: 360, height: 398 };
-    const field = wide.includes(kind) && await p.evaluate(n => getComputedStyle(document.querySelector(`[data-pic="${n}"] .big`)).backgroundColor, name);
+    // Held sideways, the picture has a place of its own beside the words. One row of faces runs on to the left of that, and none may be cut, so that picture starts sooner. The style sheet makes it fit.
+    // An even number is a whole dot here. On half a dot, the last column shows the page behind.
+    if (kind === 'side') { const x = await p.evaluate(n => { const s = document.querySelector(`[data-pic="${n}"] .say`); return 2 * Math.floor((s.getBoundingClientRect().left + parseFloat(getComputedStyle(s).maxWidth) + innerWidth * .015) / 2); }, name) - (name === 'miss' ? 24 : 0); clip = { x, y: 0, width: w - x, height: h }; }
+    const field = wide.includes(kind) && kind !== 'side' && await p.evaluate(n => getComputedStyle(document.querySelector(`[data-pic="${n}"] .big`)).backgroundColor, name);
     if (field && !field.startsWith('rgb(')) throw new Error(`${name}: the words have no solid field to take the sky from, only ${field}`);
     const sky = field && '0x' + field.match(/\d+/g).map(v => (+v).toString(16).padStart(2, '0')).join('');
     webp(await p.screenshot({ clip }), `${out}${name}-${kind}`, sky);
@@ -46,9 +49,11 @@ if (process.argv[3] !== 'share') await Promise.all([['tall', 390, 844, 2.5], ['s
 }));
 fs.writeFileSync('src/stills.json', '{\n' + Object.entries(list).map(([n, v]) => `  "${n}": ${JSON.stringify(v)}`).join(',\n') + '\n}\n');
 
-const p = await open(1200, 630, 1);
-await p.addStyleTag({ content: '.get, .say p { display: none !important } .say { background: none !important } :root { --W: 560px !important; --bar: 108px !important } .bar { top: 26px !important; transform: scale(1.25); transform-origin: 0 0 }' });
-await p.evaluate(() => dispatchEvent(new Event('resize'))); await p.waitForTimeout(5200);
-await p.screenshot({ path: 'src/share.png' });
+if (!only || only === 'share') {
+  const p = await open(1200, 630, 1);
+  await p.addStyleTag({ content: '.get, .say p { display: none !important } .say { background: none !important } :root { --W: 560px !important; --bar: 108px !important } .bar { top: 26px !important; transform: scale(1.25); transform-origin: 0 0 }' });
+  await p.evaluate(() => dispatchEvent(new Event('resize'))); await p.waitForTimeout(5200);
+  await p.screenshot({ path: 'src/share.png' });
+}
 await Promise.all(packing);
 await b.close();

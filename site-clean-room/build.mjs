@@ -18,7 +18,7 @@ const row = r => `<div class="row row-${r[0]}">${r[0] === 'asks' ? cells(['works
 // The still edition's pictures, made from the live scene by tools/stills.mjs. The live edition never loads them.
 const stills = JSON.parse(await read('stills.json'));
 // Each is drawn once for every shape of screen, so the picture never runs behind the words.
-const shapes = { short: '(min-width: 800px) and (min-aspect-ratio: 9/5)', wide: '(min-width: 800px) and (min-aspect-ratio: 3/2)', square: '(min-width: 800px) and (min-aspect-ratio: 21/20)', tablet: '(min-width: 600px)', small: '(max-height: 720px)' };
+const shapes = { side: '(min-width: 560px) and (max-height: 560px) and (min-aspect-ratio: 4/3)', short: '(min-width: 800px) and (min-aspect-ratio: 9/5)', wide: '(min-width: 800px) and (min-aspect-ratio: 3/2)', square: '(min-width: 800px) and (min-aspect-ratio: 21/20)', tablet: '(min-width: 600px)', small: '(max-height: 720px)' };
 const still = name => {
   const { alt, tall, ...rest } = stills[name];
   const size = ([w, h]) => `width="${w}" height="${h}"`;

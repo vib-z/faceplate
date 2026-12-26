@@ -28,7 +28,7 @@ export function start({ canvas, gl }) {
   acts[0].stage.prepend(canvas);
 
   let dpr = Math.min(devicePixelRatio || 1, 2);
-  let w = 0, h = 0, H = 0, wide = false, act = acts[0];
+  let w = 0, h = 0, H = 0, wide = false, low = false, act = acts[0];
   let raf = 0, last = 0, t = 0, born = 0, input = -9, slow = 0;
   let pointer = [0, 0], point = [0, 0], hand = 0, moved = -9, tap = { at: -9, x: 0, y: 0 }, bigBlink = -9;
   const gaze = [0, 0];
@@ -36,6 +36,8 @@ export function start({ canvas, gl }) {
 
   function measure() {
     w = canvas.clientWidth; H = canvas.clientHeight;
+    const css = getComputedStyle(document.documentElement);
+    [wide, low] = ['--beside', '--low'].map(name => css.getPropertyValue(name).trim() === '1');
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(H * dpr);
     for (const a of acts) {
       h = a.stage.offsetHeight;
@@ -43,8 +45,8 @@ export function start({ canvas, gl }) {
       a.top = r.top + scrollY; a.travel = r.height - h;
       for (const name in cues[a.id]) {
         const say = a.stage.querySelector(`[data-pic="${name}"] .say`).getBoundingClientRect();
-        wide = w >= 800 && w / h > 1.05;
-        const x = wide ? say.right - top.left + w * .015 : 0, y = wide ? 0 : say.bottom - top.top + 10;
+        // Beside the words a picture has the whole height, but on a low screen the bar would cover part of it.
+        const x = wide ? say.right - top.left + w * .015 : 0, y = !wide ? say.bottom - top.top + 10 : low ? 66 : 0;
         a.box[name] = { x, y, w: w - x, h: h - y, in: w - x - (wide ? say.left - top.left : 0) }; // in: as far as the page's own margin
       }
     }
@@ -98,7 +100,7 @@ export function start({ canvas, gl }) {
     const pulse = (now - bigBlink) / .5;
 
     const v = {
-      w, h, H, wide, box: act.box, t, awake, enter, hand, point,
+      w, h, H, wide, low, box: act.box, t, awake, enter, hand, point,
       sky: sky.pair, wipe: Math.round(sky.k * canvas.height) * (sky.busy ? 1 : 0) || (sky.busy ? 0 : canvas.height),
       sign: sign.pair, signWipe: canvas.height * (1 - sign.k), rim: sky.pair[1] === 1 ? 2 : 1,
       blink: awake > .3 && t % 3.4 > 3.28 ? 1 : 0,

@@ -50,18 +50,18 @@ function star(cam, { at, w, h, d = .3, pitch, yaw, tint, wipe = 0, f, tall, gaze
   };
 }
 
-// v: { w, h (stage), H (canvas), wide, box: {part: {x, y, w, h}}, t, awake, enter, hand, point, ring, poke, wipe, sky }
+// v: { w, h (stage), H (canvas), wide, low, box: {part: {x, y, w, h}}, t, awake, enter, hand, point, ring, poke, wipe, sky }
 export function flight(p, v) {
-  const { w, h, H, wide, box } = v;
+  const { w, h, H, wide, low, box } = v;
   const mid = b => [b.x + b.w / 2, b.y + b.h / 2];
   const hb = box.hero, mb = box.miss, rb = { ...box.rise, w: box.rise.in };
   const sb = [box.works, box.waits, box.idle].reduce((a, b) => b.w * b.h < a.w * a.h ? b : a, box.needs); // one face for four signs, clear of the longest words
   // On a wide screen the giant is bigger and the planet smaller, so the crowd falls away from the words.
   const giant = wide ? [4.4, 5.1] : [2.7, 3.2], watched = wide ? [2.5, 2.9] : [2.1, 2.5];
-  const heroPx = wide ? Math.min(hb.w * .8, h * .62) / giant[0] : Math.min(hb.w * .6, hb.h * .62) / giant[0];
+  const heroPx = wide ? Math.min(hb.w * .8, h * (low ? .53 : .62)) / giant[0] : Math.min(hb.w * .6, hb.h * .62) / giant[0];
   const missPx = wide ? Math.min(mb.w * .56, h * .46) / watched[0] : Math.min(mb.w * .56, mb.h * .62) / watched[0];
   const heroTo = wide ? [hb.x + hb.w * .5, h * .59] : [hb.x + hb.w * .5, hb.y + hb.h * .5];
-  const missTo = wide ? [mb.x + mb.w * .4, h * .7] : [mb.x + mb.w * .42, mb.y + mb.h * .6];
+  const missTo = wide ? [mb.x + mb.w * (low ? .47 : .4), h * .7] : [mb.x + mb.w * .42, mb.y + mb.h * .6];
   const mid0 = giant[1] / 2;
   const inBox = Math.min(rb.w, rb.h * (wide ? .93 : 1)) / 66;
   const [sx, sy] = mid(sb), signPx = 200;
@@ -83,7 +83,7 @@ export function flight(p, v) {
   const awake = v.awake, side = [look.x[0], look.x[2]];
   // The planet: its top is under whoever this view is about.
   const flat = 1 - step(p, .25, .32), top = mix(O, B, step(p, .1, .15));
-  const bend = [...top, ...mix(wide ? [.056, .008] : [.014, .001], wide ? [.07, .002] : [.016, .001], step(p, .1, .15)).map(k => k * flat)];
+  const bend = [...top, ...mix(low ? [.14, .008] : wide ? [.056, .008] : [.014, .001], low ? [.19, .002] : wide ? [.07, .002] : [.016, .001], step(p, .1, .15)).map(k => k * flat)];
   const drop = ([x, z]) => { const dx = x - top[0], dz = z - top[1], a = dx * side[0] + dz * side[1], b = -dx * side[1] + dz * side[0]; return a * a * bend[2] + b * b * bend[3]; };
 
   // The one that needs you: a giant in the crowd, then one cell of the big face, then the whole screen.
@@ -93,7 +93,8 @@ export function flight(p, v) {
   const size = [from[0] * (coverW / from[0]) ** sign, from[1] * (coverH / from[1]) ** sign];
   const eager = v.hop * (1 - order) * (.05 + .26 * tallO);
   const toYou = Math.atan2(look.eye[0] - O[0], look.eye[2] - O[1]), up = Math.atan2(look.eye[1] - 1.5, Math.hypot(look.eye[0] - O[0], look.eye[2] - O[1]));
-  const signF = Math.min(sb.w * .96, sb.h * (wide ? .86 : .8)) / signPx, signTall = clamp(sb.h / sb.w, 1, wide ? 1.05 : 1.3);
+  // The camera is close to this face, and closer still on a low screen, so it looks bigger than its size. The second half keeps it whole there.
+  const signF = Math.min(sb.w * .96, sb.h * (wide ? .86 : .8), Math.min(sb.w * (low ? 1.13 : 1.25), sb.h * 1.2) * (1 - 150 / h)) / signPx, signTall = clamp(sb.h / sb.w, 1, wide ? 1.05 : 1.3);
   const f = mix(from[0], signF, sign);
   const which = track(p, [.68, 0], [.705, 1]) + track(p, [.778, 0], [.803, 1]) + track(p, [.877, 0], [.902, 1]);
   const scan = Math.sin(p * 210);
@@ -133,18 +134,21 @@ export function flight(p, v) {
 }
 
 export function flight2(p, v) {
-  const { w, h, H, box, wide } = v;
+  const { w, h, H, box, wide, low } = v;
   const mid = (b, x = .5, y = .5) => [b.x + b.w * x, b.y + b.h * y];
   const [lb, ob, rb] = [box.looks, box.own, box.reads].map(b => ({ ...b, w: b.in }));
   // The tile's shadow on the screen grows as it turns, so it is sized by its turned width.
-  const fit = (b, az, k = 1) => Math.min(b.w * (wide ? 1 : 1.02), b.h * 1.1) / 64 / (Math.cos(az * deg) + Math.abs(Math.sin(az * deg))) * k;
+  const fit = (b, az, k = 1) => Math.min(b.w * (wide ? 1 : 1.02), b.h * (low ? 1 : 1.1)) / 64 / (Math.cos(az * deg) + Math.abs(Math.sin(az * deg))) * k;
+  // On a big screen the AI that reads is a giant under the tile, so the two are fitted as one tall picture. The numbers below are shares of it.
+  const big = wide && !low, readPx = big ? Math.min(fit(rb, 12, .94), (h - 90) / 120) : fit(rb, 12, .82);
+  const readAt = big ? [rb.x + rb.w * .5, h / 2 + 25 - readPx * 27] : mid(rb, .44, wide ? .4 : .38);
   const cam = path(p, [
     [0, { at: [32, 0, 32], to: mid(lb), px: fit(lb, 9), el: 72 * deg, az: -9 * deg, fov: 24 * deg }],
     [.3, { at: [32, 0, 32], to: mid(lb), px: fit(lb, 9, 1.05), el: 74 * deg, az: 9 * deg, fov: 24 * deg }],
     [.4, { at: [32, 0, 32], to: mid(ob), px: fit(ob, 24, wide ? 1.02 : .98), el: 50 * deg, az: 24 * deg, fov: 24 * deg }],
     [.66, { at: [32, 0, 32], to: mid(ob), px: fit(ob, 14), el: 55 * deg, az: 14 * deg, fov: 24 * deg }],
-    [.78, { at: [32, 0, 32], to: mid(rb, .44, wide ? .4 : .38), px: fit(rb, 12, .82), el: 60 * deg, az: -12 * deg, fov: 24 * deg }],
-    [1, { at: [32, 0, 32], to: mid(rb, .44, wide ? .4 : .38), px: fit(rb, 12, .84), el: 57 * deg, az: -18 * deg, fov: 24 * deg }],
+    [.78, { at: [32, 0, 32], to: readAt, px: readPx, el: 60 * deg, az: -12 * deg, fov: 24 * deg }],
+    [1, { at: [32, 0, 32], to: readAt, px: readPx * 1.02, el: 57 * deg, az: (big ? -13 : -18) * deg, fov: 24 * deg }],
   ]);
   cam.az += v.point[0] * v.hand * 5 * deg;
   cam.el = Math.min(89.9 * deg, cam.el - v.point[1] * v.hand * 4 * deg);
@@ -159,13 +163,13 @@ export function flight2(p, v) {
   const come = step(p, .7, .77);
   if (come > 0) {
     const read = step(p, .76, .92), back = step(p, .92, .98), line = (read * 3) % 1;
-    // It stands at the tile's corner, clear of the numbers and never off the screen.
-    const px = 27 * cam.px, spot = look.seen([60, 0, 74]);
+    // It stands under the tile or at its corner, clear of the numbers and never off the screen.
+    const px = (big ? 52 : 27) * cam.px, spot = big ? [readAt[0] + readPx * 14, h / 2 + 25 + readPx * 30] : look.seen([60, 0, 74]);
     const u = Math.min(spot[0], w - px * .66), y = mix(h + px, Math.min(spot[1], h - px * .68), come);
     const near = look.f / cam.px * .62, k = near / look.f; // closer than the tile, so it stands in front
     const at = look.eye.map((e, i) => e - look.z[i] * near + look.x[i] * (u - cam.to[0]) * k - look.y[i] * (y - cam.to[1]) * k);
     stars.push(star(look, {
-      at, w: px * k, h: px * 1.12 * k, d: px * .1 * k, pitch: cam.el, yaw: cam.az + mix(.5, .08, back), tint: [2, 2, 0, 0],
+      at, w: px * k, h: px * 1.12 * k, d: px * .1 * k, pitch: cam.el, yaw: cam.az + mix(big ? .3 : .5, .08, back), tint: [2, 2, 0, 0],
       f: px * .96 * k, gaze: mix(mix([-.95 + line * 1.1, .95 - Math.floor(read * 2.99) * .3], [0, 0], back), v.eye(null, [u, y]), v.hand * back), sign: 1, lid: v.blink,
     }));
   }

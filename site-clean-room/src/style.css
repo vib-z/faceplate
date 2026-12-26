@@ -20,12 +20,14 @@
   --bar: 76px;
   --W: min(100vw - 2 * var(--g), 58svh); /* width of a block of big type */
   --p: clamp(18px, min(5.2vw, 3svh), 28px);
+  --safe: max(env(safe-area-inset-left), env(safe-area-inset-right)); /* the camera of a phone held sideways. Colours run under it, words do not. */
 }
-@media (min-width: 800px) and (min-aspect-ratio: 21/20) {
+@media (min-width: 800px) and (min-aspect-ratio: 21/20), (min-width: 560px) and (max-height: 560px) and (min-aspect-ratio: 4/3) {
   :root {
+    --beside: 1; /* the words on the left, the picture on the right. The script reads this too. */
     --g: clamp(28px, 4.4vw, 88px);
     --bar: clamp(72px, 11svh, 104px);
-    --W: min(43vw, 72svh);
+    --W: min(43vw, 72svh, 139svh - 264px); /* on a very low screen the heading leaves room for its words */
     --p: clamp(17px, min(1.8vw, 3.1svh), 34px);
   }
 }
@@ -57,7 +59,7 @@ a, button { scroll-margin: 96px 0 28px; }
 .big { margin: 0 0 calc(var(--W) * var(--e, 0)); font-weight: 900; line-height: .84; width: var(--W); }
 .ln { display: block; white-space: nowrap; letter-spacing: -.02em; font-size: calc(var(--W) * var(--z)); font-stretch: var(--s, 100%); margin-top: calc(var(--W) * var(--m, 0)); margin-left: calc(var(--W) * var(--l, 0)); }
 .say { position: relative; z-index: 2; }
-.say p { margin: .75em 0 0; max-width: 27em; text-wrap: balance; }
+.say p { margin: .75em 0 0; max-width: var(--say, 27em); text-wrap: balance; }
 .say .big + p { margin: 0; padding-top: 1em; }
 .nb { white-space: nowrap; }
 
@@ -83,14 +85,35 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 }
 @media (max-width: 599px) and (max-height: 720px) { html:not(.live) .sign { --top: 70px; } .sign .still img { max-height: 25svh; } }
 @media (min-width: 600px) { .still img { max-height: 54svh; object-fit: cover; } html:not(.live) .sign { font-size: var(--p); } .sign .still img { height: 26svh; object-fit: contain; object-position: 0 0; padding-left: var(--g); } }
-@media (min-width: 800px) and (min-aspect-ratio: 21/20) {
+@media (min-width: 800px) and (min-aspect-ratio: 21/20), (min-width: 560px) and (max-height: 560px) and (min-aspect-ratio: 4/3) {
   .part { min-height: 100svh; }
-  .still { position: absolute; z-index: 4; inset: 0; margin: 0; padding: 0; pointer-events: none; } /* its sky is see-through, so the words show and the crowd passes in front of the ledge */
-  .still img { height: 100%; max-height: none; object-position: 100% 100%; }
-  html:not(.live) .sign { --g: clamp(28px, 4.4vw, 88px); --W: min(19vw, 36svh); --top: calc(var(--bar) * .9); min-height: 58svh; font-size: clamp(17px, 1.45vw, 26px); }
+  .still { position: absolute; z-index: 4; inset: 0; margin: 0; padding: 0; pointer-events: none; display: flex; align-items: end; overflow: hidden; } /* its sky is see-through, so the words show and the crowd passes in front of the ledge */
+  .still img { max-height: none; object-position: 100% 100%; } /* as wide as the screen and standing on its foot, so in no window does it come closer to the words */
+  #p-reads img { height: 100%; object-fit: contain; } /* this one touches no edge, so nothing of it need ever be cut */
+  html:not(.live) .part .say p { max-width: min(27em, 49vw); }
+  html:not(.live) .sign { --g: clamp(28px, 4.4vw, 88px); --W: min(19vw, 36svh); --top: max(70px, var(--bar) * .9); min-height: 58svh; font-size: clamp(17px, 1.45vw, 26px); }
   .flight .sign .say { width: var(--W); padding-right: 0; }
   .sign .still { inset: 9% var(--g) 9% auto; width: 20vw; padding: 0; }
   .sign .still img { height: 100%; padding: 0; object-position: 100% 50%; }
+}
+@media (min-width: 800px) and (min-aspect-ratio: 9/5) { html:not(.live) .part .say p { max-width: min(27em, 42.5vw); } }
+/* A phone held sideways, or any window this low. The words cannot get smaller, so they and the picture each keep to their own side. */
+@media (min-width: 560px) and (max-height: 560px) and (min-aspect-ratio: 4/3) {
+  :root { --low: 1; --g: max(clamp(28px, 4.4vw, 88px), var(--safe)); }
+  .flight { --say: max(43vw, 340px); }
+  #p-own { --W: min(43vw, 72svh, 139svh - 296px); }
+  #p-hero { --W: min(43vw, 72svh, 139svh - 264px - env(safe-area-inset-bottom) / 2); } /* its last line keeps clear of the phone's bar at the foot */
+  .live #p-idle { padding-left: calc(var(--g) + min(7px, var(--safe))); } /* its big I hangs out further than any other letter */
+  /* In the still edition one number ends the words and starts the picture, so in no window do the two meet. */
+  html:not(.live) .part:not(.sign) { --say: max(42.5vw, min(340px, 49vw)); }
+  html:not(.live) .part:not(.sign) .say p { max-width: min(27em, var(--say)); }
+  .part:not(.sign) .still { left: calc(var(--g) + var(--say) + 1.5vw); }
+  .sign { --out: max(var(--g), var(--safe)); } /* the side at the edge of the screen: the words of the left signs, the faces of the right ones */
+  #p-needs, #p-waits { padding-left: var(--out); }
+  #p-works .still, #p-idle .still { right: var(--out); }
+  .sign .still { width: min(20vw, 50vw - var(--g) - var(--out) - 8.5em); } /* 8.5em: the longest words that stay together */
+  .still img, #p-hero img, #p-miss img { height: 100%; object-fit: contain; object-position: 100% 100%; } /* whole, also at 560 to 599px wide, where the rules for an upright phone still hold */
+  .sign .say { padding-bottom: 18px; }
 }
 
 /* ---- the live edition: one drawn world behind the words */
@@ -104,7 +127,7 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 .live #flight2 { background: var(--w); }
 .live .flight .part { position: absolute; inset: 0; display: block; min-height: 0; background: none; pointer-events: none; }
 /* Words over the world bring their own flat field. It hugs each line, so it never cuts a corner out of the crowd. */
-.live .flight .say { max-width: 27.4em; text-wrap: balance; }
+.live .flight .say { max-width: var(--say, 27.4em); text-wrap: balance; }
 .live .flight .big { margin-bottom: calc(var(--W) * var(--e, 0) + var(--p)); background: var(--field); }
 .live .flight .say p { display: inline; padding: .16em .35em .16em 0; background: var(--field); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 /* One block of words at a time, fully there or gone. Old words leave at once. New words arrive when the new colour has landed behind them. */
@@ -124,7 +147,7 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 .app i { font-style: normal; }
 .app svg { width: 1em; height: 1em; fill: currentColor; flex: none; }
 .app .signs { position: absolute; width: 0; height: 0; }
-.tally { position: sticky; z-index: 2; top: 66px; display: grid; grid-template-columns: auto auto auto; justify-content: space-between; gap: 10px; margin: 0 calc(-1 * var(--g)); padding: 6px var(--g) 14px; background: var(--k); }
+.tally { display: grid; grid-template-columns: auto auto auto; justify-content: space-between; gap: 10px; padding: 6px 0 14px; }
 .t b { display: block; font: 900 min(18vw, 92px)/.84 var(--sc-font-display); letter-spacing: -.02em; }
 .t span { display: flex; gap: .4em; align-items: start; margin-top: .55em; font-size: 14px; line-height: 1.2; max-width: 8.5em; text-wrap: balance; }
 .t:last-child { grid-column: 1 / -1; display: flex; gap: .5em; align-items: baseline; } .t:last-child b { font: 700 1em/1.2 var(--sc-font-mono); } .t:last-child span { margin: 0; max-width: none; }
@@ -142,6 +165,14 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 .row-asks .now { position: absolute; inset: -5px calc(-1 * var(--g)); padding: 12px var(--g) 10px; align-content: center; background: var(--o); color: var(--k); }
 .row-asks .now .ti { font-size: min(6.4vw, 26px); }
 .flip { position: relative; } .flip .was { display: none; }
+/* Held sideways, the rows are low and the counts stand side by side, so the old place of the job and the top of the list fit on one screen. */
+@media (min-width: 560px) and (max-width: 999px) and (max-height: 560px) {
+  .tally { grid-template-columns: repeat(4, auto); }
+  .t:last-child { grid-column: auto; display: block; } .t:last-child b { font: 900 min(18vw, 92px)/.84 var(--sc-font-display); font-stretch: 60%; } .t:last-child span { margin-top: .55em; max-width: 12em; }
+  .cells { grid-template: "st ti ago" "pj ti tool" / 11.3em 1fr 7em; gap: 0 14px; padding: 5px 0; align-items: center; line-height: 1.2; }
+  .ti { font-size: 18px; } .row-asks .now .ti { font-size: 21px; }
+  .row-asks .now { padding-block: 5px 3px; }
+}
 @media (min-width: 1000px) {
   .jobs { --W: calc(100vw - 2 * var(--g)); }
   .jobs .say p { max-width: none; }
@@ -149,7 +180,7 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
   .jobs .ln { display: inline; margin-left: 0; font-size: calc(var(--W) * .118); font-stretch: var(--ws); }
   .app { font-size: clamp(16px, min(1.55vw, 2.6svh), 28px); }
   .app { margin-top: 3svh; }
-  .tally { position: static; display: flex; justify-content: space-between; padding-block: 0 1.4em; }
+  .tally { display: flex; padding-block: 0 1.4em; }
   .t b, .t:last-child b { font: 900 min(13vw, 23svh)/.84 var(--sc-font-display); } .t:last-child { display: block; } .t:last-child b { font-stretch: 60%; letter-spacing: .02em; }
   .t span, .t:last-child span { font-size: 1em; max-width: none; white-space: nowrap; margin-top: .8em; }
   .cells { grid-template: "st pj ago ti tool" / 11.3em 5.3em 4.7em 1fr 7em; align-items: center; gap: 1.1em; padding: 1em 0; }
@@ -175,7 +206,7 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 /* ---- get it: the commands live inside the face */
 .take { --top: calc(var(--bar) + 2svh); position: relative; z-index: 3; padding: var(--top) var(--g) 6svh; }
 .take:focus { outline: 0; }
-.mark { margin: 5svh calc(-1 * var(--g) + 8px) 0; background: var(--k); color: var(--k); border-radius: clamp(44px, 12vw, 120px); padding: clamp(34px, 10vw, 64px) 14px clamp(30px, 9vw, 60px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mark { margin: 5svh calc(-1 * var(--g) + 8px) 0; background: var(--k); color: var(--k); border-radius: clamp(44px, 12vw, 120px); padding: clamp(34px, 10vw, 64px) max(14px, var(--safe) - 18px) clamp(30px, 9vw, 60px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } /* 18px: the 8px beside the face and the 10px inside an eye. So the words clear the camera, and it sits in the black of the face. */
 .cmd h3 { margin: 0; font-weight: 900; font-size: 23px; line-height: 1; letter-spacing: -.02em; text-wrap: balance; }
 .cmd p { margin: 0; font-size: 17px; line-height: 1.25; }
 .cmd code { font: 700 17px/1.32 var(--sc-font-mono); -webkit-user-select: all; user-select: all; }
@@ -186,7 +217,7 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 .eye { background: var(--w); padding: 14px 10px 12px; display: flex; flex-direction: column; gap: 10px; transform-origin: 50% 40%; }
 .eye + .eye { background: var(--c); }
 .look { width: 48px; height: auto; fill: var(--k); }
-.eye .copy { margin-top: auto; }
+.eye .copy { margin-top: auto; padding: 0 4px; }
 .lips { grid-column: 1 / -1; background: var(--w); padding: 18px 14px 14px; display: grid; gap: 22px; }
 .lips .cmd { display: grid; gap: 10px; align-content: end; }
 .lip { background: var(--k); color: var(--w); padding: 8px 8px 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; }
@@ -196,9 +227,9 @@ html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px;
 kbd { font: 700 1em var(--sc-font-mono); border: 2px solid currentColor; border-radius: 5px; padding: 0 .4em; }
 .later { display: none; }
 @media (hover: none) and (pointer: coarse) { .later { display: block; } }
-.later a { display: inline-flex; align-items: center; min-height: 44px; }
+.later a { display: flex; width: fit-content; align-items: center; min-height: 44px; }
 .heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
-@media (max-width: 359px) { .mark { gap: 8px; padding-inline: 10px; } .eye { padding: 10px 9px 9px; } .cmd h3 { font-size: 20px; } .lip { padding-left: 10px; gap: 8px; } .copy { padding: 0 12px; } }
+@media (max-width: 359px) { .mark { gap: 8px; padding-inline: 10px; } .eye { padding: 10px 9px 9px; } .cmd h3 { font-size: 20px; } .lip { padding-left: 10px; gap: 8px; } .copy { padding: 0 12px; font-stretch: 84%; } }
 @media (min-width: 1000px) {
   .take::before { grid-area: 1 / 1 / 2 / 3; align-self: start; } .take .say { grid-area: 1 / 1; } .mark { grid-area: 1 / 2; }
   .take { --W: min(36vw, 62svh); min-height: 100svh; display: grid; grid-template-columns: var(--W) minmax(0, 1fr); column-gap: 4vw; align-items: start; padding-bottom: 5svh; }

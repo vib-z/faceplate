@@ -1,5 +1,6 @@
-// npm run check             tests dist and writes checks/results.json
-// npm run check -- words    runs only the groups you name, and writes nothing
+// npm run check                      tests dist and writes checks/results.json
+// npm run check -- words             runs only the groups you name, and writes nothing
+// npm run check -- layout 900x700    does that at the sizes you name
 import { chromium, webkit } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
 import lighthouse from 'lighthouse';
@@ -11,15 +12,17 @@ import { serve } from '../preview.mjs';
 import { COMMANDS, faults, grade } from './words.mjs';
 
 const GPU = ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'];
-const SIZES = [[320, 640], [360, 740], [375, 667], [390, 844], [768, 1024], [1024, 768], [1440, 900], [1920, 1080], [1280, 640]];
+const isSize = a => /^\d+x\d+$/.test(a), only = process.argv.slice(2).filter(a => !isSize(a)), named = process.argv.slice(2).filter(isSize).map(a => a.split('x').map(Number));
+const SIZES = named.length ? named : [[320, 640], [360, 740], [375, 667], [390, 844], [768, 1024], [1024, 768], [1440, 900], [1920, 1080], [1280, 640], [844, 390], [720, 450], [932, 430], [780, 360], [568, 320]];
+const sideways = ([, height]) => height < 500; // a phone held sideways
+const CAMERA = named.length ? named.filter(sideways) : [[932, 430], [844, 390], [780, 360]]; // these are walked twice: the second time with a camera at the side
 const EDITIONS = { live: 'no-preference', still: 'reduce' }; // reduced motion gets the still edition
 const LIMIT = 12.5; // "about twelve screens long at most"
-const only = process.argv.slice(2);
 
 const { server, url } = await serve(4721);
 const chrome = await chromium.launch({ channel: 'chrome', args: GPU }).catch(() => chromium.launch({ channel: 'chromium', args: GPU }));
 const open = async ([width, height], edition = 'live', more = {}) => {
-  const phone = width < 600, { browser = chrome, at = url, late, block, ...rest } = more;
+  const phone = width < 600 || sideways([width, height]), { browser = chrome, at = url, late, block, camera, ...rest } = more;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, reducedMotion: EDITIONS[edition], ...rest });
   const page = await context.newPage();
   page.said = [];
@@ -30,11 +33,15 @@ const open = async ([width, height], edition = 'live', more = {}) => {
   page.on('request', r => /^https?:/.test(r.url()) && !r.url().startsWith(url) && page.said.push(`request to another server: ${r.url()}`));
   if (late) await page.route('**/main.js', async r => { await new Promise(f => setTimeout(f, late)); await r.continue(); });
   if (block) await page.route('**/scrollcraft.js', r => r.abort());
+  if (camera) await makeRoom(page, ROOM);
   await page.goto(at, { waitUntil: late ? 'commit' : 'load' });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(700);
   return page;
 };
+// A phone held sideways has a camera at one side and a bar at the foot, and tells the page how much room they take.
+const ROOM = { top: 0, left: 59, right: 59, bottom: 21 }, NO_ROOM = { top: 0, left: 0, right: 0, bottom: 0 };
+const makeRoom = async (page, insets) => (page.cdp ??= await page.context().newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets });
 // Lets everything the last scroll set off come to rest.
 const settle = async page => { await page.waitForTimeout(80); await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))); };
 const isLive = page => page.evaluate(() => document.documentElement.classList.contains('live'));
@@ -93,6 +100,8 @@ const groups = {
   async commands(ok) {
     // Playwright's own small Chromium keeps its clipboard to itself, so this never touches yours.
     const browser = await chromium.launch(), copied = {};
+    // The button says "Copy" again after 2.6 s, so it is read in the very moment it changes. A busy computer cannot spoil that.
+    const changed = async (page, button, look) => (await page.waitForFunction(([b, look]) => b.firstChild.data !== 'Copy' && eval(look)(b), [await button.elementHandle(), String(look)], { timeout: 5000 }).catch(() => null))?.jsonValue();
     for (const size of [[390, 844], [1440, 900]]) {
       const page = await open(size, 'still', { browser, permissions: ['clipboard-read', 'clipboard-write'] });
       ok(JSON.stringify(await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('code')].map(c => [c.id, c.textContent])))) === JSON.stringify(COMMANDS), `${size[0]} wide: every command is letter for letter`);
@@ -103,17 +112,27 @@ const groups = {
           const button = page.locator('.cmd', { has: page.locator('#' + id) }).getByRole('button');
           const what = await page.locator('.cmd', { has: page.locator('#' + id) }).locator('h3').textContent();
           await (size[0] < 600 ? button.tap() : button.click());
-          await page.waitForFunction(what => document.querySelector('[role=status]').textContent.endsWith(what), what, { timeout: 2000 }).catch(() => {});
-          const shown = await button.evaluate(b => b.firstChild.data), said = await page.locator('[role=status]').textContent(), got = await page.evaluate(() => navigator.clipboard.readText());
+          const [shown, said] = await changed(page, button, b => [b.firstChild.data, document.querySelector('[role=status]').textContent]) ?? [], got = await page.evaluate(() => navigator.clipboard.readText());
           ok(got === command && shown === 'Copied' && said === `Copied: ${what}`, `${size[0]} wide, ${way}: the button copies ${id}, shows it and says it`, [got, shown, said]);
           copied[id] = got;
         }
       }
     }
+    // When a browser refuses to copy, the button says so in one line that fits, and the line to copy is selected.
+    for (const size of [[320, 640], [360, 740], [390, 844], [1440, 900]]) {
+      const page = await open(size, 'still', { browser });
+      await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('no')); document.execCommand = () => false; });
+      for (const [id, command] of Object.entries(COMMANDS)) {
+        const button = page.locator('.cmd', { has: page.locator('#' + id) }).getByRole('button');
+        await (size[0] < 600 ? button.tap() : button.click());
+        const seen = await changed(page, button, b => { const words = document.createRange(); words.selectNode(b.firstChild); const lines = [...words.getClientRects()], box = b.getBoundingClientRect(); return { label: b.firstChild.data, lines: lines.length, spare: Math.min(lines[0].left - box.left, box.right - lines[0].right), selected: String(getSelection()), said: document.querySelector('[role=status]').textContent }; }) ?? {}, bad = await page.evaluate(troubles);
+        ok(/^Not copied/.test(seen.label) && seen.lines === 1 && seen.spare >= 6 && seen.selected === command && /^Not copied/.test(seen.said) && !bad.length, `${size[0]} wide, copying fails: the button of ${id} says "${seen.label}", which fits, and the line is selected`, [seen, bad]);
+      }
+    }
     // Two lines copied one after the other: the first button must not wipe the second one's message.
     const page = await open([1440, 900], 'still', { browser, permissions: ['clipboard-read', 'clipboard-write'] }), buttons = page.getByRole('button');
-    await buttons.nth(1).click(); await page.waitForTimeout(1800); await buttons.nth(2).click(); await page.waitForTimeout(1300);
-    const said = await page.locator('[role=status]').textContent();
+    await buttons.nth(1).click(); await page.waitForTimeout(1800); await buttons.nth(2).click();
+    const said = await page.evaluate(() => new Promise(done => setTimeout(() => done(document.querySelector('[role=status]').textContent), 1300)));
     ok(/^Copied: Try/.test(said), 'two copies in a row: the second message stays', said);
     await browser.close();
     return copied;
@@ -140,13 +159,13 @@ const groups = {
   },
 
   async layout(ok) {
-    const lengths = {};
-    await pool(EDITIONS_AND_SIZES().map(([edition, size]) => async () => {
-      const page = await open(size, edition), name = `${size.join('x')} ${edition}`, bad = new Set(), hidden = new Set();
+    const lengths = {}, intoRoom = {};
+    await pool(EDITIONS_AND_SIZES().map(([edition, size, camera]) => async () => {
+      const page = await open(size, edition, { camera }), name = `${size.join('x')} ${edition}${camera ? ' with a camera' : ''}`, bad = new Set(), hidden = new Set();
       let lines = 0;
       const [end, H] = await page.evaluate(() => [document.documentElement.scrollHeight, innerHeight]);
       lengths[name] = +(end / H).toFixed(2);
-      ok(end / H <= LIMIT, `${name}: ${lengths[name]} screens long`);
+      ok(end / H <= LIMIT || sideways(size), `${name}: ${lengths[name]} screens long${sideways(size) ? ', and free to be, on a screen this low' : ''}`);
       for (let y = 0; y < end; y += H * .23) {
         await page.evaluate(y => scrollTo(0, y), y); await settle(page);
         for (const b of await page.evaluate(troubles)) bad.add(b);
@@ -162,14 +181,23 @@ const groups = {
         return out;
       });
       ok(!peeps.length, `${name}: no words peep out above the bar`, peeps);
-      ok(!hidden.size && lines > 60, `${name}: ${lines} lines of text, and the ink of each one shows on the screen`, [...hidden]);
+      const missed = await page.evaluate(neverWhole);
+      ok(!hidden.size && !missed.length && lines > 60, `${name}: ${lines} lines of text, each one is whole on the screen at some point, and its ink shows`, { covered: [...hidden], neverWhole: missed });
+      if (sideways(size)) { const cut = await cutFaces(page, edition); ok(!cut.length, `${name}: the four faces are whole, clear of the bar and of every edge`, cut); }
       if (edition === 'still') {
-        const messy = await flatBehindWords(page);
-        ok(!messy.length, `${name}: words sit on one flat colour`, messy);
+        const stray = await strayPictures(page);
+        ok(!stray.length, `${name}: no picture touches a word, and no face is cut by the edge of its picture`, stray);
         if (size[0] === 390 || size[0] === 1440) { const tight = await inkGaps(page); ok(!tight.length, `${name}: no two lines of big type touch`, tight); }
+      }
+      if (camera) {
+        const { far, short, most } = await underCamera(page);
+        intoRoom[name] = most;
+        ok(!far.length, `${name}: words, links and buttons reach ${most}px at most into its room, 6 or less`, far);
+        ok(!short.length, `${name}: every colour still runs to the edges of the screen`, short);
       }
       await page.context().close();
     }), 6);
+    if (named.length) return { screensLong: lengths, pixelsIntoTheRoomForACamera: intoRoom };
     // A slow connection: hold the script back. The first words must already stand where they will stay.
     for (const size of [[390, 844], [1440, 900]]) {
       const place = () => [...document.querySelectorAll('h1, h2, h3')].filter(h => h.checkVisibility({ opacityProperty: true })).map(h => [h, h.getBoundingClientRect()]).filter(([, r]) => r.top < innerHeight).map(([h, r]) => `${h.tagName} ${r.x} ${r.y} ${r.width} ${r.height}`).join(', ');
@@ -198,7 +226,29 @@ const groups = {
       await page.context().close();
     }));
     await safari?.close();
-    return { screensLong: lengths };
+    return { screensLong: lengths, pixelsIntoTheRoomForACamera: intoRoom };
+  },
+
+  // One job stops and asks, and its row jumps to the top. That moment explains the app, so the whole row must be seen where it lands: clear of the bar and of everything else, for long enough.
+  async jump(ok) {
+    const STEP = 20, out = {}, wanted = named.length ? named.map(s => [...s, 120]) : [
+      [844, 390, 120], [720, 450, 120], [640, 320, 80], [375, 553, 120], [360, 560, 120], [320, 568, 120], [360, 600, 120], [375, 629, 120], [360, 640, 120], [320, 640, 120], [390, 664, 120], [412, 732, 120],
+      [390, 844, 200], [768, 1024, 380], [1024, 500, 120], [1024, 768, 320], [1280, 640, 200], [1440, 900, 380], [1920, 1080, 480]]; // the big ones as long as they were when the short ones were fixed
+    await pool(wanted.map(([width, height, need]) => async () => {
+      const page = await open([width, height]), from = await page.evaluate(() => document.querySelector('.rows').getBoundingClientRect().top + scrollY - innerHeight);
+      let seen = 0;
+      for (let y = Math.round(from); y < from + height + 60; y += STEP) {
+        await page.evaluate(y => scrollTo(0, y), y); await settle(page);
+        seen += STEP * await page.evaluate(() => {
+          const row = document.querySelector('.row-asks'), r = row.querySelector('.now').getBoundingClientRect(), n = 24;
+          return document.querySelector('.app').classList.contains('asked') && r.top >= 0 && r.bottom <= innerHeight && Array.from({ length: n }, (_, i) => r.top + 1 + (r.height - 2) * i / (n - 1)).every(y => [.03, .5, .97].every(k => row.contains(document.elementFromPoint(r.left + r.width * k, y))));
+        });
+      }
+      out[`${width}x${height}`] = seen;
+      ok(seen >= need, `${width}x${height}: after its jump the whole orange row is seen for ${seen} px of scroll, ${need} or more`);
+      await page.context().close();
+    }), 6);
+    return { pixelsOfScroll: out };
   },
 
   async access(ok) {
@@ -290,7 +340,7 @@ const groups = {
   },
 };
 
-const EDITIONS_AND_SIZES = () => SIZES.flatMap(size => Object.keys(EDITIONS).map(edition => [edition, size]));
+const EDITIONS_AND_SIZES = () => [[SIZES], [CAMERA, true]].flatMap(([sizes, camera]) => sizes.flatMap(size => Object.keys(EDITIONS).map(edition => [edition, size, camera])));
 
 // Runs inside the page: what is wrong with the text on the screen right now?
 function troubles() {
@@ -310,9 +360,9 @@ function troubles() {
       if (r.bottom < 0 || r.top > H || r.width < 1) continue;
       if (r.left < -1 || r.right > W + 1) bad.push(`cut at the side: ${text}`);
       for (let e = el; e && e !== document.body; e = e.parentElement) { const s = getComputedStyle(e); if (/hidden|clip/.test(s.overflowX)) { const b = e.getBoundingClientRect(); if (r.left < b.left - 1 || r.right > b.right + 1) bad.push(`cut by its box: ${text}`); } }
-      // Is something else on top of it? The bar, its ledge and the counts above the rows are meant to be.
+      // Is something else on top of it? The bar and its ledge are meant to be.
       const mid = r.top + r.height / 2, tops = [.1, .5, .9].map(k => mid > 0 && mid < H ? document.elementFromPoint(r.left + r.width * k, mid) : null).filter(Boolean);
-      const under = tops.some(t => t.closest('.bar, .tally') && !t.contains(el) && !el.closest('.bar') && t.closest('.bar, .tally') !== el.closest('.tally')) || mid < 72 && !el.closest('.bar');
+      const under = !el.closest('.bar') && (mid < 72 || tops.some(t => t.closest('.bar')));
       if (under) continue;
       if (tops.some(t => !t.contains(el) && !el.contains(t))) bad.push(`covered: ${text} by ${tops.map(t => t.className || t.tagName)}`);
       // Words that scroll away slide under a ledge 70px deep, so only what is below it can touch anything.
@@ -321,7 +371,7 @@ function troubles() {
       if (!el.closest('.big')) seen.push({ node, text, x: r.left, y: el.closest('.bar') ? y : Math.max(70, y), r: r.right, b: mid + size * .36 });
       let e = el; while (e && /, 0\)|transparent/.test(getComputedStyle(e).backgroundColor)) e = e.parentElement;
       const ink = rgb(getComputedStyle(el).color), field = rgb(getComputedStyle(e ?? document.body).backgroundColor);
-      if (r.top > 72 && r.bottom < H && r.width > 4 && !known.get(node)?.has(i)) { known.set(node, (known.get(node) ?? new Set()).add(i)); window.fresh.push({ text, ink, field, x: r.left, y: r.top, w: r.width, h: r.height }); }
+      if (y > 72 && mid + size * .36 < H && r.width > 4 && !known.get(node)?.has(i)) { known.set(node, (known.get(node) ?? new Set()).add(i)); window.fresh.push({ text, ink, field, x: r.left, y: r.top, w: r.width, h: r.height }); }
       const a = light(ink), b = light(field), ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
       if (ratio < 4.5) bad.push(`contrast ${ratio.toFixed(2)}: ${text}`);
     }
@@ -342,6 +392,18 @@ function troubles() {
   return bad;
 }
 
+// Runs inside the page after a walk down it: which lines of text were never whole on the screen?
+function neverWhole() {
+  const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, el = node.parentElement, range = document.createRange();
+    if (!node.data.trim() || el.closest('script, style, .heard, .bar, .was, .flip') || !el.checkVisibility()) continue; // .flip: the counts, which turn while they slide away
+    range.selectNodeContents(node);
+    [...range.getClientRects()].forEach((r, i) => { if (r.width > 4 && !window.known.get(node)?.has(i)) out.push(node.data.trim().slice(0, 30)); });
+  }
+  return out;
+}
+
 // Decodes a picture of the page inside the page itself.
 const decode = async (page, clip, work, arg) => {
   const png = (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
@@ -353,18 +415,87 @@ const unseen = (page, lines) => decode(page, { x: 0, y: 0, ...page.viewportSize(
   return arg.lines.filter(l => { let ink = 0, field = 0, all = 0;
     for (let y = Math.round(l.y * k); y < (l.y + l.h) * k; y++) for (let x = Math.round(l.x * k); x < (l.x + l.w) * k; x++) { const p = (y * w + x) * 4; all++; if (off(p, l.ink) < off(p, l.field)) ink++; else if (off(p, l.field) < 40) field++; }
     return ink < all * .03 || field < all * .2; }).map(l => l.text);`, { lines, width: page.viewportSize().width });
-// Still edition: hide the words, then every pixel behind them must be the same colour.
-async function flatBehindWords(page) {
-  const bad = [], names = await page.evaluate(() => [...document.querySelectorAll('.part')].map(p => p.id));
-  await page.addStyleTag({ content: '.hush .bar, .hush .say { visibility: hidden !important }' });
-  for (const id of names) {
-    await page.evaluate(async id => { const s = document.querySelector(`#${id} .say`); scrollTo(0, s.getBoundingClientRect().top + scrollY - 80); await Promise.all([...document.querySelectorAll(`#${id} img`)].map(i => i.decode())); document.body.classList.add('hush'); }, id);
-    await page.waitForTimeout(60);
-    const rects = await page.evaluate(id => [...document.querySelectorAll(`#${id} .ln, #${id} p`)].flatMap(e => { const r = document.createRange(); r.selectNodeContents(e); return [...r.getClientRects()]; }).map(r => ({ x: r.x, y: r.y + r.height * .15, width: r.width, height: r.height * .7 })).filter(r => r.y + r.height < innerHeight && r.width > 2), id);
-    for (const clip of rects) if (await decode(page, clip, 'for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 12) return true; return false;')) { bad.push(`${id}: a picture runs behind the words`); break; }
+const HUSH = '.hush .bar, .hush .say { visibility: hidden !important }';
+// The still pictures load late and are painted when the browser finds the time. A check needs them all, right now.
+const paint = page => page.evaluate(() => Promise.all([...document.images].map(i => { i.loading = 'eager'; i.decoding = 'sync'; return i.decode().catch(() => {}); })));
+// Still edition: take each picture away and put it back. No line of words may change by it, not even its last letter.
+// And where a picture ends before the screen does, only its sky may touch that edge. Anything else is a face cut in half.
+async function strayPictures(page) {
+  const bad = new Set(), full = { x: 0, y: 0, ...page.viewportSize() };
+  await page.addStyleTag({ content: '.bare .still { visibility: hidden !important }' });
+  await paint(page);
+  for (const id of await page.evaluate(() => [...document.querySelectorAll('.part')].map(p => p.id))) for (const foot of [false, true]) {
+    const spot = await page.evaluate(([id, foot]) => {
+      const part = document.getElementById(id), r = part.getBoundingClientRect();
+      if (foot && r.height < innerHeight + 1) return null;
+      scrollTo(0, Math.round(scrollY + (foot ? r.bottom - innerHeight : r.top)));
+      document.body.classList.add('bare');
+      const lines = [...part.querySelectorAll('.ln, p')].flatMap(e => { const r = document.createRange(); r.selectNodeContents(e); return [...r.getClientRects()]; }).filter(r => r.width > 2).map(r => [r.left, r.top + r.height * .15, r.right, r.bottom - r.height * .15]);
+      const img = part.querySelector('img'), b = img.getBoundingClientRect(), s = getComputedStyle(img), left = b.left + parseFloat(s.paddingLeft), at = parseFloat(s.objectPosition) / 100;
+      const spare = s.objectFit === 'contain' ? b.right - left - img.naturalWidth * Math.min((b.right - left) / img.naturalWidth, b.height / img.naturalHeight) : 0;
+      return { lines, box: [b.left, b.top, b.right, b.bottom], ends: [left + spare * at, b.right - spare * (1 - at)] };
+    }, [id, foot]);
+    if (!spot) continue;
+    await decode(page, full, 'window.bare = d');
+    await page.evaluate(() => document.body.classList.remove('bare'));
+    const { covers, shows, cut } = await decode(page, full, `const k = w / arg.width;
+      const changes = ([l, t, r, b], by) => { for (let y = Math.max(0, Math.ceil(t * k)); y < Math.min(h, b * k); y++) for (let x = Math.max(0, Math.ceil(l * k)); x < Math.min(w, r * k); x++) { const p = (y * w + x) * 4; if (Math.abs(d[p] - bare[p]) + Math.abs(d[p + 1] - bare[p + 1]) + Math.abs(d[p + 2] - bare[p + 2]) > by) return true; } return false; };
+      const [, top, , low] = arg.box, [from, to] = arg.ends;
+      return { covers: arg.lines.some(l => changes(l, 40)), shows: changes(arg.box, 200), cut: from > 1 && changes([from, top, from + 1, low], 60) || to < arg.width - 1 && changes([to - 1, top, to, low], 60) };`, { ...spot, width: full.width });
+    if (covers) bad.add(`${id}: a picture touches the words`);
+    if (cut) bad.add(`${id}: a face is cut by the edge of its picture`);
+    if (!foot && !shows && Math.min(full.height, spot.box[3]) - spot.box[1] > 80) bad.add(`${id}: its picture does not show`); // so this check never passes on a picture that was not painted yet
+  }
+  return [...bad];
+}
+// A sign is a face without an outline: two eyes and a mouth on a plain field. So look below the bar for three shapes, and see that each one is clear of every edge.
+async function cutFaces(page, edition) {
+  const bad = [], live = edition === 'live';
+  await page.addStyleTag({ content: HUSH });
+  if (!live) await paint(page);
+  for (const id of ['needs', 'works', 'waits', 'idle']) {
+    const clip = await page.evaluate(([id, live]) => {
+      const part = document.getElementById('p-' + id), BAR = 72, by = y => scrollTo(0, scrollY + y);
+      if (live) { const act = part.closest('.flight'), [from, to] = part.querySelector('.say').dataset.scCue.split(' ').map(Number); by(act.getBoundingClientRect().top + (from + to) / 2 * (act.offsetHeight - part.closest('.stage').offsetHeight)); }
+      else { const face = part.querySelector('img').getBoundingClientRect(); by(face.top + face.height / 2 - (BAR + innerHeight) / 2); }
+      document.body.classList.add('hush');
+      const r = part.getBoundingClientRect(), x = r.left + 2, y = Math.max(BAR, r.top + 2); // 2: the seam between two parts can fall between two dots
+      return { x, y, width: r.right - 2 - x, height: Math.min(innerHeight, r.bottom - 2) - y };
+    }, [id, live]);
+    await page.waitForTimeout(live ? 1500 : 100);
+    const shapes = await decode(page, clip, `const s = 2, W = w / s | 0, H = h / s | 0, left = new Set(), out = [];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = (y * w + x) * s * 4; if (Math.abs(d[p] - d[0]) + Math.abs(d[p + 1] - d[1]) + Math.abs(d[p + 2] - d[2]) > 120) left.add(y * W + x); }
+      for (const first of left) { const todo = [first], box = [W, H, 0, 0]; let n = 0; left.delete(first);
+        for (let at; (at = todo.pop()) !== undefined; n++) { const x = at % W, y = (at - x) / W; box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+          for (const [a, b] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) if (a >= 0 && a < W && left.delete(b * W + a)) todo.push(b * W + a); }
+        if (n > 20) out.push(box.map(v => Math.round(v * s * arg / w))); }
+      return out;`, clip.width);
     await page.evaluate(() => document.body.classList.remove('hush'));
+    if (shapes.length !== 3 || shapes.some(([l, t, r, b]) => l < 4 || t < 4 || r > clip.width - 6 || b > clip.height - 6)) bad.push({ [id]: shapes, in: clip });
   }
   return bad;
+}
+// Colours run on under the camera and the bar at the foot. Words, links and buttons keep out. Only big type hangs out a little, by 6px at most, and the camera ends about 11px before its room does.
+async function underCamera(page) {
+  const all = [];
+  for (const id of await page.evaluate(() => [...document.querySelectorAll('.part')].map(p => p.id).concat('the end'))) {
+    // Look at each part where it stands still: in the live edition in the middle of its time, in the still one at the top of the screen.
+    await page.evaluate(id => {
+      const part = document.getElementById(id), act = part?.closest('.live .flight'), [from, to] = act ? part.querySelector('.say').dataset.scCue.split(' ').map(Number) : [0, 0];
+      scrollTo(0, part ? scrollY + (act ?? part).getBoundingClientRect().top + (from + to) / 2 * (act ? act.offsetHeight - innerHeight : 0) : document.body.scrollHeight);
+    }, id);
+    await settle(page);
+    all.push(...await page.evaluate(([id, room]) => {
+      const part = document.getElementById(id), range = document.createRange(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const found = [...document.querySelectorAll('a, button')].filter(e => e.checkVisibility()).map(e => [e, e.getBoundingClientRect()]);
+      while (walk.nextNode()) { const e = walk.currentNode.parentElement; if (walk.currentNode.data.trim() && !e.closest('script, style, .heard') && e.checkVisibility()) { range.selectNodeContents(walk.currentNode); for (const r of range.getClientRects()) if (r.width > 1) found.push([e, r]); } }
+      return found.map(([e, r]) => [Math.max(room.left - r.left, r.right - innerWidth + room.right, (part ?? document.querySelector('.foot')).contains(e) ? r.bottom - innerHeight + room.bottom : 0), e.textContent.trim().slice(0, 30)]);
+    }, [id, ROOM]));
+  }
+  const edges = () => page.evaluate(() => [...document.querySelectorAll('body *')].filter(e => e.checkVisibility() && (/^(canvas|img)$/i.test(e.tagName) || !/, 0\)$/.test(getComputedStyle(e).backgroundColor))).map(e => { const r = e.getBoundingClientRect(); return `${e.id || e.className || e.tagName}${r.left < .5 ? ', left edge' : ''}${r.right > innerWidth - .5 ? ', right edge' : ''}`; }));
+  const now = await edges();
+  await makeRoom(page, NO_ROOM); await settle(page);
+  return { far: [...new Set(all.filter(([px]) => px > 6).map(([px, text]) => `${px.toFixed(1)}px: ${text}`))], short: (await edges()).filter((e, i) => e !== now[i]), most: +Math.max(...all.map(([px]) => px)).toFixed(1) };
 }
 // Big type is set tight, so measure the ink itself: draw each line alone and find the space between neighbours.
 async function inkGaps(page) {
@@ -398,7 +529,7 @@ async function run(name) {
   if (error) console.log(error);
 }
 const wanted = name => !only.length || only.includes(name);
-await Promise.all(['words', 'commands', 'console', 'layout', 'access', 'scrollcraft'].filter(wanted).map(run));
+await Promise.all(['words', 'commands', 'console', 'layout', 'jump', 'access', 'scrollcraft'].filter(wanted).map(run));
 // Other work on this machine spoils speed numbers. These two run alone, after the machine has calmed down.
 if (wanted('speed') || wanted('smoothness')) {
   for (let i = 0; i < 12 && os.loadavg()[0] > os.cpus().length * .6; i++) await new Promise(r => setTimeout(r, 5000));

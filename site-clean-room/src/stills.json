@@ -1,12 +1,12 @@
 {
-  "hero": {"alt":"A big orange face stands in a crowd of small white and blue faces. It looks at you.","tall":[975,973],"wide":[2160,1350],"tablet":[1152,573],"square":[1536,1152],"short":[1920,960],"small":[975,528]},
-  "miss": {"alt":"A busy white face stands in front. The orange face behind it is half hidden.","tall":[975,1048],"wide":[2160,1350],"tablet":[1152,648],"square":[1536,1152],"short":[1920,960],"small":[975,603]},
-  "rise": {"alt":"Seen from above, all the small faces make one big face. The orange one is easy to find.","tall":[975,1165],"wide":[2160,1350],"tablet":[1152,770],"square":[1536,1152],"short":[1920,960],"small":[975,720]},
+  "hero": {"alt":"A big orange face stands in a crowd of small white and blue faces. It looks at you.","tall":[975,973],"wide":[2160,1350],"tablet":[1152,573],"square":[1536,1152],"short":[1920,960],"small":[975,528],"side":[1080,975]},
+  "miss": {"alt":"A busy white face stands in front. The orange face behind it is half hidden.","tall":[975,1048],"wide":[2160,1350],"tablet":[1152,648],"square":[1536,1152],"short":[1920,960],"small":[975,603],"side":[1140,975]},
+  "rise": {"alt":"Seen from above, all the small faces make one big face. The orange one is easy to find.","tall":[975,1165],"wide":[2160,1350],"tablet":[1152,770],"square":[1536,1152],"short":[1920,960],"small":[975,720],"side":[1080,975]},
   "needs": {"alt":"An orange face. Its mouth is a triangle.","tall":[900,995]},
   "works": {"alt":"A white face, looking down at its work. Its mouth is a circle, half filled in.","tall":[900,995]},
   "waits": {"alt":"A blue face looking at you. Its mouth is a full circle.","tall":[900,995]},
   "idle": {"alt":"A black face with its eyes shut. Its mouth is a ring.","tall":[900,995]},
-  "looks": {"alt":"The big face, looking at you.","wide":[2160,1350],"tall":[975,1223],"tablet":[1152,827],"square":[1536,1152],"short":[1920,960],"small":[975,778]},
-  "own": {"alt":"The big face has become a screen. It shows sales, a price and 96 visitors.","wide":[2160,1350],"tall":[975,825],"square":[1536,1152],"short":[1920,960],"tablet":[1152,515],"small":[975,383]},
-  "reads": {"alt":"A blue face stands by the screen and reads it.","wide":[2160,1350],"tall":[975,1125],"short":[1920,960],"tablet":[1152,714],"square":[1536,1152],"small":[975,678]}
+  "looks": {"alt":"The big face, looking at you.","wide":[2160,1350],"tall":[975,1223],"tablet":[1152,827],"square":[1536,1152],"short":[1920,960],"small":[975,778],"side":[1080,975]},
+  "own": {"alt":"The big face has become a screen. It shows sales, a price and 96 visitors.","wide":[2160,1350],"tall":[975,890],"square":[1536,1152],"short":[1920,960],"tablet":[1152,570],"small":[975,450],"side":[1080,975]},
+  "reads": {"alt":"A blue face stands by the screen and reads it.","wide":[2160,1350],"tall":[975,1125],"short":[1920,960],"tablet":[1152,714],"square":[1536,1152],"small":[975,678],"side":[1080,975]}
 }

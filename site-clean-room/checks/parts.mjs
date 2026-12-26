@@ -115,6 +115,8 @@ export function newParts({ open, pool, troubles, chrome, url, SIZES, EDITIONS, W
     ok(!seen.lists && seen.buttons === 1 && !/\b(?:curl|brew|npm|npx|sudo|bash|git clone|faceplate agents)\b|\$ /i.test(seen.words), 'no other command, no numbered steps, one button');
     const file = await page.request.get(new URL('setup.md', url).href), same = readFileSync('src/setup.md');
     ok(file.ok() && Buffer.compare(await file.body(), same) === 0, 'setup.md is served next to the page, byte for byte');
+    const guide = String(same).split('\n'), named = JSON.parse(readFileSync('src/names.json', 'utf8')).flatMap(([, boards]) => boards), lost = named.filter(([id, name]) => !['recipes', 'boards'].some(folder => guide.includes(`- ${name}: \`${folder}/${id}.toml\``)));
+    ok(named.length === 36 && !lost.length, 'setup.md lists all 36 boards by their names on the page, each next to its own id', lost);
     ok(await page.getAttribute('.take p a[href="setup.md"]', 'href') === 'setup.md', 'a quiet link opens it, to read it first');
     const phone = await open([390, 844], 'still');
     ok(seen.send === site && !seen.phone && await phone.locator('.later').isVisible(), 'people on a phone, and only they, can send themselves this address', [seen.send, seen.phone]);

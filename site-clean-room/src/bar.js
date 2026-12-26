@@ -58,6 +58,8 @@ export function bar() {
     open(false, false);
     setTimeout(() => document.querySelector(a.hash === '#safety' ? '#p-safe .big' : `${a.hash} .big`).focus({ preventScroll: true }));
   });
+  // The browser's Back goes to another place on this page. The menu closes, and the keyboard is on its button again.
+  addEventListener('popstate', () => open(false));
   // A turned phone, a wider window, or a page that comes back from another one: the menu is closed.
   let width = root.clientWidth;
   addEventListener('resize', () => { if (root.clientWidth !== width) { width = root.clientWidth; open(false, false); } });

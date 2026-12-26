@@ -74,7 +74,7 @@ for (const [whole, tag, marks, body] of parts) {
     const text = lines.map(l => l.text).join(' '), z = .118, q = await stretch(text, z), i = await ink(text, z, q.s), n = await baselines([{ z, s: q.s, text }]);
     style += `;--ws:${q.s}%;--wm:${short(-(n.at[0] + least(i.top)))};--we:${short(n.at[0] + most(i.bottom) - n.height)}`;
   }
-  const next = `<${tag} class="big"${line ? ' data-line' : ''} style="${style}">` + lines.map(l => { const z = String(l.z).replace(/^0/, ''); return `<span class="ln" data-z="${z}" style="--z:${z};--s:${l.s}%;--m:${short(l.m)};--l:${short(l.l)}">${l.raw}</span>`; }).join('') + `</${tag}>`;
+  const next = `<${tag} class="big"${marks.replace(/ style="[^"]*"/, '')} style="${style}">` + lines.map(l => { const z = String(l.z).replace(/^0/, ''); return `<span class="ln" data-z="${z}" style="--z:${z};--s:${l.s}%;--m:${short(l.m)};--l:${short(l.l)}">${l.raw}</span>`; }).join('') + `</${tag}>`;
   html = html.replace(whole, next);
   console.log(lines.map(l => `${l.text} ${l.s}% ${short(l.m)} left ${short(l.l)}`).join(' | '), '|', style);
 }

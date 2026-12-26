@@ -9,7 +9,7 @@
   ], 100],
   ["Your money", [
     ["dashboard-01", "Business numbers", "Money in, new customers, and how fast you grow.", 63],
-    ["sales", "Sales", "Your deals, and who to call next.", 150],
+    ["sales", "Sales", "Your deals, and what to do next.", 150],
     ["revenue", "Deals", "The biggest deals, and the ones that close soon.", 150],
     ["markets", "Share price", "One price as a chart, and six to watch.", 98.7],
     ["market-board", "Market board", "Six prices, and which went up or down.", 83.5],
@@ -17,13 +17,13 @@
     ["watchlist", "Watchlist", "The prices you care about, on one short list.", 122.5]
   ], 98.2],
   ["Your visitors", [
-    ["growth", "Growth", "Who visits your site, and where they come from.", 150],
+    ["growth", "Growth", "How many people visit your site, and from where.", 150],
     ["product", "Who signs up", "How many people look, sign up and pay.", 90],
     ["product-analytics", "Who comes back", "How many people return, week after week.", 70.2],
     ["content", "Blog posts", "Posts you are writing, and the most read ones.", 111.7],
     ["ads", "Ads", "What your ads cost, and how many people click.", 150],
     ["ads-creative", "Ads side by side", "Each ad, what it cost, and how it did.", 74.5],
-    ["launch", "Launch day", "A countdown, who has come, and who has paid.", 107]
+    ["launch", "Launch day", "A countdown, and how many people came and paid.", 107]
   ], 87.5],
   ["Your AI jobs", [
     ["agent-fleet", "AI team", "What each AI is doing, and what it costs.", 150],
@@ -33,7 +33,7 @@
   ], 98.7],
   ["Your code", [
     ["prs", "Changes to check", "New code that waits for someone to read it.", 67],
-    ["repo", "Latest changes", "What changed this month, and who changed it.", 76.5],
+    ["repo", "Latest changes", "What changed in 30 days, and who changed it.", 76.5],
     ["ship", "What went live", "Changes now on your site, and any that failed.", 79],
     ["release", "New version", "Each step of putting new code on your site.", 92.2],
     ["cycle", "Added and done", "Tasks added and tasks finished, over two weeks.", 75.7],

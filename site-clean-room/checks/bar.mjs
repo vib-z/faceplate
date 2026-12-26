@@ -154,6 +154,11 @@ export function barChecks({ open, pool, decode, chrome, url, EDITIONS, theirs = 
         await page.locator('.more').tap(); await wait(350); await page.locator('.places a[href="#boards"]').tap(); await wait(700);
         const there = await page.evaluate(() => location.hash); await page.goBack(); await wait(500); const back = await menu(page);
         ok(there === '#boards' && !await page.evaluate(() => location.hash) && isShut(back), `${name}: Back after a link in the menu goes back, with the menu closed`, back);
+        await page.setViewportSize({ width: 320, height: 640 }); await wait(700);
+        await page.locator('.more').tap(); await wait(350); await page.locator('.places a[href="#boards"]').tap(); await wait(700);
+        await page.locator('.more').tap(); await wait(350); const over = await menu(page); await page.goBack(); await wait(500); const top = await menu(page);
+        ok(isOpen(over) && over.y > 1000 && isShut(top) && top.focus === 'button' && top.y === 0, `${name}: Back with the menu open again, at 320x640, closes it and goes to the top`, { over, top });
+        await page.setViewportSize({ width: 390, height: 844 }); await wait(700);
         await page.locator('.more').tap(); await wait(350); await Promise.all([page.waitForURL(`${new URL(builds.other).origin}/**`), page.locator('.sw a').tap()]);
         await page.goBack({ waitUntil: 'commit' }); await wait(900); const home = await menu(page);
         await page.locator('.more').tap(); await wait(350); const again = await menu(page);

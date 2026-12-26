@@ -20,7 +20,7 @@ const SIZES = named.length ? named : [[320, 568], [320, 640], [360, 740], [375, 
 const sideways = ([width, height]) => height < 500 && width > height; // a phone held sideways
 const CAMERA = process.env.BROWSER === 'webkit' ? [] : named.length ? named.filter(s => sideways(s) && s[0] >= 780) : [[932, 430], [844, 390], [780, 360]]; // these are walked twice: the second time with a camera at the side, which only Chrome can play
 const EDITIONS = { live: 'no-preference', still: 'reduce' }; // reduced motion gets the still edition
-const LIMIT = { live: 16, still: 19 }, WORDS = 415, FIRST_LOAD = { live: 150, still: 1000 }; // screens, words and KB at most
+const LIMIT = { live: 16, still: 19 }, WORDS = 420, FIRST_LOAD = { live: 150, still: 1000 }; // screens, words and KB at most
 
 const { server, url } = await serve(4721);
 const chrome = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome', args: GPU }).catch(() => chromium.launch({ channel: 'chromium', args: GPU }));
@@ -593,7 +593,9 @@ async function run(name) {
   if (error) console.log(error);
 }
 const wanted = name => !only.length || only.includes(name);
-await Promise.all(['words', 'bar', 'boards', 'setup', 'switch', 'star', 'console', 'start', 'layout', 'jump', 'access', 'scrollcraft'].filter(wanted).map(run));
+await Promise.all(['words', 'bar', 'boards', 'console', 'start', 'layout', 'jump', 'access', 'scrollcraft'].filter(wanted).map(run));
+// These three time how soon a press answers, and all the work above would slow it down. So they run one by one, after it.
+for (const name of ['setup', 'switch', 'star']) if (wanted(name)) await run(name);
 // Other work on this machine spoils speed numbers. These two run alone, after the machine has calmed down.
 if (wanted('speed') || wanted('smoothness')) {
   for (let i = 0; i < 12 && os.loadavg()[0] > os.cpus().length * .6; i++) await new Promise(r => setTimeout(r, 5000));

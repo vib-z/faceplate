@@ -1,0 +1,21 @@
+/* The bar is a plate with a status in it. startPill() adds data-live, cuts the skin and pulls the drawer.
+   The skin itself takes no press: only the plate does, and what is out of the drawer. */
+.pill { position: fixed; z-index: 20; inset: max(10px, env(safe-area-inset-top)) 0 auto; display: grid; pointer-events: none; font-size: 14px; line-height: 1.35; }
+.pill-skin { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; margin-inline: var(--side); }
+.pill-bar { justify-self: stretch; pointer-events: auto; }
+.drawer { position: relative; display: grid; box-sizing: border-box; width: min(400px, 100%); visibility: hidden; background: var(--pill-ground); color: var(--pill-ink); }
+.pill[data-live] .pill-skin { user-select: none; }
+/* On the cards too: a thing that can scroll does not ask its parents, and a pull to the side would be lost. */
+.pill[data-live] :is(.pill-skin, .pill-card) { touch-action: pan-y; }
+/* While one card goes and the next one comes, the drawer holds the mouse. pill.js shows it when it is out. */
+.pill[data-live] .drawer { pointer-events: auto; }
+/* All of them have a pressed state of their own, and the browser's square would cover it. */
+.pill :is(a, button) { -webkit-tap-highlight-color: transparent; }
+.pill:not([data-live]) .drawer { height: 0; overflow: hidden; }
+.pill [role=status] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* All cards share one cell, so the box is as large as the largest, and each keeps its own height. The menu may be higher.
+   A card that is higher than the window scrolls inside. */
+.pill-card { grid-area: 1 / 1; align-self: start; box-sizing: border-box; width: 100%; max-height: calc(100dvh - 86px); overflow-y: auto; padding: 4px 18px 18px; background: var(--pill-ground); visibility: hidden; opacity: 0; transition: opacity .13s, visibility 0s .13s; }
+.pill-card[data-card=menu] { position: absolute; inset: 0 0 auto; }
+.pill-card[data-on] { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .24s .07s, visibility 0s; }
+@media (prefers-reduced-motion: reduce) { .pill-card, .pill-card[data-on] { transition-duration: .01s; transition-delay: 0s; } }

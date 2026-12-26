@@ -1,0 +1,500 @@
+/* Three faces of our own making or licence: headings in pixels, terminal cells that tile, and JetBrains Mono for words. */
+@font-face { font-family: Plate; src: url(fonts/plate.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: Mono; src: url(fonts/text.woff2) format('woff2'); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: Cells; src: url(fonts/cells.woff2) format('woff2'); font-display: swap; unicode-range: U+223F, U+2500-259F, U+25A0-25FF, U+2605, U+27F3, U+2800-28FF; }
+
+:root {
+  --mono: Mono, Cells, ui-monospace, Menlo, Consolas, monospace;
+  --side: round(clamp(20px, 5.6vw, 104px), 1px);
+  --warn: #6a3e00; --wait: #1341a3; --work: #57534a;
+  --paper-card: #fbf9f4;
+  --out: cubic-bezier(.16, 1, .3, 1); --press: cubic-bezier(.3, 1.5, .5, 1);
+}
+:root[data-ink=light] { --warn: #f9e2af; --wait: #a9c8ff; }
+body { font: 400 17px/1.6 var(--mono); letter-spacing: -.01em; }
+h1, h2, h3, h4, p, pre, dl, dd, figure, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+/* ScrollCraft glides. Who tabs quickly would not see where the focus went. */
+html { scroll-behavior: auto; }
+main:focus { outline: none; }
+p { max-width: 58ch; text-wrap: pretty; }
+a { color: inherit; text-underline-offset: 4px; }
+small { font-size: .85em; }
+.nw, .nb { white-space: nowrap; }
+.sr { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.warn { color: var(--warn); } .wait { color: var(--wait); }
+b { font-weight: 700; }
+
+/* A letter is 7 steps high and a line is 10. --step is one of them, in whole pixels, so no edge is ever blurred. */
+h1, h2 { font: 400 calc(var(--step) * 10)/1 Plate, var(--mono); letter-spacing: 0; text-wrap: balance; }
+h1 { --step: clamp(4px, round(down, (100vw - 40px) / 48, 1px), 11px); }
+h2 { --step: clamp(5px, round(down, (100vw - 40px) / 58, 1px), 6px); }
+@media (min-width: 600px) { h1 { --step: clamp(8px, round(down, min(1.42vw, 2.05svh), 1px), 28px); } h2 { --step: clamp(6px, round(down, min(.78vw, 1.35svh), 1px), 16px); } }
+
+.part { padding: 96px var(--side) 72px; }
+.part, .stay { grid-template-columns: minmax(0, 1fr); }
+/* The rail is wide before ScrollCraft clips it, and a phone would zoom out to show all of it. */
+.page { position: relative; overflow-x: clip; }
+.ground { overflow: hidden; }
+.ground canvas { image-rendering: pixelated; max-width: none; }
+/* The ink turns at once, like the cells. A fade keeps the wrong ink on a ground that has already turned. */
+body { transition: none; }
+.note { font-size: 14px; line-height: 1.55; color: var(--ink-soft); }
+code { font-family: var(--mono); }
+p code, kbd { font: inherit; font-weight: 700; white-space: nowrap; }
+
+/* Buttons are keys: square, solid, and they go down. */
+.press, .keys button, .run button, .big button, article button, .go { font: 700 15px/1 var(--mono); min-height: 44px; padding: 0 16px; border: 0; border-radius: 0; background: var(--ink); color: var(--paper, #0a0a0a); cursor: pointer; transition: translate .25s var(--press); }
+:root[data-ink=dark] main :is(.keys button, .go) { color: #fcfcfc; }
+.go { display: inline-flex; align-items: center; text-decoration: none; }
+@media (hover: hover) { :is(.press, .keys button, .run button, .big button, .go):hover { translate: 0 -3px; } }
+:is(.press, .keys button, .run button, .big button, article button, .go):active { translate: 0 2px; transition-duration: .05s; }
+.keys { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: none; }
+
+.run { display: flex; align-items: stretch; width: fit-content; max-width: 100%; background: #0a0a0a; color: #fcfcfc; }
+.run pre { flex: 1; min-width: 0; padding: 14px 20px; font: 500 17px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; }
+.run button { min-width: 92px; background: #42d6e8; color: #0a0a0a; }
+.run button:hover { translate: none; background: #fcfcfc; }
+/* One thing to copy. The whole block can be pressed. */
+.paste { display: grid; gap: 10px; }
+.paste .run { flex-direction: column; width: auto; max-width: 780px; }
+.js .paste .run { cursor: pointer; }
+.paste pre { font-size: 15px; line-height: 1.6; padding: 16px 20px; word-break: normal; overflow-wrap: anywhere; }
+.paste .run button { min-height: 48px; padding-inline: 20px; text-align: left; }
+@media (hover: hover) { .paste .run:hover button { background: #fcfcfc; } }
+.paste a { display: inline-block; padding-block: 4px; }
+
+/* ---- captures: the terminal's 15 colours, dark and light */
+.t { --a0: #45475a; --a1: #f38ba8; --a2: #a6e3a1; --a3: #f9e2af; --a4: #89b4fa; --a5: #f5c2e7; --a6: #7fdcea; --a7: #bac2de; --a8: #9095b0; --fg: #d5dcf7; --bg: #14141f;
+  background: var(--bg); color: var(--fg); font-family: var(--mono); font-weight: 400; line-height: round(down, 1.25em, 1px); letter-spacing: 0; white-space: pre; font-variant-ligatures: none; text-size-adjust: none; -webkit-text-size-adjust: none; }
+.wall .t, .big .t { --a0: #4a473f; --a1: #c8102e; --a2: #24741a; --a3: #8f5800; --a4: #1a56d6; --a5: #8a2fd0; --a6: #00707f; --a7: #6e6a5f; --a8: #686459; --fg: #1b1a17; --bg: #fbf9f4; }
+.f0 { color: var(--a0); } .f1 { color: var(--a1); } .f2 { color: var(--a2); } .f3 { color: var(--a3); } .f4 { color: var(--a4); } .f5 { color: var(--a5); } .f6 { color: var(--a6); } .f7 { color: var(--a7); } .f8 { color: var(--a8); } .fbg { color: var(--bg); }
+.b1 { background: var(--a1); } .b2 { background: var(--a2); } .b3 { background: var(--a3); } .b6 { background: var(--a6); } .b8 { background: var(--a8); } .bfg { background: var(--fg); }
+.B { font-weight: 700; } .U { text-decoration: underline; }
+/* A cell is a whole number of pixels, and an odd one, so a line in its middle fills one pixel and not two halves.
+   --cell is how wide it may be. A letter of this face is .6 of its size. Small and fine screens take half pixels. */
+:is(.board, .logs, .split, .rail .t) { font-size: calc((round(down, var(--cell) - 1px, 2px) + 1px) / .6); }
+@media (max-width: 760px), (min-resolution: 1.5dppx) { :is(.board, .logs, .split, .rail .t) { font-size: calc(round(down, var(--cell), .5px) / .6); } }
+.t pre { font: inherit; }
+.boards { min-width: 0; }
+
+/* ---- 1. which agent needs you? */
+.hero { min-height: 100svh; display: flex; flex-direction: column; gap: 40px; padding-block: 104px 48px; }
+.hero h1 { width: fit-content; max-width: calc(var(--step) * 54); }
+.hero .stay { display: grid; gap: 20px; width: fit-content; }
+
+/* The lights go out in rows of cells, from the bottom, so the switch is the last thing to be seen. They come back at once. */
+body::after { content: ''; position: fixed; z-index: 50; inset: 0 0 auto; height: 100lvh; background: #0a0a0a; clip-path: inset(100% 0 0); pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) { [data-dark] body::after { clip-path: inset(0); transition: clip-path .55s steps(28) .08s; } }
+
+/* Whoever comes near the switch sees the dark look in from below. */
+@media (hover: hover) { :root:not([data-dark]):has(.switch:hover) body::after { clip-path: inset(calc(100% - 32px) 0 0); transition: clip-path .16s steps(4); } }
+
+.lead { font-size: 19px; line-height: 1.5; max-width: 64ch; }
+
+/* ---- 2. seven logs become seven rows. --sc-p comes from ScrollCraft; without it everything stands where it ends. */
+.sort { position: relative; }
+.js .sort { height: 320vh; } .js .watch { height: 220vh; } .js .kinds { height: 440vh; }
+.turn { position: absolute; left: 0; width: 1px; height: 1px; pointer-events: none; }
+.sort .part { display: grid; align-content: center; gap: clamp(14px, 3svh, 36px); padding-block: 80px 24px; }
+.sort h2 { width: fit-content; }
+.sort h2 { --step: clamp(5px, round(down, min(.66vw, 1.1svh), 1px), 14px); }
+:is(.board, .logs) { --cell: min((100vw - 2 * var(--side)) / 98, (100svh - 316px) / 18 / 2.08, 15px); }
+.board { position: relative; width: max-content; margin: .6em 1ch; background: none; }
+/* Seven lines, one after the other. This is how they stand where nothing moves. */
+.logs { display: grid; width: fit-content; max-width: 100%; box-sizing: border-box; padding: .6em .5ch; white-space: normal; color: #bac2de; }
+.raw { overflow-wrap: anywhere; padding-left: 4ch; text-indent: -4ch; }
+.board.slim { display: none; }
+.board::before { content: ''; position: absolute; inset: -.6em -1ch; background: var(--bg); opacity: var(--framed); }
+.board { --framed: clamp(0, calc((var(--sc-p, 1) - .4) / .14), 1); }
+.frame { position: relative; opacity: var(--framed); }
+:is(.row, .raw) { --w: clamp(0, calc((var(--t) - .6) / .4), 1); --t: clamp(0, calc((var(--sc-p, 1) - .1 - var(--i) * .03) / .26), 1); --e: calc(var(--t) * var(--t) * (3 - 2 * var(--t))); }
+/* Where the scene stands still while the page goes by, the lines fly over the board, each to the row that it becomes. --first is the line of the first row. */
+@media screen and (prefers-reduced-motion: no-preference) and (min-height: 521px) {
+  .js .sort:not([data-flow]) .part { grid-template-rows: auto auto auto; }
+  .js .sort:not([data-flow]) h2 { grid-area: 1 / 1; align-self: end; }
+  .js .sort:not([data-flow]) :is(.logs, .boards) { grid-area: 2 / 1; }
+  .js .sort:not([data-flow]) .logs { --first: 9; --near: 1; position: relative; z-index: 1; width: auto; height: 0; margin: .6em 1ch; padding: 0; background: none; white-space: pre; }
+  .js .sort:not([data-flow]) .raw { position: absolute; top: calc((var(--first) + var(--i)) * 1lh); left: 1ch; padding-inline: 1ch; text-indent: 0; background: var(--bg); clip-path: inset(-1px -1px -1px calc(var(--w) * 100%)); transform: translate(calc((1 - var(--e)) * var(--x) * var(--near) * 1ch), calc((1 - var(--e)) * var(--y))); }
+}
+/* The row is written over the log from left to right, so there is never one text through another. */
+.line { display: block; background: var(--bg); clip-path: inset(-1px calc(100% - var(--w) * 100%) -1px 0); }
+
+/* ---- 3. one press deals with each */
+.two { --under: 14svh; min-height: 130svh; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: var(--under); }
+/* The words stand still while the section goes by, so the card above them has the screen to itself for most of a window. */
+@media screen and (min-height: 521px) { .js .two:not([data-tall]) { min-height: 200vh; } .js .two:not([data-tall]) .stay { position: sticky; bottom: var(--under); } }
+.two .stay { display: grid; gap: 20px; width: fit-content; max-width: 760px; }
+/* The three headlines take turns, so the words below them stay where they are. */
+.two h2 { min-height: 2em; align-content: end; }
+
+/* ---- 4. the divider */
+.pull { display: grid; gap: 28px; padding-block: 16svh; }
+.show { display: grid; gap: 14px; min-width: 0; }
+.say { display: grid; gap: 16px; width: fit-content; }
+.split { --cell: clamp(7px, min(.64vw, (100svh - 200px) / 36 / 2), 11px); display: flex; overflow: hidden; padding: .6em 0 .6em 1ch; height: 36lh; box-sizing: content-box; }
+/* One pixel to spare, which takes no room: rounding alone must not make it scroll. */
+.split .left { width: calc(var(--cols) * 1ch + 1px); margin-right: -1px; overflow-x: auto; overflow-y: hidden; clip-path: inset(0 max(0px, 1px - var(--give, 0px)) 0 0); }
+.split .right { flex: 1; min-width: 0; overflow: hidden; padding-inline: 1ch; translate: var(--give, 0); }
+.j { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 4ch; text-indent: -4ch; }
+.bar { position: relative; z-index: 1; flex: none; align-self: stretch; width: 20px; margin: -.6em 4px; cursor: col-resize; touch-action: pan-y; translate: var(--give, 0); }
+.bar::before { content: ''; position: absolute; inset: -4px -14px; }
+.bar i { position: absolute; inset: 0 8px; background: #42d6e8; transition: inset .25s var(--press); }
+.bar i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 64px; margin: -32px -8px; background: #42d6e8; box-shadow: inset 6px 0 #42d6e8, inset 7px 0 #0a0a0a, inset -6px 0 #42d6e8, inset -7px 0 #0a0a0a; }
+.bar:hover i, [data-held] .bar i { inset-inline: 6px; }
+.split .bar:focus-visible { outline: 3px solid #fcfcfc; outline-offset: -3px; }
+.pull .keys { justify-content: flex-start; }
+/* The one that is chosen is lit, like the half of the switch. */
+.choose { gap: 4px; }
+:root[data-ink] main .choose button { background: var(--paper-card); color: #1b1a17; box-shadow: inset 0 0 0 2px #1b1a17; }
+:root[data-ink] main .choose button[aria-pressed=true] { background: #42d6e8; color: #0a0a0a; }
+/* Each one stands above the half that it is about. */
+.readers { display: grid; grid-template-columns: 3fr 2fr; gap: 4px 40px; margin-top: 10px; font-size: 15px; }
+.readers dt { font-size: inherit; margin: 0; }
+.readers dd { max-width: none; min-height: 2lh; }
+.show > .note { max-width: 76ch; }
+output { font-weight: 700; min-width: 12ch; text-align: center; }
+.pull output { background: var(--paper-card); color: #1b1a17; line-height: 44px; }
+
+/* ---- 5. a rail of kinds */
+.kinds [data-sc-stage] { display: flex; align-items: center; }
+.rail { align-items: center; gap: clamp(32px, 6vw, 96px); padding-inline: var(--side); width: max-content; }
+:root:not(.js) .rail { flex-wrap: wrap; width: auto; display: flex; padding-block: 48px; }
+.first, .last { display: grid; gap: 20px; width: min(560px, 100vw - 2 * var(--side)); }
+.rail figure { display: grid; gap: 14px; }
+.rail .t { --cell: min(clamp(5px, .84vw, 1.56svh), (100vw - 2 * var(--side)) / 62.1); padding: .6em 1ch; }
+figcaption { color: #1b1a17; font-size: 15px; background: var(--paper-card); width: fit-content; padding: 2px 1ch; }
+figcaption b { margin-right: 1ch; }
+
+/* ---- 6. what it does with your sessions */
+.trust { display: grid; gap: 48px; padding-block: 20svh; }
+.trust h2 { width: fit-content; }
+.trust dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 40px clamp(32px, 6vw, 96px); max-width: 1080px; }
+dt { font-weight: 700; font-size: 19px; margin-bottom: 6px; }
+dd { max-width: 46ch; }
+
+/* ---- 7. the face */
+.watch .part { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 5vw; }
+.face { grid-area: 1 / 2; justify-self: center; width: min(100%, 78svh); aspect-ratio: 1; }
+.face svg { width: 100%; height: 100%; }
+.ground[data-on] ~ .page .face svg { opacity: 0; }
+.watch .stay { grid-area: 1 / 1; display: grid; gap: 22px; }
+:is(.watch, .pill .pill-card) [data-done] { opacity: 1; background: none; color: inherit !important; box-shadow: inset 0 0 0 2px; text-decoration: line-through; pointer-events: none; }
+
+/* A whole screen, so there is never more than one face in view. */
+.install { display: grid; gap: 40px; align-content: center; min-height: 100svh; }
+.install h2 { width: fit-content; }
+.install .paste { gap: 14px; }
+.install .paste .run { max-width: 1040px; }
+.install .paste pre { font-size: clamp(15px, 1.6vw, 22px); padding: 28px 32px; }
+.install .paste .run button { min-height: 60px; padding-inline: 32px; font-size: 18px; background: #fcfcfc; }
+.install .paste .run button:hover, .install .paste .run:hover button { background: #f9e2af; }
+
+/* ---- 8. one more thing */
+.star { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 5vw; min-height: 100svh; }
+.star .stay { grid-area: 1 / 1; display: grid; gap: 22px; }
+.star .face { display: block; }
+.star .go { gap: 14px; min-height: 56px; padding-inline: 22px; font-size: 17px; }
+[data-ink=dark] .star .star-mark { color: #f9e2af; }
+.there { font-size: 15px; }
+/* Where the star is on GitHub, which changes its page at this width. */
+@media (min-width: 768px) { .close { display: none; } }
+@media (max-width: 767.98px) { .far { display: none; } }
+[data-has-starred] .there { font-weight: 700; font-size: inherit; }
+:is(.star[data-near], .star:has(.go:is(:hover, :focus-visible), .face:hover)) .awake { visibility: hidden; }
+:is(.star[data-near], .star:has(.go:is(:hover, :focus-visible), .face:hover)) .starry { visibility: visible; }
+[data-has-starred] .star .smile { visibility: visible; }
+[data-has-starred] .star .calm { visibility: hidden; }
+h3 { font: 700 17px/1.4 var(--mono); }
+.foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 32px; padding-block: 48px; font-size: 15px; border-top: 4px solid var(--ink); }
+.foot > * { width: fit-content; }
+.foot a { display: inline-block; padding-block: 3px; }
+
+/* ---- the bar: a wall plate in cells of 4 px, with a screw at each end, a dark window for the status and a rocker */
+@property --tip { syntax: '<number>'; inherits: true; initial-value: 0; }
+:root { --cut: polygon(4px 0, calc(100% - 4px) 0, calc(100% - 4px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 4px), 0 calc(100% - 4px), 0 4px, 4px 4px); }
+.pill { font-family: var(--mono); --pill-ground: #0a0a0a; --pill-ink: #fcfcfc; --warn: #f9e2af; --wait: #a9c8ff; --work: #a6e3a1; filter: drop-shadow(0 6px 14px rgb(0 0 0 / .18)); }
+.pill-bar { --gap: 16px; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gap); min-height: 60px; box-sizing: border-box; padding: 6px 12px 10px; color: #0a0a0a; background: #0a0a0a; clip-path: var(--cut); }
+/* The edge is dark, so the plate can be seen on paper too. Its lower side is in the shade. */
+.pill-bar::before { content: ''; position: absolute; z-index: -1; inset: 2px; clip-path: var(--cut); background: linear-gradient(#c9c3b4, #c9c3b4) bottom / 100% 4px no-repeat #fbf9f4; }
+.pill-bar { isolation: isolate; }
+.pill a { color: inherit; text-decoration: none; }
+:where(.pill-bar button) { all: unset; cursor: pointer; box-sizing: border-box; }
+.screw { flex: none; width: 8px; height: 8px; background: conic-gradient(#a8a294 25%, #0a0a0a 0 50%, #a8a294 0 75%, #0a0a0a 0); }
+/* What can be pressed fills up with light from below: a little under the mouse, more under the finger, all of it for where you are. */
+.home, .pill nav a, .star-small, .menu-key { --level: 0px; display: flex; align-items: center; min-height: 44px; box-sizing: border-box; padding-inline: 10px; font-weight: 500; white-space: nowrap; background: linear-gradient(#42d6e8, #42d6e8) bottom / 100% var(--level) no-repeat; transition: background-size .16s steps(4); }
+:is(.home, .pill nav a, .star-small, .menu-key):focus-visible { --level: 8px; }
+@media (hover: hover) { :is(.home, .pill nav a, .star-small, .menu-key):hover { --level: 8px; } }
+:is(.home, .pill nav a, .star-small, .menu-key):active { --level: 24px; transition-duration: .04s; }
+.pill nav a[aria-current], .pill .menu-key[aria-expanded=true] { --level: 100%; font-weight: 700; box-shadow: inset 0 -4px #0a0a0a; }
+.pill-bar :is(nav a[aria-current], .menu-key[aria-expanded=true]):active { --level: 24px; }
+.pill :focus-visible { outline: 3px solid #0a0a0a; outline-offset: -3px; border-radius: 0; }
+.home { gap: 10px; margin-inline: -10px; font-size: 16px; font-weight: 700; }
+.mark { flex: none; width: 32px; height: 32px; }
+.pill nav { display: flex; gap: 4px; margin-right: auto; }
+@media (max-width: 1279.98px) { .pill-skin { margin-inline: 10px; } }
+@media (max-width: 1199.98px) { .pill-bar { --gap: 10px; } .pill nav { gap: 0; } .pill-bar nav a { padding-inline: 8px; font-size: 13px; } }
+/* The status is the one dark thing on the plate, and it speaks. */
+.asks { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-inline: 14px; font-weight: 700; white-space: nowrap; background: #0a0a0a; color: #f9e2af; }
+.asks::after { content: ''; border: 5px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+.asks[aria-expanded=true]::after { rotate: 180deg; }
+[data-left='0'] .asks { color: #a6e3a1; }
+@media (hover: hover) { .pill-bar .asks:hover { background: #2a2a2a; } }
+.pill-bar .asks:active { background: #f9e2af; color: #0a0a0a; }
+.pill-bar .asks:focus-visible { outline-color: #42d6e8; outline-offset: -5px; }
+/* The rocker. What sticks out stands higher and shows its side. The half that is in is the one that glows. */
+.switch { --tip: 0; flex: none; display: block; transition: --tip .45s var(--press); }
+.switch:is(:hover, :focus-visible) { --tip: .4; }
+.switch:active { --tip: .55; }
+[data-dark] .switch { --tip: 1; }
+.rocker { display: flex; padding: 12px 4px 4px; background: #0a0a0a; }
+.rocker b { --up: round(calc(8px * var(--out)), 1px); display: grid; place-items: center; width: 36px; height: 28px; font-size: 14px; color: #0a0a0a; translate: 0 calc(-1 * var(--up)); box-shadow: 0 var(--up) 0 #7d776a; background: color-mix(in srgb, #42d6e8 calc(var(--lit) * 100%), #e6e1d5); }
+.rocker b:first-child { --out: clamp(0, var(--tip), 1.2); --lit: clamp(0, (.6 - var(--tip)) * 99, 1); }
+.rocker b:last-child { --out: clamp(0, 1 - var(--tip), 1.2); --lit: clamp(0, (var(--tip) - .6) * 99, 1); }
+.pill .switch:focus-visible { outline-color: #0a0a0a; outline-offset: 2px; }
+.star-small { gap: 8px; font-weight: 700; margin-inline: -10px; }
+.star-mark { width: 22px; height: 22px; flex: none; transition: translate .3s var(--press); }
+:is(.star-small, .go, .pill-card a):is(:hover, :focus-visible) .star-mark { translate: 0 -4px; }
+.menu-key { justify-content: center; width: 44px; padding: 0; }
+.menu-key i { width: 20px; height: 14px; background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 6px); }
+.menu-key { display: none; }
+[data-small] .menu-key { display: flex; }
+/* The mark is the face of the site. It shuts the same eyes, and it looks forward to a star. */
+.mark :is(.eye-billing, .eye-web) { transform-box: fill-box; transform-origin: 50% 60%; transition: transform .25s var(--out); }
+:root:not([data-asks~=billing]) .eye-billing, :root:not([data-asks~=web]) .eye-web { transform: scaleY(.2); }
+:is(.starry, .smile) { visibility: hidden; }
+.pill:has([data-star]:is(:hover, :focus-visible)) .awake { visibility: hidden; }
+.pill:has([data-star]:is(:hover, :focus-visible)) .starry, [data-has-starred] .mark .smile { visibility: visible; }
+[data-has-starred] .mark .calm { visibility: hidden; }
+
+/* A window that is too small for the links has them in the menu, with everything else that the bar can do. */
+.js .pill-bar { flex-wrap: nowrap; }
+[data-small] .pill-bar { --gap: 12px; }
+/* With wide letters the words take two lines, and the bar stays one row. */
+[data-small] .asks { margin-left: auto; min-width: 0; white-space: normal; line-height: 1.2; }
+[data-small] .pill-bar nav { display: none; }
+@media (max-width: 599.98px) { [data-small] .pill-bar { --gap: 8px; padding-inline: 8px; } .js .pill-bar :is(.star-small, .screw), .js .pill .name { display: none; } .js .home { margin-inline: 0; padding-inline: 4px; } }
+.pill-card[data-card=menu] { padding: 0; }
+.pill-card nav { display: grid; gap: 0; }
+.pill :is(.pill-card nav a, .pill-card > a) { min-height: 52px; padding: 6px 18px; font-size: 18px; border-top: 1px solid #333; }
+.pill .pill-card nav a:first-child { border: 0; }
+.pill .pill-card nav a:not([aria-current]) { background-image: none; }
+.pill .pill-card nav a[aria-current] { color: #0a0a0a; box-shadow: inset 0 -4px #fcfcfc; }
+.pill-card > a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 14px; font-weight: 700; color: #f9e2af; }
+.pill-card > a > span { display: flex; align-items: center; gap: 10px; }
+@media (hover: hover) { .pill :is(.pill-card nav a:not([aria-current]), .pill-card > a):hover { background: #2a2a2a; } }
+.pill :is(.pill-card nav a:not([aria-current]), .pill-card > a):active { background: #42d6e8; color: #0a0a0a; }
+.pill-card nav a[aria-current]:active { background: #fcfcfc; }
+.pill .pill-card a:active small { color: inherit; }
+.pill-card :focus-visible { outline-color: #42d6e8; }
+/* What is cyan itself has its ring in ink. */
+.pill-card :is(nav a[aria-current], .press, .turn-to:hover):focus-visible { outline-color: #0a0a0a; }
+.pill :is(.press, .turn-to:hover):focus-visible { outline-offset: -7px; }
+
+.pill .state { display: flex; gap: 10px; font-size: 14px; white-space: nowrap; }
+/* A session that was answered has gone back to work. */
+.state > .work:not(:first-child), :root:not([data-asks~=billing]) [data-card=billing] .state > :not(.work), :root:not([data-asks~=web]) [data-card=web] .state > :not(.work) { display: none; }
+:root:not([data-asks~=billing]) [data-card=billing] .state > .work, :root:not([data-asks~=web]) [data-card=web] .state > .work { display: inline; }
+/* To the card before and after this one, always in the same two places. */
+.pill-card { position: relative; }
+.turn-to { position: absolute; top: 2px; right: 18px; width: 40px; height: 44px; padding: 0; border: 0; display: grid; place-items: center; background: #242424; color: #fcfcfc; cursor: pointer; }
+.turn-to.before { right: 62px; scale: -1 1; }
+@media (hover: hover) { .turn-to:hover { background: #42d6e8; color: #0a0a0a; } }
+.turn-to:active { background: #f9e2af; color: #0a0a0a; }
+.turn-to svg { width: 15px; height: 18px; }
+.work { color: var(--work); }
+.pill .who { font-size: 21px; font-weight: 700; margin: 4px 92px 0 0; }
+.pill .ask p { line-height: 1.45; }
+.pill small { color: #b9b9b9; }
+.pill .press { width: 100%; margin-top: 14px; background: #42d6e8; color: #0a0a0a; }
+.pill .press:hover { translate: none; background: #fcfcfc; }
+
+/* ---- the second page */
+.top h1 { --step: clamp(4px, round(down, (100vw - 2 * var(--side)) / 88, 1px), 14px); }
+@media (max-width: 599px) { .top h1 { --step: round(down, (100vw - 40px) / 42, 1px); } }
+.top { display: grid; gap: 32px; min-height: 100svh; align-content: center; }
+.thumbs { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; }
+.thumbs a { aspect-ratio: 5 / 3; background: #fbf9f4 url(thumbs.webp) calc(var(--c) * 100% / 11) calc(var(--r) * 100% / 7) / 1200% 800% no-repeat; position: relative; }
+.thumbs a:hover, .thumbs a:focus-visible { outline: 3px solid var(--ink); outline-offset: 0; z-index: 1; border-radius: 0; scale: 1.5; }
+.thumbs a { transition: scale .3s var(--press); }
+.wall { padding-top: 0; scroll-margin-top: 78px; overflow-anchor: none; }
+.find output { min-width: 9ch; }
+.find { position: sticky; z-index: 5; top: 78px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; width: fit-content; max-width: 100%; margin-bottom: 40px; padding: 0 16px; background: #0a0a0a; color: #fcfcfc; font-size: 15px; }
+/* 24ch. A reader's wide text spacing raises lh above em, and the box grows with it. */
+.find input { width: calc(24ch + 8lh - 8em); text-overflow: ellipsis; max-width: 100%; min-height: 48px; border: 0; background: none; font: 500 16px/1 var(--mono); color: #42d6e8; caret-color: #42d6e8; }
+.find input:focus-visible { outline: none; }
+.find:focus-within { outline: 3px solid #42d6e8; outline-offset: -6px; }
+/* Each kind clips what leaves it, so the ring lies inside the button. */
+article button:focus-visible { outline-offset: -5px; }
+.find input::placeholder { color: #a3a3a3; opacity: 1; }
+.group { padding-bottom: 72px; container-type: inline-size; --k: 1; --extra: 9; }
+@media (min-width: 720px) { .group { --k: 2; } }
+@media (min-width: 1200px) { .group { --k: 3; } }
+@media (min-width: 1760px) { .group { --k: 4; } }
+.group h3 { font-size: 24px; margin-bottom: 20px; width: fit-content; }
+.group small { font-weight: 400; }
+/* A wall of whole lines. The column gives the size of a letter, and one row of the grid is one line of a capture.
+   1lh follows a reader's own line height. The browser rounds it down, so the exact size stands beside it. In steps of .8px a line is a whole number of pixels. */
+.cells { --letter: round(down, (100cqi - (var(--k) - 1) * 28px) / var(--k) / 36.02, .8px); font-size: var(--letter); line-height: 1.25; display: grid; grid-template-columns: repeat(var(--k), minmax(0, 1fr)); grid-auto-rows: max(1lh, var(--letter) * 1.25); grid-auto-flow: dense; gap: 0 28px; }
+article { grid-row: span calc(var(--rows) + var(--extra)); position: relative; scroll-margin-top: 160px; content-visibility: auto; /* The grid gives every one its exact height, so links land right although most are not drawn yet. */ }
+article h4 { min-height: 30px; font: 700 15px/30px var(--mono); background: #fbf9f4; }
+article :is(h4, p) { color: #1b1a17; }
+article p { font-size: 13px; line-height: 18px; min-height: 44px; background: #fbf9f4; }
+article :is(h4, p) { padding-inline: 6px; }
+article .t { font-size: var(--letter); }
+/* With a reader's wide text spacing a capture is wider than its box. Then it scrolls sideways, also by keyboard. */
+article .t, .big > .t { overflow-x: auto; overflow-y: hidden; }
+.t:focus-visible, .left:focus-visible, .boards:focus-visible { outline: 3px solid #42d6e8; outline-offset: -3px; }
+:is(#a2ui, #text) p { font-size: 12px; line-height: 14.6px; }
+article button { position: absolute; top: 0; right: 0; min-height: 30px; padding: 0 10px; font-size: 12px; background: #e6e1d5; color: #1b1a17; }
+article button::after { content: ''; position: absolute; inset: -7px; }
+article button { scroll-margin-top: 140px; } /* Below the search box, also for who tabs backwards. */
+article button:hover { background: #0a0a0a; color: #fcfcfc; }
+article:target .t { outline: 4px solid #42d6e8; outline-offset: -4px; }
+.end { display: grid; gap: 28px; padding-block: 12svh; }
+.end .stay { display: grid; gap: 20px; }
+.end h2, .end .stay { width: fit-content; }
+.big { width: min(960px, 100vw - 24px); max-height: calc(100dvh - 24px); padding: 28px; border: 0; background: #fbf9f4; color: #1b1a17; --ink: #1b1a17; }
+.big::backdrop { background: rgb(10 10 10 / .6); }
+.big[open] { display: grid; gap: 14px; grid-template: auto auto auto minmax(140px, 1fr) / minmax(0, 1fr); }
+.big form { position: absolute; top: 20px; right: 20px; }
+.big form button { background: #0a0a0a; color: #fcfcfc; }
+/* Nothing to copy until the text is there. */
+.big [data-copy]:disabled { background: #0a0a0a; color: transparent; cursor: default; }
+.big > .t { font-size: min(20px, (100vw - 80px) / 60 / .601); }
+.big .run { width: 100%; min-height: 0; }
+.big .run pre { font-size: 13px; min-height: 0; overflow: auto; }
+
+/* ---- small and low screens */
+@media (max-width: 760px) {
+  body { font-size: 16px; }
+  .lead { font-size: 17px; }
+  .part { padding-inline: 20px; }
+  .hero { padding-block: 92px 28px; gap: 24px; }
+  .run pre { font-size: 14px; padding: 12px 14px; }
+  .run { flex-direction: column; }
+  .paste pre { padding: 12px 14px; }
+  .install .paste pre { padding: 16px; font-size: 15px; }
+  .install .paste .run button { padding-inline: 16px; font-size: 16px; }
+  .paste .run button { padding-inline: 14px; }
+  .thumbs { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  :is(.board, .logs) { --cell: min((100vw - 40px) / 54.1, (100svh - 330px) / 24 / 2.08); }
+  .rail .t { --cell: min(8px, (100vw - 40px) / 62.1); }
+  .board.wide { display: none; } .board.slim { display: block; }
+  @media screen and (prefers-reduced-motion: no-preference) and (min-height: 521px) {
+    .js .sort:not([data-flow]) .logs { --first: 15; --near: .1667; }
+    .js .sort:not([data-flow]) .raw { max-width: 49ch; overflow: hidden; text-overflow: ellipsis; }
+  }
+  .readers { grid-template-columns: 1fr; gap: 10px; margin-top: 4px; }
+  .readers dd { min-height: 0; }
+  :root[data-ink] main .choose button { flex: 1 1 auto; font-size: 13px; padding-inline: 8px; }
+  .split { --cell: 6.5px; margin-inline: -20px; padding-left: 6px; }
+  .two { --under: max(24px, env(safe-area-inset-bottom)); }
+  .two h2 { min-height: 3em; }
+  :is(.watch .part, .star) { grid-template: auto auto / 1fr; align-content: center; gap: 28px; padding-block: 72px 24px; }
+  /* What the words and the buttons leave. */
+  .face { grid-area: 1 / 1; width: min(100%, clamp(128px, 100svh - 460px, 384px)); }
+  .sort h2 { --step: clamp(4px, round(down, (100vw - 40px) / 58, 1px), 6px); }
+  :is(.watch, .star) .stay { grid-area: 2 / 1; }
+  .keys button { flex: 1 1 auto; }
+  .big { padding: 20px; }
+  .find { flex-wrap: nowrap; width: auto; }
+  .find label { position: absolute; clip-path: inset(50%); }
+  .find input { flex: 1; min-width: 0; }
+  .find output { white-space: nowrap; }
+}
+@media (max-width: 359px) { .split { --cell: 6px; } .split .right { padding-inline: .5ch; } .j { padding-left: 1ch; text-indent: -1ch; } .run pre, .paste pre, .install .paste pre { font-size: 13px; } [data-small] .pill-bar { --gap: 4px; padding-inline: 6px; } .asks { padding-inline: 8px; gap: 7px; } .rocker b { width: 30px; } article p { font-size: 12px; line-height: 14.6px; } .group { --extra: 11; } }
+@media (max-height: 700px) and (min-width: 761px) {
+  h1 { --step: clamp(7px, round(down, 1.7svh, 1px), 11px); }
+  .hero { padding-block: 88px 20px; gap: 20px; }
+  .hero .stay { gap: 14px; }
+  .two { --under: 5svh; }
+}
+/* A phone with the bars of its browser. One step less, and the card has room above the words. */
+@media (max-height: 700px) and (max-width: 760px) { .two h2 { --step: 5px; } .two .stay { gap: 14px; } }
+/* A stage that is taller than the screen would lose its end, so on a low one the scenes flow. */
+@media (max-height: 520px), (prefers-reduced-motion: reduce) {
+  .js :is(.sort, .watch) { height: auto !important; }
+  .js :is(.sort, .watch) > .sc-stage { position: relative; height: auto; overflow: visible; }
+  .js :is(.sort, .watch) [data-sc-cue] { opacity: 1 !important; transform: none !important; }
+  .js :is(.sort, .watch) { --sc-p: 1 !important; }
+}
+/* The same for a scene that a reader's own text spacing makes larger than the screen. */
+.js [data-flow] { height: auto !important; --sc-p: 1 !important; }
+.js [data-flow] > .sc-stage { position: relative; height: auto; overflow: visible; }
+.js [data-flow] [data-sc-cue] { opacity: 1 !important; transform: none !important; }
+[data-flow] .boards { overflow-x: auto; overflow-y: hidden; }
+/* The board does not have to fit the height there. */
+@media (max-height: 520px) { :is(.board, .logs) { --cell: min((100vw - 2 * var(--side)) / 98, 9px); } }
+@media (max-height: 520px) and (max-width: 760px) { :is(.board, .logs) { --cell: min((100vw - 40px) / 54.1, 9px); } }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01s !important; } .js .kinds { height: auto !important; } .js .kinds .sc-stage { height: auto; padding-block: 80px; } }
+/* A page at 400% is as low as this, and narrow. Every scene flows, the rail too, and nothing is cut off. */
+@media (max-width: 560px) and (max-height: 340px) {
+  .js .kinds { height: auto !important; }
+  .js .kinds > .sc-stage { position: relative; height: auto; overflow: visible; }
+  .rail { flex-wrap: wrap; width: auto; padding-block: 48px; transform: none !important; }
+  .pull { padding-block: 48px; }
+}
+/* High contrast takes the colours away, so a button needs an edge. */
+@media (forced-colors: active) {
+  button, .go { border: 1px solid !important; }
+  /* The ground keeps its colours, a plate has the reader's. So the ring has two lines: the outer one shows on the ground, the inner one on a plate. */
+  .skip:focus-visible, .page :is(a, button):not(.thumbs a, article button):focus-visible { forced-color-adjust: none; color: CanvasText; background: Canvas; box-shadow: 0 0 0 3px CanvasText; }
+  /* The small pictures are drawn for a pale plate, and the switch shows by its colours which half is in. */
+  .thumbs a, .rocker, .bar i, .screw, .mark { forced-color-adjust: none; }
+  .pill-bar { border: 1px solid; }
+  .pill-card { outline: 1px solid; outline-offset: -1px; }
+  .menu-key i, .asks::after { forced-color-adjust: none; color: ButtonText; }
+  .pill :is(.pill-bar, .pill-card) nav a[aria-current] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .star .star-mark { color: inherit; }
+  :root[data-ink] main .choose button[aria-pressed=true] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+/* On paper: only the words and the captures, one after the other. */
+@media print {
+  /* A dark scheme makes the sheet black for whoever prints backgrounds, too. */
+  :root, :root[data-ink] { color-scheme: light; --ink: #000; --ink-soft: #333; --warn: #6a3e00; --wait: #1341a3; }
+  .ground, .pill, .skip, .needs-scripts, .run button, .watch .keys, .bars { display: none !important; }
+  .js :is(.sort, .watch, .kinds) { height: auto !important; --sc-p: 1 !important; }
+  .js :is(.sort, .watch, .kinds) > * { position: static; height: auto; overflow: visible; }
+  [data-sc-cue] { opacity: 1 !important; transform: none !important; }
+  .page .part, .page section { min-height: 0; padding-block: 24px; }
+  .rail { display: flex; flex-wrap: wrap; width: auto; padding: 24px var(--side); gap: 32px; transform: none !important; }
+  /* Each half has its own ground. One that goes to the next sheet leaves nothing black behind. */
+  /* The row of a grid does not grow when half of it goes to the next sheet: the note came before the JSON. */
+  .show { display: block; }
+  .show > * { margin-bottom: 14px; }
+  .split { display: block; height: auto; padding: 0; background: none; overflow: visible; }
+  .split > * { width: auto !important; margin: 0 0 16px; padding: 12px; translate: none !important; background: var(--bg); }
+  .split .bar { display: none; }
+  .page .face { width: 240px; }
+  .page .face svg { opacity: 1 !important; }
+  .first, .last { break-inside: avoid; }
+  .rail .t { width: fit-content; }
+  /* Paper takes the plate away, and pale words would stay. */
+  .go { min-height: 0; padding: 0; background: none !important; color: inherit !important; text-decoration: underline; }
+  :root[data-ink] .star .star-mark { color: inherit; }
+  .t, .run, .thumbs a, .face, .bar { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h2, h3, .run, .board, .split > *, figure, article, footer { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+}
+/* Nothing can be pulled without scripts. On a narrow screen both halves stand one below the other. */
+@media (max-width: 760px) {
+  :root:not(.js) .split { flex-direction: column; align-items: stretch; height: auto; padding: 12px 6px; gap: 16px; }
+  :root:not(.js) .split > * { width: auto; }
+  :root:not(.js) .split .left { overflow-x: auto; }
+  :root:not(.js) .bar { height: 4px; margin: 0; background: #42d6e8; }
+  :root:not(.js) .bar i { display: none; }
+}
+/* Without scripts there is no menu. The bar is at the start of the page then, with its links in rows. */
+@media (max-width: 1023.98px) {
+  :root:not(.js) .pill { position: static; padding-top: 10px; }
+  :root:not(.js) .pill-skin { margin-inline: 10px; }
+  :root:not(.js) .pill nav { order: 1; flex-wrap: wrap; width: 100%; margin-inline: -10px; }
+  :root:not(.js) .switch { margin-left: auto; }
+  :root:not(.js) .hero { min-height: 0; padding-top: 32px; }
+}
+/* Words about a picture that is not there. */
+:root:not(.js) .bars, :root:has(.ground[data-plain]) .bars { display: none; }
+/* The face has to be gone before the next page's words stand where it was. */
+::view-transition-new(ground) { animation: fade-in .2s .1s both; }
+::view-transition-new(arriving) { animation-delay: .26s; }

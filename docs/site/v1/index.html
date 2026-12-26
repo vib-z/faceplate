@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en" data-ink="light" data-asks="billing web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Faceplate: boards for you and your agents</title>
+<meta name="description" content="Boards in your terminal that you and your agents work from together. You see the picture, your agents read the same data as JSON and act on it.">
+<meta name="theme-color" content="#17161f">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/plate.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/text.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="scrollcraft.css" onerror="window.lost = true">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="pill.css">
+<link rel="stylesheet" href="plate.css">
+<noscript><style>[data-sc-cue], [data-sc-in], [data-sc-stagger] > * { opacity: 1 !important; transform: none !important; } .needs-scripts { display: none !important; }</style></noscript>
+<script>
+  document.documentElement.classList.add('js');
+  // The links to the sections are in the menu of a small window. nav.js looks again whether they fit.
+  document.documentElement.toggleAttribute('data-small', innerWidth < 1024);
+  // A reload and Back bring the visitor to where they were. If the address names a part, Safari goes to that part instead, as soon
+  // as anything changes while the page loads. So the address does without its part until the page is there.
+  {
+    const { hash, href, pathname, search } = location;
+    if (hash && performance.getEntriesByType('navigation')[0].type !== 'navigate') {
+      history.replaceState(history.state, '', pathname + search);
+      addEventListener('DOMContentLoaded', () => setTimeout(() => { if (!location.hash) history.replaceState(history.state, '', href); }));
+    }
+  }
+  // A phone that changes its network loses the files that are on the way, and the scenes would stay empty.
+  // At this event every file has come or failed. If one is missing, the page shows what it shows without scripts.
+  addEventListener('DOMContentLoaded', () => {
+    if (window.runs && !window.lost) return;
+    document.documentElement.classList.remove('js');
+    document.documentElement.removeAttribute('data-small');
+    for (const rules of document.querySelectorAll('noscript')) rules.outerHTML = rules.textContent;
+  });
+  // On a slow line the buttons are there before their scripts. main.js makes the last press good.
+  addEventListener('click', (e) => { if (!window.runs) window.early = e.target.closest('button, [data-copies]'); });
+  // Before the first paint: on a page change the words fade on their own, and the ground stays.
+  for (const [event, name] of [['pageswap', 'leaving'], ['pagereveal', 'arriving']]) addEventListener(event, (e) => {
+    if (e.viewTransition) document.querySelector('.page')?.style.setProperty('view-transition-name', name);
+  });
+  // While the pages change, the browser finds none of the parts that move, and a press lands on <html>. It ends the change and goes to what lies there.
+  // It may end after the change, so it counts from where it began. A pull is no press. Safari may send no click when a finger was on <html>.
+  // So this listens for the finger itself, and the click of another browser must not come on top.
+  {
+    const root = document.documentElement;
+    let change, began, done;
+    addEventListener('pagereveal', (e) => { change = e.viewTransition; });
+    addEventListener('pointerdown', (e) => { done = false; began = change && !e.button && e.target === root ? e : null; });
+    addEventListener('pointerup', async (e) => {
+      if (began?.pointerId !== e.pointerId || Math.hypot(e.clientX - began.clientX, e.clientY - began.clientY) > 10) return;
+      began = null;
+      done = true;
+      change.skipTransition();
+      await change.finished;
+      document.elementFromPoint(e.clientX, e.clientY)?.dispatchEvent(new MouseEvent('click', e));
+    });
+    addEventListener('touchend', (e) => { if (done) e.preventDefault(); }, { passive: false });
+  }
+  // The dial waits for this one: the old picture of the ground is gone, and the new canvas can turn.
+  addEventListener('pagereveal', async (e) => {
+    globalThis.handedOver = false;
+    await e.viewTransition?.finished.catch(() => {});
+    globalThis.handedOver = true;
+    dispatchEvent(new Event('handover'));
+  });
+</script>
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Go to the content</a>
+<div class="ground" aria-hidden="true" style="--top:#17161f;--mid:#14141f;--low:#0f0f18"><canvas></canvas></div>
+
+<header class="pill">
+  <div class="pill-skin">
+    <div class="pill-bar">
+      <i class="screw" aria-hidden="true"></i>
+      <a class="home" href="index.html" aria-label="Faceplate, home"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true" shape-rendering="crispEdges"><path fill="#0a0a0a" d="M3 0h26v1h1v1h1v1h1v26h-1v1h-1v1h-1v1H3v-1H2v-1H1v-1H0V3h1V2h1V1h1z"/><path fill="#fcfcfc" d="M4 20h24v6H4z"/><g class="awake"><path fill="#fcfcfc" d="M4 6h11v12H4z"/><path fill="#42d6e8" d="M17 6h11v12H17z"/><g fill="#0a0a0a"><path class="eye-billing" d="m6 9h2l3 3-3 3H6l3-3zm5 4h2v2h-2z"/><path class="eye-web" d="M19 9h2l3 3-3 3h-2l3-3zm5 4h2v2h-2z"/></g></g><path class="starry" fill="#f9e2af" d="M9 6h1v1h-1zM8 7h3v1h-3zM8 8h3v1h-3zM4 9h11v1h-11zM5 10h9v1h-9zM6 11h7v1h-7zM7 12h5v1h-5zM6 13h7v1h-7zM6 14h3v1h-3zM10 14h3v1h-3zM5 15h3v1h-3zM11 15h3v1h-3zM5 16h1v1h-1zM13 16h1v1h-1zM22 6h1v1h-1zM21 7h3v1h-3zM21 8h3v1h-3zM17 9h11v1h-11zM18 10h9v1h-9zM19 11h7v1h-7zM20 12h5v1h-5zM19 13h7v1h-7zM19 14h3v1h-3zM23 14h3v1h-3zM18 15h3v1h-3zM24 15h3v1h-3zM18 16h1v1h-1zM26 16h1v1h-1z"/><path class="calm" fill="#0a0a0a" d="M8 22h16v2H8z"/><path class="smile" fill="#0a0a0a" d="M7 21h2v1h1v1h12v-1h1v-1h2v1h-1v1h-1v1h-1v1H10v-1H9v-1H8v-1H7z"/></svg><span class="name">faceplate</span></a>
+      <nav aria-label="Main"><a href="#board">7 logs, 1 board</a><a href="#readers">Two readers</a><a href="#kinds">92 kinds</a><a href="#decide">You decide</a><a href="#setup">Set it up</a></nav>
+      <button type="button" class="asks needs-scripts" aria-expanded="false" aria-controls="pill-billing pill-web pill-clear"><span class="sr">Which agent needs you? </span><span data-count>2 want you</span></button>
+      <a class="switch" data-v2 href="../v2/"><span class="rocker" aria-hidden="true"><b>v1</b><b>v2</b></span><span class="sr">v1, v2. This site comes in two versions, and this is v1. Switch to v2.</span></a>
+      <a class="star-small" data-star href="https://github.com/vib-z/faceplate" target="_blank" rel="noopener"><svg class="star-mark" viewBox="0 0 11 11" aria-hidden="true"><path fill="currentColor" d="M5 0h1v1h-1zM4 1h3v1h-3zM4 2h3v1h-3zM0 3h11v1h-11zM1 4h9v1h-9zM2 5h7v1h-7zM3 6h5v1h-5zM2 7h7v1h-7zM2 8h3v1h-3zM6 8h3v1h-3zM1 9h3v1h-3zM7 9h3v1h-3zM1 10h1v1h-1zM9 10h1v1h-1z"/></svg>Star<span class="sr"> faceplate on GitHub (opens a new tab)</span></a>
+      <button type="button" class="menu-key needs-scripts" aria-expanded="false" aria-controls="pill-menu" aria-label="Menu"><i></i></button>
+      <i class="screw" aria-hidden="true"></i>
+    </div>
+    <div class="drawer">
+    <div class="pill-card ask" id="pill-billing" data-card="billing" data-swipe role="group" aria-label="billing-api">
+      <p class="state"><b class="warn">▲ needs you</b><span>1m</span><b class="work">◐ working</b></p>
+      <p class="who">billing-api</p>
+      <p>Migrate invoices on staging<br><small>Claude Code, last tool Bash</small></p>
+      <button type="button" class="press" data-answer="billing" data-ask="billing">Answer it</button>
+      <button type="button" class="turn-to after" data-to="web" aria-label="Next card: web-app"><svg viewBox="0 0 5 6" aria-hidden="true"><path fill="currentColor" d="M0 0h2l3 3-3 3H0l3-3z"/></svg></button>
+    </div>
+    <div class="pill-card ask" id="pill-web" data-card="web" data-swipe role="group" aria-label="web-app">
+      <p class="state"><b class="wait">● waiting for you</b><span>3m</span><b class="work">◐ working</b></p>
+      <p class="who">web-app</p>
+      <p>Dark theme toggle<br><small>Codex, last tool Edit</small></p>
+      <button type="button" class="press" data-answer="web" data-ask="web">Reply to it</button>
+      <button type="button" class="turn-to before" data-to="billing" aria-label="Previous card: billing-api"><svg viewBox="0 0 5 6" aria-hidden="true"><path fill="currentColor" d="M0 0h2l3 3-3 3H0l3-3z"/></svg></button><button type="button" class="turn-to after" data-to="clear" aria-label="Next card: at work"><svg viewBox="0 0 5 6" aria-hidden="true"><path fill="currentColor" d="M0 0h2l3 3-3 3H0l3-3z"/></svg></button>
+    </div>
+    <div class="pill-card ask" id="pill-clear" data-card="clear" data-swipe role="group" aria-label="At work">
+      <p class="state"><b class="work">◐ <span data-working>5</span> working</b></p>
+      <p class="who" data-when="12">They need nothing.</p>
+      <p class="who" data-when="0" hidden>Nothing needs you.</p>
+      <button type="button" class="press" data-again data-when="01" hidden>Ask me again</button>
+      <button type="button" class="turn-to before" data-to="web" aria-label="Previous card: web-app"><svg viewBox="0 0 5 6" aria-hidden="true"><path fill="currentColor" d="M0 0h2l3 3-3 3H0l3-3z"/></svg></button>
+    </div>
+    <div class="pill-card" id="pill-menu" data-card="menu" role="group" aria-label="Menu">
+      <a data-v2 href="../v2/">Version 2 of this site<small>This is version 1.</small></a>
+      <a data-star href="https://github.com/vib-z/faceplate" target="_blank" rel="noopener"><span><svg class="star-mark" viewBox="0 0 11 11" aria-hidden="true"><path fill="currentColor" d="M5 0h1v1h-1zM4 1h3v1h-3zM4 2h3v1h-3zM0 3h11v1h-11zM1 4h9v1h-9zM2 5h7v1h-7zM3 6h5v1h-5zM2 7h7v1h-7zM2 8h3v1h-3zM6 8h3v1h-3zM1 9h3v1h-3zM7 9h3v1h-3zM1 10h1v1h-1zM9 10h1v1h-1z"/></svg>Star on GitHub<span class="sr"> (opens a new tab)</span></span><small class="far">Press Star there, at the top right.</small><small class="close">Press Star there, under the name.</small></a>
+    </div>
+    </div>
+  </div>
+  <span role="status"></span>
+</header>
+
+<div class="page">
+<main id="main" tabindex="-1">
+  <section class="part hero" data-at="0">
+    <h1 data-hush>Which agent needs you?</h1>
+    <div class="stay" data-hush>
+      <p class="lead">Faceplate makes boards that you and your agents work from together. You see the board in your terminal. Your agents read the same data as JSON and act on it with their own tools.</p>
+      <div class="paste">
+        <p>Give this to your agent, on a <b>Mac</b> or a <b>Linux</b> computer.</p>
+        <div class="run" data-copies><pre><code>Set up faceplate on this computer. Read https://raw.githubusercontent.com/<wbr><span class="nw">vib-z/</span><wbr>faceplate/<wbr>main/<wbr>plugins/<wbr>faceplate/<wbr>skills/<wbr>faceplate/<wbr>SKILL.md and follow it. Show me the demo, then ask me what my first board should show.</code></pre><button type="button" class="needs-scripts" data-copy data-next="Copied. Now paste it to your agent.">Copy it</button></div>
+        <p class="note">Or <a href="https://github.com/vib-z/faceplate#install">install it by hand</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sort" id="board" data-at="0.1" data-sc-act="pin" data-sc-span="3.2">
+    <i class="turn" data-at="0.2" style="top:26%"></i><i class="turn" data-at="0.35" style="top:44%"></i>
+    <div data-sc-stage class="part">
+      <h2 data-sc-cue="0 0.4 0 0.2" data-hush>Nobody reads seven logs.</h2>
+      <p class="logs t"><span class="raw" style="--i:0;--x:9;--y:-8.1em">18:30:10 INFO  billing-api · Bash · psql -f migrate.sql</span>
+<span class="raw" style="--i:1;--x:31;--y:4.4em">18:31:17 INFO  web-app · Edit · theme.css</span>
+<span class="raw" style="--i:2;--x:2;--y:-5em">18:32:24 INFO  docs-site · Grep · faceplate dash</span>
+<span class="raw" style="--i:3;--x:26;--y:-14.5em">18:30:31 INFO  ios-client · Read · Store.swift</span>
+<span class="raw" style="--i:4;--x:-1;--y:-2.2em">18:31:38 INFO  data-pipeline · Read · reader.py</span>
+<span class="raw" style="--i:5;--x:17;--y:-6.1em">18:32:45 INFO  infra · Bash · shellcheck rotate_certs.sh</span>
+<span class="raw" style="--i:6;--x:6;--y:-12.7em">18:30:52 INFO  design-system · Bash · npm run build</span></p>
+      <h2 data-sc-cue="0.38 1 0.14 0" data-hush>You can read one board.</h2>
+      <div class="boards" role="img" aria-label="The same seven sessions as the rows of one board: billing-api needs you; web-app waiting for you; docs-site working; ios-client working; data-pipeline working; infra working; design-system working."><div class="t board wide" aria-hidden="true"><div class="frame"> <span class="f6">◆ </span><span class="B">Agents                                                         </span><span class="f8">updated just now  </span><span class="fbg bfg B"> ⟳ refresh </span></div><div class="frame"><span class="f8">╭ </span><span class="B">Needs you </span><span class="f8">───────────╮╭ </span><span class="B">Working </span><span class="f8">─────────────╮╭ </span><span class="B">Waiting for you </span><span class="f8">─────╮╭ </span><span class="B">Cost today </span><span class="f8">──────────╮</span></div><div class="frame"><span class="f8">│          </span><span class="f3 B">▀█          </span><span class="f8">││          </span><span class="f5 B">█▀▀         </span><span class="f8">││          </span><span class="f4 B">▀█          </span><span class="f8">││    </span><span class="f2 B">▀▀█ ▀▀█   ▀▀█ █ █ </span><span class="f8">│</span></div><div class="frame"><span class="f8">│           </span><span class="f3 B">█          </span><span class="f8">││          </span><span class="f5 B">▀▀█         </span><span class="f8">││           </span><span class="f4 B">█          </span><span class="f8">││  </span><span class="f2 B">$ █▀▀  ▀█   █▀▀ ▀▀█ </span><span class="f8">│</span></div><div class="frame"><span class="f8">│          </span><span class="f3 B">▀▀▀         </span><span class="f8">││          </span><span class="f5 B">▀▀▀         </span><span class="f8">││          </span><span class="f4 B">▀▀▀         </span><span class="f8">││    </span><span class="f2 B">▀▀▀ ▀▀▀ ▀ ▀▀▀   ▀ </span><span class="f8">│</span></div><div class="frame"><span class="f8">│          </span><span class="f3 B">warn        </span><span class="f8">││                      ││                      ││                      │</span></div><div class="frame"><span class="f8">╰──────────────────────╯╰──────────────────────╯╰──────────────────────╯╰──────────────────────╯</span></div><div class="frame"><span class="f8">╭ </span><span class="B">Sessions </span><span class="f8">────────────────────────────────────────────────────────────────────────────────────╮</span></div><div class="frame"><span class="f8">│</span><span class="f8 B">State              Project        Active  Title             Agent        Last tool  Context </span><span class="f8">+2│</span></div><div class="row" style="--i:0"><span class="line"><span class="f8">│</span>▲ needs you        billing-api    1m      Migrate invoice…  Claude Code  Bash       144k      <span class="f8">│</span></span></div><div class="row" style="--i:1"><span class="line"><span class="f8">│</span>● waiting for you  web-app        3m      Dark theme togg…  Codex        Edit       83k       <span class="f8">│</span></span></div><div class="row" style="--i:2"><span class="line"><span class="f8">│</span>◐ working          docs-site      2s      Rewrite the qui…  Claude Code  Read       22k       <span class="f8">│</span></span></div><div class="row" style="--i:3"><span class="line"><span class="f8">│</span>◐ working          ios-client     3s      Queue edits whi…  Claude Code  Bash       101k      <span class="f8">│</span></span></div><div class="row" style="--i:4"><span class="line"><span class="f8">│</span>◐ working          data-pipeline  4s      Upgrade arrow, …  Codex        Read       40k       <span class="f8">│</span></span></div><div class="row" style="--i:5"><span class="line"><span class="f8">│</span>◐ working          infra          5s      Rotate staging …  Claude Code  Edit       119k      <span class="f8">│</span></span></div><div class="row" style="--i:6"><span class="line"><span class="f8">│</span>◐ working          design-system  0s      Colour tokens f…  Claude Code  Read       58k       <span class="f8">│</span></span></div><div class="frame"><span class="f8">╰──────────────────────────────────────────────────────────────────────────────────────────────╯</span></div></div><div class="t board slim" aria-hidden="true"><div class="frame"> <span class="f6">◆ </span><span class="B">Agents             </span><span class="f8">updated just now  </span><span class="fbg bfg B"> ⟳ refresh </span></div><div class="frame"><span class="f8">╭ </span><span class="B">Needs you </span><span class="f8">─────────────╮╭ </span><span class="B">Working </span><span class="f8">───────────────╮</span></div><div class="frame"><span class="f8">│           </span><span class="f3 B">▀█           </span><span class="f8">││           </span><span class="f5 B">█▀▀          </span><span class="f8">│</span></div><div class="frame"><span class="f8">│            </span><span class="f3 B">█           </span><span class="f8">││           </span><span class="f5 B">▀▀█          </span><span class="f8">│</span></div><div class="frame"><span class="f8">│           </span><span class="f3 B">▀▀▀          </span><span class="f8">││           </span><span class="f5 B">▀▀▀          </span><span class="f8">│</span></div><div class="frame"><span class="f8">│           </span><span class="f3 B">warn         </span><span class="f8">││                        │</span></div><div class="frame"><span class="f8">╰────────────────────────╯╰────────────────────────╯</span></div><div class="frame"><span class="f8">╭ </span><span class="B">Waiting for you </span><span class="f8">───────╮╭ </span><span class="B">Cost today </span><span class="f8">────────────╮</span></div><div class="frame"><span class="f8">│           </span><span class="f4 B">▀█           </span><span class="f8">││     </span><span class="f2 B">▀▀█ ▀▀█   ▀▀█ █ █  </span><span class="f8">│</span></div><div class="frame"><span class="f8">│            </span><span class="f4 B">█           </span><span class="f8">││   </span><span class="f2 B">$ █▀▀  ▀█   █▀▀ ▀▀█  </span><span class="f8">│</span></div><div class="frame"><span class="f8">│           </span><span class="f4 B">▀▀▀          </span><span class="f8">││     </span><span class="f2 B">▀▀▀ ▀▀▀ ▀ ▀▀▀   ▀  </span><span class="f8">│</span></div><div class="frame"><span class="f8">│                        ││                        │</span></div><div class="frame"><span class="f8">╰────────────────────────╯╰────────────────────────╯</span></div><div class="frame"><span class="f8">╭ </span><span class="B">Sessions </span><span class="f8">────────────────────────────────────────╮</span></div><div class="frame"><span class="f8">│</span><span class="f8 B">State                  Project          Active  </span><span class="f8">+6│</span></div><div class="row" style="--i:0"><span class="line"><span class="f8">│</span>▲ needs you            billing-api      1m        <span class="f8">│</span></span></div><div class="row" style="--i:1"><span class="line"><span class="f8">│</span>● waiting for you      web-app          3m        <span class="f8">│</span></span></div><div class="row" style="--i:2"><span class="line"><span class="f8">│</span>◐ working              docs-site        2s        <span class="f8">│</span></span></div><div class="row" style="--i:3"><span class="line"><span class="f8">│</span>◐ working              ios-client       3s        <span class="f8">│</span></span></div><div class="row" style="--i:4"><span class="line"><span class="f8">│</span>◐ working              data-pipeline    4s        <span class="f8">│</span></span></div><div class="row" style="--i:5"><span class="line"><span class="f8">│</span>◐ working              infra            5s        <span class="f8">│</span></span></div><div class="row" style="--i:6"><span class="line"><span class="f8">│</span>◐ working              design-system    0s        <span class="f8">│</span></span></div><div class="frame"><span class="f8">╰──────────────────────────────────────────────────╯</span></div></div></div>
+      <p class="note" data-sc-cue="0.6 1 0.2 0" data-hush>This is one board, printed by <code>faceplate agents --demo</code>. The two that want something are on top.</p>
+    </div>
+  </section>
+
+  <section class="part two" data-at="0.5" data-pill>
+    <div data-hush class="stay">
+      <h2 data-when="2">Two of them want something.</h2>
+      <h2 data-when="1" hidden>One is left.</h2>
+      <h2 data-when="0" hidden>Now all seven work.</h2>
+      <p><span class="bars">Each bar behind these words is one session. A lit bar wants you: </span><b class="warn">billing-api</b> needs an answer, <b class="wait">web-app</b> waits for your next turn. <span class="needs-scripts">Deal with them at the top of the screen<span class="bars">, and watch the bars</span>.</span></p>
+      <p class="note needs-scripts">Your press stands in for your answer here. The real board shows you where to go, and you reply in the session itself.</p>
+    </div>
+  </section>
+
+  <section class="part pull" id="readers" data-at="0.66">
+    <div class="say" data-hush>
+      <h2>One board, two readers.</h2>
+      <p>People see the picture, agents read the data behind it, and both work from the same board.<span class="needs-scripts"> Choose one, and pull the divider.</span></p>
+    </div>
+    <div class="show">
+      <p class="keys choose needs-scripts" role="group" aria-label="Choose a board"><button type="button" data-board="agent-fleet" data-you="See who is blocked and what waits for your yes." data-they="Write the file behind this board, and read what the others are doing." aria-pressed="true">Agent fleet</button><button type="button" data-board="trading-desk" data-you="See the candles, the order book and the last trades." data-they="Read the spread and the depth as numbers, not as a picture." aria-pressed="false">Trading desk</button><button type="button" data-board="status-page" data-you="See which service has trouble, and the 90 days before." data-they="Read its name, and look for the cause with their own tools." aria-pressed="false">Status page</button><button type="button" data-board="release" data-you="See the build move, and what the change touches." data-they="Read which step it is at, and fix the one that fails." aria-pressed="false">Release train</button><button type="button" data-board="revenue" data-you="See where the money is, stage by stage." data-they="Read which deals close next, and draft the follow-ups." aria-pressed="false">Revenue</button></p>
+      <dl class="readers" data-hush><div><dt>You</dt><dd>See who is blocked and what waits for your yes.</dd></div><div><dt>Your agents</dt><dd>Write the file behind this board, and read what the others are doing.</dd></div></dl>
+      <div class="split t" style="--cols:84">
+        <div class="left" tabindex="0" role="img" aria-label="The board as a person sees it: Agent fleet."><pre aria-hidden="true"> <span class="f6">◆ </span><span class="B">Agent fleet                                        </span><span class="f8">updated just now  </span><span class="fbg bfg B"> ⟳ refresh </span>
+<span class="f8">╭ </span><span class="B">Working </span><span class="f8">─────────────────╮╭ </span><span class="B">Blocked </span><span class="f8">─────────────────╮╭ </span><span class="B">Waiting for you </span><span class="f8">─────────╮</span>
+<span class="f8">│             </span><span class="f6 B">4            </span><span class="f8">││             </span><span class="f3 B">1            </span><span class="f8">││             </span><span class="f4 B">6            </span><span class="f8">│</span>
+<span class="f8">╰──────────────────────────╯╰──────────────────────────╯╰──────────────────────────╯</span>
+<span class="f8">╭ </span><span class="B">Budget </span><span class="f8">──────────────────────────────────────────────────────────────────────────╮</span>
+<span class="f8">│</span><span class="B">Spend  </span><span class="f2">██▎</span><span class="f8">░░░░░░░░░░░░░░░░░░░░░   </span><span class="f2 B">9%       </span><span class="f8">$2.29 of $25.00                        │</span>
+<span class="f8">│</span><span class="B">Tokens </span><span class="f2">███</span><span class="f8">░░░░░░░░░░░░░░░░░░░░░  </span><span class="f2 B">13%       </span><span class="f8">253k of 2.0M tokens · resets in 13h 42m│</span>
+<span class="f8">╰──────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="f8">╭ </span><span class="B">Agents </span><span class="f8">─────────── </span><span class="f3">▲ 1 blocked </span><span class="f8">· </span><span class="f6">◐ 4 working </span><span class="f8">· ○ 1 idle · </span><span class="f2">✓ 1 done </span><span class="f8">· 7 total ────╮</span>
+<span class="f8">│○ idle    </span><span class="B">research     </span><span class="f8">48s  waiting for input                                     ┃</span>
+<span class="f8">│</span><span class="f6">◐ working </span><span class="B">core         </span><span class="f8">22s  editing src/dash/ui.rs                                ┃</span>
+<span class="f8">│</span><span class="f6">◐ working </span><span class="B">motion       </span><span class="f8">51s  calling list_issues                                   │</span>
+<span class="f8">╰──────────────────────────────────────────────────────────────────────────── 1/7 ─╯</span>
+<span class="f8">╭ </span><span class="B">Approvals waiting </span><span class="f8">────── </span><span class="f3 B">6 waiting </span><span class="f8">────╮╭ </span><span class="B">Waiting on you </span><span class="f8">───────── </span><span class="f3 B">1 waiting </span><span class="f8">────╮</span>
+<span class="f8">│</span><span class="f1">✕ high   </span><span class="B">Send weekly digest to 2,400 us…</span><span class="f8">┃│</span><span class="f3 B">▲ blocked </span><span class="B">recipes </span><span class="f8">· night · waiting 15s │</span>
+<span class="f8">│</span><span class="f3">▲ medium </span><span class="B">Merge night/charts into main   </span><span class="f8">┃│  </span>QUESTION.md: which colour for warn?   <span class="f8">│</span>
+<span class="f8">│</span><span class="f3">▲ medium </span><span class="B">Delete 14 stale preview deploys</span><span class="f8">││  </span><span class="f6">m Answer                              </span><span class="f8">│</span>
+<span class="f8">╰────────────────────────────────── 6/6 ─╯╰────────────────────────────────────────╯</span>
+<span class="f8">╭ </span><span class="B">Plan </span><span class="f8">──────── </span><span class="B">7/10 done </span><span class="f2">███████</span><span class="f8">░░░ ────╮╭ </span><span class="B">Cost by agent </span><span class="f8">─────────────────────────╮</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Read the brief                 recipes┃│</span>motion   <span class="f4">█████████████████████████ </span>$0.39<span class="f8">│</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Port the generators               core┃│</span>charts   <span class="f4">█████████████████████▊    </span>$0.34<span class="f8">│</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Add the kinds to spec.rs        agents┃│</span>research <span class="f4">█████████████████████▏    </span>$0.33<span class="f8">│</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Draw at three sizes             agents┃│</span>review   <span class="f4">█████████████████████▏    </span>$0.33<span class="f8">│</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Write the render tests          agents┃│</span>recipes  <span class="f4">████████████████████▌     </span>$0.32<span class="f8">│</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Gallery spec                      core││</span>core     <span class="f4">███████████████████▉      </span>$0.31<span class="f8">│</span>
+<span class="f8">│</span><span class="f2">✓ </span><span class="f8">Docs entry                      charts││</span>agents   <span class="f4">█████████████████▎        </span>$0.27<span class="f8">│</span>
+<span class="f8">╰───────────────────────────────── 1/10 ─╯╰────────────────────────────────────────╯</span>
+<span class="f8">╭ </span><span class="B">Shared log </span><span class="f8">──────────────────────────────────────────── 30 lines · </span><span class="f2">following </span><span class="f8">────╮</span>
+<span class="f8">│10:16:38 DEBUG retrying job 6711                                                  │</span>
+<span class="f8">│10:16:42 </span><span class="f2">INFO  </span>cache warmed: 511 keys                                             <span class="f8">│</span>
+<span class="f8">│10:16:43 DEBUG pool size 62                                                       │</span>
+<span class="f8">│10:16:44 </span><span class="f2">INFO  </span>job 9172 finished                                                  <span class="f8">│</span>
+<span class="f8">│10:16:46 </span><span class="f2">INFO  </span>user 7506 signed in                                                <span class="f8">│</span>
+<span class="f8">│10:16:48 </span><span class="f2">INFO  </span>user 8025 signed in                                                <span class="f8">┃</span>
+<span class="f8">╰────────────────────────────────────────────────────────────────────────── 30/30 ─╯</span>
+ <span class="fbg bfg B"> m Answer   a Approve   d Deny                         </span><span class="f8">: commands  ? help  q quit</span></pre></div>
+        <div class="bar" role="separator" aria-orientation="vertical" aria-label="Divider between the board and its JSON" aria-valuenow="84" aria-valuemin="34" aria-valuemax="100"><i></i></div>
+        <div class="right" role="img" aria-label="The same board as an agent reads it, in JSON: title, kind and summary of every panel."><pre aria-hidden="true"><span class="j"><span class="f6">$</span> faceplate --json dash agent-fleet</span><span class="j">{ <span class="f4 B">"panels"</span>: [</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Working"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"kpi"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"4"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Blocked"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"kpi"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"1"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Waiting for you"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"kpi"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"6"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Budget"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"quota"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"Spend 9% · Tokens 13%"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Agents"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"agents"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"▲ 1 blocked · 4 working · 1 idle · 1 done · waiting longest: recipes for 16s"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Approvals waiting"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"approvals"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"6 waiting · 3 high risk"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Waiting on you"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"needs"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"▲ 1 waiting on you · longest: recipes for 16s"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Plan"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"tasks"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"◐ 7/10 done"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Cost by agent"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"bar"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"motion $0.39 · charts $0.34 · research $0.33 · review $0.33 · recipes $0.32 · core $0.31 · agents $0.27"</span></span><span class="j">},</span><span class="j">{</span><span class="j">  <span class="f4 B">"title"</span>: <span class="f2">"Shared log"</span>,</span><span class="j">  <span class="f4 B">"kind"</span>: <span class="f2">"log"</span>,</span><span class="j">  <span class="f4 B">"summary"</span>: <span class="f3">"30 lines"</span></span><span class="j">} ] }</span></pre></div>
+      </div>
+      <p class="keys needs-scripts"><button type="button" data-by="-10" aria-label="10 columns narrower">− 10</button><output>84 columns</output><button type="button" data-by="10" aria-label="10 columns wider">+ 10</button></p>
+      <p class="note" data-hush>Faceplate has <a href="https://github.com/vib-z/faceplate/blob/main/docs/RECIPES.md">33 ready boards</a> to start from. These run on made-up data. Of the JSON you see three fields of each panel. <code>--follow</code> sends agents one line for each change.</p>
+    </div>
+  </section>
+
+  <section class="kinds" id="kinds" data-at="0.66" data-sc-act="pan" data-sc-span="4.4">
+    <div data-sc-stage>
+      <div class="rail" data-sc-pan="0">
+        <div class="first" data-hush><h2>One TOML file is a board.</h2><p>Name a source: a command, a file or an MCP tool. Then put the board together from 92 kinds of panel. These are real captures, drawn on made-up data.</p></div>
+        <figure><figcaption><b>globe</b> Traffic by region on a turning globe.</figcaption><div class="t" role="img" aria-label="globe: Traffic by region on a turning globe."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">requests by edge region (sim) </span><span class="f6">───────────────── </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│            </span><span class="f8">⣀</span><span class="f6">⣤⣴⠶⠶⠖⠒⠒⠒⠒⠒⠦⠤⣀⡀             </span><span class="f8">○ </span><span class="fbg bfg">Sydney 1,350/min</span><span class="f6">│</span>
+<span class="f6">│        ⣠⠴⣞</span><span class="f6 B">●</span><span class="f6">⠋</span>Virginia 418/min<span class="f8">⣀          </span><span class="f6">● </span>São Paulo 1,314…<span class="f6">│</span>
+<span class="f6">│      </span><span class="f8">⣤⡮⢷⣾⣂</span><span class="f6">⣈⣣              </span><span class="f8">⡖⠋⠉⠳⢦        ○ </span>Mumbai 947/min  <span class="f6">│</span>
+<span class="f6">│    </span><span class="f8">⡠⡻⣫⣖⠉⢛⣉⣍⣀</span><span class="f6">⢧⡄            </span><span class="f8">⢷⡀   ⠙⣄      ○ </span>Singapore 792/m…<span class="f6">│</span>
+<span class="f6">│  </span><span class="f8">⢀⠼⠧⠟⠚⢿⡶⡞⠈⠁  </span><span class="f6">⢻⡉</span><span class="f8">⠙⣆⡀         ⠳⣄   ⠈⠣⡀    ○ </span>Tokyo 690/min   <span class="f6">│</span>
+<span class="f6">│  </span><span class="f8">⡎     ⡴⠁     </span><span class="f6">⢣⡀</span><span class="f8">⠈ ⠋⠒⠦⡄      ⠈⠑⠲⠦⡀ ⢱    ○ </span>Oregon 536/min  <span class="f6">│</span>
+<span class="f6">│ </span><span class="f8">⡜      ⢧       </span><span class="f6">⢳⡀  </span><span class="f8">⢀⡴⠁          ⢙⡆ ⢣   </span><span class="f6">● </span>Virginia 418/min<span class="f6">│</span>
+<span class="f6">│</span><span class="f8">⢰⠁       </span><span class="B">São Paulo 1,314/min      </span><span class="f8">⣇ ⠈⡆  ○ </span>London 387/min  <span class="f6">│</span>
+<span class="f6">│</span><span class="f8">⢸          ⢘     ⢀</span><span class="f6 B">●</span><span class="f8">⠒⠁             ⡾  ⡇  ○ </span>Frankfurt 382/m…<span class="f6">│</span>
+<span class="f6">│</span><span class="f8">⢨          ⢨     ⡜⠁              ⢸⠁  ⡧                    </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">⢸          ⠈⡆  ⢳⠊                ⡸  ⢀⡇                    </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">⠸⡀          ⣇ ⡾⠁                 ⡇ ⢠⢾⠇                    </span><span class="f6">│</span>
+<span class="f6">│ </span><span class="f8">⢣          ⢹ ⡷ ⡀               ⠘⠦⠔⢫⡟                     </span><span class="f6">│</span>
+<span class="f6">│  </span><span class="f8">⢇          ⠳⠿⠎⠁                  ⡸                      </span><span class="f6">│</span>
+<span class="f6">│  </span><span class="f8">⠈⢢⡀           ⣠⡄               ⢀⡔⠁                      </span><span class="f6">│</span>
+<span class="f6">│    </span><span class="f8">⠑⣄          ⣿⣆   ⢀⣀⡀        ⣠⠊                        </span><span class="f6">│</span>
+<span class="f6">│      </span><span class="f8">⠓⢄⡀    ⢀⣿⠍⠱⢯⣴⡶⠛⠉ ⠉⠻⣤⡀  ⢀⡤⠚                          </span><span class="f6">│</span>
+<span class="f6">│        </span><span class="f8">⠉⠢⢄⣀ ⠈⠳⢤⠤⣤      ⣤⠴⣋⡠⠔⠉                            </span><span class="f6">│</span>
+<span class="f6">│            </span><span class="f8">⠉⠒⠢⠴⠾⠭⠤⡤⠤⠤⠶⠞⠛⠉                                </span><span class="f6">│</span>
+<span class="f6">│</span>9 places <span class="f8">· newest </span>São Paulo 19h 20m ago                   <span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">Sydney · 1,350/min · 19h 21m ago · 33.9°S 151.2°E </span><span class="f6">───────╯</span></pre></div></figure><figure><figcaption><b>candles</b> Open, high, low and close bars.</figcaption><div class="t" role="img" aria-label="candles: Open, high, low and close bars."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">ACME one-minute bars </span><span class="f6">────────────────────────── </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│</span><span class="B">$176.83 </span><span class="f1">▼ -$0.15 (-0.08%)  </span><span class="f8">19:46                          </span><span class="f6">│</span>
+<span class="f6">│          </span><span class="f2">╷║</span><span class="f1">┃┃┃                                   </span><span class="f8">$180.53 </span><span class="f6">│</span>
+<span class="f6">│   </span><span class="f2">╷</span><span class="f1">┃╷   </span><span class="f2">║║╵ </span><span class="f1">┃┃┃                                          </span><span class="f6">│</span>
+<span class="f6">│  </span><span class="f2">╷║</span><span class="f1">┃┃┃</span><span class="f2">║║║║   </span><span class="f1">┃┃┃  </span><span class="f2">╷</span><span class="f1">╷                                     </span><span class="f6">│</span>
+<span class="f6">│ </span><span class="f2">╷║║  </span><span class="f1">╵</span><span class="f2">╵║      </span><span class="f1">┃┃</span><span class="f2">║║║</span><span class="f1">┃┃                                    </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f2">╷║╵              ╵  </span><span class="f1">╵┃┃                                   </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f2">║║                    </span><span class="f1">┃             </span><span class="f2">║║║</span><span class="f1">┃         ◀$176.83 </span><span class="f6">│</span>
+<span class="f6">│                      </span><span class="f1">┃┃           </span><span class="f2">╷║╵                    </span><span class="f6">│</span>
+<span class="f6">│                       </span><span class="f1">┃┃</span><span class="f2">╷╷║</span><span class="f1">┃</span><span class="f2">║</span><span class="f1">┃    </span><span class="f2">║║                     </span><span class="f6">│</span>
+<span class="f6">│                        </span><span class="f1">┃</span><span class="f2">║║╵</span><span class="f1">╵</span><span class="f2">╵</span><span class="f1">┃┃  </span><span class="f2">║║                      </span><span class="f6">│</span>
+<span class="f6">│                              </span><span class="f1">┃│┃</span><span class="f2">║║               </span><span class="f8">$173.77 </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">19:07                              19:46                  </span><span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">19:07 · O $176.99 H $177.32 L $176.55 C $177.09… </span><span class="f6">────────╯</span></pre></div></figure><figure><figcaption><b>approvals</b> Asks waiting for your yes, with risk.</figcaption><div class="t" role="img" aria-label="approvals: Asks waiting for your yes, with risk."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">waiting on you </span><span class="f6">────── </span><span class="f3 B">3 waiting </span><span class="f1">· 1 high risk </span><span class="f6">─ </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│</span><span class="f2">● low    </span><span class="B">Add label to 30 Linear issues </span><span class="f8">agent:agents19h 22m</span><span class="f6">│</span>
+<span class="f6">│</span><span class="f3">▲ medium </span><span class="B">Delete 14 stale preview depl…   </span><span class="f8">deploy-bot19h 19m</span><span class="f6">│</span>
+<span class="f6">│</span><span class="fbg bfg B">✕ high   Raise ad budget to $300/day      agent:ads19h 18m</span><span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">Raise ad budget to $300/day · high risk · agent:ads… </span><span class="f6">────╯</span></pre></div></figure><figure><figcaption><b>heatmap</b> A value on two axes, such as hour by weekday.</figcaption><div class="t" role="img" aria-label="heatmap: A value on two axes, such as hour by weekday."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">activity by hour and weekday </span><span class="f6">────────────────── </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│</span><span class="f8">Mon </span><span class="f6">░░░░░░░░░░░░</span><span class="f8">··</span><span class="f6">░░▒▒▒▒▒▒▒▒▒▒▒▒░░████▒▒████░░</span><span class="f8">··</span><span class="f6">░░░░      │</span>
+<span class="f6">│</span><span class="f8">Tue </span><span class="f6">░░░░░░░░░░░░░░░░▒▒██░░▓▓░░▓▓▓▓▒▒██▒▒▓▓░░░░░░░░░░      │</span>
+<span class="f6">│</span><span class="f8">Wed </span><span class="f6">░░░░░░</span><span class="f8">··</span><span class="f6">░░</span><span class="f8">··</span><span class="f6">░░░░░░▓▓▓▓▒▒▒▒░░▓▓▓▓▒▒░░▒▒▓▓░░░░░░░░      │</span>
+<span class="f6">│</span><span class="f8">Thu </span><span class="f6">░░░░░░░░</span><span class="f8">··</span><span class="f6">░░░░░░▒▒██</span><span class="f8">··</span><span class="f6">▓▓░░▒▒</span><span class="f8">··</span><span class="f6">▓▓▓▓▓▓▒▒▓▓░░░░░░░░      │</span>
+<span class="f6">│</span><span class="f8">Fri </span><span class="f6">░░░░░░░░░░░░░░░░░░▓▓░░▒▒██▒▒▓▓▒▒</span><span class="f8">··</span><span class="f6">▓▓▒▒▓▓░░░░░░░░      │</span>
+<span class="f6">│</span><span class="f8">Sat ··········</span><span class="f6">░░</span><span class="f8">··</span><span class="f6">░░░░</span><span class="f8">··</span><span class="f6">▒▒▒▒░░▒▒▒▒▒▒</span><span class="f8">··</span><span class="f6">▒▒░░░░░░</span><span class="f8">··</span><span class="f6">░░░░      │</span>
+<span class="f6">│</span><span class="f8">Sun ····</span><span class="f6">░░</span><span class="f8">··</span><span class="f6">░░░░░░</span><span class="f8">··</span><span class="f6">░░░░▒▒▒▒</span><span class="f8">··</span><span class="f6">░░▒▒▒▒</span><span class="f8">··</span><span class="f6">▒▒░░░░</span><span class="f8">······</span><span class="f6">░░      │</span>
+<span class="f6">│    </span><span class="f8">0 1 2 3 4 5 6 7 8 9 10  12  14  16  18  20  22        </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">· 0  </span><span class="f6">░ </span><span class="f8">≤9  </span><span class="f6">▒ </span><span class="f8">≤19  </span><span class="f6">▓ </span><span class="f8">≤29  </span><span class="f6">█ </span><span class="f8">≤39   max 39 at 16 · Tue       </span><span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">0 · Mon · 3 </span><span class="f6">─────────────────────────────────────────────╯</span></pre></div></figure><figure><figcaption><b>sankey</b> How quantities flow from one stage to the next.</figcaption><div class="t" role="img" aria-label="sankey: How quantities flow from one stage to the next."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">visits to plans this week </span><span class="f6">───────────────────── </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│</span>Referral 1.7k <span class="f3">█⡛⠻⠶⣶⣤⣀⣀                                    </span><span class="f6">│</span>
+<span class="f6">│               </span><span class="f3">⠈⠑⡀ ⠈⠉⠛⠛⠿</span><span class="f5">█⣿⣿⣶⣶⣤⣀⣀                          </span><span class="f6">│</span>
+<span class="f6">│  </span>Direct 2.8k <span class="f2">█⣿⣿⣿⣿⣿⣿⣿⣿⣿</span><span class="f5">█⣿⣿⣿⣿⣿⣿⣿⣿⣿</span><span class="f6">█                       │</span>
+<span class="f6">│              </span><span class="f2">█⣭⣍ </span><span class="f3">⠈⡀</span><span class="f6">⣀⣤⣶⣶</span><span class="f5">█</span>Signup …<span class="f5">⣿</span><span class="f6">█</span>Free 4.…<span class="f5">⠿</span><span class="f4">█</span>Pro 1.7k     <span class="f6">│</span>
+<span class="f6">│                ⢉⣳⣴⣾⣿⣿⣿⣿</span><span class="f5">█⣶⣶⣤⣉⠉⠛⠻⠿⠿</span><span class="f6">█    </span><span class="f5">⣰⡿⠋                </span><span class="f6">│</span>
+<span class="f6">│              █⣿⣿⣿⣿⣿⣿⡟⢛⣭</span><span class="f5">█⠿⢿⣿⣿⣷⣦⣄⡀   ⢀⣴⡾⠋⣠⣴⡾⠿</span><span class="f3">█</span>Lapsed 720   <span class="f6">│</span>
+<span class="f6">│    </span>Google 6k <span class="f6">█⣿⣿⡿⠟⠋</span><span class="f2">⢳</span><span class="f1">⣔⢍    </span><span class="f5">⠈⠙⠿⣿⣿⣿⣿█</span>Trial 3k               <span class="f6">│</span>
+<span class="f6">│              █⣭⣥⣤⣤</span><span class="f1">⣠⣎</span><span class="f6">⣈</span><span class="f2">⣻⣿</span><span class="f4">█     </span><span class="f5">⠈⠙⠻⠿█⣶⣿⣯⣥⣶⠶⠾⠿⠿</span><span class="f2">█</span>Team 520     <span class="f6">│</span>
+<span class="f6">│              █⠿⠿⠿⣿⣿⣿⣿⣿⣿</span><span class="f4">█</span>Bounce …                         <span class="f6">│</span>
+<span class="f6">│                </span><span class="f1">⣀⠜⠁⢀⣀⣤⣤⣭</span><span class="f4">█                                 </span><span class="f6">│</span>
+<span class="f6">│  </span>Social 1.6k <span class="f1">█⣿⣵⠶⠾⠛⠉⠉                                    </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">12.1k in · 4 stages · top Signup → Free 63% · 13 flows    </span><span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">Google → Signup 3.8k · 63% of Google </span><span class="f6">────────────────────╯</span></pre></div></figure><figure><figcaption><b>needs</b> Questions waiting on you, word for word.</figcaption><div class="t" role="img" aria-label="needs: Questions waiting on you, word for word."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">waiting on you </span><span class="f6">──────────────────── </span><span class="f3 B">2 waiting </span><span class="f6">─ </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│</span><span class="fbg bfg B">▲ blocked motion · night · waiting 19h 19m                </span><span class="f6">│</span>
+<span class="f6">│</span><span class="fbg bfg B">  QUESTION.md: which colour for warn?                     </span><span class="f6">│</span>
+<span class="f6">│                                                          │</span>
+<span class="f6">│</span><span class="f3 B">▲ blocked </span><span class="B">research </span><span class="f8">· night · waiting 19h 19m              </span><span class="f6">│</span>
+<span class="f6">│  </span>needs a merge from main                                 <span class="f6">│</span>
+<span class="f6">│                                                          │</span>
+<span class="f6">│                                                          │</span>
+<span class="f6">│                                                          │</span>
+<span class="f6">╰ </span><span class="f8">motion · blocked for 19h 19m · night · QUESTION.md:… </span><span class="f6">────╯</span></pre></div></figure><figure><figcaption><b>calendar</b> Daily counts on a calendar, GitHub style.</figcaption><div class="t" role="img" aria-label="calendar: Daily counts on a calendar, GitHub style."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">daily activity </span><span class="f6">──────────────────────────────── </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│    </span><span class="f8">Jun     Jul     Aug       Sep     Oct     Nov         </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">Mon   · · · </span><span class="f6">▒ ▒ </span><span class="f8">· · · </span><span class="f6">░ ░ ░ </span><span class="f8">· · · </span><span class="f6">░ </span><span class="f8">· · </span><span class="f6">░ </span><span class="f8">· · · </span><span class="f6">░ ▓ ░ ▓ ░ │</span>
+<span class="f6">│      ▒ ░ ░ ░ ▓ ▒ ▓ ▓ ░ </span><span class="f8">· </span><span class="f6">▒ ▒ ░ ▓ ░ </span><span class="f8">· </span><span class="f6">░ </span><span class="f8">· · · · </span><span class="f6">█ </span><span class="f8">· · </span><span class="f6">▒ ▓ │</span>
+<span class="f6">│</span><span class="f8">Wed   · · </span><span class="f6">▒ </span><span class="f8">· · </span><span class="f6">▓ █ </span><span class="f8">· </span><span class="f6">░ █ ░ </span><span class="f8">· </span><span class="f6">░ </span><span class="f8">· · </span><span class="f6">░ ░ █ </span><span class="f8">· </span><span class="f6">░ █ </span><span class="f8">· </span><span class="f6">█ ▒ </span><span class="f8">· · </span><span class="f6">│</span>
+<span class="f6">│      ▓ </span><span class="f8">· </span><span class="f6">░ ░ ░ ▒ </span><span class="f8">· · · · </span><span class="f6">░ </span><span class="f8">· </span><span class="f6">▓ ▒ ░ █ </span><span class="f8">· </span><span class="f6">░ ░ ░ </span><span class="f8">· · </span><span class="f6">░ ░ </span><span class="f8">· </span><span class="f6">▓ │</span>
+<span class="f6">│</span><span class="f8">Fri   </span><span class="f6">░ </span><span class="f8">· · </span><span class="f6">▒ ░ </span><span class="f8">· · · </span><span class="f6">░ </span><span class="f8">· </span><span class="f6">░ </span><span class="f8">· </span><span class="f6">░ </span><span class="f8">· · </span><span class="f6">▒ </span><span class="f8">· · </span><span class="f6">░ ░ </span><span class="f8">· · · </span><span class="f6">░ </span><span class="f8">· </span><span class="f6">░ │</span>
+<span class="f6">│      ░ ▒ </span><span class="f8">· </span><span class="f6">▒ </span><span class="f8">· </span><span class="f6">░ </span><span class="f8">· </span><span class="f6">░ ░ ░ </span><span class="f8">· · </span><span class="f6">░ </span><span class="f8">· </span><span class="f6">░ ▒ </span><span class="f8">· · </span><span class="f6">░ ░ ░ ░ ░ </span><span class="f8">· · · </span><span class="f6">│</span>
+<span class="f6">│    · ▓ ░ </span><span class="f8">· · · · </span><span class="f6">░ ▒ █ ▒ ░ ▒ </span><span class="f8">· </span><span class="f6">█ ▒ </span><span class="f8">· </span><span class="f6">▒ </span><span class="f8">· </span><span class="f6">█ </span><span class="f8">· </span><span class="f6">░ </span><span class="f8">· · </span><span class="f6">▓ </span><span class="f8">·   </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">less · </span><span class="f6">░ ▒ ▓ █ </span><span class="f8">more                                       </span><span class="f6">│</span>
+<span class="f6">│</span><span class="f8">554 total · 100 of 182 days active · …                    </span><span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">2026-06-07 Sun · 0 </span><span class="f6">──────────────────────────────────────╯</span></pre></div></figure><figure><figcaption><b>radar</b> Scores on several axes as a shape.</figcaption><div class="t" role="img" aria-label="radar: Scores on several axes as a shape."><pre aria-hidden="true"><span class="f6">╭ </span><span class="f6 B">product scores, out of 10 </span><span class="f6">───────────────────── </span><span class="f8">just now </span><span class="f6">╮</span>
+<span class="f6">│● ours  </span><span class="f5">▲ rival                                           </span><span class="f6">│</span>
+<span class="f6">│                          </span><span class="fbg bfg">quality                         </span><span class="f6">│</span>
+<span class="f6">│                           </span><span class="f8">⡀⠄</span><span class="f6">●</span><span class="f8">⠄⡀                          </span><span class="f6">│</span>
+<span class="f6">│                        </span><span class="f8">⡀⠂</span><span class="f6">⡡⠔⠉</span><span class="f5">▲</span><span class="f6">⠢⢄</span><span class="f8">⠁⠄⡀                       </span><span class="f6">│</span>
+<span class="f6">│                 </span>ux  <span class="f8">⠄⡂</span><span class="f6">⣁⠔⢊</span><span class="f5">⡠⠔⠉</span><span class="f8">⠅</span><span class="f5">⠉⠖⡳⢤⣀</span><span class="f8">⠁⡂⠄ </span>speed              <span class="f6">│</span>
+<span class="f6">│                     </span><span class="f8">⠅</span><span class="f6">●⡡</span><span class="f5">▲⡊  </span><span class="f8">⢀⠅⡀  ⡁</span><span class="f6">⢮</span><span class="f5">▲ </span><span class="f8">⠅                    </span><span class="f6">│</span>
+<span class="f6">│                     </span><span class="f8">⠅ </span><span class="f5">⣯⠃ </span><span class="f8">⢑⠊⡀⠅⡀⢓⠁</span><span class="f6">⡔</span><span class="f5">⢩⠇ </span><span class="f8">⠅                    </span><span class="f6">│</span>
+<span class="f6">│                     </span><span class="f8">⠅ </span><span class="f5">⢸  </span><span class="f8">⢐⡀⠂⠅⠂</span><span class="f6">●⡎ </span><span class="f5">⢸  </span><span class="f8">⠅                    </span><span class="f6">│</span>
+<span class="f6">│                     </span><span class="f8">⠅ </span><span class="f5">▲</span><span class="f6">●</span><span class="f8">⠂⠁⠁⠂⠕</span><span class="f6">⢈⠎</span><span class="f5">⢀⣢▲</span><span class="f8">⡀ ⠅                    </span><span class="f6">│</span>
+<span class="f6">│               </span>docs  <span class="f8">⠅⡂⠁</span><span class="f5">⠈⠙⠷⡖⠢▲⣞⠩⠑   </span><span class="f8">⠅⠃ </span>cost               <span class="f6">│</span>
+<span class="f6">│                       </span><span class="f8">⠁⠂⠄ </span><span class="f6">⠈⠣●  </span><span class="f8">⡀⠄⠂⠁                      </span><span class="f6">│</span>
+<span class="f6">│                          </span><span class="f8">⠁⠂⠄⡅⠄⠂                          </span><span class="f6">│</span>
+<span class="f6">│                          </span>support                         <span class="f6">│</span>
+<span class="f6">│</span><span class="f8">ours best quality 9 · worst cost 3 · …                    </span><span class="f6">│</span>
+<span class="f6">╰ </span><span class="f8">quality · ours 9 · rival 7 </span><span class="f6">──────────────────────────────╯</span></pre></div></figure>
+        <div class="last" data-hush><h2>84 more.</h2><p><a class="go" href="kinds.html">See all 92 kinds</a></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part trust" id="decide" data-at="0.66">
+    <h2 data-hush>It reads. You decide.</h2>
+    <dl data-hush>
+      <div><dt>It stays on your machine</dt><dd>The agents board reads local session files. It opens no network connection and sends nothing anywhere.</dd></div>
+      <div><dt>It marks its guesses</dt><dd>A long build can look like a permission prompt. Then the board says <q>needs you?</q> with a question mark.</dd></div>
+      <div><dt>The buttons wait for you</dt><dd>Your agents read a board and use their own tools. A button on it, such as Approve, runs only when a person picks it and confirms.</dd></div>
+      <div><dt>Look before you share it</dt><dd>The full board can show prompts, paths and tool arguments. Check it before you share your screen.</dd></div>
+    </dl>
+  </section>
+
+  <section class="watch" data-at="1" data-sc-act="pin" data-sc-span="2.2">
+    <div data-sc-stage class="part">
+      <div class="face" data-face aria-hidden="true"><svg viewBox="0 0 32 32"><path fill="#0a0a0a" d="M3 0h26v1h1v1h1v1h1v26h-1v1h-1v1h-1v1H3v-1H2v-1H1v-1H0V3h1V2h1V1h1z"/><path fill="#fcfcfc" d="M4 20h24v6H4z"/><g class="awake"><path fill="#fcfcfc" d="M4 6h11v12H4z"/><path fill="#42d6e8" d="M17 6h11v12H17z"/><path fill="#0a0a0a" d="m6 9h2l3 3-3 3H6l3-3zm5 4h2v2h-2zM19 9h2l3 3-3 3h-2l3-3zm5 4h2v2h-2z"/></g><path class="starry" fill="#f9e2af" d="M9 6h1v1h-1zM8 7h3v1h-3zM8 8h3v1h-3zM4 9h11v1h-11zM5 10h9v1h-9zM6 11h7v1h-7zM7 12h5v1h-5zM6 13h7v1h-7zM6 14h3v1h-3zM10 14h3v1h-3zM5 15h3v1h-3zM11 15h3v1h-3zM5 16h1v1h-1zM13 16h1v1h-1zM22 6h1v1h-1zM21 7h3v1h-3zM21 8h3v1h-3zM17 9h11v1h-11zM18 10h9v1h-9zM19 11h7v1h-7zM20 12h5v1h-5zM19 13h7v1h-7zM19 14h3v1h-3zM23 14h3v1h-3zM18 15h3v1h-3zM24 15h3v1h-3zM18 16h1v1h-1zM26 16h1v1h-1z"/><path class="calm" fill="#0a0a0a" d="M8 22h16v2H8z"/><path class="smile" fill="#0a0a0a" d="M7 21h2v1h1v1h12v-1h1v-1h2v1h-1v1h-1v1h-1v1H10v-1H9v-1H8v-1H7z"/></svg></div>
+      <div class="stay" data-hush>
+        <h2 data-when="2">Two still want you.</h2>
+        <h2 data-when="1" hidden>One still wants you.</h2>
+        <h2 data-when="0" hidden>Nothing needs you.</h2>
+        <p data-when="2">One eye for each session. It stays open until you have dealt with it.</p>
+        <p data-when="1" hidden>One eye is shut. The other one is still on you.</p>
+        <p data-when="0" hidden>Both eyes are shut. Look away. The board checks again every 2 seconds.</p>
+        <p class="keys needs-scripts"><button type="button" data-answer="billing" data-ask="billing"><span aria-hidden="true">▲</span> Answer billing-api</button><button type="button" data-answer="web" data-ask="web"><span aria-hidden="true">●</span> Reply to web-app</button><button type="button" data-again data-when="0" hidden>Wake it up</button></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part install" id="setup" data-at="1">
+    <h2 data-hush>Your agent sets it up.</h2>
+    <div class="paste">
+        <p>Give this to your agent, on a <b>Mac</b> or a <b>Linux</b> computer.</p>
+        <div class="run" data-copies><pre><code>Set up faceplate on this computer. Read https://raw.githubusercontent.com/<wbr><span class="nw">vib-z/</span><wbr>faceplate/<wbr>main/<wbr>plugins/<wbr>faceplate/<wbr>skills/<wbr>faceplate/<wbr>SKILL.md and follow it. Show me the demo, then ask me what my first board should show.</code></pre><button type="button" class="needs-scripts" data-copy data-next="Copied. Now paste it to your agent.">Copy it</button></div>
+        <p class="note">Or <a href="https://github.com/vib-z/faceplate#install">install it by hand</a>.</p>
+      </div>
+  </section>
+
+  <section class="part star" data-at="1">
+    <a class="face" data-face data-star href="https://github.com/vib-z/faceplate" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 32 32"><path fill="#0a0a0a" d="M3 0h26v1h1v1h1v1h1v26h-1v1h-1v1h-1v1H3v-1H2v-1H1v-1H0V3h1V2h1V1h1z"/><path fill="#fcfcfc" d="M4 20h24v6H4z"/><g class="awake"><path fill="#fcfcfc" d="M4 6h11v12H4z"/><path fill="#42d6e8" d="M17 6h11v12H17z"/><path fill="#0a0a0a" d="m6 9h2l3 3-3 3H6l3-3zm5 4h2v2h-2zM19 9h2l3 3-3 3h-2l3-3zm5 4h2v2h-2z"/></g><path class="starry" fill="#f9e2af" d="M9 6h1v1h-1zM8 7h3v1h-3zM8 8h3v1h-3zM4 9h11v1h-11zM5 10h9v1h-9zM6 11h7v1h-7zM7 12h5v1h-5zM6 13h7v1h-7zM6 14h3v1h-3zM10 14h3v1h-3zM5 15h3v1h-3zM11 15h3v1h-3zM5 16h1v1h-1zM13 16h1v1h-1zM22 6h1v1h-1zM21 7h3v1h-3zM21 8h3v1h-3zM17 9h11v1h-11zM18 10h9v1h-9zM19 11h7v1h-7zM20 12h5v1h-5zM19 13h7v1h-7zM19 14h3v1h-3zM23 14h3v1h-3zM18 15h3v1h-3zM24 15h3v1h-3zM18 16h1v1h-1zM26 16h1v1h-1z"/><path class="calm" fill="#0a0a0a" d="M8 22h16v2H8z"/><path class="smile" fill="#0a0a0a" d="M7 21h2v1h1v1h12v-1h1v-1h2v1h-1v1h-1v1h-1v1H10v-1H9v-1H8v-1H7z"/></svg></a>
+    <div class="stay" data-hush>
+      <h2 data-unstarred>It wants one more thing.</h2>
+      <h2 data-starred hidden>One press to go.</h2>
+      <p>A star is how the next person with seven logs finds one board.</p>
+      <p class="keys"><a class="go" data-star href="https://github.com/vib-z/faceplate" target="_blank" rel="noopener"><svg class="star-mark" viewBox="0 0 11 11" aria-hidden="true"><path fill="currentColor" d="M5 0h1v1h-1zM4 1h3v1h-3zM4 2h3v1h-3zM0 3h11v1h-11zM1 4h9v1h-9zM2 5h7v1h-7zM3 6h5v1h-5zM2 7h7v1h-7zM2 8h3v1h-3zM6 8h3v1h-3zM1 9h3v1h-3zM7 9h3v1h-3zM1 10h1v1h-1zM9 10h1v1h-1z"/></svg>Star faceplate on GitHub<span class="sr"> (opens a new tab)</span></a></p>
+      <p class="there far">On GitHub, the star is at the top right.</p>
+      <p class="there close">On GitHub, the star is under the name.</p>
+    </div>
+  </section>
+</main>
+<footer class="part foot">
+  <p data-hush><b>faceplate</b><br>Boards that you and your agents work from together. <span class="nw">MIT licence.</span></p>
+  <ul data-hush>
+    <li><a href="index.html">The board</a></li>
+    <li><a href="kinds.html">92 panel kinds</a></li>
+    <li><a href="https://github.com/vib-z/faceplate">GitHub</a></li>
+    <li><a href="https://github.com/vib-z/faceplate/blob/main/docs/AGENTS-BOARD.md">The agents board</a></li>
+    <li><a href="https://github.com/vib-z/faceplate/blob/main/docs/DASHBOARDS.md">Write your own board</a></li>
+  </ul>
+  <p data-hush>Made by <a href="https://github.com/vib-z">Vaibhav Rana</a>.<br>Every board, session and chart on this page shows made-up data.</p>
+</footer>
+</div>
+<script src="scrollcraft.js" onerror="window.lost = true"></script>
+</body>
+</html>

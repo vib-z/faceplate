@@ -1,0 +1,218 @@
+/* Faceplate. Loaded after scrollcraft.css, which is shipped untouched. */
+
+@font-face { font-family: Anybody; src: url(fonts/anybody.woff2) format("woff2"); font-weight: 500 900; font-stretch: 50% 150%; font-display: swap; }
+@font-face { font-family: "Atkinson Mono"; src: url(fonts/atkinson-mono.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+
+:root {
+  --k: #0a0a0a;
+  --w: #fcfcfc;
+  --c: #42d6e8;
+  --o: #ff5512; /* only ever means "needs you" */
+  --sc-canvas: var(--c);
+  --sc-ink: var(--k);
+  --sc-ink-soft: var(--k);
+  --sc-accent: var(--k);
+  --sc-accent-ink: var(--w);
+  --sc-font-display: Anybody, "Arial Black", Arial, sans-serif;
+  --sc-font-text: Anybody, Arial, sans-serif;
+  --sc-font-mono: "Atkinson Mono", ui-monospace, Menlo, monospace;
+  --g: clamp(16px, 5.2vw, 40px);
+  --bar: 76px;
+  --W: min(100vw - 2 * var(--g), 58svh); /* width of a block of big type */
+  --p: clamp(18px, min(5.2vw, 3svh), 28px);
+}
+@media (min-width: 800px) and (min-aspect-ratio: 21/20) {
+  :root {
+    --g: clamp(28px, 4.4vw, 88px);
+    --bar: clamp(72px, 11svh, 104px);
+    --W: min(43vw, 72svh);
+    --p: clamp(17px, min(1.8vw, 3.1svh), 34px);
+  }
+}
+
+html { scroll-behavior: auto; }
+body { font-weight: 600; font-size: var(--p); line-height: 1.32; letter-spacing: 0; }
+a { color: inherit; }
+a, button { scroll-margin: 96px 0 28px; }
+:focus-visible { outline: 4px solid var(--k); outline-offset: 3px; box-shadow: 0 0 0 3px var(--w), 0 0 0 10px var(--w); border-radius: 6px; }
+::selection { background: var(--k); color: var(--w); }
+
+[data-field] { background: var(--field); color: var(--ink); }
+[data-field="cyan"] { --field: var(--c); --ink: var(--k); }
+[data-field="white"] { --field: var(--w); --ink: var(--k); }
+[data-field="orange"] { --field: var(--o); --ink: var(--k); }
+[data-field="black"] { --field: var(--k); --ink: var(--w); }
+
+/* ---- the bar */
+.bar { position: fixed; z-index: 60; inset: max(12px, env(safe-area-inset-top)) var(--g) auto; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+.bar a { pointer-events: auto; white-space: nowrap; display: flex; align-items: center; height: 48px; border-radius: 9px; text-decoration: none; font-weight: 800; font-size: 18px; }
+.name { background: var(--k); color: var(--w); padding: 0 14px 0 4px; gap: 8px; }
+.name img { width: 40px; height: 40px; }
+.get { background: var(--w); color: var(--k); padding: 0 16px; border: 3px solid var(--k); }
+@media (hover: hover) { .get:hover { background: var(--k); color: var(--w); border-color: var(--w); } }
+@media (max-width: 419px) { .bar a { font-stretch: 88%; } .name { padding-right: 12px; gap: 6px; } .get { padding: 0 13px; } }
+@media (max-width: 359px) { .bar a { font-size: 17px; font-stretch: 80%; } .name { padding-right: 9px; gap: 4px; } .get { padding: 0 9px; } }
+
+/* ---- big type: every line is stretched until it fills the block. tools/fit.mjs measures the numbers. */
+.big { margin: 0 0 calc(var(--W) * var(--e, 0)); font-weight: 900; line-height: .84; width: var(--W); }
+.ln { display: block; white-space: nowrap; letter-spacing: -.02em; font-size: calc(var(--W) * var(--z)); font-stretch: var(--s, 100%); margin-top: calc(var(--W) * var(--m, 0)); margin-left: calc(var(--W) * var(--l, 0)); }
+.say { position: relative; z-index: 2; }
+.say p { margin: .75em 0 0; max-width: 27em; text-wrap: balance; }
+.say .big + p { margin: 0; padding-top: 1em; }
+.nb { white-space: nowrap; }
+
+/* A ledge in the colour of the part, so words slide away cleanly under the bar. */
+.jobs::before, .take::before, html:not(.live) .part::before { content: ""; position: sticky; z-index: 3; top: 0; display: block; height: 70px; margin: calc(-1 * var(--top)) calc(-1 * var(--g)) calc(var(--top) - 70px); background: var(--field); }
+
+
+/* ---- the still edition: one part, one picture. It is the page without scripts, WebGL or motion. */
+.part { --top: var(--bar); position: relative; display: flex; flex-direction: column; padding: var(--top) var(--g) 0; }
+.part::before { flex: none; }
+.still { margin: auto calc(-1 * var(--g)) -1px; padding-top: 14px; }
+.still img { display: block; width: 100%; height: auto; }
+html:not(.live) [data-sc-cue] { opacity: 1; }
+html:not(.live) .stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.part { grid-column: 1 / -1; }
+/* The four signs stand together: four fields, four faces. */
+html:not(.live) .sign { --g: 3.8vw; --W: calc(50vw - 2 * var(--g)); --top: 74px; grid-column: auto; font-size: 17px; }
+.sign .still { padding: 14px 0 var(--g); }
+@media (max-width: 599px) {
+  .still img { max-height: 54svh; object-fit: contain; }
+  #p-hero img, #p-miss img { object-fit: cover; object-position: 50% 0; }
+  .sign .still img { max-height: none; }
+}
+@media (max-width: 599px) and (max-height: 720px) { html:not(.live) .sign { --top: 70px; } .sign .still img { max-height: 25svh; } }
+@media (min-width: 600px) { .still img { max-height: 54svh; object-fit: cover; } html:not(.live) .sign { font-size: var(--p); } .sign .still img { height: 26svh; object-fit: contain; object-position: 0 0; padding-left: var(--g); } }
+@media (min-width: 800px) and (min-aspect-ratio: 21/20) {
+  .part { min-height: 100svh; }
+  .still { position: absolute; z-index: 4; inset: 0; margin: 0; padding: 0; pointer-events: none; } /* its sky is see-through, so the words show and the crowd passes in front of the ledge */
+  .still img { height: 100%; max-height: none; object-position: 100% 100%; }
+  html:not(.live) .sign { --g: clamp(28px, 4.4vw, 88px); --W: min(19vw, 36svh); --top: calc(var(--bar) * .9); min-height: 58svh; font-size: clamp(17px, 1.45vw, 26px); }
+  .flight .sign .say { width: var(--W); padding-right: 0; }
+  .sign .still { inset: 9% var(--g) 9% auto; width: 20vw; padding: 0; }
+  .sign .still img { height: 100%; padding: 0; object-position: 100% 50%; }
+}
+
+/* ---- the live edition: one drawn world behind the words */
+.live .still { display: none; }
+/* The shape of the page is ready before the script is, so nothing jumps when it arrives. */
+.live .flight { height: 560vh; } .live #flight2 { height: 310vh; }
+.live .stage { overflow: visible; display: block; position: sticky; top: 0; height: 100vh; height: 100svh; background: var(--w); }
+/* Seen only for a moment before the first drawing, and as a hairline where the stage ends: sky above, ground at the foot. */
+.live #flight .stage { background: linear-gradient(var(--c) 85%, var(--k) 0); }
+.live .flight { background: var(--k); }
+.live #flight2 { background: var(--w); }
+.live .flight .part { position: absolute; inset: 0; display: block; min-height: 0; background: none; pointer-events: none; }
+/* Words over the world bring their own flat field. It hugs each line, so it never cuts a corner out of the crowd. */
+.live .flight .say { max-width: 27.4em; text-wrap: balance; }
+.live .flight .big { margin-bottom: calc(var(--W) * var(--e, 0) + var(--p)); background: var(--field); }
+.live .flight .say p { display: inline; padding: .16em .35em .16em 0; background: var(--field); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* One block of words at a time, fully there or gone. Old words leave at once. New words arrive when the new colour has landed behind them. */
+.live .flight .say { opacity: 0 !important; }
+.live #p-hero .say:not([style]), .live .flight .say[style*="events: auto"] { opacity: 1 !important; }
+.moved .flight .say[style*="events: auto"] { transition: opacity .14s linear .16s; }
+.live .flight::before { content: ""; position: sticky; z-index: 3; top: 0; display: block; height: 70px; margin-bottom: -70px; background: var(--k); visibility: hidden; }
+.live #flight2::before { background: var(--w); }
+.live .flight.leaving::before { visibility: visible; }
+.world { position: absolute; inset: 0 auto auto 0; width: 100%; height: 100vh; height: 100lvh; }
+
+/* ---- the job screen: a picture of the app, in real text */
+.jobs { --top: calc(var(--bar) + 3svh); position: relative; z-index: 3; padding: var(--top) var(--g) 9svh; font-size: var(--p); }
+.jobs::before { margin-bottom: 0; } .jobs > .say { margin-top: calc(var(--top) - 70px); } /* so the ledge stays until the last word is under it */
+.note { margin: 1.5em 0 0; max-width: 24em; text-wrap: balance; }
+.app { margin: 5svh 0 0; font: 400 15px/1.35 var(--sc-font-mono); }
+.app i { font-style: normal; }
+.app svg { width: 1em; height: 1em; fill: currentColor; flex: none; }
+.app .signs { position: absolute; width: 0; height: 0; }
+.tally { position: sticky; z-index: 2; top: 66px; display: grid; grid-template-columns: auto auto auto; justify-content: space-between; gap: 10px; margin: 0 calc(-1 * var(--g)); padding: 6px var(--g) 14px; background: var(--k); }
+.t b { display: block; font: 900 min(18vw, 92px)/.84 var(--sc-font-display); letter-spacing: -.02em; }
+.t span { display: flex; gap: .4em; align-items: start; margin-top: .55em; font-size: 14px; line-height: 1.2; max-width: 8.5em; text-wrap: balance; }
+.t:last-child { grid-column: 1 / -1; display: flex; gap: .5em; align-items: baseline; } .t:last-child b { font: 700 1em/1.2 var(--sc-font-mono); } .t:last-child span { margin: 0; max-width: none; }
+.t svg { margin-top: .1em; }
+.t-needs { color: var(--o); }
+.row { position: relative; border-top: 2px solid #3d3d3d; }
+.rows { display: grid; grid-auto-rows: 1fr; padding-top: 5px; border-bottom: 2px solid #3d3d3d; } /* rows of one height, so a job can jump by whole rows */
+.cells { display: grid; grid-template: "st ago" "ti ti" "pj tool" / 1fr auto; gap: 3px 12px; padding: 12px 0; }
+.st { grid-area: st; display: flex; align-items: center; gap: .5em; font-weight: 700; }
+.ti { grid-area: ti; font-size: min(5.9vw, 20px); font-weight: 700; line-height: 1.2; }
+.pj { grid-area: pj; } .ago { grid-area: ago; } .tool { grid-area: tool; }
+.ago, .tool { text-align: right; }
+.row-asks { z-index: 1; }
+.row-asks .was { visibility: hidden; }
+.row-asks .now { position: absolute; inset: -5px calc(-1 * var(--g)); padding: 12px var(--g) 10px; align-content: center; background: var(--o); color: var(--k); }
+.row-asks .now .ti { font-size: min(6.4vw, 26px); }
+.flip { position: relative; } .flip .was { display: none; }
+@media (min-width: 1000px) {
+  .jobs { --W: calc(100vw - 2 * var(--g)); }
+  .jobs .say p { max-width: none; }
+  .jobs .big { margin: calc(var(--W) * var(--wm)) 0 calc(var(--W) * var(--we)); }
+  .jobs .ln { display: inline; margin-left: 0; font-size: calc(var(--W) * .118); font-stretch: var(--ws); }
+  .app { font-size: clamp(16px, min(1.55vw, 2.6svh), 28px); }
+  .app { margin-top: 3svh; }
+  .tally { position: static; display: flex; justify-content: space-between; padding-block: 0 1.4em; }
+  .t b, .t:last-child b { font: 900 min(13vw, 23svh)/.84 var(--sc-font-display); } .t:last-child { display: block; } .t:last-child b { font-stretch: 60%; letter-spacing: .02em; }
+  .t span, .t:last-child span { font-size: 1em; max-width: none; white-space: nowrap; margin-top: .8em; }
+  .cells { grid-template: "st pj ago ti tool" / 11.3em 5.3em 4.7em 1fr 7em; align-items: center; gap: 1.1em; padding: 1em 0; }
+  .ago, .tool { text-align: left; }
+  .ti { font-size: 1.2em; }
+  .row-asks .now { inset: -.45em calc(-1 * var(--g)); padding: 0 var(--g); }
+  .row-asks .now .ti { font-size: 1.34em; }
+}
+
+/* A script plays the moment the job stops and asks. It waits in fourth place, turns orange, then jumps to the top. */
+.plays .row-asks { transform: translateY(300%); }
+.plays .row-works { transform: translateY(-100%); }
+.plays.asked .row { transform: none; transition: transform .62s cubic-bezier(.55, -.25, .25, 1.2) .36s; }
+.plays .row-asks .was { visibility: visible; }
+.plays .row-asks .now { clip-path: inset(0 100% 0 0); }
+.plays .flip .was { display: block; clip-path: inset(0); } .plays .flip .now { position: absolute; inset: 0; clip-path: inset(100% 0 0 0); }
+.plays .t-needs { color: var(--w); }
+.plays.asked .row-asks .now, .plays.asked .flip .now { clip-path: inset(0); transition: clip-path .34s cubic-bezier(.2, .8, .2, 1); }
+.plays.asked .flip .was { clip-path: inset(0 0 100% 0); transition: clip-path .34s cubic-bezier(.2, .8, .2, 1); }
+.plays.asked .row-asks .was { visibility: hidden; transition: visibility 0s .34s; }
+.plays.asked .t-needs { color: var(--o); transition: color .1s .1s; }
+
+/* ---- get it: the commands live inside the face */
+.take { --top: calc(var(--bar) + 2svh); position: relative; z-index: 3; padding: var(--top) var(--g) 6svh; }
+.take:focus { outline: 0; }
+.mark { margin: 5svh calc(-1 * var(--g) + 8px) 0; background: var(--k); color: var(--k); border-radius: clamp(44px, 12vw, 120px); padding: clamp(34px, 10vw, 64px) 14px clamp(30px, 9vw, 60px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cmd h3 { margin: 0; font-weight: 900; font-size: 23px; line-height: 1; letter-spacing: -.02em; text-wrap: balance; }
+.cmd p { margin: 0; font-size: 17px; line-height: 1.25; }
+.cmd code { font: 700 17px/1.32 var(--sc-font-mono); -webkit-user-select: all; user-select: all; }
+.cmd code span { white-space: nowrap; }
+.eye p a, #p-own a { display: inline-block; padding: 14px 4px; margin: -14px -4px; }
+/* A ring would cut into the lines above and below, so a link inside a sentence turns black instead. The clear ring is for high-contrast settings. */
+.eye p a:focus-visible, #p-own a:focus-visible { background: var(--k) content-box; color: var(--w); outline-color: transparent; box-shadow: none; }
+.eye { background: var(--w); padding: 14px 10px 12px; display: flex; flex-direction: column; gap: 10px; transform-origin: 50% 40%; }
+.eye + .eye { background: var(--c); }
+.look { width: 48px; height: auto; fill: var(--k); }
+.eye .copy { margin-top: auto; }
+.lips { grid-column: 1 / -1; background: var(--w); padding: 18px 14px 14px; display: grid; gap: 22px; }
+.lips .cmd { display: grid; gap: 10px; align-content: end; }
+.lip { background: var(--k); color: var(--w); padding: 8px 8px 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; }
+.copy { appearance: none; border: 0; border-radius: 6px; min-height: 48px; padding: 0 16px; background: var(--k); color: var(--w); font: 800 18px var(--sc-font-display); cursor: pointer; }
+.lip .copy { background: var(--w); color: var(--k); flex: none; }
+@media (hover: hover) { .eye .copy:hover { outline: 4px solid var(--k); outline-offset: 2px; } .lip .copy:hover { background: var(--c); } }
+kbd { font: 700 1em var(--sc-font-mono); border: 2px solid currentColor; border-radius: 5px; padding: 0 .4em; }
+.later { display: none; }
+@media (hover: none) and (pointer: coarse) { .later { display: block; } }
+.later a { display: inline-flex; align-items: center; min-height: 44px; }
+.heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 359px) { .mark { gap: 8px; padding-inline: 10px; } .eye { padding: 10px 9px 9px; } .cmd h3 { font-size: 20px; } .lip { padding-left: 10px; gap: 8px; } .copy { padding: 0 12px; } }
+@media (min-width: 1000px) {
+  .take::before { grid-area: 1 / 1 / 2 / 3; align-self: start; } .take .say { grid-area: 1 / 1; } .mark { grid-area: 1 / 2; }
+  .take { --W: min(36vw, 62svh); min-height: 100svh; display: grid; grid-template-columns: var(--W) minmax(0, 1fr); column-gap: 4vw; align-items: start; padding-bottom: 5svh; }
+  .mark { margin: 0; justify-self: end; width: min(100%, 980px); min-height: calc(95svh - var(--bar) - 2svh); padding: 5.5svh 4.2vw; gap: 1.6vw; grid-template-rows: 1fr auto; }
+  .eye { padding: 1.5vw; gap: 14px; } .look { width: 5.6vw; margin-bottom: auto; }
+  .eye .copy { margin-top: 0; }
+  .cmd code { font-size: clamp(17px, 1.12vw, 24px); }
+  .cmd h3 { font-size: clamp(24px, 2vw, 36px); } .cmd p { font-size: clamp(17px, 1.25vw, 22px); }
+  .lips { padding: 1.5vw; gap: 1.6vw; }
+}
+
+@media (min-width: 1200px) { .lips { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.foot { position: relative; z-index: 3; background: var(--k); color: var(--w); padding: 30px var(--g) max(30px, env(safe-area-inset-bottom)); display: flex; gap: 16px; align-items: center; font-size: 17px; }
+.foot p { margin: 0; text-wrap: balance; } .foot a { display: inline-block; padding: 11px 0; }
+@media (max-width: 999px) { .foot a { display: block; width: fit-content; margin-bottom: -11px; } }
+.foot :focus-visible { outline-color: var(--w); box-shadow: none; }

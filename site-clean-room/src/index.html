@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Faceplate: see which AI needs you</title>
+<meta name="description" content="Faceplate is a free app for Claude Code and Codex. It puts every AI job on one screen and shows you which ones need you. For Mac and Linux.">
+<meta name="theme-color" content="#42d6e8">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Faceplate">
+<meta property="og:title" content="See which AI needs you">
+<meta property="og:description" content="Every Claude Code and Codex job on one screen. It's free.">
+<meta property="og:image" content="share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A crowd of small white and blue faces. One is big and orange, and it is looking at you.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/mark-small.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="scrollcraft.css">
+<link rel="stylesheet" href="style.css">
+<script>/*LIVE*/</script>
+</head>
+<body>
+
+<header class="bar">
+  <a class="name" href="#top"><img src="img/mark.svg" alt="" width="40" height="40"><span>Faceplate</span></a>
+  <a class="get" href="#get">Get Faceplate</a>
+</header>
+
+<main id="top">
+
+  <section class="flight" id="flight" data-sc-act="pin" data-sc-span="5.8">
+    <div class="stage" data-sc-stage>
+
+      <div class="part" id="p-hero" data-field="cyan" data-pic="hero">
+        <div class="say">
+          <h1 class="big" style="--e:.029"><span class="ln" data-z=".262" style="--z:.262;--s:65.2%;--m:.024;--l:-.004">See which </span><span class="ln" data-z=".262" style="--z:.262;--s:79.5%;--m:.0149;--l:-.005">AI needs </span><span class="ln" data-z=".3" style="--z:.3;--s:149.8%;--m:-.0411;--l:-.005">you.</span></h1>
+          <p>Claude Code and Codex are AI tools. You give them a job, and they write the code. Faceplate shows every job on one screen.</p>
+        </div>
+        <!--PIC hero-->
+      </div>
+
+      <div class="part" id="p-miss" data-field="black" data-pic="miss">
+        <div class="say">
+          <h2 class="big" style="--e:-.034"><span class="ln" data-z=".25" style="--z:.25;--s:77%;--m:.008;--l:0">You can’t </span><span class="ln" data-z=".25" style="--z:.25;--s:113.3%;--m:.015;--l:-.007">watch </span><span class="ln" data-z=".25" style="--z:.25;--s:83.1%;--m:.015;--l:-.002">them all.</span></h2>
+          <p>You give them lots of jobs, each in its own window. While you watch one, another stops to ask you something.</p>
+        </div>
+        <!--PIC miss-->
+      </div>
+
+      <div class="part" id="p-rise" data-field="cyan" data-pic="rise">
+        <div class="say">
+          <h2 class="big" style="--e:-.0484"><span class="ln" data-z=".25" style="--z:.25;--s:71.9%;--m:.023;--l:-.004">Faceplate </span><span class="ln" data-z=".36" style="--z:.36;--s:123%;--m:.011;--l:-.009">can.</span></h2>
+          <p>It’s a free app. It runs in your terminal, the window where you type commands. It shows you which jobs need you.</p>
+        </div>
+        <!--PIC rise-->
+      </div>
+
+      <div class="part sign" id="p-needs" data-field="orange" data-pic="needs">
+        <div class="say">
+          <h3 class="big" style="--e:.022"><span class="ln" data-z=".25" style="--z:.25;--s:66.5%;--m:.023;--l:-.004">Needs you</span></h3>
+          <p>It stopped to ask you something, or to get your OK.</p>
+        </div>
+        <!--PIC needs-->
+      </div>
+
+      <div class="part sign" id="p-works" data-field="white" data-pic="works">
+        <div class="say">
+          <h3 class="big" style="--e:.023"><span class="ln" data-z=".25" style="--z:.25;--s:81.9%;--m:.023;--l:-.003">Working</span></h3>
+          <p>It’s busy. You can leave it alone.</p>
+        </div>
+        <!--PIC works-->
+      </div>
+
+      <div class="part sign" id="p-waits" data-field="cyan" data-pic="waits">
+        <div class="say">
+          <h3 class="big" style="--e:.023"><span class="ln" data-z=".25" style="--z:.25;--s:92.5%;--m:.023;--l:-.003">Waiting </span><span class="ln" data-z=".25" style="--z:.25;--s:95.3%;--m:.026;--l:-.002">for you</span></h3>
+          <p>It’s done. You say what comes next.</p>
+        </div>
+        <!--PIC waits-->
+      </div>
+
+      <div class="part sign" id="p-idle" data-field="black" data-pic="idle">
+        <div class="say">
+          <h3 class="big" style="--e:-.048"><span class="ln" data-z=".35" style="--z:.35;--s:146%;--m:.031;--l:-.038">Idle</span></h3>
+          <p>Nothing has happened for over half an hour. You may have forgotten it.</p>
+        </div>
+        <!--PIC idle-->
+      </div>
+
+    </div>
+  </section>
+
+  <section class="jobs" id="jobs" data-sc-act="flow" data-field="black">
+    <div class="say">
+      <h2 class="big" style="--e:-.034;--ws:61%;--wm:.011;--we:.0099"><span class="ln" data-z=".25" style="--z:.25;--s:75.8%;--m:.023;--l:-.005">Every job </span><span class="ln" data-z=".25" style="--z:.25;--s:107.6%;--m:.026;--l:-.006">on one </span><span class="ln" data-z=".25" style="--z:.25;--s:91.1%;--m:-.03;--l:-.007">screen.</span></h2>
+      <p>Each line shows a job, its project and when it last did something. When a job needs you, it jumps to the top.</p>
+    </div>
+    <!--APP-->
+    <p class="note">When Faceplate isn’t sure, it says “needs you?” with a question mark.</p>
+  </section>
+
+  <section class="flight" id="flight2" data-sc-act="pin" data-sc-span="3.3">
+    <div class="stage" data-sc-stage>
+
+      <div class="part" id="p-looks" data-field="white" data-pic="looks">
+        <div class="say">
+          <h2 class="big" style="--e:-.035"><span class="ln" data-z=".25" style="--z:.25;--s:116.4%;--m:.023;--l:-.019">It only </span><span class="ln" data-z=".25" style="--z:.25;--s:124.4%;--m:.026;--l:-.018">looks.</span></h2>
+          <p>The job screen can’t answer or say yes for you. You do that yourself. It never goes online, so nothing leaves your computer.</p>
+        </div>
+        <!--PIC looks-->
+      </div>
+
+      <div class="part" id="p-own" data-field="cyan" data-pic="own">
+        <div class="say">
+          <h2 class="big" style="--e:-.035"><span class="ln" data-z=".31" style="--z:.31;--s:108.2%;--m:.027;--l:-.013">Make </span><span class="ln" data-z=".25" style="--z:.25;--s:72.8%;--m:-.0384;--l:-.001">your own </span><span class="ln" data-z=".25" style="--z:.25;--s:77.9%;--m:.025;--l:-.005">screens.</span></h2>
+          <p>Faceplate can show other things too, like your sales or website visitors. <span class="nb">A <a href="https://github.com/vib-z/faceplate#use-it-from-claude-code">free add-on</a></span> for Claude Code teaches it to make the screens for you. They use the internet only if you <span class="nb">set them up to.</span></p>
+        </div>
+        <!--PIC own-->
+      </div>
+
+      <div class="part" id="p-reads" data-field="white" data-pic="reads">
+        <div class="say">
+          <h2 class="big" style="--e:-.034"><span class="ln" data-z=".25" style="--z:.25;--s:97%;--m:-.004;--l:0">Your AI </span><span class="ln" data-z=".25" style="--z:.25;--s:78.4%;--m:.015;--l:-.003">can read </span><span class="ln" data-z=".25" style="--z:.25;--s:73.7%;--m:.015;--l:-.001">them too.</span></h2>
+          <p>Faceplate lets it see the numbers on your own screens, but not change them.</p>
+        </div>
+        <!--PIC reads-->
+      </div>
+
+    </div>
+  </section>
+
+  <section class="take" id="get" data-sc-act="flow" data-field="cyan" tabindex="-1">
+    <div class="say">
+      <h2 class="big" style="--e:.02"><span class="ln" data-z=".36" style="--z:.36;--s:141.8%;--m:.014;--l:-.014">Get </span><span class="ln" data-z=".25" style="--z:.25;--s:68.2%;--m:.0016;--l:-.003">Faceplate.</span></h2>
+      <p>It’s free. Open your terminal and paste the line for your computer. Then press Enter.</p>
+      <p class="later">On a phone? Faceplate needs a computer. <a class="send" href="mailto:?subject=Faceplate&amp;body=Get%20Faceplate%3A%20https%3A%2F%2Fgithub.com%2Fvib-z%2Ffaceplate">Send yourself this page</a></p>
+      <p>It works on two kinds of computer, Mac and Linux. <span class="nb">It doesn’t</span> work on Windows.</p>
+    </div>
+    <div class="mark">
+      <div class="eye cmd">
+        <svg class="look" viewBox="6 9 7 6" aria-hidden="true"><path d="M6,9H8L11,12 8,15H6L9,12Z M11,13H13V15H11Z"/></svg>
+        <h3>On a Mac</h3>
+        <code id="c-mac">brew install vib-z/tap/faceplate</code>
+        <p>You need Homebrew first, a free tool from <a href="https://brew.sh">brew.sh</a>.</p>
+      </div>
+      <div class="eye cmd">
+        <svg class="look" viewBox="6 9 7 6" aria-hidden="true"><path d="M6,9H8L11,12 8,15H6L9,12Z M11,13H13V15H11Z"/></svg>
+        <h3>On Linux</h3>
+        <code id="c-linux">curl --proto '=https' --tlsv1.2 -LsSf https://github.com/vib-z/faceplate/releases/latest/download/faceplate-installer.sh | sh</code>
+      </div>
+      <div class="lips">
+        <div class="cmd">
+          <h3>Try it on <span class="nb">made-up</span> jobs</h3>
+          <p>You don’t need an account. <span class="nb">Press <kbd>q</kbd> to leave.</span></p>
+          <div class="lip"><code id="c-demo">faceplate agents --demo</code></div>
+        </div>
+        <div class="cmd">
+          <h3>Then see your own jobs</h3>
+          <div class="lip"><code id="c-run">faceplate agents</code></div>
+        </div>
+      </div>
+    </div>
+    <p class="heard" role="status" aria-live="polite"></p>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <img src="img/mark.svg" alt="" width="40" height="40">
+  <p>Vaibhav Rana made Faceplate. The MIT licence makes it <span class="nb">free for everyone.</span> <a href="https://github.com/vib-z/faceplate">See the code</a></p>
+</footer>
+
+<script src="scrollcraft.js" defer onerror="document.documentElement.classList.remove('live')"></script>
+<script src="main.js" defer onerror="document.documentElement.classList.remove('live')"></script>
+</body>
+</html>

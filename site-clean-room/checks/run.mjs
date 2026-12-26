@@ -1,0 +1,412 @@
+// npm run check             tests dist and writes checks/results.json
+// npm run check -- words    runs only the groups you name, and writes nothing
+import { chromium, webkit } from 'playwright';
+import AxeBuilder from '@axe-core/playwright';
+import lighthouse from 'lighthouse';
+import { launch as launchChrome } from 'chrome-launcher';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import { serve } from '../preview.mjs';
+import { COMMANDS, faults, grade } from './words.mjs';
+
+const GPU = ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'];
+const SIZES = [[320, 640], [360, 740], [375, 667], [390, 844], [768, 1024], [1024, 768], [1440, 900], [1920, 1080], [1280, 640]];
+const EDITIONS = { live: 'no-preference', still: 'reduce' }; // reduced motion gets the still edition
+const LIMIT = 12.5; // "about twelve screens long at most"
+const only = process.argv.slice(2);
+
+const { server, url } = await serve(4721);
+const chrome = await chromium.launch({ channel: 'chrome', args: GPU }).catch(() => chromium.launch({ channel: 'chromium', args: GPU }));
+const open = async ([width, height], edition = 'live', more = {}) => {
+  const phone = width < 600, { browser = chrome, at = url, late, block, ...rest } = more;
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, reducedMotion: EDITIONS[edition], ...rest });
+  const page = await context.newPage();
+  page.said = [];
+  page.on('console', m => ['error', 'warning'].includes(m.type()) && page.said.push(`${m.type()}: ${m.text()}`));
+  page.on('pageerror', e => page.said.push(`page error: ${e.message}`));
+  page.on('requestfailed', r => page.said.push(`request failed: ${r.url()} ${r.failure()?.errorText}`));
+  page.on('response', r => r.status() >= 400 && page.said.push(`${r.status()}: ${r.url()}`));
+  page.on('request', r => /^https?:/.test(r.url()) && !r.url().startsWith(url) && page.said.push(`request to another server: ${r.url()}`));
+  if (late) await page.route('**/main.js', async r => { await new Promise(f => setTimeout(f, late)); await r.continue(); });
+  if (block) await page.route('**/scrollcraft.js', r => r.abort());
+  await page.goto(at, { waitUntil: late ? 'commit' : 'load' });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(700);
+  return page;
+};
+// Lets everything the last scroll set off come to rest.
+const settle = async page => { await page.waitForTimeout(80); await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))); };
+const isLive = page => page.evaluate(() => document.documentElement.classList.contains('live'));
+const middle = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+const pool = async (jobs, n = 5) => { const out = [], left = jobs.map((job, i) => [i, job]); await Promise.all(Array.from({ length: n }, async () => { for (let next; (next = left.shift());) out[next[0]] = await next[1](); })); return out; };
+
+// Every word a reader can see, block by block, in reading order.
+const visibleText = () => {
+  const blocks = [];
+  const box = el => { while (getComputedStyle(el).display.startsWith('inline') && !el.matches('a, button, .bar a')) el = el.parentElement; return el; };
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, el = node.parentElement;
+    if (!node.data.trim()) { if (blocks.at(-1)?.home.contains(el)) blocks.at(-1).text += ' '; continue; } // the gap between two tags is a space
+    if (el.closest('script, style') || !el.checkVisibility()) continue;
+    const kind = el.closest('.heard') ? 'spoken' : el.closest('code') ? 'command' : el.closest('.app') ? 'picture' : 'page';
+    const home = kind === 'command' ? el.closest('code') : el.closest('h1, h2, h3, p, button, .bar a') ?? box(el), last = blocks.at(-1);
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    if (last?.home === home && last.kind === kind) { last.text += node.data; last.size = Math.min(last.size, size); }
+    else blocks.push({ home, kind, text: node.data, size, tag: home.tagName.toLowerCase() });
+  }
+  return blocks.map(({ home, ...b }) => ({ ...b, id: home.id, text: b.text.replace(/\s+/g, ' ').trim() }));
+};
+
+const groups = {
+  async words(ok) {
+    const phone = await open([390, 844], 'still'), blocks = await phone.evaluate(visibleText), page = blocks.filter(b => b.kind === 'page').map(b => b.text);
+    const all = grade(page), body = grade(blocks.filter(b => b.kind === 'page' && b.tag === 'p').map(b => b.text));
+    ok(all.words >= 200 && all.words <= 350, `${all.words} words, from 200 to 350`);
+    ok(all.longest <= 14, `longest sentence ${all.longest} words, 14 at most`);
+    ok(all.average <= 9 && body.average <= 9, `average sentence ${all.average} words, ${body.average} without headings and buttons, 9 at most`);
+    ok(all.grade <= 5 && body.grade <= 5, `reading grade ${all.grade}, ${body.grade} without headings and buttons, 5 at most`);
+    const hidden = await phone.evaluate(() => [document.title, ...[...document.querySelectorAll('meta[name=description], meta[property$=title], meta[property$=description], meta[property$=alt]')].map(m => m.content), ...[...document.querySelectorAll('[alt], [aria-label], [title]')].flatMap(e => ['alt', 'aria-label', 'title'].map(a => e.getAttribute(a)))].filter(Boolean));
+    const bad = [...blocks.filter(b => b.kind !== 'command').map(b => b.text), ...hidden].flatMap(faults);
+    ok(!bad.length, 'no word from the list, no long dash, British spelling', bad);
+    // The live edition and the page without JavaScript hold the same words.
+    const bare = await open([390, 844], 'still', { javaScriptEnabled: false }), live = await open([390, 844]);
+    // The picture of the app plays a change in the live edition, so there only the page's own words are compared.
+    const text = (list, picture) => list.filter(b => b.tag !== 'button' && b.kind !== 'spoken' && (picture || b.kind !== 'picture')).map(b => b.text).join('\n');
+    ok(text(await bare.evaluate(visibleText), true) === text(blocks, true), 'every word is there without JavaScript');
+    ok(text(await live.evaluate(visibleText)) === text(blocks), 'the live and the still edition say the same');
+    // The picture of the app keeps the app's own rules: its order, its counts, and never the words a job asked.
+    const shown = await bare.evaluate(() => { const each = (q, of) => [...document.querySelectorAll(q)].map(of), text = e => e.textContent; return { rows: each('.row', r => [...r.lastElementChild.children].map(text)), counts: each('.t b', b => b.lastElementChild.textContent) }; });
+    const states = ['needs you', 'working', 'waiting for you', 'idle'], age = t => parseInt(t) * { s: 1, m: 60, h: 3600 }[t.match(/^\d+([smh]) ago$/)?.[1]], rank = r => states.indexOf(r[0]) * 1e6 + age(r[2]);
+    ok(shown.rows.length === 6 && shown.rows.every((r, i) => r.length === 5 && states.includes(r[0]) && rank(r) > (i ? rank(shown.rows[i - 1]) : -1)), 'the picture of the app: needs you first, then working, waiting, idle, the newest first in each', shown.rows);
+    ok(states.slice(0, 3).every((state, i) => +shown.counts[i] === shown.rows.filter(r => r[0] === state).length), 'the picture of the app: the counts match the rows', shown.counts);
+    ok(!(await bare.evaluate(() => document.querySelector('.app').textContent + document.querySelector('.app').getAttribute('aria-label'))).includes('?'), 'the picture of the app: no question is quoted');
+    const links = p => p.evaluate(() => [...document.links].map(a => a.getAttribute('href').split('?')[0]).join(' '));
+    ok(await links(bare) === await links(phone), 'every link is there without JavaScript');
+    const small = (await pool(SIZES.map(s => async () => { const p = await open(s, 'still'), b = await p.evaluate(visibleText); await p.context().close(); return b.filter(b => b.kind !== 'spoken' && b.size < (b.kind === 'picture' ? 14 : 17)).map(b => `${s.join('x')}: ${b.size}px ${b.text}`); }))).flat();
+    ok(!small.length, 'text is 17px or more, and 14px or more inside the picture of the app', small);
+    const { longWords, ...numbers } = all;
+    return { ...numbers, withoutHeadingsAndButtons: { average: body.average, grade: body.grade }, wordsOfThreeBeatsOrMore: longWords };
+  },
+
+  async commands(ok) {
+    // Playwright's own small Chromium keeps its clipboard to itself, so this never touches yours.
+    const browser = await chromium.launch(), copied = {};
+    for (const size of [[390, 844], [1440, 900]]) {
+      const page = await open(size, 'still', { browser, permissions: ['clipboard-read', 'clipboard-write'] });
+      ok(JSON.stringify(await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('code')].map(c => [c.id, c.textContent])))) === JSON.stringify(COMMANDS), `${size[0]} wide: every command is letter for letter`);
+      for (const way of ['clipboard', 'fallback']) {
+        if (way === 'fallback') await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('no')); });
+        for (const [id, command] of Object.entries(COMMANDS)) {
+          await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({ 'text/plain': 'nothing' })]));
+          const button = page.locator('.cmd', { has: page.locator('#' + id) }).getByRole('button');
+          const what = await page.locator('.cmd', { has: page.locator('#' + id) }).locator('h3').textContent();
+          await (size[0] < 600 ? button.tap() : button.click());
+          await page.waitForFunction(what => document.querySelector('[role=status]').textContent.endsWith(what), what, { timeout: 2000 }).catch(() => {});
+          const shown = await button.evaluate(b => b.firstChild.data), said = await page.locator('[role=status]').textContent(), got = await page.evaluate(() => navigator.clipboard.readText());
+          ok(got === command && shown === 'Copied' && said === `Copied: ${what}`, `${size[0]} wide, ${way}: the button copies ${id}, shows it and says it`, [got, shown, said]);
+          copied[id] = got;
+        }
+      }
+    }
+    // Two lines copied one after the other: the first button must not wipe the second one's message.
+    const page = await open([1440, 900], 'still', { browser, permissions: ['clipboard-read', 'clipboard-write'] }), buttons = page.getByRole('button');
+    await buttons.nth(1).click(); await page.waitForTimeout(1800); await buttons.nth(2).click(); await page.waitForTimeout(1300);
+    const said = await page.locator('[role=status]').textContent();
+    ok(/^Copied: Try/.test(said), 'two copies in a row: the second message stays', said);
+    await browser.close();
+    return copied;
+  },
+
+  async console(ok) {
+    const safari = await webkit.launch().catch(() => null), seen = {};
+    const runs = [[[1440, 900], 'live'], [[390, 844], 'live'], [[1440, 900], 'still'], [[390, 844], 'still'], ...(safari ? [[[390, 844], 'live', safari], [[390, 844], 'still', safari]] : [])];
+    await pool(runs.map(([size, edition, browser]) => async () => {
+      const page = await open(size, edition, browser && { browser }), name = `${browser ? 'WebKit' : 'Chrome'} ${size.join('x')} ${edition}`;
+      if (edition === 'live') {
+        const orange = await decode(page, { x: 0, y: 0, width: size[0], height: size[1] }, 'let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && d[i + 1] > 60 && d[i + 1] < 110 && d[i + 2] < 60) n++; return 100 * n / w / h;');
+        ok(orange > 5, `${name}: the world is drawn, and the orange face fills ${orange.toFixed(0)}% of the first screen`);
+      }
+      const end = await page.evaluate(() => document.documentElement.scrollHeight);
+      for (let y = 0; y <= end; y += size[1] / 5) { await page.evaluate(y => scrollTo(0, y), y); await page.waitForTimeout(40); }
+      await page.waitForTimeout(500);
+      seen[name] = { live: await isLive(page), problems: page.said };
+      ok(!page.said.length, `${name}: no errors, warnings, failed requests or other servers`, page.said);
+      ok((await isLive(page)) === (edition === 'live'), `${name}: shows the ${edition} edition`);
+    }));
+    await safari?.close();
+    return seen;
+  },
+
+  async layout(ok) {
+    const lengths = {};
+    await pool(EDITIONS_AND_SIZES().map(([edition, size]) => async () => {
+      const page = await open(size, edition), name = `${size.join('x')} ${edition}`, bad = new Set(), hidden = new Set();
+      let lines = 0;
+      const [end, H] = await page.evaluate(() => [document.documentElement.scrollHeight, innerHeight]);
+      lengths[name] = +(end / H).toFixed(2);
+      ok(end / H <= LIMIT, `${name}: ${lengths[name]} screens long`);
+      for (let y = 0; y < end; y += H * .23) {
+        await page.evaluate(y => scrollTo(0, y), y); await settle(page);
+        for (const b of await page.evaluate(troubles)) bad.add(b);
+        const { fresh, count } = await page.evaluate(() => ({ fresh: window.fresh, count: window.lines }));
+        lines = count;
+        if (fresh.length) for (const text of await unseen(page, fresh)) hidden.add(text);
+      }
+      ok(!bad.size, `${name}: no sideways scroll, no cut, covered or overlapping text, contrast of 4.5 or more`, [...bad].slice(0, 12));
+      // The last line of the job part must slide out of sight under the ledge, not peep out above the bar.
+      const peeps = await page.evaluate(async () => {
+        const words = document.createRange(); words.selectNodeContents(document.querySelector('.jobs > :last-child')); const out = [];
+        for (let y = 0; y <= 10; y += 2) { const r = [...words.getClientRects()].at(-1); scrollTo(0, scrollY + r.top + r.height / 2 - y); await new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f))); const q = [...words.getClientRects()].at(-1), at = document.elementFromPoint(q.left + 8, Math.max(0, q.top + q.height / 2)); if (at?.closest('.jobs > :last-child')) out.push(`${Math.round(q.top + q.height / 2)}px from the top`); }
+        return out;
+      });
+      ok(!peeps.length, `${name}: no words peep out above the bar`, peeps);
+      ok(!hidden.size && lines > 60, `${name}: ${lines} lines of text, and the ink of each one shows on the screen`, [...hidden]);
+      if (edition === 'still') {
+        const messy = await flatBehindWords(page);
+        ok(!messy.length, `${name}: words sit on one flat colour`, messy);
+        if (size[0] === 390 || size[0] === 1440) { const tight = await inkGaps(page); ok(!tight.length, `${name}: no two lines of big type touch`, tight); }
+      }
+      await page.context().close();
+    }), 6);
+    // A slow connection: hold the script back. The first words must already stand where they will stay.
+    for (const size of [[390, 844], [1440, 900]]) {
+      const place = () => [...document.querySelectorAll('h1, h2, h3')].filter(h => h.checkVisibility({ opacityProperty: true })).map(h => [h, h.getBoundingClientRect()]).filter(([, r]) => r.top < innerHeight).map(([h, r]) => `${h.tagName} ${r.x} ${r.y} ${r.width} ${r.height}`).join(', ');
+      const page = await open(size, 'live', { late: 1500 }), before = await page.evaluate(place);
+      await page.waitForTimeout(2200);
+      ok(before === await page.evaluate(place) && /^H1[^,]*$/.test(before), `${size[0]} wide: nothing jumps when the script arrives late`, before);
+      const broken = await open(size, 'live', { block: true });
+      ok(!await isLive(broken) && !(await broken.evaluate(troubles)).length, `${size[0]} wide: without its script the page falls back to the still edition`);
+    }
+    // Where a drawn part ends, its last row of dots must belong to one side or the other. Phones often put that edge between two dots.
+    const safari = await webkit.launch().catch(() => null);
+    await Promise.all([['Chrome', chrome], ...(safari ? [['WebKit', safari]] : [])].map(async ([who, browser]) => {
+      const page = await open([390, 664], 'live', { browser }), stray = [];
+      for (const id of ['flight', 'flight2']) for (const part of [0, .33, .66]) {
+        const seam = await page.evaluate(([id, part]) => { const end = () => document.getElementById(id).getBoundingClientRect().bottom; scrollTo(0, Math.round(end() + scrollY - innerHeight * .55) + part); return end(); }, [id, part]);
+        await page.waitForTimeout(900); // the last colour has landed
+        const rows = await decode(page, { x: 0, y: Math.floor(seam) - 6, width: 12, height: 12 }, 'return Array.from({ length: h }, (_, y) => [...d.slice(y * w * 4, y * w * 4 + 3)]);');
+        const first = rows[0], last = rows.at(-1);
+        if (rows.some(row => row.some((v, i) => v < Math.min(first[i], last[i]) - 6 || v > Math.max(first[i], last[i]) + 6))) stray.push(`${id} at ${seam.toFixed(2)}`);
+      }
+      ok(!stray.length, `${who} on a phone: no stray line where a drawn part ends`, stray);
+      // One job stops and asks: it goes from fourth place to the top, and the counts turn. Scrolling straight past must do it too, and going back must undo it.
+      const place = async at => { await page.evaluate(at => scrollTo(0, scrollY + document.querySelector('.rows').getBoundingClientRect().top - at * innerHeight), at); await page.waitForTimeout(1100); return page.evaluate(() => { const top = e => e.getBoundingClientRect().top, asks = document.querySelector('.row-asks'); return [...document.querySelectorAll('.row')].filter(r => top(r) <= top(asks)).length + (document.querySelector('.app').classList.contains('asked') ? ' asks' : ' works'); }); };
+      const places = [await place(.9), await place(-2), await place(.9), await place(.3)];
+      ok(String(places) === '4 works,1 asks,4 works,1 asks', `${who} on a phone: the job that asks jumps from fourth place to the top, and the counts turn`, places);
+      await page.context().close();
+    }));
+    await safari?.close();
+    return { screensLong: lengths };
+  },
+
+  async access(ok) {
+    const count = {};
+    await pool([[390, 844], [1440, 900]].flatMap(size => ['live', 'still'].map(edition => async () => {
+      const page = await open(size, edition);
+      for (const [place, k] of [['top', 0], ['middle', .5], ['end', 1]]) {
+        await page.evaluate(k => scrollTo(0, k * (document.documentElement.scrollHeight - innerHeight)), k); await page.waitForTimeout(800);
+        const { violations, passes } = await new AxeBuilder({ page }).analyze(), name = `${size.join('x')} ${edition}, ${place}`;
+        count[name] = { violations: violations.length, rulesPassed: passes.length };
+        ok(!violations.length, `${name}: no axe violations`, violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' | ')}`));
+      }
+      const heads = await page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, h4')].map(h => +h.tagName[1]));
+      ok(heads.filter(h => h === 1).length === 1 && heads[0] === 1 && heads.every((h, i) => !i || h - heads[i - 1] <= 1), `${size[0]} ${edition}: one h1, headings in order`, heads);
+      const tiny = await page.evaluate(() => [...document.querySelectorAll('a, button')].filter(e => e.checkVisibility()).map(e => [e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44).map(([t, r]) => `${t} ${r.width}x${r.height}`));
+      ok(!tiny.length, `${size[0]} ${edition}: every link and button is 44px or more`, tiny);
+      // Keyboard: Tab visits every link and button in order. Each one is on the screen, clear of the bar, with a ring.
+      await page.evaluate(() => { scrollTo(0, 0); document.activeElement.blur(); });
+      const expect = await page.evaluate(() => [...document.querySelectorAll('a, button')].filter(e => e.checkVisibility()).map(e => e.textContent)), got = [];
+      for (let i = 0; i < expect.length; i++) {
+        await page.keyboard.press('Tab'); await page.waitForTimeout(450);
+        got.push(await page.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(), s = getComputedStyle(e), bar = !!e.closest('.bar'); return { text: e.textContent, ok: s.outlineStyle !== 'none' && (!e.closest('.say') || +getComputedStyle(e.closest('.say')).opacity === 1) && r.top >= (bar ? 0 : 60) && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('a, button') === e }; }));
+      }
+      ok(got.every((g, i) => g.ok && g.text === expect[i]), `${size[0]} ${edition}: Tab reaches ${expect.length} links and buttons in order, each in view with a ring`, got.filter(g => !g.ok));
+      await page.locator('.get').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(700);
+      ok(await page.evaluate(() => Math.abs(document.getElementById('get').getBoundingClientRect().top) < 3 || scrollY + innerHeight >= document.documentElement.scrollHeight - 2), `${size[0]} ${edition}: the main button leads to the lines to copy`);
+    })));
+    return count;
+  },
+
+  async scrollcraft(ok) {
+    // The originals, as they were when this site was built, and the skill's own files if they are on this computer.
+    const originals = { 'scrollcraft.js': 'cf038048d4f592584b633ff28012fdfbf258064659a43627a738b56cd06cb7e8', 'scrollcraft.css': 'e19eb3aa73b0944626ca56e6e427c76f44753481e04d60f4bac20e8cf1d7758a' }, sum = f => createHash('sha256').update(readFileSync(f)).digest('hex'), out = {};
+    for (const [f, original] of Object.entries(originals)) {
+      const skill = `${os.homedir()}/.claude/skills/scrollcraft/engine/${f}`;
+      out[f] = sum(`dist/${f}`);
+      ok(out[f] === original && (!existsSync(skill) || sum(skill) === out[f]), `${f} is the original, byte for byte`);
+    }
+    return out;
+  },
+
+  async speed(ok) {
+    const runs = [];
+    for (let i = 0; i < 4; i++) {
+      const edition = i < 3 ? 'live' : 'still';
+      const c = await launchChrome({ chromeFlags: ['--headless=new', '--no-first-run', ...(edition === 'live' ? GPU : ['--disable-gpu', '--disable-software-rasterizer'])] });
+      const { lhr } = await lighthouse(url, { port: c.port, output: 'json', logLevel: 'error', onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'] });
+      await c.kill();
+      const files = lhr.audits['network-requests'].details.items, value = id => lhr.audits[id].numericValue;
+      runs.push({
+        edition: files.some(f => /stills\//.test(f.url)) ? 'still' : 'live', performance: Math.round(lhr.categories.performance.score * 100), accessibility: Math.round(lhr.categories.accessibility.score * 100),
+        bestPractices: Math.round(lhr.categories['best-practices'].score * 100), seo: Math.round(lhr.categories.seo.score * 100),
+        lcpSeconds: +(value('largest-contentful-paint') / 1000).toFixed(2), cls: +value('cumulative-layout-shift').toFixed(4), blockingMs: Math.round(value('total-blocking-time')), firstLoadKB: +(files.reduce((n, f) => n + f.transferSize, 0) / 1000).toFixed(1),
+      });
+    }
+    const mid = Object.fromEntries(Object.keys(runs[0]).filter(k => k !== 'edition').map(k => [k, middle(runs.slice(0, 3).map(r => r[k]))]));
+    ok(runs.slice(0, 3).every(r => r.edition === 'live'), 'Lighthouse measured the live edition');
+    for (const [name, r] of [['live', mid], ['still', runs[3]]]) {
+      ok(r.performance >= 90 && r.accessibility >= 95, `${name}: Lighthouse on mobile, performance ${r.performance}, accessibility ${r.accessibility}`);
+      ok(r.lcpSeconds <= 2.5 && r.cls <= .1 && r.firstLoadKB <= 1000, `${name}: LCP ${r.lcpSeconds} s, CLS ${r.cls}, first load ${r.firstLoadKB} KB`);
+    }
+    return { middleOfThree: mid, runs };
+  },
+
+  async smoothness(ok) {
+    const out = {};
+    for (const [name, size, slow, need] of [['desktop', [1440, 900], 1, 58], ['phone', [390, 844], 4, 50]]) {
+      const runs = [];
+      for (let i = 0; i < 3; i++) {
+        const page = await open(size), cdp = await page.context().newCDPSession(page);
+        const gpu = await page.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'); return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL); });
+        ok(await isLive(page) && !/swiftshader|llvmpipe|software|basic render/i.test(gpu), `${name}: real graphics chip, ${gpu}`);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
+        await page.waitForTimeout(1200);
+        const length = await page.evaluate(() => { window.__t = []; const tick = t => { __t.push(t); window.__r = requestAnimationFrame(tick); }; window.__r = requestAnimationFrame(tick); return document.documentElement.scrollHeight - innerHeight; });
+        // A real scroll gesture, handled by the browser the way it handles a finger or a wheel.
+        await cdp.send('Input.synthesizeScrollGesture', { x: size[0] / 2, y: size[1] / 2, yDistance: -length, speed: 1000, gestureSourceType: slow > 1 ? 'touch' : 'mouse', preventFling: true });
+        const { t, reached } = await page.evaluate(() => { cancelAnimationFrame(__r); return { t: __t, reached: scrollY / (document.documentElement.scrollHeight - innerHeight) }; });
+        const gaps = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b), time = (t.at(-1) - t[0]) / 1000;
+        runs.push({ fps: +(gaps.length / time).toFixed(1), within20ms: +(100 * gaps.filter(g => g <= 20).length / gaps.length).toFixed(1), slowestMs: +gaps.at(-1).toFixed(1), seconds: +time.toFixed(1), reached: +reached.toFixed(2) });
+        await page.context().close();
+      }
+      const fps = middle(runs.map(r => r.fps)), within = middle(runs.map(r => r.within20ms));
+      ok(runs.every(r => r.reached > .97), `${name}: scrolled the whole page`);
+      ok(fps >= need && (slow > 1 || within >= 95), `${name}: ${fps} frames a second, ${within}% of frames within 20 ms`);
+      out[name] = { fps, within20ms: within, runs };
+    }
+    return out;
+  },
+};
+
+const EDITIONS_AND_SIZES = () => SIZES.flatMap(size => Object.keys(EDITIONS).map(edition => [edition, size]));
+
+// Runs inside the page: what is wrong with the text on the screen right now?
+function troubles() {
+  const bad = [], W = innerWidth, H = innerHeight, seen = [], known = window.known ??= new Map();
+  window.fresh = []; // lines of text that are whole on the screen for the first time
+  if (document.documentElement.scrollWidth > W || document.body.scrollWidth > W) bad.push('sideways scroll');
+  const rgb = c => c.match(/[\d.]+/g).map(Number), light = ([r, g, b]) => [r, g, b].map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((n, v, i) => n + v * [.2126, .7152, .0722][i], 0);
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, el = node.parentElement, text = node.data.trim().slice(0, 30);
+    if (!text || el.closest('script, style, .heard') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    let clipped = false; for (let e = el; e; e = e.parentElement) if (/inset\(.*100%/.test(getComputedStyle(e).clipPath)) clipped = true;
+    if (clipped) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    for (const [i, r] of [...range.getClientRects()].entries()) {
+      if (r.bottom < 0 || r.top > H || r.width < 1) continue;
+      if (r.left < -1 || r.right > W + 1) bad.push(`cut at the side: ${text}`);
+      for (let e = el; e && e !== document.body; e = e.parentElement) { const s = getComputedStyle(e); if (/hidden|clip/.test(s.overflowX)) { const b = e.getBoundingClientRect(); if (r.left < b.left - 1 || r.right > b.right + 1) bad.push(`cut by its box: ${text}`); } }
+      // Is something else on top of it? The bar, its ledge and the counts above the rows are meant to be.
+      const mid = r.top + r.height / 2, tops = [.1, .5, .9].map(k => mid > 0 && mid < H ? document.elementFromPoint(r.left + r.width * k, mid) : null).filter(Boolean);
+      const under = tops.some(t => t.closest('.bar, .tally') && !t.contains(el) && !el.closest('.bar') && t.closest('.bar, .tally') !== el.closest('.tally')) || mid < 72 && !el.closest('.bar');
+      if (under) continue;
+      if (tops.some(t => !t.contains(el) && !el.contains(t))) bad.push(`covered: ${text} by ${tops.map(t => t.className || t.tagName)}`);
+      // Words that scroll away slide under a ledge 70px deep, so only what is below it can touch anything.
+      const pinned = el.closest('.live .flight:not(.leaving)'), y = mid - size * .36;
+      if (pinned && pinned.getBoundingClientRect().top <= 0 && y < 60) bad.push(`under the bar: ${text}`);
+      if (!el.closest('.big')) seen.push({ node, text, x: r.left, y: el.closest('.bar') ? y : Math.max(70, y), r: r.right, b: mid + size * .36 });
+      let e = el; while (e && /, 0\)|transparent/.test(getComputedStyle(e).backgroundColor)) e = e.parentElement;
+      const ink = rgb(getComputedStyle(el).color), field = rgb(getComputedStyle(e ?? document.body).backgroundColor);
+      if (r.top > 72 && r.bottom < H && r.width > 4 && !known.get(node)?.has(i)) { known.set(node, (known.get(node) ?? new Set()).add(i)); window.fresh.push({ text, ink, field, x: r.left, y: r.top, w: r.width, h: r.height }); }
+      const a = light(ink), b = light(field), ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      if (ratio < 4.5) bad.push(`contrast ${ratio.toFixed(2)}: ${text}`);
+    }
+  }
+  for (const a of seen) for (const b of seen) if (a.node !== b.node && a.x < b.r - 1 && b.x < a.r - 1 && a.y < b.b - 1 && b.y < a.b - 1 && a.y <= b.y) bad.push(`overlap: ${a.text} / ${b.text}`);
+  // Boxes with something to press must stay inside the box around them, and clear of each other.
+  const boxes = [...document.querySelectorAll('.lip, .copy, .eye, .bar a')].map(e => [e, e.getBoundingClientRect(), e.parentElement.getBoundingClientRect()]);
+  for (const [e, r, p] of boxes) if (r.left < p.left - 1 || r.right > p.right + 1) bad.push(`sticks out of its box: ${e.className} ${e.textContent.trim().slice(0, 24)}`);
+  for (const [a, r] of boxes) for (const [b, q] of boxes) if (a !== b && !a.contains(b) && !b.contains(a) && a.closest('.bar') === b.closest('.bar') && r.left < q.right + 4 && q.left < r.right + 4 && r.top < q.bottom + 4 && q.top < r.bottom + 4) bad.push(`boxes touch: ${a.className} / ${b.className}`);
+  // Each part starts with a 70px ledge that hides words sliding away. At rest it must not touch the heading.
+  for (const h of document.querySelectorAll('.jobs .big, .take .big, html:not(.live) .part .big')) {
+    const gap = h.getBoundingClientRect().top - h.closest('.jobs, .take, .part').getBoundingClientRect().top;
+    if (gap < 69.5) bad.push(`heading ${gap}px from the top of its part, under the ledge: ${h.textContent}`);
+  }
+  const live = document.documentElement.classList.contains('live'), on = [...document.querySelectorAll('.flight .say')].filter(s => +getComputedStyle(s).opacity > .1 && s.getBoundingClientRect().bottom > 0 && s.getBoundingClientRect().top < H);
+  if (live && on.length > 1 && on.some((s, i) => i && s.closest('.flight') === on[i - 1].closest('.flight'))) bad.push('two blocks of words at once');
+  window.lines = [...known.values()].reduce((sum, s) => sum + s.size, 0);
+  return bad;
+}
+
+// Decodes a picture of the page inside the page itself.
+const decode = async (page, clip, work, arg) => {
+  const png = (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
+  return page.evaluate(async ([png, work, arg]) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return new Function('d', 'w', 'h', 'arg', work)(g.getImageData(0, 0, im.width, im.height).data, im.width, im.height, arg); }, [png, work, arg]);
+};
+// The page can say a word is there while a picture lies over it. So look at the screen: which lines show no ink on their own field?
+const unseen = (page, lines) => decode(page, { x: 0, y: 0, ...page.viewportSize() }, `
+  const k = w / arg.width, off = (p, c) => Math.abs(d[p] - c[0]) + Math.abs(d[p + 1] - c[1]) + Math.abs(d[p + 2] - c[2]);
+  return arg.lines.filter(l => { let ink = 0, field = 0, all = 0;
+    for (let y = Math.round(l.y * k); y < (l.y + l.h) * k; y++) for (let x = Math.round(l.x * k); x < (l.x + l.w) * k; x++) { const p = (y * w + x) * 4; all++; if (off(p, l.ink) < off(p, l.field)) ink++; else if (off(p, l.field) < 40) field++; }
+    return ink < all * .03 || field < all * .2; }).map(l => l.text);`, { lines, width: page.viewportSize().width });
+// Still edition: hide the words, then every pixel behind them must be the same colour.
+async function flatBehindWords(page) {
+  const bad = [], names = await page.evaluate(() => [...document.querySelectorAll('.part')].map(p => p.id));
+  await page.addStyleTag({ content: '.hush .bar, .hush .say { visibility: hidden !important }' });
+  for (const id of names) {
+    await page.evaluate(async id => { const s = document.querySelector(`#${id} .say`); scrollTo(0, s.getBoundingClientRect().top + scrollY - 80); await Promise.all([...document.querySelectorAll(`#${id} img`)].map(i => i.decode())); document.body.classList.add('hush'); }, id);
+    await page.waitForTimeout(60);
+    const rects = await page.evaluate(id => [...document.querySelectorAll(`#${id} .ln, #${id} p`)].flatMap(e => { const r = document.createRange(); r.selectNodeContents(e); return [...r.getClientRects()]; }).map(r => ({ x: r.x, y: r.y + r.height * .15, width: r.width, height: r.height * .7 })).filter(r => r.y + r.height < innerHeight && r.width > 2), id);
+    for (const clip of rects) if (await decode(page, clip, 'for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 12) return true; return false;')) { bad.push(`${id}: a picture runs behind the words`); break; }
+    await page.evaluate(() => document.body.classList.remove('hush'));
+  }
+  return bad;
+}
+// Big type is set tight, so measure the ink itself: draw each line alone and find the space between neighbours.
+async function inkGaps(page) {
+  const bad = [];
+  await page.addStyleTag({ content: '.ink .bar, .ink .still, .ink .say p { visibility: hidden !important } .ink .ln { visibility: hidden } .ink .ln.solo { visibility: visible }' });
+  const heads = await page.evaluate(() => [...document.querySelectorAll('.big')].filter(h => h.querySelectorAll('.ln').length > 1 && getComputedStyle(h.querySelector('.ln')).display === 'block').map((h, i) => { h.dataset.ink = i; return h.querySelectorAll('.ln').length; }));
+  for (const [i, n] of heads.entries()) {
+    const clip = await page.evaluate(i => { const h = document.querySelector(`[data-ink="${i}"]`); scrollTo(0, h.getBoundingClientRect().top + scrollY - 140); document.body.classList.add('ink'); const r = h.getBoundingClientRect(); return { x: r.x - 6, y: r.y - 30, width: r.width + 12, height: Math.min(innerHeight - r.y + 30, r.height + 70) }; }, i);
+    const lines = [];
+    for (let k = 0; k < n; k++) {
+      await page.evaluate(([i, k]) => document.querySelectorAll(`[data-ink="${i}"] .ln`).forEach((l, j) => l.classList.toggle('solo', j === k)), [i, k]);
+      lines.push(await decode(page, clip, 'const top = [], low = []; for (let x = 0; x < w; x++) { let a = null, b = null; for (let y = 0; y < h; y++) { const p = (y * w + x) * 4; if (Math.abs(d[p] - d[0]) + Math.abs(d[p + 1] - d[1]) + Math.abs(d[p + 2] - d[2]) > 150) { a ??= y; b = y; } } top.push(a); low.push(b); } return { top, low };'));
+    }
+    await page.evaluate(() => document.body.classList.remove('ink'));
+    for (let k = 1; k < n; k++) { let gap = 1e9; lines[k - 1].low.forEach((b, x) => { if (b !== null) for (let s = -4; s <= 4; s++) if (lines[k].top[x + s] != null) gap = Math.min(gap, lines[k].top[x + s] - b); }); if (gap < 3) bad.push(`heading ${i + 1}, lines ${k} and ${k + 1}: ${gap}px`); }
+  }
+  return bad;
+}
+
+const load = () => os.loadavg().map(n => +n.toFixed(1));
+const results = { machine: `${os.cpus()[0].model}, ${os.cpus().length} cores`, passed: true, groups: {} };
+async function run(name) {
+  const began = Date.now(), checks = [];
+  let numbers, error;
+  try { numbers = await groups[name]((pass, what, detail) => checks.push({ pass: !!pass, what, ...(!pass && detail !== undefined && { detail }) })); } catch (e) { error = e.stack; }
+  const passed = !error && checks.every(c => c.pass);
+  results.passed &&= passed;
+  results.groups[name] = { passed, seconds: +((Date.now() - began) / 1000).toFixed(1), checks, numbers, ...(error && { error }) };
+  console.log(`${passed ? 'pass' : 'FAIL'}  ${name}  (${checks.filter(c => c.pass).length} of ${checks.length}, ${results.groups[name].seconds} s)`);
+  for (const c of checks) if (!c.pass || /words|speed|smooth/.test(name)) console.log(`      ${c.pass ? 'ok  ' : 'FAIL'} ${c.what}${c.detail ? '\n           ' + JSON.stringify(c.detail).slice(0, 900) : ''}`);
+  if (error) console.log(error);
+}
+const wanted = name => !only.length || only.includes(name);
+await Promise.all(['words', 'commands', 'console', 'layout', 'access', 'scrollcraft'].filter(wanted).map(run));
+// Other work on this machine spoils speed numbers. These two run alone, after the machine has calmed down.
+if (wanted('speed') || wanted('smoothness')) {
+  for (let i = 0; i < 12 && os.loadavg()[0] > os.cpus().length * .6; i++) await new Promise(r => setTimeout(r, 5000));
+  results.loadBeforeSpeed = load(); console.log(`      load before the speed runs: ${results.loadBeforeSpeed.join(', ')} on ${os.cpus().length} cores`);
+}
+for (const name of ['speed', 'smoothness']) if (wanted(name)) await run(name);
+results.loadAtTheEnd = load();
+await chrome.close(); server.close();
+if (!only.length) writeFileSync('checks/results.json', JSON.stringify(results, null, 2) + '\n');
+console.log(results.passed ? 'All checks passed.' : 'Some checks failed.');
+process.exit(results.passed ? 0 : 1);

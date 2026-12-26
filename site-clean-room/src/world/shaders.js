@@ -42,7 +42,7 @@ layout(location = 3) in vec4 r;
 uniform mat4 uVP;
 uniform vec3 uEye, uOrder, uPic;
 uniform vec4 uPupil, uBig, uMate, uPoke, uRing, uSee;
-uniform float uT, uIn, uLook, uPupilOn, uCalm, uLid, uClear;
+uniform float uT, uIn, uLook, uPupilOn, uCalm, uLid, uClear, uTall;
 uniform usampler2DArray uPics;
 out vec2 vP;
 flat out vec2 vH;
@@ -68,14 +68,14 @@ void main() {
   q = q * q * (3. - 2. * q);
   float cA = float(A.r), cB = float(B.r);
   float dark = cA < .5 ? 1. : 0., darkB = cB < .5 ? 1. : 0.;
-  if (uPupilOn > .5 && cA > .5 && at.y < 38.) {
+  if (uPupilOn > .5 && uPic.x < .5 && cA > .5 && at.y < 38.) {
     vec2 g = at.x < 32. ? uPupil.xy : uPupil.zw;
     dark = 1. - smoothstep(-.3, .3, prompt(at - g - vec2(at.x < 32. ? 0. : 26., 0.)));
     dark = max(dark, smoothstep(-.7, .7, abs(at.y - 24.) - mix(13.5, 1.1, uLid)));
   }
   float kind = q < .5 ? cA : cB;
   if (kind < .5) kind = max(cA, cB);
-  float tall = mix(float(A.g), float(B.g), q) / 8.;
+  float tall = mix(float(A.g), float(B.g), q) / 8. * uTall;
   float flip = mix(dark, darkB, q) * PI;
 
   float o = clamp(uOrder.x * 1.9 - distance(at, uOrder.yz) / 64. * .9, 0., 1.);
@@ -174,16 +174,14 @@ precision highp float;
 ${colours}${shapes}
 in vec2 vP;
 flat in float vFace;
-uniform vec4 uTint;   // colour now, colour next, side, back
-uniform float uWipe;  // everything above this line already has the next colour
+uniform vec4 uTint;   // colour, the same again, side, back
 uniform vec4 uEyes;   // half width, half height, distance from the middle, height
 uniform vec4 uLook2;  // pupil x, pupil y, pupil size, lid
 uniform vec4 uMouth;  // x, y, size, which sign (blends)
 out vec4 colour;
 void main() {
   if (vFace > .5) { colour = vec4(paint(vFace > 1.5 ? uTint.z : uTint.w), 1.); return; }
-  float now = gl_FragCoord.y > uWipe ? uTint.y : uTint.x;
-  vec3 base = paint(now), dark = now < .5 ? W : K;
+  vec3 base = paint(uTint.x), dark = uTint.x < .5 ? W : K;
   float open = 1. - uLook2.w;
   vec2 mid = vec2(vP.x < 0. ? -uEyes.z : uEyes.z, uEyes.w);
   float ink = fill(box(vP - mid, vec2(uEyes.x, max(uEyes.y * open, uEyes.y * .09))));

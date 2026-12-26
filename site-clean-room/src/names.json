@@ -1,0 +1,50 @@
+[
+  ["Your day", [
+    ["my-day", "My day", "Your next meetings, tasks and mail, with a clock.", 150],
+    ["inbox-zero", "Inbox", "Mail you have not read, and who sent it.", 150],
+    ["meetings", "Meetings", "Your next seven days, and who is coming.", 126.7],
+    ["triage", "To-do list", "What you have to do, and what is urgent.", 126],
+    ["voice", "Voice notes", "Your latest voice notes, and your meetings each day.", 101],
+    ["week-review", "Week in review", "What got done, your meetings and your visitors.", 76.2]
+  ], 100],
+  ["Your money", [
+    ["dashboard-01", "Business numbers", "Money in, new customers, and how fast you grow.", 63],
+    ["sales", "Sales", "Your deals, and who to call next.", 150],
+    ["revenue", "Deals", "The biggest deals, and the ones that close soon.", 150],
+    ["markets", "Share price", "One price as a chart, and six to watch.", 98.7],
+    ["market-board", "Market board", "Six prices, and which went up or down.", 83.5],
+    ["trading-desk", "Trading desk", "The offers to buy and sell one share.", 90.2],
+    ["watchlist", "Watchlist", "The prices you care about, on one short list.", 122.5]
+  ], 98.2],
+  ["Your visitors", [
+    ["growth", "Growth", "Who visits your site, and where they come from.", 150],
+    ["product", "Who signs up", "How many people look, sign up and pay.", 90],
+    ["product-analytics", "Who comes back", "How many people return, week after week.", 70.2],
+    ["content", "Blog posts", "Posts you are writing, and the most read ones.", 111.7],
+    ["ads", "Ads", "What your ads cost, and how many people click.", 150],
+    ["ads-creative", "Ads side by side", "Each ad, what it cost, and how it did.", 74.5],
+    ["launch", "Launch day", "A countdown, who has come, and who has paid.", 107]
+  ], 87.5],
+  ["Your AI jobs", [
+    ["agent-fleet", "AI team", "What each AI is doing, and what it costs.", 150],
+    ["agent-standup", "AI check-in", "Who is busy, who is stuck, and the cost.", 108.5],
+    ["agent-run", "One AI job", "Its plan, its thinking and what it checked.", 123],
+    ["review-queue", "Needs your OK", "What your AIs want to do, and how risky.", 81]
+  ], 98.7],
+  ["Your code", [
+    ["prs", "Changes to check", "New code that waits for someone to read it.", 67],
+    ["repo", "Latest changes", "What changed this month, and who changed it.", 76.5],
+    ["ship", "What went live", "Changes now on your site, and any that failed.", 79],
+    ["release", "New version", "Each step of putting new code on your site.", 92.2],
+    ["cycle", "Added and done", "Tasks added and tasks finished, over two weeks.", 75.7],
+    ["activity", "Activity", "Which days and hours are the busiest.", 150]
+  ], 100],
+  ["Is it working?", [
+    ["status-page", "Status page", "What works, what is down, and past problems.", 96.7],
+    ["service-status", "What is down", "How many parts work, and which one is down.", 87.7],
+    ["ops", "Health check", "How fast your site is, and what is slow.", 91.7],
+    ["incident", "Something broke", "What went wrong, when, and what is slow.", 68.7],
+    ["logs", "Errors", "What your site did just now, and its errors.", 150],
+    ["system", "My computer", "How full and how busy your computer is.", 87.7]
+  ], 85.5]
+]

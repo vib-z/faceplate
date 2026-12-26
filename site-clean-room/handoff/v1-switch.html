@@ -1,0 +1,40 @@
+<!-- The switch between the two versions of this website, for the v1 site. Here v1 is on, and v2 is the link.
+     1. Paste all of this where the switch should stand, near the top of the page.
+     2. Put the address of v2 into the one href below.
+     It needs no other file, and it works without JavaScript. It takes 152 x 52 px.
+     The letters are cut from Anybody. Copyright 2020 The Anybody Project Authors (https://github.com/Etcetera-Type-Co/Anybody). SIL Open Font License 1.1. -->
+<nav id="fpv1v2" aria-label="Two versions of this website">
+  <style>
+    @font-face { font-family: fpv1v2; src: url(data:font/woff2;base64,d09GMgABAAAAAAPkAA8AAAAABvwAAAOMAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGhYbggYcKgZgP1NUQVRMAFwRCAqENINHATYCJAMkCxQABCAFgRoHIBt0BSAuCmy3FRMqxonEYmiQY30U3sTDY3/Vn5uk/Lp6iA+YK3kJYjmrLzp/b5dvL6CnF7Xk/YDT59KxNaeX2kOdNm08eI6WL6OD/uOjLehRFlHFZV2c1YM3ea+EL16xNLN5T79nV6cUUHhplhVhGulALA6UUm//0Shl/C+5xCXQAJIQWvid0Def5aT1NmjoAN/D9kYK+CpQq0Acur+hgDsSQtJ2uaQrdCU7cMZeFC46ANT/65cA1F8AoH4H9V/qfwD1BygSKJKiQUYVugl3SxuUSDlohn0BS8nSEEK+BLSKIqEJWTyEfwELyeGJqZR8aI5ntSaU+3C1OyY95ej0ht7wnutvV94M1+ZyQjvr/7noXpweBJRbWw4wlyyErowJEhaTTtwPcRhw4oEcwjBx8HG4hAVJijFCEL08F7IkxQQQICFjgiwwQbERMNSVtM1lGfvjIWO1Yi5LSwEz5QNf1lUtaloTQYYhajUauHtgHAzX4WOMitskSYxrzRqWssAkPJh5eMyvcxt83btBsPZxpzeM3hhyB3sTbmdNYnvbviw7OuSkfdai7/n2gdFrspE4/AJH8Nd3eP314K8Mgte239f+cd//0FlB/dprznoVdDvdy/bRwbQbe7bp5wOM5CY3qZ8GZXGMWKc2E/2pxmtsbnrNXols95nh2W/s+MYbwd9uwjeN4FMPgpec9ep2r75qhd6vW73wzQ/fvvf+5ltOnLon+74/v+7qvtvd1rU70tO73b8dqO96R8/ewOevv6T+efPYKlVDy7YlH3/3PrjPxkfuqvL/kX9Zv/v7z/H+V665fbKalM9wl15ZtxYf9GvdsjXurpV89FVeH3/kmdvvnRpMKWax5cqXL/b26/br26o18WFsatnh6ceG/8+7mv1tne2q3T6y/WjOWffPOc9c/bHr3TrnsXh3IufefQZkn8xpoxXqj/IL2WG2p+WetdE82m4znavm27euPfvUEHqXpbThiIWyqpKc8n0bm5lt9tS4sp0PzgSBmLlks5eZGfYr+K2bOy/COxtu3wPAF9vvvgqj9aeyZnsC2hII/vPtciw/08qaAgqil/ZBFbOUNLRxEaXmEwWUnfjlty1aVrJ0XIZAz2ISCLLXtgUnUXqSIaEp6BsaoTHF6BlnPmO8xgrHJuhbRxsaa5QEZ+jGoyBcU2g8VlBIpQmIAVdGJaHUQnASHqmNSoZTOAF1CUcz) format("woff2"); }
+    #fpv1v2#fpv1v2, #fpv1v2#fpv1v2 * { all: initial; } /* nothing of the page around it gets in. The name stands twice, so these rules win over the page's own */
+    #fpv1v2#fpv1v2::before, #fpv1v2#fpv1v2::after, #fpv1v2#fpv1v2 *::before, #fpv1v2#fpv1v2 *::after { content: none; }
+    #fpv1v2#fpv1v2 style, #fpv1v2#fpv1v2 script { display: none; }
+    #fpv1v2#fpv1v2 { display: inline-flex; position: relative; isolation: isolate; box-sizing: border-box; width: 152px; height: 52px; padding: 4px; border-radius: 13px; background: #0a0a0a; box-shadow: inset 0 0 0 2px #fcfcfc; white-space: nowrap; forced-color-adjust: none; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+    #fpv1v2#fpv1v2 .fpv1v2-on, #fpv1v2#fpv1v2 .fpv1v2-off { position: relative; isolation: isolate; display: grid; align-content: center; justify-items: center; gap: 5px; width: 72px; height: 44px; border-radius: 9px; font: 17px/1 fpv1v2, "Arial Black", Arial, sans-serif; transition: color .1s .05s; }
+    #fpv1v2#fpv1v2 .fpv1v2-on { color: #0a0a0a !important; }
+    #fpv1v2#fpv1v2 .fpv1v2-off { color: #fcfcfc !important; cursor: pointer; }
+    /* The white plate under the side that is on. It slides over to the other side. */
+    #fpv1v2#fpv1v2::before { content: ""; position: absolute; z-index: -1; left: 4px; top: 4px; width: 72px; height: 44px; border-radius: 9px; background: #fcfcfc; transition: transform .22s cubic-bezier(.4, 0, .3, 1.25); }
+    /* The side that sleeps: its head peeks in when it is pointed at, and is pushed all the way down when it is pressed. */
+    #fpv1v2#fpv1v2 .fpv1v2-off::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 9px; background: #fcfcfc; transform: scaleY(0); transform-origin: top; transition: transform .16s ease-out; }
+    /* Two eyes: wide awake on the side that is on, shut on the other. */
+    #fpv1v2#fpv1v2 i { display: flex; gap: 10px; color: inherit !important; }
+    #fpv1v2#fpv1v2 i::before, #fpv1v2#fpv1v2 i::after { content: ""; width: 12px; height: 12px; background: linear-gradient(#fcfcfc, #fcfcfc) 50% 50% / 4px 4px no-repeat currentColor; transition: transform .24s cubic-bezier(.3, 1.6, .5, 1); }
+    #fpv1v2#fpv1v2 .fpv1v2-off i::before, #fpv1v2#fpv1v2 .fpv1v2-off i::after { transform: scaleY(.24); }
+    @media (hover: hover) { #fpv1v2#fpv1v2 .fpv1v2-off:hover::before { transform: scaleY(.45); transition: transform .24s cubic-bezier(.3, 1.6, .5, 1); } #fpv1v2#fpv1v2 .fpv1v2-off:hover i { color: #0a0a0a !important; } #fpv1v2#fpv1v2 .fpv1v2-off:hover i::before, #fpv1v2#fpv1v2 .fpv1v2-off:hover i::after { background-size: 0 0; transform: scaleY(.62); } }
+    #fpv1v2#fpv1v2 .fpv1v2-off:active { color: #0a0a0a !important; } #fpv1v2#fpv1v2 .fpv1v2-off:active::before { transform: none; transition: transform .24s cubic-bezier(.3, 1.6, .5, 1); } #fpv1v2#fpv1v2 .fpv1v2-off:active i::before, #fpv1v2#fpv1v2 .fpv1v2-off:active i::after { transform: scaleY(.12); }
+    #fpv1v2#fpv1v2 .fpv1v2-off:focus-visible { outline: 3px solid #fcfcfc; outline-offset: -5px; } #fpv1v2#fpv1v2 .fpv1v2-off:focus-visible i::before, #fpv1v2#fpv1v2 .fpv1v2-off:focus-visible i::after { transform: scaleY(.62); }
+    #fpv1v2#fpv1v2.fpv1v2-go::before { transform: translateX(72px); }
+    #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-on { color: #fcfcfc !important; } #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-on i::before, #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-on i::after { transform: scaleY(.24); }
+    #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-off { color: #0a0a0a !important; outline: 0; } #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-off::before { transform: scaleY(0); transition: transform .16s ease-out; } #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-off i::before, #fpv1v2#fpv1v2.fpv1v2-go .fpv1v2-off i::after { background-size: 4px 4px; transform: none; }
+    @media (prefers-reduced-motion: reduce) { #fpv1v2#fpv1v2::before, #fpv1v2#fpv1v2 *, #fpv1v2#fpv1v2 *::before, #fpv1v2#fpv1v2 *::after { transition: none !important; } }
+  </style>
+  <span class="fpv1v2-on" aria-current="page"><i></i>site v1</span><a class="fpv1v2-off" href="V2_URL"><i></i>site v2</a>
+  <script>
+    // It slides at once, while the browser is already on its way to v2. Back brings this page as it was left, so it slides back.
+    (function (nav) {
+      nav.querySelector('a').addEventListener('click', function (e) { if (!(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) nav.classList.add('fpv1v2-go'); });
+      addEventListener('pageshow', function () { nav.classList.remove('fpv1v2-go'); });
+    })(document.getElementById('fpv1v2'));
+  </script>
+</nav>

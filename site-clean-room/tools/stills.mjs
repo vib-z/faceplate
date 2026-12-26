@@ -1,13 +1,12 @@
 // Makes the pictures of the still edition, and the share picture, from the live scene.
-// Run it from site-clean-room/ while `npm run preview` is up: node tools/stills.mjs http://127.0.0.1:4720/ [only one: share, or a shape such as side]
+// Run it from the site folder while `npm run preview` is up: node tools/stills.mjs http://127.0.0.1:4720/ [only one: share, or a shape such as side]
 import { chromium } from 'playwright';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 const [url, only] = process.argv.slice(2), out = 'src/stills/', list = JSON.parse(fs.readFileSync('src/stills.json', 'utf8'));
 fs.mkdirSync(out, { recursive: true });
-const shots = { flight: { hero: 0, miss: .2, rise: .47, needs: .65, works: .75, waits: .85, idle: .95 }, flight2: { looks: .16, own: .56, reads: .85 } };
-const signs = ['needs', 'works', 'waits', 'idle'];
+const shots = { flight: { hero: 0, miss: .29, rise: .6, needs: .93 }, flight2: { see: .16, reads: .53, safe: .9 } };
 const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] });
 const open = async (width, height, deviceScaleFactor) => {
   const p = await (await b.newContext({ viewport: { width, height }, deviceScaleFactor, isMobile: width < 600 })).newPage();
@@ -29,13 +28,12 @@ const wide = ['wide', 'square', 'short', 'side'];
 await Promise.all([['tall', 390, 844, 2.5], ['small', 390, 664, 2.5], ['tablet', 768, 1024, 1.5], ['square', 1024, 768, 1.5], ['wide', 1440, 900, 1.5], ['short', 1280, 640, 1.5], ['side', 844, 390, 2.5]].filter(([kind]) => !only || kind === only).map(async ([kind, w, h, k]) => {
   const p = await open(w, h, k);
   for (const [act, parts] of Object.entries(shots)) for (const [name, at] of Object.entries(parts)) {
-    if (kind !== 'tall' && signs.includes(name)) continue;
     await go(p, act, at);
     await p.waitForTimeout(4900); // until the scene has come to rest
-    const top = wide.includes(kind) ? 0 : await p.evaluate(n => Math.ceil(document.querySelector(`[data-pic="${n}"] .say`).getBoundingClientRect().bottom), signs.includes(name) ? 'waits' : name);
-    const hide = await p.addStyleTag({ content: '.bar, .say { visibility: hidden !important }' });
+    // Under the words, down to the foot of the screen. An even height is a whole number of dots. On half a dot, the last row shows the page behind.
+    const top = wide.includes(kind) ? 0 : await p.evaluate(n => { const b = document.querySelector(`[data-pic="${n}"] .say`).getBoundingClientRect().bottom; return innerHeight - 2 * Math.floor((innerHeight - b) / 2); }, name);
+    const hide = await p.addStyleTag({ content: '.bar { opacity: 0 !important } .say { visibility: hidden !important }' });
     let clip = { x: 0, y: top, width: w, height: h - top };
-    if (signs.includes(name)) clip = { x: 15, y: 402, width: 360, height: 398 };
     // Held sideways, the picture has a place of its own beside the words. One row of faces runs on to the left of that, and none may be cut, so that picture starts sooner. The style sheet makes it fit.
     // An even number is a whole dot here. On half a dot, the last column shows the page behind.
     if (kind === 'side') { const x = await p.evaluate(n => { const s = document.querySelector(`[data-pic="${n}"] .say`); return 2 * Math.floor((s.getBoundingClientRect().left + parseFloat(getComputedStyle(s).maxWidth) + innerWidth * .015) / 2); }, name) - (name === 'miss' ? 24 : 0); clip = { x, y: 0, width: w - x, height: h }; }
@@ -49,10 +47,17 @@ await Promise.all([['tall', 390, 844, 2.5], ['small', 390, 664, 2.5], ['tablet',
 }));
 fs.writeFileSync('src/stills.json', '{\n' + Object.entries(list).map(([n, v]) => `  "${n}": ${JSON.stringify(v)}`).join(',\n') + '\n}\n');
 
+// The share picture shows one board and its two readers: you, who look at it, and your AI behind it.
 if (!only || only === 'share') {
   const p = await open(1200, 630, 1);
-  await p.addStyleTag({ content: '.get, .say p { display: none !important } .say { background: none !important } :root { --W: 560px !important; --bar: 108px !important } .bar { top: 26px !important; transform: scale(1.25); transform-origin: 0 0 }' });
-  await p.evaluate(() => dispatchEvent(new Event('resize'))); await p.waitForTimeout(5200);
+  await p.addStyleTag({ content: '.bar .get, .sw, .places, .say p { display: none !important } .say { background: none !important } :root { --plate: 96px !important; --W: 505px !important; --bar: 142px !important } .bar { font-size: 25px }' });
+  await p.evaluate(() => {
+    const big = document.querySelector('#p-see .big');
+    big.innerHTML = ['Boards for', 'you and', 'your AI.'].map(t => `<span class="ln" style="--z:.25;--m:.02;width:max-content">${t}</span>`).join('');
+    for (const line of big.children) { let low = 50, high = 150; for (let i = 0; i < 16; i++) { const m = (low + high) / 2; line.style.setProperty('--s', m + '%'); line.offsetWidth > big.clientWidth ? high = m : low = m; } }
+  });
+  for (const height of [600, 630]) { await p.setViewportSize({ width: 1200, height }); await p.waitForTimeout(300); } // so the scene measures its new place
+  await go(p, 'flight2', .16); await p.waitForTimeout(5200);
   await p.screenshot({ path: 'src/share.png' });
 }
 await Promise.all(packing);

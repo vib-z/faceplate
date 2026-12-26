@@ -1,5 +1,6 @@
-// Runs first. Turns the live edition on only when this browser can show it well.
+// Runs first. Says that scripts run, so the page has its last shape from the start. Then turns the live edition on, only when this browser can show it well.
 (d => {
+  d.documentElement.classList.add('js');
   try {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const canvas = d.createElement('canvas');

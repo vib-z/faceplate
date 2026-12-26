@@ -106,7 +106,7 @@ export function makeWorld(gl) {
       const ext = gl.getExtension('KHR_parallel_shader_compile');
       return !ext || programs.every(({ p }) => gl.getProgramParameter(p, ext.COMPLETION_STATUS_KHR));
     },
-    draw({ width, height, vp, sky, wipe, rim, crowdOf, common, stars }) {
+    draw({ width, height, vp, sky, wipe, rim, back, crowdOf, common, stars }) {
       gl.viewport(0, 0, width, height);
       gl.disable(gl.SCISSOR_TEST);
       gl.clearColor(...COLOURS[sky[0]], 1);
@@ -118,6 +118,7 @@ export function makeWorld(gl) {
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.disable(gl.SCISSOR_TEST);
       }
+      gl.frontFace(back ? gl.CW : gl.CCW); // upside down, every triangle winds the other way
       if (rim !== null) {
         use(ground, { uVP: vp, uRim: rim, uBend: common.uBend, uSide: common.uSide });
         gl.bindVertexArray(floorVao);
@@ -128,9 +129,10 @@ export function makeWorld(gl) {
         gl.bindVertexArray(small.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, small.count, gl.UNSIGNED_SHORT, 0, crowdOf === 'crowd' ? plates.crowd : crowdOf === 'all' ? plates.all : plates.all + 2);
       }
+      gl.frontFace(gl.CCW);
       gl.bindVertexArray(big.vao);
       for (const s of stars) {
-        use(star, { uVP: vp, ...s });
+        use(star, s);
         gl.drawElements(gl.TRIANGLES, big.count, gl.UNSIGNED_SHORT, 0);
       }
     },
@@ -139,18 +141,13 @@ export function makeWorld(gl) {
 
 // A camera described by what it frames: the world point `at` lands on the screen point `to`,
 // drawn at `px` pixels to a world unit, seen from an elevation and an angle.
-export function lens({ at, to, px, el, az, fov, roll = 0 }, w, h, stageH) {
+export function lens({ at, to, px, el, az, fov }, w, h, stageH, over = false) {
   const f = stageH / 2 / Math.tan(fov / 2), far = f / px;
   const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
-  let x = [ca, 0, -sa], y = [-sa * se, ce, -ca * se];
-  const z = [sa * ce, se, ca * ce];
-  if (roll) {
-    const c = Math.cos(roll), s = Math.sin(roll);
-    [x, y] = [x.map((v, i) => v * c + y[i] * s), y.map((v, i) => v * c - x[i] * s)];
-  }
+  const x = [ca, 0, -sa], y = [-sa * se, ce, -ca * se], z = [sa * ce, se, ca * ce];
   const eye = at.map((v, i) => v + z[i] * far);
   const dot = a => a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2];
-  const n = Math.max(.05, far * .03), e = far + 160;
+  const n = Math.max(.05, far * .03), e = far * 1.3 + 160; // the nearest and the farthest it sees: the AI behind its board stands at 1.24 times the distance
   const sx = 2 * to[0] / w - 1, sy = 1 - 2 * to[1] / h, a = 2 * f / w, b = 2 * f / h, c = (e + n) / (n - e), d = 2 * e * n / (n - e);
   const tx = -dot(x), ty = -dot(y), tz = -dot(z);
   const vp = new Float32Array([
@@ -159,7 +156,8 @@ export function lens({ at, to, px, el, az, fov, roll = 0 }, w, h, stageH) {
     a * x[2] - sx * z[2], b * y[2] - sy * z[2], c * z[2], -z[2],
     a * tx - sx * tz, b * ty - sy * tz, c * tz + d, -tz,
   ]);
+  if (over) for (const i of [1, 5, 9, 13]) vp[i] *= -1; // the whole view upside down
   // Where a point of the world is on the screen.
   const seen = p => { const [u, v, , q] = [0, 1, 2, 3].map(i => vp[i] * p[0] + vp[i + 4] * p[1] + vp[i + 8] * p[2] + vp[i + 12]); return [(u / q + 1) / 2 * w, (1 - v / q) / 2 * h]; };
-  return { vp, eye, x, y, z, f, to, seen };
+  return { vp, eye, x, y, z, f, to, over, seen };
 }

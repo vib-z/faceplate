@@ -1,12 +1,9 @@
 {
-  "hero": {"alt":"A big orange face stands in a crowd of small white and blue faces. It looks at you.","tall":[975,973],"wide":[2160,1350],"tablet":[1152,573],"square":[1536,1152],"short":[1920,960],"small":[975,528],"side":[1080,975]},
-  "miss": {"alt":"A busy white face stands in front. The orange face behind it is half hidden.","tall":[975,1048],"wide":[2160,1350],"tablet":[1152,648],"square":[1536,1152],"short":[1920,960],"small":[975,603],"side":[1140,975]},
-  "rise": {"alt":"Seen from above, all the small faces make one big face. The orange one is easy to find.","tall":[975,1165],"wide":[2160,1350],"tablet":[1152,770],"square":[1536,1152],"short":[1920,960],"small":[975,720],"side":[1080,975]},
-  "needs": {"alt":"An orange face. Its mouth is a triangle.","tall":[900,995]},
-  "works": {"alt":"A white face, looking down at its work. Its mouth is a circle, half filled in.","tall":[900,995]},
-  "waits": {"alt":"A blue face looking at you. Its mouth is a full circle.","tall":[900,995]},
-  "idle": {"alt":"A black face with its eyes shut. Its mouth is a ring.","tall":[900,995]},
-  "looks": {"alt":"The big face, looking at you.","wide":[2160,1350],"tall":[975,1223],"tablet":[1152,827],"square":[1536,1152],"short":[1920,960],"small":[975,778],"side":[1080,975]},
-  "own": {"alt":"The big face has become a screen. It shows sales, a price and 96 visitors.","wide":[2160,1350],"tall":[975,890],"square":[1536,1152],"short":[1920,960],"tablet":[1152,570],"small":[975,450],"side":[1080,975]},
-  "reads": {"alt":"A blue face stands by the screen and reads it.","wide":[2160,1350],"tall":[975,1125],"short":[1920,960],"tablet":[1152,714],"square":[1536,1152],"small":[975,678],"side":[1080,975]}
+  "hero": {"alt":"A big orange face stands in a crowd of small white and blue faces. It looks at you.","tall":[975,875],"wide":[2160,1350],"tablet":[1152,495],"square":[1536,1152],"short":[1920,960],"small":[975,455],"side":[1080,975]},
+  "miss": {"alt":"A busy white face stands in front. The orange face behind it is half hidden.","tall":[975,1015],"wide":[2160,1350],"tablet":[1152,627],"square":[1536,1152],"short":[1920,960],"small":[975,595],"side":[1140,975]},
+  "rise": {"alt":"Seen from above, all the small faces make one big face. The orange one is easy to find.","tall":[975,950],"wide":[2160,1350],"tablet":[1152,561],"square":[1536,1152],"short":[1920,960],"small":[975,530],"side":[1080,975]},
+  "needs": {"alt":"The orange face fills the screen and looks at you. Its mouth is a triangle.","tall":[975,1215],"side":[1080,975],"small":[975,795],"tablet":[1152,819],"wide":[2160,1350],"square":[1536,1152],"short":[1920,960]},
+  "see": {"alt":"The big face has become a board. It shows sales, a share price and 96 visitors. A blue face looks over its top edge.","wide":[2160,1350],"tall":[975,1310],"square":[1536,1152],"short":[1920,960],"tablet":[1152,846],"small":[975,885],"side":[1080,975]},
+  "reads": {"alt":"The board has turned over. Its back shows the same facts as plain text, and the blue face reads them.","wide":[2160,1350],"tall":[975,1095],"short":[1920,960],"tablet":[1152,693],"square":[1536,1152],"small":[975,670],"side":[1080,975]},
+  "safe": {"alt":"The big face, looking at you.","wide":[2160,1350],"tall":[975,750],"tablet":[1152,450],"square":[1536,1152],"short":[1920,960],"small":[975,335],"side":[1080,975]}
 }

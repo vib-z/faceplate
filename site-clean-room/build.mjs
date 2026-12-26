@@ -1,10 +1,26 @@
 // Builds dist. Plain static files, relative links, works from any folder.
+//   SITE_URL  where this site lives. It goes into the line people paste, the share picture and the phone help.
+//   V1_URL    where the other version of this website lives. Without it, the page has no switch.
+//   OUT       another folder to build into, which must be new or empty. The checks use it.
 import { build, transform } from 'esbuild';
 import { cp, mkdir, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { boards } from './boards.mjs';
+import { LOOK } from './src/faces.js';
 
-const out = 'dist';
-if (existsSync(out)) for (const f of await readdir(out)) await rm(`${out}/${f}`, { recursive: true });
+// Both go into the page, and one goes into a command. So only a plain web address may pass.
+const address = (name, value) => {
+  if (!/^https?:\/\/[\w.:\/~%-]+$/.test(value) || !URL.canParse(value)) throw new Error(`${name} must be a plain web address, such as https://example.com/faceplate/. It is: ${value}`);
+  return value;
+};
+const site = address('SITE_URL', process.env.SITE_URL || 'https://vib-z.github.io/faceplate/').replace(/\/*$/, '/');
+const other = process.env.V1_URL && address('V1_URL', process.env.V1_URL);
+
+const out = process.env.OUT || 'dist';
+if (existsSync(out)) for (const f of await readdir(out)) {
+  if (out !== 'dist') throw new Error(`${out} is not empty`); // only dist is ours to empty
+  await rm(`${out}/${f}`, { recursive: true });
+}
 await mkdir(out, { recursive: true });
 
 const read = f => readFile(`src/${f}`, 'utf8');
@@ -26,17 +42,25 @@ const still = name => {
   return `<picture class="still">${sources}<img src="stills/${name}-tall.webp" ${size(tall)} alt="${alt}" loading="lazy" decoding="async"></picture>`;
 };
 
+// All the names and lines stand in the page itself. The drawings are files of their own, one for each size.
+const { groups, sizes } = await boards();
+const group = ([title, list, stretch]) => `<div><h3 style="--s:${stretch}%">${title}</h3><dl>${list.map(([id, name, line, stretch]) => `<div data-id="${id}"><dt style="--s:${stretch}%">${name}</dt><dd>${line}</dd></div>`).join('')}</dl></div>`;
+const names = [0, 2, 4].map(i => `<div class="win">${groups.slice(i, i + 2).map(group).join('')}</div>`).join('\n      ');
+
 let html = await read('index.html');
 html = html
+  .replace('<!--NAMES-->', names)
+  .replace('<!--SWITCH-->\n', other ? (await read('switch.html')).replace('V1_URL', other) : '')
+  .replace('<!--V1-->', other ? ' <span>Site v1 is another design of this website.</span>' : '')
+  .replaceAll('<!--LOOK-->', LOOK)
+  .replaceAll('SITE_URL', site)
   .replace('/*LIVE*/', (await transform(await read('live.js'), { minify: true })).code.trim())
   .replace('<!--APP-->', (await read('app.html')).replace('<!--ROWS-->', JSON.parse(await read('rows.json')).map(row).join('\n    ')))
-  // Long commands may only break between their parts. The text itself stays exactly the same.
-  .replace(/(<code[^>]*>)([^<]*)(<\/code>)/g, (_, a, text, b) => a + text.split(/(?<=[^|] )|(?<=:\/\/)|(?<=\w\/)|(?<=faceplate-)/).map(t => t.replace(/^(.*\S)/, '<span>$1</span>')).join('<wbr>') + b)
+  // The long line may only break between words and between the parts of its address. The text itself stays exactly the same.
+  .replace(/(<code[^>]*>)([^<]*)(<\/code>)/g, (_, a, text, b) => a + text.split(/(?<= )|(?<=:\/\/)|(?<=\w\/)/).map(t => t.replace(/^(.*\S)/, '<span>$1</span>')).join('<wbr>') + b)
   // The last two words of a paragraph stay together, so no word sits alone on the last line in any browser.
   .replace(/([^\s<>]+ [^\s<>]+)<\/p>/g, '<span class="nb">$1</span></p>')
   .replace(/<!--PIC (\w+)-->/g, (_, name) => still(name));
-// Link previews need full addresses. They are only known when the site has a home: SITE_URL=https://... npm run build
-if (process.env.SITE_URL) html = html.replace('content="share.png"', `content="${new URL('share.png', process.env.SITE_URL.replace(/\/?$/, '/'))}"`);
 await writeFile(`${out}/index.html`, html);
 
 await build({ entryPoints: ['src/main.js'], bundle: true, minify: true, target: 'es2020', outfile: `${out}/main.js`, legalComments: 'none' });
@@ -45,5 +69,7 @@ await writeFile(`${out}/style.css`, (await transform(await read('style.css'), { 
 // ScrollCraft ships as it is, byte for byte.
 for (const f of ['scrollcraft.js', 'scrollcraft.css']) await cp(`src/engine/${f}`, `${out}/${f}`);
 for (const d of ['fonts', 'img', 'stills']) if (existsSync(`src/${d}`)) await cp(`src/${d}`, `${out}/${d}`, { recursive: true });
-for (const f of ['share.png', 'licences.txt']) if (existsSync(`src/${f}`)) await cp(`src/${f}`, `${out}/${f}`);
-console.log('built dist');
+for (const f of ['share.png', 'licences.txt', 'setup.md']) await cp(`src/${f}`, `${out}/${f}`);
+await mkdir(`${out}/boards`);
+for (const [size, all] of Object.entries(sizes)) await writeFile(`${out}/boards/${size}.json`, JSON.stringify(all));
+console.log(`built ${out} for ${site}${other ? `, with a switch to ${other}` : ', without a switch'}`);

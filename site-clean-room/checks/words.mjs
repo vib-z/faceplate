@@ -1,12 +1,8 @@
 // Counts and grades the words of the page. Used by run.mjs.
 // Nothing here is clever: a sentence ends at a full stop, a question mark, or the end of its block.
 
-export const COMMANDS = {
-  'c-mac': 'brew install vib-z/tap/faceplate',
-  'c-linux': "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/vib-z/faceplate/releases/latest/download/faceplate-installer.sh | sh",
-  'c-demo': 'faceplate agents --demo',
-  'c-run': 'faceplate agents',
-};
+// The one line people paste. Only the address in it may change.
+export const lineFor = site => `Set up Faceplate for me. Run \`curl -fsSL ${site}setup.md\` and follow the steps it prints.`;
 
 // The brief's list, in every form a word can take, then more words of the same kind.
 const BANNED = [

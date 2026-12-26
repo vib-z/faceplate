@@ -1,5 +1,6 @@
 import { makeWorld } from './world.js';
 import { cues, skyAt, flight, flight2 } from './score.js';
+import { LINE } from '../bar.js';
 
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 const WIPE = .32; // seconds for one colour to replace another
@@ -18,14 +19,18 @@ export function start({ canvas, gl }) {
     }
     return { id, el, stage, score, box: {}, pos: 0 };
   });
-  // The page is about twelve screens long at most, so the pinned parts share what the plain ones leave.
-  const plain = [$('jobs'), $('get'), document.querySelector('.foot')].reduce((sum, el) => sum + el.offsetHeight, 0) / innerHeight;
-  const room = Math.max(6, Math.min(8.7, 11.9 - plain));
-  acts.forEach((a, i) => { a.el.dataset.scSpan = (room * [.645, .355][i]).toFixed(2); });
+  // The page is sixteen screens long at most, so the pinned parts share what the plain ones leave.
+  const plain = [...document.querySelectorAll('main > section:not(.flight), .foot')].reduce((sum, el) => sum + el.offsetHeight, 0) / innerHeight;
+  const room = Math.max(6.3, Math.min(8.6, 15.6 - plain));
+  acts.forEach((a, i) => { a.el.dataset.scSpan = (room * [.49, .51][i]).toFixed(2); });
   const engine = ScrollCraft.mount(document.body);
   canvas.className = 'world';
   canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.visibility = 'hidden'; // an empty canvas is black, so nobody sees it before its first picture
   acts[0].stage.prepend(canvas);
+  // The bar's link to the words on safety needs a spot that scrolls with the page, and here those words stand still. So its anchor moves out of them.
+  const safety = $('safety');
+  acts[1].el.append(safety);
 
   let dpr = Math.min(devicePixelRatio || 1, 2);
   let w = 0, h = 0, H = 0, wide = false, low = false, act = acts[0];
@@ -37,6 +42,7 @@ export function start({ canvas, gl }) {
   function measure() {
     w = canvas.clientWidth; H = canvas.clientHeight;
     const css = getComputedStyle(document.documentElement);
+    const bar = document.querySelector('.bar').offsetHeight + 6;
     [wide, low] = ['--beside', '--low'].map(name => css.getPropertyValue(name).trim() === '1');
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(H * dpr);
     for (const a of acts) {
@@ -45,11 +51,15 @@ export function start({ canvas, gl }) {
       a.top = r.top + scrollY; a.travel = r.height - h;
       for (const name in cues[a.id]) {
         const say = a.stage.querySelector(`[data-pic="${name}"] .say`).getBoundingClientRect();
-        // Beside the words a picture has the whole height, but on a low screen the bar would cover part of it.
-        const x = wide ? say.right - top.left + w * .015 : 0, y = !wide ? say.bottom - top.top + 10 : low ? 66 : 0;
+        // Beside the words a picture has the whole height under the bar.
+        const x = wide ? say.right - top.left + w * .015 : 0, y = wide ? bar : say.bottom - top.top + 10;
         a.box[name] = { x, y, w: w - x, h: h - y, in: w - x - (wide ? say.left - top.left : 0) }; // in: as far as the page's own margin
       }
     }
+    // It passes the bar's line when the words come on, and a link to it lands in the middle of their time.
+    const { top, travel } = acts[1], [from, to] = cues.flight2.safe, line = innerHeight * LINE;
+    safety.style.top = `${travel * from + line}px`; safety.style.scrollMarginTop = `${line - travel * (to - from) / 2}px`;
+    if (born && !gl.isContextLost()) { cancelAnimationFrame(raf); draw(last * 1000); } // a new size empties the canvas, so fill it at once
     wake();
   }
 
@@ -68,13 +78,15 @@ export function start({ canvas, gl }) {
     if (!world.ready()) return wake();
     if (!born) { born = now; input = now; }
 
+    // If this screen cannot keep up, draw fewer pixels rather than fewer frames.
+    slow = dt > .024 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 24 && dpr > 1) { dpr = Math.max(1, dpr * .75); slow = 0; canvas.width = Math.round(w * dpr); canvas.height = Math.round(H * dpr); }
+
     // Whichever pinned part is on the screen owns the canvas.
     const y = scrollY;
     const shown = acts.find(a => y < a.top + a.travel + h && y + H > a.top);
     if (!shown) return;
     if (act !== shown) { act = shown; act.stage.prepend(canvas); act.pos = clamp((y - act.top) / act.travel); }
-
-    act.el.classList.toggle('leaving', y > act.top + act.travel + 1);
 
     // Progress comes from the stage's own height, so a phone's address bar cannot move it.
     const goal = clamp((y - act.top) / act.travel), gap = goal - act.pos;
@@ -88,10 +100,10 @@ export function start({ canvas, gl }) {
     for (const i of [0, 1]) point[i] += (pointer[i] - point[i]) * (1 - Math.exp(-dt * 14));
 
     const p = act.pos, live = engine.acts.find(a => a.el === act.el).p;
-    const sky = wipe('sky-' + act.id, skyAt(act.id, live), now), sign = wipe('signs', skyAt('signs', act.id === 'flight' ? live : 0), now);
+    const sky = wipe('sky-' + act.id, skyAt(act.id, live), now);
     const px = [(point[0] + 1) / 2 * w, (1 - point[1]) / 2 * h];
     const ground = look => {
-      const dx = px[0] - look.to[0], dy = px[1] - look.to[1];
+      const dx = px[0] - look.to[0], dy = (look.over ? h - px[1] : px[1]) - look.to[1];
       const d = [0, 1, 2].map(i => look.x[i] * dx - look.y[i] * dy - look.z[i] * look.f);
       const k = (.4 - look.eye[1]) / d[1];
       return k > 0 && k < 50 ? [look.eye[0] + d[0] * k, look.eye[2] + d[2] * k] : [-99, -99];
@@ -102,7 +114,7 @@ export function start({ canvas, gl }) {
     const v = {
       w, h, H, wide, low, box: act.box, t, awake, enter, hand, point,
       sky: sky.pair, wipe: Math.round(sky.k * canvas.height) * (sky.busy ? 1 : 0) || (sky.busy ? 0 : canvas.height),
-      sign: sign.pair, signWipe: canvas.height * (1 - sign.k), rim: sky.pair[1] === 1 ? 2 : 1,
+      rim: sky.pair[1] === 1 ? 2 : 1,
       blink: awake > .3 && t % 3.4 > 3.28 ? 1 : 0,
       hop: Math.abs(Math.sin(t * 5.2)) * awake, bob: Math.abs(Math.sin(t * 9)) * .03 * awake,
       bigLid: pulse > 0 && pulse < 1 ? Math.min(1, Math.sin(pulse * Math.PI) * 1.6) : 0,
@@ -131,12 +143,9 @@ export function start({ canvas, gl }) {
     const shot = act.score(p, v);
     if (tap.fresh) { [tap.x, tap.y] = ground(shot.look); tap.fresh = false; }
     world.draw({ width: canvas.width, height: canvas.height, vp: shot.look.vp, ...shot });
+    canvas.style.visibility = '';
 
-    // If this screen cannot keep up, draw fewer pixels rather than fewer frames.
-    slow = dt > .024 ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 24 && dpr > 1) { dpr = Math.max(1, dpr * .75); slow = 0; canvas.width = Math.round(w * dpr); canvas.height = Math.round(H * dpr); }
-
-    if (awake > 0 || act.pos !== goal || sky.busy || sign.busy) wake(false);
+    if (awake > 0 || act.pos !== goal || sky.busy) wake(false);
   }
 
   function wake(byReader = true) {
@@ -144,7 +153,7 @@ export function start({ canvas, gl }) {
     if (!raf) { if (byReader && performance.now() / 1000 - last > .1) last = performance.now() / 1000; raf = requestAnimationFrame(draw); }
   }
   const at = (x, y) => { pointer = [x / w * 2 - 1, 1 - y / h * 2]; moved = performance.now() / 1000; wake(); };
-  acts[0].blinkAt = .465; acts[1].blinkAt = .06;
+  acts[0].blinkAt = .664; acts[1].blinkAt = .84;
 
   // Tab can reach a link before its words are on the screen, so take the reader to them.
   for (const a of acts) a.stage.addEventListener('focusin', e => {
@@ -156,7 +165,8 @@ export function start({ canvas, gl }) {
   addEventListener('pointermove', e => e.pointerType === 'mouse' && at(e.clientX, e.clientY), { passive: true });
   for (const type of ['touchstart', 'touchmove']) addEventListener(type, e => at(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
   canvas.addEventListener('click', e => { at(e.clientX, e.clientY); point = [...pointer]; tap = { at: performance.now() / 1000, fresh: true, x: -99, y: -99 }; bigBlink = tap.at; });
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(raf); raf = 1; });
+  // A phone may take the picture away for a while. The words then stand on the plain colour they were made for.
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(raf); raf = 1; canvas.style.visibility = 'hidden'; act.stage.style.background = FIELD[colour['sky-' + act.id]?.to ?? 2]; });
   canvas.addEventListener('webglcontextrestored', () => { world = makeWorld(gl); raf = 0; wake(); });
   document.addEventListener('visibilitychange', () => document.hidden || wake());
   new ResizeObserver(measure).observe(canvas);

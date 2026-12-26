@@ -4,7 +4,8 @@
 //   --m  the space above each line, so the gap between the ink of two lines is always the same
 //   --e  the space under the heading, measured from its lowest ink
 // Sizes are shares of the block's width, so they hold at any screen size.
-// Run it from site-clean-room/: node tools/fit.mjs
+// A heading marked data-line stands on one line on wide screens, so it gets --ws, --wm and --we for that too.
+// Run it from the site folder: node tools/fit.mjs
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 const root = process.cwd() + '/', file = root + 'src/index.html';
@@ -51,8 +52,9 @@ async function fill(text, z) {
 }
 const least = a => Math.min(...a.filter(v => v !== null)), most = a => Math.max(...a.filter(v => v !== null)), short = v => String(+(v / W).toFixed(4)).replace(/^(-?)0\./, '$1.');
 
-const parts = [...html.matchAll(/<(h[123]) class="big"[^>]*>(.*?)<\/\1>/g)];
-for (const [whole, tag, body] of parts) {
+const parts = [...html.matchAll(/<(h[123]) class="big"([^>]*)>(.*?)<\/\1>/g)];
+for (const [whole, tag, marks, body] of parts) {
+  const line = marks.includes('data-line');
   const lines = [...body.matchAll(/data-z="([\d.]+)"[^>]*>([^<]*)</g)].map(m => ({ z: +m[1], raw: m[2], text: m[2].trim() }));
   for (const l of lines) Object.assign(l, await fill(l.text, l.z));
   const base = await baselines(lines);
@@ -68,13 +70,18 @@ for (const [whole, tag, body] of parts) {
   });
   const last = lines.at(-1), e = base.at.at(-1) + most(last.ink.bottom) - base.height;
   let style = `--e:${short(e)}`;
-  if (/Every job/.test(body)) { // one line on wide screens
+  if (line) {
     const text = lines.map(l => l.text).join(' '), z = .118, q = await stretch(text, z), i = await ink(text, z, q.s), n = await baselines([{ z, s: q.s, text }]);
     style += `;--ws:${q.s}%;--wm:${short(-(n.at[0] + least(i.top)))};--we:${short(n.at[0] + most(i.bottom) - n.height)}`;
   }
-  const next = `<${tag} class="big" style="${style}">` + lines.map(l => { const z = String(l.z).replace(/^0/, ''); return `<span class="ln" data-z="${z}" style="--z:${z};--s:${l.s}%;--m:${short(l.m)};--l:${short(l.l)}">${l.raw}</span>`; }).join('') + `</${tag}>`;
+  const next = `<${tag} class="big"${line ? ' data-line' : ''} style="${style}">` + lines.map(l => { const z = String(l.z).replace(/^0/, ''); return `<span class="ln" data-z="${z}" style="--z:${z};--s:${l.s}%;--m:${short(l.m)};--l:${short(l.l)}">${l.raw}</span>`; }).join('') + `</${tag}>`;
   html = html.replace(whole, next);
   console.log(lines.map(l => `${l.text} ${l.s}% ${short(l.m)} left ${short(l.l)}`).join(' | '), '|', style);
 }
 fs.writeFileSync(file, html);
+
+// The names of the boards and of their groups: each fills its window, or gets as wide as it can. A letter is .148 of the window high; style.css knows that number too.
+const list = root + 'src/names.json', groups = JSON.parse(fs.readFileSync(list, 'utf8'));
+for (const group of groups) { group[2] = Math.min(100, (await stretch(group[0], .148)).s); for (const b of group[1]) b[3] = (await stretch(b[1], .148)).s; }
+fs.writeFileSync(list, '[\n' + groups.map(([title, boards, s]) => `  [${JSON.stringify(title)}, [\n${boards.map(b => `    ${JSON.stringify(b).replace(/,(?=")/g, ', ').replace(/,(?=[\d.]+\]$)/, ', ')}`).join(',\n')}\n  ], ${s}]`).join(',\n') + '\n]\n');
 await b.close();
